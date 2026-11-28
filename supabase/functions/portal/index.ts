@@ -859,11 +859,14 @@ async function docreqSend(c: Cfg, cfg: any, b: any, by: string) {
   const subject = (/^(re|رد)\s*:/i.test(b.subject) ? b.subject : 'RE: ' + b.subject) + (b.subject.includes(b.no) ? '' : ` [${b.no}]`);
   const html = docreqHtml(cfg, b);
   const { error } = await db.from('outbox').insert({ id: outId, ticket: b.no, status: 'queued', job: { outId, ticket: b.no, to: b.email, cc: '', replyAll: true, proposed: { to: b.email, cc: '' }, removed: [], subject, html, replyToMid: b.mid || '', attachments: [], attachmentNames: [], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: by, queuedAt: nowIso(), docreq: true } });
-  if (error) { if (/duplicate key|already exists/i.test(error.message)) return { outId, already: true }; throw new Error('outbox: ' + error.message); }
+  if (error && !/duplicate key|already exists/i.test(error.message)) throw new Error('outbox: ' + error.message);
+  // queued earlier but the ticket was not updated (connection lost / restart in between): only the ticket is completed now
+  const { count: shown } = await db.from('events').select('id', { count: 'exact', head: true }).eq('t', b.no).eq('type', 'msg.out').eq('d->>outId', outId);
+  if (shown) return { outId, already: true };
   await insertEv(by, 'msg.out', b.no, { outId, to: b.email, cc: '', subject, html, atts: [], auto: true, docreq: true });
   await insertEv(by, 'update', b.no, { status: 'Pending', pendingReason: 'Missing documents', tags: [...new Set([...(b.tags || []), DOCREQ_TAG])] });
   await insertEv(by, 'note', b.no, { auto: true, html: `<b>Documents requested automatically</b> (${nowIso().slice(0, 16).replace('T', ' ')} UTC): the member card number and the medical attachments (prescription / medical report with the member name). Reply All to ${b.email.replace(/</g, '&lt;')}, in Arabic and English. The ticket waits as Pending – Missing documents; the client's answer joins this ticket and nothing more is sent automatically.` });
-  return { outId, already: false };
+  return { outId, already: !!error };
 }
 async function docRequestJobs(c: Cfg, now: number) {
   const cfg = await docreqCfg(); if (cfg.mode === 'off') return 0;
@@ -874,6 +877,8 @@ async function docRequestJobs(c: Cfg, now: number) {
   for (const row of (cands || []) as any[]) {
     const no = row.t; const evs = (await ticketEvents([no])).get(no) || []; const cand = ticketBrief(no, evs);
     if (['merged', 'possible', 'skipped', 'sent', 'dismissed'].includes(cand.docreq)) continue;   // decided
+    const out0 = evs.find((e) => e.type === 'msg.out' && e.d?.docreq);   // sent, but the run stopped before it was recorded
+    if (out0) { await docreqEv(no, 'sent', { why: 'request already queued – recorded after a restart', checked: [] }, { outId: out0.d.outId || '', mode: 'auto' }); done++; continue; }
     if (!cand.created || Date.parse(cand.created) < Date.parse(cfg.since) - 3600000) continue;    // an email from before the switch-on (late import)
     if (cand.docreq === 'suggest' && now - Date.parse(cand.created) > DAY) continue;              // a suggestion is re-checked for 24 h
     const r: any = docreqDecide(cand, await docreqBriefs(cand, cfg), { ...cfg, now });
@@ -901,8 +906,7 @@ async function docRequestJobs(c: Cfg, now: number) {
       // last look right before sending (another device may have acted since the decision)
       const again = ticketBrief(no, (await ticketEvents([no])).get(no) || []); const b2 = docreqBlock(again);
       if (b2) { await docreqEv(no, 'skipped', { why: b2, checked: r.checked }); done++; continue; }
-      const { data: lock } = await db.rpc('portal_try_lock', { p_key: 'docreq_send:' + no, p_secs: 23 * 3600 }); if (!lock) continue;
-      const s = await docreqSend(c, cfg, again, 'Automation');
+      const s = await docreqSend(c, cfg, again, 'Automation');   // fixed outbox id: never queued twice, even after a restart
       await docreqEv(no, 'sent', r, { outId: s.outId, mode: 'auto' }); done++; continue;
     }
     await docreqEv(no, 'suggest', r, { hold }); done++;

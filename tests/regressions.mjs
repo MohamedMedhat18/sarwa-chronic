@@ -269,7 +269,7 @@ ok(SV.docreqBlock(mk('CHR-900015', T0, me1, { extra: [ev('update', T0 + 60000, {
 ok(D(mk('CHR-900016', T0, me1, { intake: { empty: false } }), [], 60).action === 'skip', 'not marked empty at import (out of office, newsletter, no-reply…): nothing');
 // safety in the code: fixed outbox id per ticket (a restart / two sweeps can never queue it twice), lock, last look, typing, limit, kill switch
 const djob = grab(srv, 'docRequestJobs'), sendF = grab(srv, 'docreqSend');
-ok(/'out_docreq_' \+ b\.no/.test(sendF) && /duplicate key\|already exists/.test(sendF), 'one fixed outbox id per ticket – a second insert is refused');
+ok(sendF.includes("'out_docreq_' + b.no") && sendF.includes('duplicate key|already exists') && sendF.includes('if (shown) return') && djob.includes('sent, but the run stopped'), 'one fixed outbox id per ticket – a second insert is refused; a restart only completes the ticket');
 ok(/cfg\.mode === 'off'\) return 0/.test(djob) && /cfg\.mode !== 'auto'\) hold = 'suggest-only mode'/.test(djob) && /dailyLimit/.test(djob) && /ticket_typing/.test(djob) && /const again = ticketBrief/.test(djob), 'kill switch, suggest-only by default, daily limit, typing check and a last look before sending');
 ok(/DOCREQ_DEFAULT = \{ mode: 'suggest'/.test(srv), 'starts in suggest-only mode');
 ok(/halfTicket\(row\.path\)/.test(app) && /d\.resumed = true/.test(app), 'a half-done import (ticket without its email) is finished, not skipped');
