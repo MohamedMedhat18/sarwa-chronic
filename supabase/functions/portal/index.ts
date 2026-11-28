@@ -537,6 +537,9 @@ async function healthHtml(now: number) {
     + (mh ? `<p>Outlook PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}</p>` : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed</p>` : '')
     + await (async () => { const ar = await getState('aml_report'); const { count: mi } = await db.from('member_icare').select('member', { count: 'exact', head: true }); return `<p>AML report: ${ar.to ? 'monthly to ' + esc2(String(ar.to).split(';').length) + ' internal address(es), threshold ' + (+ar.threshold || 10) + '%' + (ar.lastMonth ? ', last sent for ' + esc2(ar.lastMonth) + ' (' + (ar.lastRows ?? '?') + ' members)' : '') : '<b>no address set yet</b> (Needs attention › AML report › Settings)'} · ${mi || 0} member(s) with an i-CARE read${ar.lastError ? ' · last error: ' + esc2(ar.lastError) : ''}</p>`; })()
+    + await (async () => { const dc = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) }; const { data: dr } = await db.from('events').select('d').eq('type', 'docreq').gte('ts', new Date(now - DAY).toISOString()).limit(500);
+      const n = (s: string) => ((dr || []) as any[]).filter((x) => x.d?.stage === s).length;
+      return `<p>Requests without documents: <b>${esc2(dc.mode === 'auto' ? 'automatic' : dc.mode === 'off' ? 'off' : 'suggest only')}</b> (wait ${+dc.graceMin} min, at most ${+dc.dailyLimit} a day) · last 24 h: ${n('merged')} merged, ${n('possible')} possible duplicate(s), ${n('suggest')} suggested, ${n('sent')} sent, ${n('skipped')} skipped</p>`; })()
     + (kinds.length ? `<p>Kinds of errors (${kinds.length}):</p><ul>${kinds.slice(0, 25).map((k) => `<li>${k.fresh ? '<b style="color:#b0281c">NEW</b> ' : ''}${k.n}× ${esc2(k.kind)}${k.tickets.length ? ' – ' + k.tickets.slice(0, 6).join(', ') : ''}</li>`).join('')}</ul>` : '<p>No errors in the last 24 hours.</p>')
     + (twice.length ? `<p><b>The same text went twice to the same portal request</b> (member got it twice): ${esc2(twice.join(', '))}</p>` : '')
     + (emails.length ? `<p><b>Emails not sent</b>: ${esc2(emails.map((x) => x.ticket + ' ' + x.status + (x.error ? ' (' + String(x.error).slice(0, 80) + ')' : '')).join('; '))}</p>` : '')
@@ -720,6 +723,191 @@ async function monthlyLimitJobs(c: Cfg, now: number) {
       await log({ direction: 'system', action: 'aml_report', ok: !up.error, error: up.error ? up.error.message : null, detail: { month, rows: rows.length } });
     }
   }
+}
+
+// ---------- requests without a card number or medical documents (28 Nov 2026) ----------
+// The app marks a new email ticket "empty" when it is clearly a request but has no card number and no real document (intake,
+// written with the ticket). After a grace period the server looks for related emails / tickets and then: merges into the
+// ticket that has the documents (only when it is certain), shows "Possible duplicate" (anything less certain), or asks the
+// client once for the card number and documents – as a suggestion for the team (default) or, when switched on, by itself.
+// Email tickets only (never Portal / Info Desk), one request per ticket and sender, every decision in the audit log.
+const DOCREQ_TAG = 'Auto-requested documents';
+const DOCREQ_DEFAULT = { mode: 'suggest', graceMin: 15, dailyLimit: 10, windowH: 72, mergeMaxH: 24 };
+const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|rocketmail|hotmail|outlook|live|msn|icloud|me|mac|aol|proton|protonmail|pm|yandex|gmx|mail|zoho)\.[a-z.]+$/i;
+const docreqName = (s: unknown) => String(s || '').trim().replace(/["']/g, '').replace(/\s+/g, ' ').toLowerCase();
+// real documents of an email: not hidden (signature logo, calendar file, empty file) and not a tiny picture (icons)
+function realDocs(atts: any) {
+  return (Array.isArray(atts) ? atts : []).filter((a: any) => a && !a.hidden && a.cls !== 'ignore' && !(/^image\//.test(String(a.mime || '')) && +a.size > 0 && +a.size < 15000)).length;
+}
+// what the check needs to know about one ticket, folded from its events (the same rules as the app, kept small)
+function ticketBrief(no: string, evs: any[]) {
+  const b: any = { no, created: '', source: 'email', email: '', name: '', subject: '', member: '', status: 'Open', agent: '', tags: [], mergedInto: '', docs: 0, agentOut: 0, lastOutAt: '', ins: [], portal: false, mcc: false, mobile: '', docreq: '', docreqAt: '', intake: null, addrs: [], names: [], historical: false, mid: '', cc: '' };
+  const add = (a: string, n: string) => { if (a && !b.addrs.includes(a)) b.addrs.push(a); const k = docreqName(n); if (k && !b.names.includes(k)) b.names.push(k); };
+  for (const e of [...evs].sort((x, y) => String(x.ts).localeCompare(String(y.ts)) || String(x.id || '').localeCompare(String(y.id || '')))) {
+    const d = e.d || {};
+    switch (e.type) {
+      case 'ticket.create': b.created = d.createdAt || e.ts; b.source = d.source || 'email'; b.email = String(d.requester?.email || '').toLowerCase(); b.name = d.requester?.name || ''; b.subject = d.subject || '';
+        b.member = d.member || ''; b.status = d.status || 'Open'; b.agent = d.agent || ''; b.tags = d.tags || []; b.portal = !!(d.portal && d.portal.requestId) || b.source === 'portal';
+        b.mcc = !!d.mcc || b.source === 'callcenter'; b.mobile = d.mobile || ''; b.intake = d.intake || null; b.historical = !!d.historical; add(b.email, b.name); break;
+      case 'msg.in': { const at = d.date || e.ts, docs = realDocs(d.atts), from = String(d.fromEmail || '').toLowerCase();
+        b.ins.push({ at, initial: !!d.initial, docs, from, automated: !!d.automated }); b.docs += docs; add(from, d.fromName);
+        if (d.initial) { b.mid = d.mid || ''; b.cc = d.cc || ''; }
+        if (!d.initial && !d.automated && !d.historical && at > (b.lastOutAt || '') && ['Pending', 'Waiting on provider', 'Resolved', 'Closed'].includes(b.status)) b.status = 'Open';
+        break; }
+      case 'msg.out': if (d.outlook || !d.auto || d.docreq) { b.agentOut++; const at = d.date || e.ts; if (at > b.lastOutAt) b.lastOutAt = at; } break;
+      case 'portal.queued': b.agentOut++; if (e.ts > b.lastOutAt) b.lastOutAt = e.ts; break;
+      case 'update': if ('status' in d) b.status = d.status; if ('agent' in d) b.agent = d.agent || ''; if ('member' in d) b.member = d.member || ''; if ('tags' in d) b.tags = d.tags || []; break;
+      case 'merge': b.mergedInto = d.into || ''; b.status = 'Closed'; break;
+      case 'portal.link': b.portal = true; break;
+      case 'docreq': b.docreq = d.stage || ''; b.docreqAt = e.ts; break;
+    }
+  }
+  return b;
+}
+// why a ticket can no longer get the automatic request ('' = it still can)
+function docreqBlock(b: any) {
+  if (b.mergedInto) return 'merged into ' + b.mergedInto;
+  if (b.status !== 'Open') return 'the status is ' + b.status;
+  if (b.agent) return 'assigned to ' + b.agent;
+  if (b.agentOut) return 'the team already replied';
+  if (b.portal || b.mcc) return 'Portal / Info Desk request (the Call Center talks to the member)';
+  if (b.docs > 0) return 'documents arrived in this ticket';
+  if (b.member) return 'a member card number was added';
+  if (b.ins.filter((x: any) => !x.automated).length > 1) return 'the client wrote again in this ticket';
+  if (!b.intake || !b.intake.empty) return 'not marked as a request without documents';
+  return '';
+}
+// the decision for one empty ticket. cand / others: ticketBrief; nothing is written here (pure – tested in tests/regressions.mjs)
+function docreqDecide(cand: any, others: any[], o: any) {
+  const now = o.now, grace = +o.graceMin || 15, mergeMs = (+o.mergeMaxH || 24) * 3600000;
+  const block = docreqBlock(cand); if (block) return { action: 'skip', why: block, checked: [] as string[] };
+  const age = (now - Date.parse(cand.created)) / 60000;
+  if (age < grace) return { action: 'wait', why: `grace period: ${Math.ceil(grace - age)} min left`, checked: [] as string[] };
+  const addr = cand.email, dom = addr.split('@')[1] || '', free = FREE_MAIL.test(dom), nm = docreqName(cand.name);
+  const byNo = new Map(others.map((x: any) => [x.no, x]));
+  const fin = (x: any) => { let y = x, g = 0; while (y && y.mergedInto && g++ < 5) y = byNo.get(y.mergedInto); return y || null; };
+  const isOpen = (x: any) => !['Closed', 'Resolved'].includes(x.status);
+  const gap = (x: any) => Math.abs(Date.parse(x.created) - Date.parse(cand.created));
+  const hrs = (ms: number) => ms < 3600000 ? Math.round(ms / 60000) + ' min' : Math.round(ms / 360000) / 10 + ' h';
+  const rel = others.filter((x: any) => x.no !== cand.no && !x.historical);
+  const same = rel.filter((x: any) => x.addrs.includes(addr));
+  const checked = [`${same.length} other ticket(s) with emails from ${addr} (last ${o.windowH || 72} h)`];
+  // a Portal / Info Desk request from the same sender or mobile: the team decides (never merged, never asked automatically)
+  const pc = rel.filter((x: any) => (x.portal || x.mcc) && (x.addrs.includes(addr) || (cand.mobile && x.mobile === cand.mobile)));
+  checked.push(`${pc.length} Portal / Info Desk request(s) from the same sender`);
+  if (pc.length) return { action: 'possible', with: pc.map((x: any) => ({ no: x.mergedInto || x.no, why: 'Portal / Info Desk request from the same sender' })), why: 'a Portal / Info Desk request from the same sender exists', checked };
+  // the same sender sent the card number or documents in another email
+  const withDocs = same.filter((x: any) => x.docs > 0 || x.member);
+  const members = new Set(same.map((x: any) => x.member).filter(Boolean));
+  const personal = free && members.size <= 1;
+  checked.push(`${withDocs.length} of them with documents or a card number`, personal ? 'personal address (one member)' : free ? `this address wrote for ${members.size} members` : 'company address (may write for several members)');
+  if (withDocs.length) {
+    const targets = [...new Map(withDocs.map((x: any) => { const f = fin(x); return [f ? f.no : x.no + '?', { x, f }]; })).values()];
+    if (targets.length === 1) {
+      const { x, f } = targets[0];
+      const why = `the same sender (${addr}) sent ${x.docs ? x.docs + ' document(s)' : 'the member card number'} in ${x.no}${f && f.no !== x.no ? ' (now ' + f.no + ')' : ''}, ${hrs(gap(x))} ${Date.parse(x.created) < Date.parse(cand.created) ? 'before' : 'after'} this email`;
+      const notSure = !f ? 'that ticket could not be read' : !personal ? (free ? 'this address wrote for several members' : 'a company address – it may write for several members') : !isOpen(f) ? 'that ticket is already ' + f.status : gap(x) > mergeMs ? 'more than ' + (o.mergeMaxH || 24) + ' h apart' : (f.portal || f.mcc || f.source !== 'email') ? 'that ticket is a Portal / Info Desk request' : '';
+      if (!notSure) return { action: 'merge', into: f.no, why, checked };
+      return { action: 'possible', with: [{ no: f ? f.no : x.no, why: why + ' – not merged: ' + notSure }], why: 'not certain: ' + notSure, checked };
+    }
+    return { action: 'possible', with: targets.map(({ x, f }) => ({ no: f ? f.no : x.no, why: `same sender, ${x.docs ? 'documents' : 'card number'} in ${x.no}` })), why: 'more than one other request from this sender – the team chooses', checked };
+  }
+  // one request per sender: already asked (or suggested) in another ticket, or an earlier email without documents is still open
+  const asked = same.filter((x: any) => ['sent', 'suggest'].includes(x.docreq));
+  if (asked.length) return { action: 'possible', with: asked.map((x: any) => ({ no: x.no, why: 'documents already ' + (x.docreq === 'sent' ? 'requested' : 'suggested') + ' there' })), why: 'documents were already requested from this sender', checked };
+  const earlier = same.filter((x: any) => isOpen(x) && !x.mergedInto && Date.parse(x.created) < Date.parse(cand.created));
+  if (earlier.length) return { action: 'possible', with: earlier.map((x: any) => ({ no: x.no, why: 'the same sender wrote earlier without documents' })), why: 'an earlier email from this sender is still open – one request covers both', checked };
+  // similar sender (same name or same company domain) with another address: never merged, shown for the team
+  const similar = rel.filter((x: any) => !x.addrs.includes(addr) && ((nm.length >= 4 && x.names.includes(nm)) || (!free && dom && x.addrs.some((a: string) => a.endsWith('@' + dom)))));
+  checked.push(`${similar.length} ticket(s) from a similar sender (same name or company domain, other address)`);
+  if (similar.length) return { action: 'possible', with: similar.slice(0, 5).map((x: any) => ({ no: x.mergedInto || x.no, why: x.names.includes(nm) ? 'same sender name, different address' : 'same company domain, different address' })), why: 'a similar sender with a different address – the team checks', checked };
+  return { action: 'request', why: 'no related email, Portal or Info Desk request found after ' + grace + ' min', checked };
+}
+async function docreqCfg() {
+  const v = await getState('docreq'); const c = { ...DOCREQ_DEFAULT, ...v };
+  if (!v.since) { c.since = new Date().toISOString(); await setState('docreq', c); }   // only tickets created from now on
+  return c as any;
+}
+async function ticketEvents(nos: string[]) {
+  if (!nos.length) return new Map<string, any[]>();
+  const { data } = await db.from('events').select('id,ts,type,t,d').in('t', nos).in('type', ['ticket.create', 'msg.in', 'msg.out', 'portal.queued', 'update', 'merge', 'portal.link', 'docreq']).order('ts').limit(3000);
+  const m = new Map<string, any[]>(); for (const e of (data || []) as any[]) { if (!m.has(e.t)) m.set(e.t, []); m.get(e.t)!.push(e); } return m;
+}
+async function docreqBriefs(cand: any, cfg: any) {
+  const from = new Date(Date.parse(cand.created) - (+cfg.windowH || 72) * 3600000).toISOString();
+  const addr = cand.email, dom = addr.split('@')[1] || '';
+  const { data: rel } = await db.rpc('docreq_related', { p_addr: addr, p_dom: FREE_MAIL.test(dom) ? '' : dom, p_name: docreqName(cand.name).length >= 4 ? docreqName(cand.name) : '', p_from: from, p_mobile: cand.mobile || '' });
+  let nos = [...new Set(((rel || []) as any[]).map((r) => r.t).filter((t) => t && t !== cand.no))].slice(0, 25);
+  let ev = await ticketEvents(nos); let briefs = nos.map((n) => ticketBrief(n, ev.get(n) || []));
+  const more = [...new Set(briefs.map((b) => b.mergedInto).filter((n) => n && !nos.includes(n) && n !== cand.no))];   // merge targets
+  if (more.length) { ev = await ticketEvents(more); briefs = briefs.concat(more.map((n) => ticketBrief(n, ev.get(n) || []))); }
+  return briefs;
+}
+function docreqHtml(cfg: any, b: any) {
+  const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const fill = (h: string) => String(h || '').replace(/\{\{\s*ticket\.no\s*\}\}/g, b.no).replace(/\{\{\s*ticket\.subject\s*\}\}/g, esc(b.subject));
+  return fill(cfg.html) + fill(cfg.sig || '');
+}
+async function docreqEv(no: string, stage: string, r: any, extra: Record<string, unknown> = {}) {
+  await insertEv('Automation', 'docreq', no, { stage, why: r.why || '', checked: r.checked || [], ...(r.with ? { with: r.with } : {}), ...extra });
+  await log({ direction: 'system', action: 'docreq_' + stage, ticket: no, ok: true, detail: { why: r.why || '', checked: r.checked || [], ...(r.with ? { with: r.with } : {}), ...extra } });
+}
+// the request itself: Reply All to the email in the same thread (Outlook PC, confirmed from Sent Items). The outbox id is fixed
+// per ticket, so a second try (restart, two sweeps) can never queue it twice.
+async function docreqSend(c: Cfg, cfg: any, b: any, by: string) {
+  const outId = 'out_docreq_' + b.no.replace(/\W/g, '');
+  const subject = (/^(re|رد)\s*:/i.test(b.subject) ? b.subject : 'RE: ' + b.subject) + (b.subject.includes(b.no) ? '' : ` [${b.no}]`);
+  const html = docreqHtml(cfg, b);
+  const { error } = await db.from('outbox').insert({ id: outId, ticket: b.no, status: 'queued', job: { outId, ticket: b.no, to: b.email, cc: '', replyAll: true, proposed: { to: b.email, cc: '' }, removed: [], subject, html, replyToMid: b.mid || '', attachments: [], attachmentNames: [], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: by, queuedAt: nowIso(), docreq: true } });
+  if (error) { if (/duplicate key|already exists/i.test(error.message)) return { outId, already: true }; throw new Error('outbox: ' + error.message); }
+  await insertEv(by, 'msg.out', b.no, { outId, to: b.email, cc: '', subject, html, atts: [], auto: true, docreq: true });
+  await insertEv(by, 'update', b.no, { status: 'Pending', pendingReason: 'Missing documents', tags: [...new Set([...(b.tags || []), DOCREQ_TAG])] });
+  await insertEv(by, 'note', b.no, { auto: true, html: `<b>Documents requested automatically</b> (${nowIso().slice(0, 16).replace('T', ' ')} UTC): the member card number and the medical attachments (prescription / medical report with the member name). Reply All to ${b.email.replace(/</g, '&lt;')}, in Arabic and English. The ticket waits as Pending – Missing documents; the client's answer joins this ticket and nothing more is sent automatically.` });
+  return { outId, already: false };
+}
+async function docRequestJobs(c: Cfg, now: number) {
+  const cfg = await docreqCfg(); if (cfg.mode === 'off') return 0;
+  const { data: go } = await db.rpc('portal_try_lock', { p_key: 'lock:docreq', p_secs: 50 }); if (!go) return 0;
+  const since = new Date(Math.max(Date.parse(cfg.since), now - 3 * DAY)).toISOString();
+  const { data: cands } = await db.from('events').select('t,ts').eq('type', 'ticket.create').eq('d->intake->>empty', 'true').gte('ts', since).order('ts').limit(40);
+  let done = 0;
+  for (const row of (cands || []) as any[]) {
+    const no = row.t; const evs = (await ticketEvents([no])).get(no) || []; const cand = ticketBrief(no, evs);
+    if (['merged', 'possible', 'skipped', 'sent', 'dismissed'].includes(cand.docreq)) continue;   // decided
+    if (!cand.created || Date.parse(cand.created) < Date.parse(cfg.since) - 3600000) continue;    // an email from before the switch-on (late import)
+    if (cand.docreq === 'suggest' && now - Date.parse(cand.created) > DAY) continue;              // a suggestion is re-checked for 24 h
+    const r: any = docreqDecide(cand, await docreqBriefs(cand, cfg), { ...cfg, now });
+    if (r.action === 'wait') continue;
+    if (r.action === 'skip') { if (cand.docreq === 'suggest' || now - Date.parse(cand.created) < 2 * DAY) await docreqEv(no, 'skipped', r); done++; continue; }
+    if (r.action === 'merge') {
+      await insertEv('Automation', 'merge', no, { into: r.into, auto: true, why: r.why });
+      await insertEv('Automation', 'note', r.into, { auto: true, html: `<b>${no} was merged into this ticket automatically</b>: ${String(r.why).replace(/</g, '&lt;')}. Its email shows here with its original date; nothing was deleted and no "missing documents" email was sent.` });
+      await docreqEv(no, 'merged', r, { into: r.into }); done++; continue;
+    }
+    if (r.action === 'possible') { await docreqEv(no, 'possible', r); done++; continue; }
+    // request
+    if (cand.docreq === 'suggest') continue;   // already suggested – the team sends it (or it is re-checked above)
+    let hold = '';
+    if (cfg.mode !== 'auto') hold = 'suggest-only mode';
+    else if (!cfg.html) hold = 'the texts are not saved yet (Admin › Missing-documents request › Save)';
+    else if (!cand.email || /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster)@/i.test(cand.email) || /@sarwa\.(life|insurance)$/i.test(cand.email)) hold = 'no client address to answer';
+    else {
+      const { count } = await db.from('outbox').select('id', { count: 'exact', head: true }).like('id', 'out_docreq_%').gte('created_at', new Date(now - DAY).toISOString());
+      if ((count || 0) >= (+cfg.dailyLimit || 10)) hold = `the daily limit of ${cfg.dailyLimit} automatic requests was reached`;
+    }
+    if (!hold) {
+      const { data: ty } = await db.from('ticket_typing').select('who,at').eq('ticket', no).gte('at', new Date(now - 5 * 60000).toISOString()).maybeSingle();
+      if (ty) continue;   // someone is writing in this ticket: wait (their reply ends it)
+      // last look right before sending (another device may have acted since the decision)
+      const again = ticketBrief(no, (await ticketEvents([no])).get(no) || []); const b2 = docreqBlock(again);
+      if (b2) { await docreqEv(no, 'skipped', { why: b2, checked: r.checked }); done++; continue; }
+      const { data: lock } = await db.rpc('portal_try_lock', { p_key: 'docreq_send:' + no, p_secs: 23 * 3600 }); if (!lock) continue;
+      const s = await docreqSend(c, cfg, again, 'Automation');
+      await docreqEv(no, 'sent', r, { outId: s.outId, mode: 'auto' }); done++; continue;
+    }
+    await docreqEv(no, 'suggest', r, { hold }); done++;
+  }
+  return done;
 }
 
 // ---------- who is calling ----------
@@ -999,6 +1187,8 @@ async function sweep(c: Cfg, force = false) {
   }
   // 7) limits, monthly: night reads of the top-cost members, and the AML report email (once the internal address is set)
   await monthlyLimitJobs(c, now).catch((e) => log({ direction: 'system', action: 'aml_monthly', ok: false, error: errMsg(e) }));
+  // 8) email requests without a card number or documents: related emails first, then merge / possible duplicate / request
+  (out as any).docreq = await docRequestJobs(c, now).catch((e) => { log({ direction: 'system', action: 'docreq', ok: false, error: errMsg(e) }); return 0; });
   // 6) a NEW kind of error (not seen in the 7 days before): one alert at once, per kind, at most once a week (checked every 10 min)
   { const { data: go } = await db.rpc('portal_try_lock', { p_key: 'new_error_scan', p_secs: 600 });
     if (go) for (const k of await errorKinds(now, 15 * 60000)) if (k.fresh) {
@@ -1315,6 +1505,22 @@ Deno.serve(async (req) => {
     switch (body.action) {
       case 'status': await sweep(c).catch(() => null); return json({ ok: true, ...(await statusOf(c)) });
       case 'sweep': { if (!isAdmin(who)) return json({ error: 'Admin only' }, 403); return json({ ok: true, sweep: await sweep(c, true) }); }
+      case 'docreq_config': {   // requests without documents: mode off | suggest | auto, wait, daily limit, texts (admin changes)
+        const cur = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) } as any;
+        if (body.set) {
+          if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);
+          const mode = ['off', 'suggest', 'auto'].includes(body.mode) ? body.mode : cur.mode;
+          const nx = { ...cur, mode, graceMin: Math.max(5, Math.min(120, Math.round(+body.graceMin || cur.graceMin))), dailyLimit: Math.max(1, Math.min(50, Math.round(+body.dailyLimit || cur.dailyLimit))),
+            ...(typeof body.html === 'string' && body.html.length < 20000 ? { html: body.html } : {}), ...(typeof body.sig === 'string' && body.sig.length < 20000 ? { sig: body.sig } : {}),
+            since: cur.since || nowIso(), setBy: who.kind === 'user' ? who.name : 'token', setAt: nowIso() };
+          if (mode === 'auto' && !nx.html) return json({ error: 'Save the texts first' }, 400);
+          await setState('docreq', nx);
+          await log({ direction: 'system', action: 'docreq_config', ok: true, detail: { mode, graceMin: nx.graceMin, dailyLimit: nx.dailyLimit, from: cur.mode } });
+        }
+        const v = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) } as any;
+        const { count } = await db.from('outbox').select('id', { count: 'exact', head: true }).like('id', 'out_docreq_%').gte('created_at', new Date(Date.now() - DAY).toISOString());
+        return json({ ok: true, mode: v.mode, graceMin: v.graceMin, dailyLimit: v.dailyLimit, since: v.since || '', textsSaved: !!v.html, setBy: v.setBy || '', setAt: v.setAt || '', sentToday: count || 0 });
+      }
       case 'aml_report_config': {   // the AML report: internal address + threshold (anyone signed in reads, an admin changes)
         const cur = await getState('aml_report');
         if (body.set) {

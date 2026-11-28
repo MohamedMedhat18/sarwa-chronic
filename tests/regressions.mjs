@@ -218,4 +218,61 @@ const samples = [...ex30, ...ex125, ...ex1063, ...chEx, L('Disease Related Condi
 ok(samples.every(s => srvLK.limitKind(s) === LM.limitKind(s)) && srvLK.chronicLimit(ex30).effective === c30.effective && srvLK.chronicLimit(ex125).kind === 'aml', 'the server (monthly report) and the app classify every line the same way');
 ok(/if \(!confirmLimitContradiction\(t, msg\.value, d\)\)/.test(app) && /!confirmLimitContradiction\(t, htmlToPlain\(body\)/.test(app), 'the check runs before Email / Info Desk replies and Portal decisions');
 
+// ---- requests without a card number / documents (28 Nov 2026, CHR-001055) – synthetic emails only ----
+const IN = load(app, ['RE_FOLLOW', 'RE_ASK', 'RE_REQUEST', 'RE_NOISE', 'intakeOf']);
+const img = (name, size, inline, cls) => ({ name, mime: 'image/png', size, inline, cls: cls || (inline && size < 61440 ? 'ignore' : 'readable') });
+const base = { subject: 'علاج شهري', own: 'برجاء الموافقة على العلاج الشهري', quoted: '', fromEmail: 'test.sender@example.com', to: 'Chronic <chronic@sarwa.life>', mailbox: 'Chronic@sarwa.life', automated: false, skip: ['noreply'], docs: [], card: false };
+const I = x => IN.intakeOf({ ...base, ...x });
+ok(I({}).empty === true, 'a clear request with no card and no document is "empty"');
+ok(I({ docs: [img('image001.png', 25000, true), img('image002.png', 33000, true), img('logo.png', 9000, false, 'readable')] }).empty === true, 'only signature logos / icons (CHR-1044 style) count as no documents');
+ok(I({ docs: [{ name: '15623.jpg', mime: 'image/jpeg', size: 3377599, inline: true, cls: 'readable' }] }).empty === false, 'big photos pasted into the text (CHR-001055) are documents');
+ok(I({ docs: [{ name: 'roshta.pdf', mime: 'application/pdf', size: 90000, cls: 'readable' }] }).empty === false && I({ card: true }).empty === false, 'a PDF or a card number: not empty');
+ok(I({ subject: 'Re: علاج شهري' }).empty === false && I({ quoted: 'From: x Sent: y ' + 'z'.repeat(60) }).empty === false, 'a reply / forward of an earlier email is never asked automatically');
+ok(I({ own: 'تذكير بالطلب السابق' }).empty === false && I({ subject: 'Urgent Follow-Up – Monthly Medication' }).empty === false && I({ own: 'Kindly note the chronic medication not released yet. Please advise' }).empty === false, 'follow-ups / reminders are left to the team');
+ok(I({ own: 'الدواء اترفض ايه السبب' }).empty === false && I({ own: 'محتاج اعرف الشبكه' }).empty === false && I({ own: 'ممكن الموافقة على العلاج؟' }).empty === false, 'questions and complaints are left to the team');
+ok(I({ own: '(The email text is stored in RTF – open the email in Outlook to read it.)' }).empty === false, 'unreadable (RTF) text: never automatic');
+ok(I({ fromEmail: 'auto_reply_ticket@sarwa.life' }).empty === false && I({ fromEmail: 'no-reply@example.com' }).empty === false && I({ fromEmail: 'chronic@sarwa.life' }).empty === false && I({ automated: true }).empty === false, 'internal, own, no-reply and automatic senders: nothing');
+ok(I({ subject: 'Unsubscribe – monthly newsletter', own: 'medical newsletter' }).empty === false && I({ subject: 'شكرا', own: 'شكرا جزيلا' }).empty === false, 'newsletter / thank-you: nothing');
+ok(I({ to: 'Someone Else <x@example.com>' }).empty === false, 'Chronic only in copy: nothing');
+ok(I({ subject: '(no subject)', own: 'السلام عليكم' }).empty === false, 'a greeting only is not clearly a request');
+ok(I({ own: 'x'.repeat(600) + ' علاج' }).empty === false, 'a long message is read by a person');
+// the server decision (merge / possible duplicate / request) – pure function from supabase/functions/portal/index.ts
+const SV = new Function(['DOCREQ_DEFAULT', 'FREE_MAIL', 'docreqName', 'realDocs', 'ticketBrief', 'docreqBlock', 'docreqDecide'].map(n => grab(srv, n)).join('\n').replace(/: any\[\]/g, '').replace(/: any/g, '').replace(/: string\[\]/g, '').replace(/: string/g, '').replace(/: number/g, '').replace(/: unknown/g, '').replace(/ as string\[\]/g, '') + '\nreturn { ticketBrief, docreqBlock, docreqDecide };')();
+const T0 = Date.parse('2026-11-28T10:00:00Z'); let evn = 0;
+const ev = (type, ts, d) => ({ id: 'e' + (++evn), ts: new Date(ts).toISOString(), type, d });
+const mk = (no, at, from, o = {}) => SV.ticketBrief(no, [
+  ev('ticket.create', at, { createdAt: new Date(at).toISOString(), source: o.source || 'email', requester: { email: from, name: o.name || 'Test Sender' }, member: o.member || '', status: 'Open', intake: o.intake === undefined ? { empty: !(o.docs || o.member) } : o.intake, ...(o.portal ? { portal: { requestId: '1' } } : {}) }),
+  ev('msg.in', at + 1, { initial: true, fromEmail: from, fromName: o.name || 'Test Sender', date: new Date(at).toISOString(), mid: '<m' + no + '@x>', atts: o.docs ? [{ name: 'roshta.jpg', mime: 'image/jpeg', size: 200000, cls: 'readable' }] : [{ name: 'image001.png', mime: 'image/png', size: 9000, cls: 'ignore', hidden: true }] }),
+  ...(o.extra || [])]);
+const D = (cand, others, mins) => SV.docreqDecide(cand, others, { now: T0 + mins * 60000, graceMin: 15, mergeMaxH: 24, windowH: 72 });
+const me1 = 'test.client@gmail.com';
+const emp1 = mk('CHR-900001', T0, me1);
+ok(D(emp1, [], 5).action === 'wait', 'inside the grace period: wait');
+ok(D(emp1, [], 16).action === 'request', 'empty email, nothing else after 15 min: one request');
+ok(D(emp1, [mk('CHR-900002', T0 + 4 * 60000, me1, { docs: true })], 16).action === 'merge' && D(emp1, [mk('CHR-900002', T0 + 4 * 60000, me1, { docs: true })], 16).into === 'CHR-900002', 'empty, then the documents from the same sender within the window: merged into that ticket, nothing sent');
+ok(D(emp1, [mk('CHR-900003', T0 - 3 * 3600000, me1, { docs: true })], 16).action === 'merge', 'documents first, then the empty-looking follow-up: merged');
+const simi = D(emp1, [mk('CHR-900004', T0 - 3600000, 'other.address@gmail.com', { docs: true })], 16);
+ok(simi.action === 'possible' && /same sender name/.test(simi.with[0].why), 'similar sender name, different address: not merged, "Possible duplicate"');
+const co = mk('CHR-900005', T0, 'hr@company-test.com', { name: 'HR Team' });
+ok(D(co, [mk('CHR-900006', T0 - 3600000, 'hr@company-test.com', { docs: true, member: '59990001', name: 'HR Team' })], 16).action === 'possible', 'a company address: never merged automatically (it may write for several members)');
+ok(D(emp1, [mk('CHR-900007', T0 - 3600000, me1, { docs: true }), mk('CHR-900008', T0 - 7200000, me1, { docs: true })], 16).action === 'possible', 'two other requests with documents: the team chooses');
+ok(D(emp1, [mk('CHR-900009', T0 - 1800000, me1, { portal: true, source: 'portal', intake: null })], 16).action === 'possible', 'a Portal request from the same sender: no merge, no request');
+ok(D(emp1, [mk('CHR-900010', T0 - 30 * 3600000, me1, { docs: true })], 16).action === 'possible', 'documents more than 24 h apart: suggestion only');
+const asked1 = mk('CHR-900011', T0 - 3600000, me1, { extra: [ev('docreq', T0 - 1800000, { stage: 'sent' })] });
+ok(D(emp1, [asked1], 16).action === 'possible', 'already asked this sender in another ticket: no second request');
+ok(D(emp1, [mk('CHR-900012', T0 - 600000, me1)], 16).action === 'possible', 'an earlier empty email of the same sender is open: one request covers both');
+const replied = mk('CHR-900013', T0, me1, { extra: [ev('msg.out', T0 + 120000, { outId: 'o1', auto: false })] });
+ok(D(replied, [], 16).action === 'skip', 'the team already replied: nothing sent');
+const sent = mk('CHR-900014', T0, me1, { extra: [ev('msg.out', T0 + 16 * 60000, { outId: 'out_docreq_CHR900014', auto: true, docreq: true }), ev('update', T0 + 16 * 60000, { status: 'Pending' }), ev('msg.in', T0 + 3600000, { fromEmail: me1, date: new Date(T0 + 3600000).toISOString(), atts: [] })] });
+ok(SV.docreqBlock(sent) !== '' && D(sent, [], 120).action === 'skip', 'the client answers after the request: joins the ticket, no second automatic message');
+ok(SV.docreqBlock(mk('CHR-900015', T0, me1, { extra: [ev('update', T0 + 60000, { agent: 'Agent A' })] })) === 'assigned to Agent A', 'assigned: nothing sent');
+ok(D(mk('CHR-900016', T0, me1, { intake: { empty: false } }), [], 60).action === 'skip', 'not marked empty at import (out of office, newsletter, no-reply…): nothing');
+// safety in the code: fixed outbox id per ticket (a restart / two sweeps can never queue it twice), lock, last look, typing, limit, kill switch
+const djob = grab(srv, 'docRequestJobs'), sendF = grab(srv, 'docreqSend');
+ok(/'out_docreq_' \+ b\.no/.test(sendF) && /duplicate key\|already exists/.test(sendF), 'one fixed outbox id per ticket – a second insert is refused');
+ok(/cfg\.mode === 'off'\) return 0/.test(djob) && /cfg\.mode !== 'auto'\) hold = 'suggest-only mode'/.test(djob) && /dailyLimit/.test(djob) && /ticket_typing/.test(djob) && /const again = ticketBrief/.test(djob), 'kill switch, suggest-only by default, daily limit, typing check and a last look before sending');
+ok(/DOCREQ_DEFAULT = \{ mode: 'suggest'/.test(srv), 'starts in suggest-only mode');
+ok(/halfTicket\(row\.path\)/.test(app) && /d\.resumed = true/.test(app), 'a half-done import (ticket without its email) is finished, not skipped');
+ok(/docreq: true, fixedId: 'out_docreq_'/.test(app), 'the team\'s Send uses the same fixed id as the automatic send');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

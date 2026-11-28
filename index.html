@@ -915,6 +915,7 @@ function applyEv(S, e) {
         status: d.status || 'Open', priority: d.priority || 'Medium', type: d.type || '', group: d.group || '', agent: d.agent || '', tags: d.tags || [],
         created, createdBy: e.by, updated: e.ts, msgs: [], timeline: [{ ts: e.ts, by: e.by, text: 'Ticket created' + (d.source === 'email' ? ' from email' : d.source === 'manual' ? ' manually' : d.source === 'portal' ? ' from the portal (Chronic Attach #' + ((d.portal && d.portal.requestId) || '') + ')' : '') }],
         history: [{ ts: created, status: d.status || 'Open' }], firstResponseAt: null, resolvedAt: null, closedAt: d.status === 'Closed' ? created : null, mergedInto: '', mergedFrom: [], lastIn: null, lastOut: null, ruleNames: d.ruleNames || [],
+        fromKey: d.fromKey || '', intake: d.intake || null,   // the email that opened it; the "request without documents" check made at import
         historical: !!d.historical,   // handled in Outlook before it reached the helpdesk (Outlook "Done" folder): closed, no SLA
         // portal request (Chronic Attach): request no., channel, policy holder, Starting Day, items – replies go back through the portal
         portal: d.portal || null, mcc: d.mcc || null, mobile: d.mobile || '', portalSync: null,
@@ -958,7 +959,7 @@ function applyEv(S, e) {
         if (at > ((t.custResp && t.custResp.at) || '')) clearCR(t);
         break;
       }
-      t.msgs.push({ kind: 'out', id: e.id, at: e.ts, by: d.auto ? 'Auto-acknowledgement' : e.by, state: 'queued', ...d }); if (!t.firstResponseAt && !d.auto) t.firstResponseAt = e.ts; t.lastOut = e.ts; t.updated = e.ts;
+      t.msgs.push({ kind: 'out', id: e.id, at: e.ts, by: d.docreq ? 'Documents request (' + e.by + ')' : d.auto ? 'Auto-acknowledgement' : e.by, state: 'queued', ...d }); if (!t.firstResponseAt && !d.auto) t.firstResponseAt = e.ts; t.lastOut = e.ts; t.updated = e.ts;
       { const st = d.outId && S.outState && S.outState.get(d.outId); if (st) applyOutState(t.msgs[t.msgs.length - 1], st); }
       if (d.reminder) { t.remindersSent = (t.remindersSent || 0) + 1; t.lastReminderAt = e.ts; }
       if (!d.auto) clearCR(t); break;
@@ -1018,6 +1019,8 @@ function applyEv(S, e) {
     case 'msg.sms': if (!t) return; t.msgs.push({ kind: 'sms', id: e.id, at: e.ts, by: e.by, ...d }); t.timeline.push({ ts: e.ts, by: e.by, text: (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' (sent directly' + (d.from ? ' from ' + d.from : '') + ')' : d.via === 'manual' ? ' (opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app') + ')' : ''), detail: d.text }); t.updated = e.ts; break;
     case 'msg.sms.state': { if (!t) return; const m = t.msgs.find(x => x.kind === 'sms' && x.id === d.ref); if (m) { m.state = d.state; m.error = d.error || ''; } if (/fail/i.test(d.state)) t.timeline.push({ ts: e.ts, by: 'SMS gateway', text: 'SMS to ' + (m ? m.to : '') + ' failed', detail: d.error || d.state }); break; }
     case 'view': if (!t) return; (t.views = t.views || []).push({ ts: e.ts, by: e.by }); break;
+    // requests without a card number / documents: what the check decided (merged / possible / suggest / sent / skipped / dismissed)
+    case 'docreq': if (!t) return; t.docreq = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: (DOCREQ_STAGE[d.stage] || 'Documents check: ' + (d.stage || '')) + (d.why ? ' – ' + d.why : '') }); break;
     case 'icare.raw': if (!t) return; t.icareRaw = { ...d, evId: e.id, at: e.ts }; t.timeline.push({ ts: e.ts, by: e.by, text: 'i-CARE details received from the Edge helper' + (d.ok ? ' (' + (d.name || d.id) + ')' : ': ' + (d.error || 'not found')) }); break;
     case 'icare.check': if (!t) return; t.icare = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: 'i-CARE checked: ' + ((d.admin && d.admin.name) || '') + (d.verdict ? ' – ' + d.verdict : '') }); t.updated = e.ts; break;
     case 'eob.add': if (!t) return; t.eobs = (t.eobs || []).filter(x => x.approval !== d.approval); t.eobs.push({ ...d, at: e.ts, by: e.by }); t.timeline.push({ ts: e.ts, by: e.by, text: 'EOB approval ' + d.approval + ' added' + (d.totalApproved != null ? ' (' + d.totalApproved.toLocaleString() + ' EGP)' : '') }); t.updated = e.ts; break;
@@ -1194,7 +1197,9 @@ async function runImporter() {
           const meta = row.meta || {}, historical = meta.folder === 'Done' || meta.historical === true, re = historical && meta.reimport === true;
           // recovered emails (e.g. skipped before as "no attachments"): ticket created now, without an acknowledgement email
           const recover = meta.recover === true;
-          if (!DB.processed.has(row.path) || re || recover) await importFile(row.path, { receivedAt: row.received_at, dir: row.direction || 'in', meta, historical, force: re || recover, noAck: recover });
+          // halfTicket: the ticket was created but its email was never added (the import stopped in between – CHR-001055 and 5
+          // more by 28 Nov 2026): the email is added to that ticket now instead of being skipped as "already processed"
+          if (!DB.processed.has(row.path) || re || recover || halfTicket(row.path)) await importFile(row.path, { receivedAt: row.received_at, dir: row.direction || 'in', meta, historical, force: re || recover, noAck: recover });
           await SB.from('mail_inbox').update({ status: 'done', error: null }).eq('id', row.id);
         } catch (e) {
           console.error(e);
@@ -1449,6 +1454,45 @@ async function autoEOB(no, counted, saved) {
     } catch (x) { console.warn('EOB check', a.name, x); }
   }
 }
+// a ticket created from this email file whose email itself was never added (the import stopped between the two steps)
+function halfTicket(key) {
+  if (!key || !DB) return null;
+  for (const t of DB.tickets.values()) if (t.fromKey === key && !t.msgs.some(m => m.kind === 'in' && m.key === key)) return t;
+  return null;
+}
+/* ---- Requests without a card number or medical documents (28 Nov 2026, CHR-001055) ----
+   At import every new email ticket gets an "intake" check: is it clearly a request, are there real documents (signature logos,
+   icons and calendar files do not count; photos pasted into the text do), is there any card number. Only a clear request with
+   nothing attached and no number is marked "empty". The server then waits (grace period), looks for related emails and either
+   merges, shows "Possible duplicate", or prepares / sends ONE request for the card number and documents. Anything unclear
+   (follow-up, complaint, question, long text, unreadable text, internal or automatic sender, Chronic only in copy) is never
+   marked, so it never gets an automatic email. */
+const DOCREQ_STAGE = { merged: '📎 Merged automatically (same sender sent the documents)', possible: '⚠ Possible duplicate – check before replying', suggest: '📨 Documents request suggested', sent: '📨 Documents requested (card number + medical attachments)', skipped: 'Documents request not needed', dismissed: 'Documents request dismissed' };
+const DOCREQ_TAG = 'Auto-requested documents';
+const RE_FOLLOW = /تذكير|متابع|reminder|follow[- ]?up|لم يتم|لسه|لسة|حتى الان|حتى الآن|لحد دلوقت|منذ|ولا يوجد رد|لا يوجد رد|still|not (yet|released)|no (reply|response|answer)|urgent|please advise|kindly advise/i;
+const RE_ASK = /شكو|مشكل|اترفض|مرفوض|رفض|ليه|لماذا|ليش|ايه السبب|إيه السبب|السبب|استفسار|استعلام|اعرف|أعرف|الشبكة|الشبكه|complain|problem|issue|why\b|inquir|enquir|network|\?|؟/i;
+const RE_REQUEST = /علاج|دواء|ادوي|أدوي|ادويه|روشت|روشيت|موافق|صرف|تجديد|اضاف|إضاف|مزمن|شهري|شهرى|chronic|medic|medicine|approv|renew|refill|prescri|treatment/i;
+const RE_NOISE = /unsubscribe|newsletter|survey|استبيان|إلغاء الاشتراك|الغاء الاشتراك|webinar|promotion/i;
+function intakeOf(x) {
+  const subj = String(x.subject || ''), own = String(x.own || '').replace(/\s+/g, ' ').trim(), quoted = String(x.quoted || '').trim(), from = String(x.fromEmail || '').toLowerCase();
+  const blocks = [], all = subj + ' ' + own;
+  if (x.automated) blocks.push('automatic message');
+  if (!from || /@sarwa\.(life|insurance)$/i.test(from) || (x.mailbox && from === String(x.mailbox).toLowerCase())) blocks.push('internal or own sender');
+  if (/^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|alerts?|bounces?|auto[_-]?reply\w*)@/i.test(from) || (x.skip || []).some(s => s && from.includes(s))) blocks.push('automatic sender');
+  if (x.to != null && String(x.to).trim() && !/chronic/i.test(String(x.to))) blocks.push('Chronic only in copy');
+  if (/stored in RTF/i.test(own) || (!own && !subj.trim())) blocks.push('text not readable');
+  if (/^\s*((re|fw|fwd|aw|tr|رد|إعادة توجيه|اعادة توجيه|توجيه)\s*[:：])/i.test(subj) || quoted.length > 40) blocks.push('reply / forward of an earlier email');
+  if (RE_FOLLOW.test(all)) blocks.push('follow-up / reminder');
+  if (RE_ASK.test(all)) blocks.push('question or complaint');
+  if (RE_NOISE.test(all)) blocks.push('newsletter / survey');
+  if (/^(شكرا|شكرًا|شكراً|thank)/i.test(own) && own.length < 80 && !RE_REQUEST.test(subj)) blocks.push('thank-you message');
+  if (own.length > 500) blocks.push('long message – a person should read it');
+  const request = RE_REQUEST.test(all);
+  if (!request) blocks.push('not clearly a request');
+  const docs = (x.docs || []).filter(a => a && a.cls !== 'ignore' && !(/^image\//.test(String(a.mime || '')) && +(a.size || (a.bytes && a.bytes.length) || 0) > 0 && +(a.size || (a.bytes && a.bytes.length)) < 15000)).length;
+  const card = !!x.card;
+  return { empty: docs === 0 && !card && blocks.length === 0, docs, card, request, blocks };
+}
 // automatic mail that should not become a ticket (the same checks also stop the auto-acknowledgement)
 function isAutomatedMail(email) {
   const s = String(email.subject || ''), f = String(email.fromEmail || '').toLowerCase();
@@ -1466,6 +1510,11 @@ async function importFile(name, opts) {
   } catch (e) { await emit('email.ignored', null, { key: name, file: name, why: 'could not be read: ' + e.message }); return; }
   const flat = flatten(email); const atts = flat.atts.map(a => ({ ...a, ...classify(a) })); const counted = atts.filter(a => a.cls !== 'ignore');
   const mid = String(email.messageId || '').toLowerCase();
+  const half = opts.dir !== 'out' ? halfTicket(name) : null;
+  if (half) {   // finish a half-done import: the email goes into the ticket that was already created for it (no new ticket, no email sent)
+    const d = await buildMsgIn(half.no, name, email, flat, atts, counted, opts.meta || {}); d.initial = true; d.conv = (opts.meta || {}).conv || ''; d.resumed = true;
+    await emit('msg.in', half.no, d); await autoEOB(half.no, atts, d.atts); return;
+  }
   if (mid && DB.mids.has(mid) && !opts.force) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'duplicate email', silent: true }); return; }
   const text = flat.bodies.join('\n'); const meta = opts.meta || {};
   const th = findThread(email, meta, text, opts.dir);
@@ -1490,22 +1539,28 @@ async function importFile(name, opts) {
   }
   const G = DB.settings.general;
   // member card no.: the best-scored candidate (subject, email text, attachment names; GlobeMed files) – none when unsure
-  let pick = { no: '', why: '' };
+  let pick = { no: '', why: '' }, anyCard = false;
   try {
     await loadContracts();
     const [own, quoted] = splitQuoted(text), ign = cardIgnoreFor(email.fromEmail);
     const parts = [{ src: 'subject', text: email.subject || '' }, { src: 'body', text: own }, { src: 'quoted', text: quoted }, { src: 'file', text: counted.map(a => String(a.name || '').replace(/[_.]/g, ' ')).join(' | ') }];
-    const pre = cardCandidates(parts, { notMember: CARDS.notMember, ignore: ign });
+    const pre = cardCandidates(parts, { notMember: CARDS.notMember, ignore: ign }); anyCard = pre.length > 0;
     try { await loadKnown(pre.map(x => x.no)); } catch { }
     const known = new Map(); for (const [k, v] of CARDS.known) if (v) known.set(k, v);
     const c = cardCandidates(parts, { known, notMember: CARDS.notMember, ignore: ign })[0];
     if (c && c.conf !== 'low') pick = { no: c.no, why: c.from + (c.known ? ', in the GlobeMed files' : '') + ' (' + c.conf + ' confidence)' };
-  } catch (e) { console.warn('card', e); const s = detectMember(email.subject); pick = { no: s, why: s ? 'subject' : '' }; }
+  } catch (e) { console.warn('card', e); const s = detectMember(email.subject); pick = { no: s, why: s ? 'subject' : '' }; anyCard = !!(s || detectMember(text)); }
+  // the "request without documents" check (only real new email tickets; never historical, never for our own mailbox)
+  let intake = null;
+  if (!opts.historical && !opts.noAck && opts.dir !== 'out' && Date.now() - (Date.parse(email.date) || 0) < 2 * DAY) {   // not for old / recovered emails
+    try { const [own, quoted] = splitQuoted(text); intake = intakeOf({ subject: email.subject, own, quoted, fromEmail: email.fromEmail, to: (opts.meta || {}).toAddr || email.to || '', mailbox: DB.settings.general.mailbox, automated: isAutomatedMail(email), skip: String((DB.settings.autoAck || {}).skip || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean), docs: counted, card: anyCard || !!pick.no || /\b\d{8}\b/.test(normDigits(String(email.subject || ''))) }); }
+    catch (e) { console.warn('intake', e); }
+  }
   const base = { subject: email.subject || '(no subject)', requester: { name: email.fromName, email: email.fromEmail }, member: pick.no, memberWhy: pick.why, lang: detectLang(email.subject + '\n' + email.body), status: 'Open', priority: G.defaultPriority, type: G.defaultType, group: senderGroupOf(email.fromEmail) || G.defaultGroup, agent: '', tags: [] };
   // historical import (already handled in Outlook, "Done" folder): closed straight away, tagged, no rules / auto-assign / auto-reply / SLA
   const fields = opts.historical ? { ...base, status: 'Closed', tags: ['Historical Import'], ruleNames: [] } : applyRules(base, email, counted.length > 0);
   const { seq, no } = await nextNo();
-  await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical });
+  await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(intake ? { intake } : {}) });
   const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
   await emit('msg.in', no, d); await autoEOB(no, atts, d.atts);
   if (!opts.historical && !opts.noAck && !isAutomatedMail(email)) await maybeAutoAck(no, email);
@@ -1607,6 +1662,9 @@ const VIEW_DEFS = {
   rejected: { label: 'Decision: Rejected', f: t => t.decision === 'Rejected' },
   nodecision: { label: 'Open without a decision', f: t => !t.decision && t.status !== 'Resolved' && t.status !== 'Closed' },
   needid: { label: 'Needs member ID', desc: 'No usable member card no.: none found, a phone / policy / contract number, or on the card review list of 28 Nov – open the ticket › Patient info › Confirm member ID', f: t => needsMemberId(t) },
+  docsug: { label: 'Documents request suggested', desc: 'Email requests with no card number and no medical documents, and nothing related from the sender – open › Preview & send (one request, Reply All)', f: t => !!t.docreq && t.docreq.stage === 'suggest' && !docreqWhyNot(t) },
+  docdup: { label: 'Possible duplicate – check', desc: 'An empty-looking request whose sender may have sent the documents in another email or on the Portal – check before replying', f: t => !!t.docreq && t.docreq.stage === 'possible' && openT(t) && !t.mergedInto },
+  docreq: { label: 'Auto-requested documents', desc: 'We asked the client for the card number and the medical documents – waiting for the answer', f: t => (t.tags || []).includes(DOCREQ_TAG) && openT(t) && !t.mergedInto },
   unverified: { label: 'Open, not checked in i-CARE', f: t => !t.icare && t.status !== 'Resolved' && t.status !== 'Closed' && !t.mergedInto },
   portal: { label: 'Portal – open requests', desc: 'Open tickets from the portal (Chronic Attach)', f: t => isPortal(t) && openT(t) && !t.mergedInto },
   infodesk: { label: 'Info Desk', desc: 'Call Center requests handed to the Chronic team (portal Call Center > Chronic / Approval, MCC-…, status In Progress) – open or waiting for the Call Center. Requests still Open at the Call Center are under “Call Center working”.', f: t => !!t.mcc && !t.mergedInto && !mccWithCallCenter(t) && !['Closed', 'Resolved'].includes(t.status) },
@@ -1676,6 +1734,7 @@ function folderPane(view) {
     link('unassigned', 'Unassigned', cnt(t => VIEW_DEFS.unassigned.f(t) && !t.mergedInto), { icon: '○' }),
     link('custresp', 'Customer response', cnt(t => VIEW_DEFS.custresp.f(t)), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
     (() => { const n = cnt(t => needsMemberId(t)); return n ? link('needid', 'Needs member ID', n, { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }) : null; })(),
+    ...['docsug', 'docdup', 'docreq'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'docdup' ? '⚠' : '📨', tone: k === 'docreq' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
     el('a', { href: '#', class: 'warn', title: 'Members whose annual limit (AML) is used up or nearly used up – for a person to decide on stopping the ID', onclick: e => { e.preventDefault(); amlReportDialog(); } }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '💳'), el('span', { class: 'nm' }, 'AML – needs attention')),
     (() => { const n = cnt(t => VIEW_DEFS.notsent.f(t)); return n ? link('notsent', 'Replies not sent', n, { icon: '✕', tone: 'bad', title: VIEW_DEFS.notsent.desc }) : null; })(),
     link('responded', 'Provider responded', cnt(t => VIEW_DEFS.responded.f(t) && openT(t)), { icon: '↘' }),
@@ -1985,6 +2044,68 @@ function fillPlaceholders(html, t) {
   const map = { 'ticket.no': t.no, 'ticket.subject': t.subject, 'requester.name': t.requester.name || '', 'requester.email': t.requester.email || '', 'member.no': t.member || '…', 'member.name': t.memberName || '…', 'agent.name': me() };
   return String(html).replace(/\{\{\s*([\w.]+)\s*\}\}/g, (x, k) => esc(map[k] ?? x));
 }
+// "someone is writing a reply here" – at most every 30 s per ticket; never blocks typing
+const TYPING_AT = new Map();
+function markTyping(no) {
+  if (!SB || !ME || !/^CHR-\d{6}$/.test(no)) return; const n = Date.now(); if (n - (TYPING_AT.get(no) || 0) < 30000) return; TYPING_AT.set(no, n);
+  SB.from('ticket_typing').upsert({ ticket: no, who: me(), at: new Date().toISOString() }).then(() => { }, () => { });
+}
+/* ---- the documents request (card number + medical attachments), Arabic then English, in the team's style ---- */
+const DOCREQ_TEXT = {
+  AR: '<div dir="rtl" style="font-family:Arial,Helvetica,sans-serif;font-size:11pt;line-height:1.6">'
+    + '<p dir="rtl" style="margin:0 0 10px"><b>السادة / شريكنا الموقر</b><br>تحية طيبة وبعد،،،</p>'
+    + '<p dir="rtl" style="margin:0 0 10px">نشكركم على تواصلكم معنا بخصوص: {{ticket.subject}} (رقم الطلب <b>{{ticket.no}}</b>).<br>ولكي نتمكن من مراجعة الطلب، نرجو التكرم بموافاتنا بما يلي:</p>'
+    + '<ol dir="rtl" style="margin:0 0 10px;padding-right:22px"><li>رقم الكارنيه الطبي (البطاقة الطبية) الخاص بالعضو.</li><li>المرفقات الطبية: الروشتة أو النموذج الطبي، والتقرير الطبي والفحوصات الداعمة للتشخيص، موضحاً بها اسم العضو.</li></ol>'
+    + '<p dir="rtl" style="margin:0 0 10px">برجاء إرسال المطلوب بالرد على هذه الرسالة مع الإبقاء على رقم الطلب في عنوان الرسالة، وسيتم استكمال المراجعة فور استلامها.<br>وفي حال سبق إرسال هذه المستندات في رسالة أخرى، نرجو إفادتنا بالرد على هذه الرسالة دون الحاجة لإعادة إرسالها.</p></div>',
+  EN: '<div dir="ltr" style="font-family:Arial,Helvetica,sans-serif;font-size:11pt;line-height:1.6;border-top:1px solid #d9dede;margin-top:14px;padding-top:12px">'
+    + '<p style="margin:0 0 10px"><b>Dear Valued Partner,</b></p>'
+    + '<p style="margin:0 0 10px">Thank you for contacting us regarding: {{ticket.subject}} (Ticket No. <b>{{ticket.no}}</b>).<br>To review your request, kindly provide us with:</p>'
+    + '<ol style="margin:0 0 10px;padding-left:22px"><li>The member\'s medical card number.</li><li>The medical documents, such as the prescription or medical form, and the medical report or supporting tests, showing the member\'s name.</li></ol>'
+    + '<p style="margin:0 0 14px">Please reply to this email with the documents, keeping the ticket number in the subject, and we will continue the review as soon as we receive them.<br>If you have already sent these documents in another email, please let us know by replying to this email; there is no need to send them again.</p></div>'
+};
+const docreqBody = () => DOCREQ_TEXT.AR + DOCREQ_TEXT.EN;
+const docreqSig = () => String(DB.settings.signature.AR || '').replace(/\{\{\s*agent\.name\s*\}\}/g, 'فريق الموافقات الطبية');
+// can this ticket still get the request? (also checked by the server right before an automatic send)
+function docreqWhyNot(t) {
+  if (!t) return 'no ticket';
+  if (t.mergedInto) return 'merged into ' + t.mergedInto;
+  if (t.status !== 'Open') return 'the status is ' + t.status;
+  if (isPortal(t) || t.mcc) return 'Portal / Info Desk request';
+  if (t.msgs.some(m => m.kind === 'out' && (!m.auto || m.docreq))) return 'the team already replied';
+  if (t.msgs.filter(m => m.kind === 'in' && !m.automated).length > 1) return 'the client wrote again';
+  if (t.msgs.some(m => m.kind === 'in' && (m.atts || []).some(a => !a.hidden && a.cls !== 'ignore'))) return 'documents arrived';
+  if (t.member) return 'a member card number was added';
+  return '';
+}
+async function docreqSendNow(t, how) {
+  if (await loadEvents()) DB = fold(); t = DB.tickets.get(t.no);
+  const why = docreqWhyNot(t); if (why) { toast('Not sent: ' + why); return false; }
+  const R = replyAllOf(t); const to = R.to || t.requester.email; if (!to) { toast('No client address on this ticket'); return false; }
+  const outId = await queueReply(t, { to, cc: R.cc, subject: replySubject(t), html: fillPlaceholders(docreqBody(), t) + fillPlaceholders(docreqSig(), t), files: [], auto: true, docreq: true, fixedId: 'out_docreq_' + t.no.replace(/\W/g, '') });
+  await emit('update', t.no, { status: 'Pending', pendingReason: 'Missing documents', tags: [...new Set([...(t.tags || []), DOCREQ_TAG])] });
+  await emit('docreq', t.no, { stage: 'sent', why: how || 'sent by ' + me() + ' from the suggestion', outId, mode: 'suggest' });
+  toast('Documents request queued – Outlook sends it (Reply All)'); return true;
+}
+function docreqPreview(t) {
+  const R = replyAllOf(t), box = el('div', { class: 'small', style: 'max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:#222' });
+  box.innerHTML = sanitize(fillPlaceholders(docreqBody(), t) + fillPlaceholders(docreqSig(), t));
+  openDialog('📨 Ask for the card number and documents – ' + t.no, [el('div', { class: 'small' }, 'Reply All to ', el('b', {}, R.to || t.requester.email || '—'), R.cc ? ' + ' + R.cc.split(';').length + ' in copy' : '', ' · subject ', el('b', {}, replySubject(t))),
+    el('p', { class: 'small muted' }, 'After sending: Pending – Missing documents, tag "' + DOCREQ_TAG + '". The client\'s answer joins this ticket. Sent once only.'), box],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { e.target.disabled = true; try { if (await docreqSendNow(t)) closeDialog(); else e.target.disabled = false; } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); } } }, 'Send request')], 'min(760px,calc(100vw - 16px))');
+}
+function docreqBanner(t) {
+  const d = t.docreq; if (!d || t.mergedInto) return null;
+  const ban = (bg, ...k) => el('div', { class: 'banner', style: 'border-radius:8px;background:' + bg + ';color:inherit' }, ...k);
+  const checks = (d.checked || []).length ? el('details', { class: 'small', style: 'margin-top:4px' }, el('summary', {}, 'What was checked'), el('ul', { style: 'margin:4px 0' }, (d.checked || []).map(x => el('li', {}, x)))) : null;
+  if (d.stage === 'suggest' && !docreqWhyNot(t)) return ban('var(--warn-bg)', el('b', {}, '📨 No card number and no medical documents'), ' – nothing related found from this sender (' + (d.why || '') + '). Suggested: ask the client once for the card number and the medical attachments.' + (d.hold && d.hold !== 'suggest-only mode' ? ' (Not sent automatically: ' + d.hold + '.)' : ''),
+    el('button', { class: 'btn sm primary', style: 'margin-left:8px', type: 'button', onclick: () => docreqPreview(t) }, 'Preview & send'),
+    el('button', { class: 'btn sm', style: 'margin-left:6px', type: 'button', onclick: () => emit('docreq', t.no, { stage: 'dismissed', why: 'not needed (' + me() + ')' }) }, 'Not needed'), checks);
+  if (d.stage === 'possible' && openT(t)) return ban('var(--warn-bg)', el('b', {}, '⚠ Possible duplicate – check before replying: '), (d.with || []).map((x, i) => el('span', {}, i ? ' · ' : '', el('a', { href: '#/t/' + x.no }, x.no), ' (' + x.why + ')')),
+    (d.with || []).length ? el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', onclick: () => mergeDialog([t.no, ...(d.with || []).map(x => x.no).filter((v, i, a) => a.indexOf(v) === i && v !== t.no)]) }, 'Merge…') : null,
+    el('button', { class: 'btn sm', style: 'margin-left:6px', type: 'button', onclick: () => emit('docreq', t.no, { stage: 'dismissed', why: 'not related (' + me() + ')' }) }, 'Not related'), checks);
+  if (d.stage === 'sent' && t.status === 'Pending') return ban('var(--soft,#eef6f4)', '📨 Card number and medical documents requested ' + fmtDate(d.at) + (d.mode === 'auto' ? ' (automatically)' : ' by ' + d.by) + ' – waiting for the client. Nothing more is sent automatically.');
+  return null;
+}
 function replySubject(t) { let s = String(t.subject || '').trim(); if (!/^(re|رد)\s*:/i.test(s)) s = 'RE: ' + s; if (!s.includes(t.no)) s += ` [${t.no}]`; return s; }
 // who of the proposed Reply All list is not in the typed To / Cc (the agent removed them in the reply box)
 function removedFrom(prop, to, cc) {
@@ -2007,7 +2128,7 @@ function dupSendsOf(t) {
   }
   return res;
 }
-async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId }) {
+async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq }) {
   if (!forward) { const dup = recentSameReply(t, to, html); if (dup) throw new Error('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); }
   // Reply All: the Outlook PC keeps Outlook's own Reply All list and adds what is typed here. Only people an agent REMOVED in the
   // reply box are left out (job.removed) – "Try again", reminders and the acknowledgement never remove anyone.
@@ -2026,12 +2147,12 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
   const job = { outId, ticket: t.no, to, cc: cc || '', replyAll: !exact, ...(exact ? { exact: true } : {}), proposed: prop ? { to: prop.to, cc: prop.cc } : null, removed, subject, html, replyToMid: forward ? forward.msg.mid || '' : lastIn ? lastIn.mid || '' : '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), attachmentCids: atts.map(a => a.cid || ''), mailbox: DB.settings.general.mailbox, queuedBy: me(), queuedAt: new Date().toISOString(),
     ...(forward ? { forward: true, fwdHtml: forward.html, fwdPaths: fwdAtts.map(a => a.path) } : {}),
     // New email (26 Nov 2026): Bcc, and Schedule send (the queue holds it until sendAt) – only on new emails
-    ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true } : {}) };
+    ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true } : {}), ...(docreq ? { docreq: true } : {}) };
   const { error } = await SB.from('outbox').insert({ id: outId, ticket: t.no, job, status: 'queued' });
   const already = !!error && !!fixedId && /duplicate key|already exists/i.test(error.message);   // queued by an earlier try that lost its answer
   if (error && !already) { toast((forward ? 'Forward' : newEmail ? 'Email' : 'Reply') + ' not queued: ' + error.message); throw new Error(error.message); }
   if (already && t.msgs.some(m => m.kind === 'out' && m.outId === outId)) return outId;
-  await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) });
+  await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(docreq ? { docreq: true } : {}),...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) });
   if (statusAfter) await emit('update', t.no, { status: statusAfter });
   return outId;
 }
@@ -2051,7 +2172,8 @@ function describeEv(e) {
   switch (e.type) {
     case 'ticket.create': return ['change', 'Ticket created' + (d.source === 'email' ? ' from email' : d.source === 'manual' ? ' manually' : d.source === 'outbound' ? ' by a new email (✉ New email)' : ''), [d.subject, d.fromEmail || d.requester && d.requester.email].filter(Boolean).join('\n')];
     case 'msg.in': return ['message', d.internal ? 'Email from a Sarwa colleague' : 'Email received', `From: ${d.fromName || ''} <${d.fromEmail || ''}>\nSubject: ${d.subject || ''}${(d.atts || []).length ? `\nAttachments: ${d.atts.length}` : ''}\n${clip(d.text || stripHtml(d.html))}`];
-    case 'msg.out': return ['message', d.outlook ? 'Reply sent from Outlook' : d.auto ? 'Auto-acknowledgement sent' : d.forward ? 'Forwarded' : 'Reply sent', `To: ${d.to || ''}${d.cc ? '  Cc: ' + d.cc : ''}\nSubject: ${d.subject || ''}\n${clip(d.text || stripHtml(d.html))}`];
+    case 'docreq': return ['change', DOCREQ_STAGE[d.stage] || 'Documents check', [d.why || '', ...(d.with || []).map(x => x.no + ': ' + x.why), ...(d.checked || []).map(x => 'Checked: ' + x), d.hold ? 'Held: ' + d.hold : '', d.into ? 'Merged into ' + d.into : ''].filter(Boolean).join('\n')];
+    case 'msg.out': return ['message', d.outlook ? 'Reply sent from Outlook' : d.docreq ? 'Documents request sent (card number + medical attachments)' : d.auto ? 'Auto-acknowledgement sent' : d.forward ? 'Forwarded' : 'Reply sent', `To: ${d.to || ''}${d.cc ? '  Cc: ' + d.cc : ''}\nSubject: ${d.subject || ''}\n${clip(d.text || stripHtml(d.html))}`];
     case 'out.status': return ['message', 'Email ' + (d.status === 'error' ? 'could not be sent' : d.status || 'status'), d.error || (d.sentAt ? 'Sent ' + fmtDate(d.sentAt) : '')];
     case 'att.add': return ['message', 'Attachment recovered' + (d.source === 'retry' ? ' (Retry)' : ' from Outlook'), (d.atts || []).map(a => a.name + ' (' + fmtSize(a.size || 0) + ')').join('\n')];
     case 'att.fix': return ['message', 'Attachment saved again (Retry)', (d.atts || []).map(a => a.name).join('\n')];
@@ -2113,6 +2235,7 @@ function ticketView(r) {
       over ? el('button', { class: 'btn sm', type: 'button', style: 'margin-left:6px', title: 'Removes greeting, reference and closing lines – the Call Center knows the member', onclick: () => { const s = mccShorten(htmlToPlain(ce.innerHTML)); ce.innerHTML = textToHtml(s); drawMccCount(); toast(portalBytes(s) > MCC_COMMENT_MAX ? 'Still ' + portalBytes(s) + ' bytes – shorten the item list or the notes' : 'Shortened – check the text before sending'); } }, 'Shorten') : null);
   };
   ce.addEventListener('input', drawMccCount);
+  ce.addEventListener('input', () => { if (mode !== 'note' && htmlToPlain(ce.innerHTML).trim()) markTyping(no); });   // the automatic documents request waits while someone writes here
   // To / Cc like Outlook's Reply All: the sender of the newest email + everyone who was in its To / Cc (the agent can remove people)
   const toIn = el('input', { type: 'text', 'aria-label': 'To', placeholder: 'name@company.com; …' }), ccIn = el('input', { type: 'text', 'aria-label': 'Cc', placeholder: 'everyone in copy' });
   let recipFor = '';   // the newest incoming email the recipients were filled from
@@ -2319,6 +2442,7 @@ function ticketView(r) {
       t.mergedInto ? el('div', { class: 'banner', style: 'border-radius:8px' }, 'This ticket was merged into ', el('a', { href: '#/t/' + t.mergedInto }, t.mergedInto)) : null,
       recipMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Reply All check: ' + recipMissAt(t).length + ' repl' + (recipMissAt(t).length > 1 ? 'ies' : 'y') + ' did not reach everyone'), ' – not received by ' + [...new Set(recipMissAt(t).flatMap(m => recipMissing(m).map(recipText)))].join('; ') + '. See the reply below (nothing is re-sent automatically).') : null,
       ...dupSendsOf(t).slice(0, 2).map(([a, b]) => el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'The same email went twice'), ' to ' + a.to + ' (' + fmtDate(a.at) + ' and ' + fmtDate(b.at) + '). Nothing is sent automatically – decide whether the client needs a note.')),
+      docreqBanner(t),
       // not certain enough to merge by itself: shown for the team to confirm (certain ones are merged by the server)
       ...dupHints(t).map(h => el('div', { class: 'banner', style: 'border-radius:8px;background:var(--warn-bg);color:inherit' },
         el('b', {}, h.file ? '⚠ Same request? ' : 'Possible duplicate: '), el('a', { href: '#/t/' + h.o.no }, h.o.no), ' (' + h.o.status + (isPortal(h.o) ? ' · portal #' + h.o.portal.requestId : '') + ') – ' + h.why + (h.file ? ' and a file of the same size ("' + h.file + '")' : ', within 3 days') + '.',
@@ -2855,12 +2979,38 @@ function pspReport(from, to) {
 /* ---------------- Admin ---------------- */
 function adminView(r) {
   const sec = r.arg || 'general'; const S = DB.settings;
-  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
+  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
   const panel = el('div', { class: 'panel' });
   const save = async (section, value) => { if (!ME || ME.role !== 'admin') return toast('Only an admin can change team settings'); await emit('settings', null, { section, value }); toast('Saved for the whole team'); };
   const lines = arr => arr.join('\n'); const unlines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
   const b = {
     portal() { return portalAdmin(); },
+    docreq() {   // requests without a card number / documents: Off / Suggest only / Automatic (kept on the server, admin only)
+      const host = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
+      (async () => {
+        let c = {}; try { c = await portalCall({ action: 'docreq_config' }); } catch (x) { host.replaceChildren(el('p', { class: 'small' }, 'Could not load: ' + (x.message || x))); return; }
+        const isAdm = ME && ME.role === 'admin';
+        const modeSel = el('select', { disabled: !isAdm }, [['off', 'Off – do nothing'], ['suggest', 'Suggest only – the team presses Send (first week)'], ['auto', 'Automatic – send by itself']].map(([v, l]) => opt(v, l, c.mode)));
+        const grace = el('input', { type: 'number', min: 5, max: 120, value: c.graceMin || 15, style: 'width:80px', disabled: !isAdm }), lim = el('input', { type: 'number', min: 1, max: 50, value: c.dailyLimit || 10, style: 'width:80px', disabled: !isAdm });
+        const prev = el('div', { class: 'small', style: 'border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:#222;max-height:420px;overflow:auto' });
+        const sample = { no: 'CHR-000000', subject: 'علاج شهري', requester: {}, member: '', memberName: '' }; prev.innerHTML = sanitize(fillPlaceholders(docreqBody(), sample) + fillPlaceholders(docreqSig(), sample));
+        host.replaceChildren(
+          el('h2', {}, 'Requests without a card number or medical documents'),
+          el('p', { class: 'small' }, 'For email tickets only (never Portal / Info Desk). When a new email is clearly a request but has no card number and no real document, the system waits, looks for the same sender\'s other emails (72 h back), merges when it is certain, shows "Possible duplicate" when it is not, and otherwise asks the client ONCE (Reply All, same thread). Every step is in the ticket\'s Activity.'),
+          el('label', { class: 'blk' }, 'Mode ', modeSel),
+          el('label', { class: 'blk' }, 'Wait before checking (minutes, so a second email on its way can arrive) ', grace),
+          el('label', { class: 'blk' }, 'At most this many automatic requests a day ', lim),
+          el('p', { class: 'small muted' }, 'Now: ' + (c.mode === 'auto' ? 'automatic' : c.mode === 'off' ? 'off' : 'suggest only') + ' · active for tickets since ' + (c.since ? fmtDate(c.since) : '—') + ' · sent automatically in the last 24 h: ' + (c.sentToday || 0) + (c.setBy ? ' · last change by ' + c.setBy + ' ' + fmtDate(c.setAt) : '') + (c.textsSaved ? '' : ' · texts not saved yet (needed for Automatic)')),
+          el('h3', {}, 'The email (Arabic, then English, with the team signature)'), prev,
+          isAdm ? el('button', { class: 'btn primary', type: 'button', style: 'margin-top:10px', onclick: async e => {
+            if (modeSel.value === 'auto' && c.mode !== 'auto' && !confirm('Switch to AUTOMATIC?\n\nThe system will send the request by itself (at most ' + lim.value + ' a day) when nothing related is found after ' + grace.value + ' minutes.')) return;
+            e.target.disabled = true;
+            try { c = await portalCall({ action: 'docreq_config', set: true, mode: modeSel.value, graceMin: +grace.value, dailyLimit: +lim.value, html: docreqBody(), sig: docreqSig() }); await emit('audit', null, { what: 'Missing-documents request: mode ' + c.mode + ', wait ' + c.graceMin + ' min, limit ' + c.dailyLimit + '/day' }); toast('Saved'); }
+            catch (x) { toast('Not saved: ' + (x.message || x)); } e.target.disabled = false;
+          } }, 'Save') : el('p', { class: 'small muted' }, 'Only an admin can change this.'));
+      })();
+      return [host];
+    },
     general() {
       const g = clone(S.general);
       const ck = (k, label) => el('label', { class: 'row', style: 'margin-bottom:8px' }, el('input', { type: 'checkbox', checked: !!g[k], onchange: e => g[k] = e.target.checked }), label);
@@ -6126,7 +6276,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-28d';
+const APP_VERSION = '2026-11-28e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
