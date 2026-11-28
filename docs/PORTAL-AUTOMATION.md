@@ -340,3 +340,28 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
 * Views: Documents request suggested · Possible duplicate – check · Auto-requested documents.
 * Fix in the same change: a ticket created from an email whose email was never added (the import stopped between the two
   steps – CHR-001055 and 5 more) gets the email on the next try instead of being skipped as "already processed".
+
+## i-CARE reader – automatic every 10 minutes (28 Nov 2026, evening)
+
+* **What went wrong (28 Nov, 20:46–20:48 Cairo):** the Chronic PC woke from sleep; Windows ended the reader's PowerShell
+  (exit code 4 – the same second also ended a one-off history-sync helper, exit code 4) and the task started it again at logon.
+  The fresh sign-in reached the normal i-CARE home page ("User Name … [Log Out] … Check Eligibility …") at second ~22, but
+  the old check waited 25 s for an `<a>Log Out` in the main frame only → "i-CARE did not accept the sign-in" → stopped for an
+  hour + an admin alert. A sign-in tested at 21:28 took 34 s – the old reader would have failed again.
+* **Signed in now** = the home page text (User Name / [Log Out] / i-CARE menu) in any frame with no password box, PROVEN by
+  Patient Information opening (`#IndNbr`); up to 90 s. "Refused" only when the sign-in form is still there with an error
+  message (exit 10: one try per hour, so a wrong password cannot lock the account). Anything else = not finished (exit 11:
+  again in 5 minutes). The saved session is reused; a new sign-in only when it has expired (no keep-alive pings).
+* **Every 10 minutes without the app:** the reader asks for work every 20 s (`icare_next`); at most every 10 minutes the server
+  queues the due tickets (`icare_due()`): open, not merged, card in the GlobeMed files / confirmed or set by a person / from the
+  Portal / read from the form / high confidence, never read or read more than 24 h ago. Not again while waiting, after a read or
+  "not found" in the last 24 h; a failure is retried after 1, 2 and 4 h, then left with its reason on the ticket. Medium /
+  unknown-confidence cards stay manual (⚡ Read from i-CARE / Check all unverified – same queue). One i-CARE visit per member:
+  the read is copied to the member's other waiting tickets. Limits: one member at a time, 10 s between members, 3 minutes per
+  member (then "not answered in time", next member), 8-minute watchdog, night reads only 20:00–07:00 Cairo.
+* **Self-monitoring:** `icare_health` keeps `lastOk` and the last problem; `icare_auto` keeps the last 12 runs, the next run and
+  the waiting count. The ticket's i-CARE panel shows ✓ working / last good run / next automatic check / waiting, or ⛔ with the
+  real reason after 20 minutes without a good report. The sweep emails the admins once per 6 h per reason when nothing was read
+  for 20 minutes while tickets wait. The daily health report has the line.
+* **Keeps running:** Windows task ChronicIcareReader (at logon + every 10 minutes, one instance), the PowerShell loop restarts
+  the reader after any stop. A PC that sleeps stops everything (reader, portal bridge, Outlook) – keep it awake on power.
