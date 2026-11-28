@@ -312,3 +312,31 @@ Regression checks: `node tests/regressions.mjs` (23 checks, no network, syntheti
 * Night reads: from the 1st, the 1,500 members with the highest monthly treatment cost not read for 25 days are queued; the
   reader takes them only 20:00–07:00 Cairo and always after ticket jobs. Member monthly cost (member_cost) is recalculated every
   night inside the database (pg_cron job member_cost_nightly, 01:30 UTC) from all of member_meds.
+
+## Requests without a card number or medical documents (28 Nov 2026)
+
+Email tickets only – never Portal or Info Desk (the Call Center talks to the member).
+
+* **At import (app)** every new email ticket gets an `intake` check (in its `ticket.create`): is it clearly a request, how many
+  real documents (signature logos, small inline pictures, icons under 15 KB and calendar files do not count; photos pasted into
+  the text do), is there any 8-digit number. It is marked `empty` only when it is a clear request with no document and no
+  number, and none of these apply: reply / forward of an earlier email, follow-up / reminder, question or complaint, unreadable
+  (RTF) text, longer than 500 characters, internal / own / no-reply / automatic sender, newsletter / survey, thank-you, Chronic
+  only in copy, email older than 2 days. On the last 30 days this marks 8 tickets – the same ones the team asked by hand.
+* **Server (sweep, step 8)** after the grace period (15 min) looks 72 h back for the same sender (`docreq_related`: same
+  address, same name, same company domain, same mobile) and decides (pure function `docreqDecide`, tested):
+  * **merge** – the same personal address (free mail, one member) sent the documents or the card number in ONE other open
+    email ticket within 24 h → normal merge (`merge` event, auto, with the reason); nothing is deleted, no email is sent;
+  * **possible duplicate** – anything less certain (company address, several tickets, closed ticket, more than 24 h, Portal /
+    Info Desk request, already asked this sender, an earlier empty email still open, similar name or domain with another address);
+  * **request** – nothing related: in *Suggest only* the ticket shows "Preview & send"; in *Automatic* the server sends ONE Reply
+    All (same thread, ticket number in the subject) through the Outlook queue, then Pending – Missing documents, tag
+    "Auto-requested documents", note. Held (suggestion instead) when the daily limit is reached; waits while someone is typing
+    in the ticket (`ticket_typing`, 5 min). A last look right before sending; outbox id `out_docreq_<ticket>` is fixed, so a restart
+    or two runs can never queue it twice (a restart in between only completes the ticket).
+* Every decision is a `docreq` event (Activity: what was checked, why) and a `portal_sync_log` row (`docreq_<stage>`); the daily
+  health report has a line. Admin › Missing-documents request: Off / Suggest only / Automatic, wait, daily limit (server state
+  `docreq`, portal action `docreq_config`). Started in Suggest only on 28 Nov 2026.
+* Views: Documents request suggested · Possible duplicate – check · Auto-requested documents.
+* Fix in the same change: a ticket created from an email whose email was never added (the import stopped between the two
+  steps – CHR-001055 and 5 more) gets the email on the next try instead of being skipped as "already processed".
