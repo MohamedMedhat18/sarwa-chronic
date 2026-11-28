@@ -3954,9 +3954,15 @@ function icareReaderLine(t) {
   const box = el('div', { class: 'small muted' });
   SB.from('icare_queue').select('status,error,requested_at,done_at,requested_by').eq('ticket', t.no).order('requested_at', { ascending: false }).limit(1).then(({ data }) => {
     const j = (data || [])[0]; const h = ICARE_HEALTH;
-    const reader = h && h.at ? (Date.now() - Date.parse(h.at) > 30 * 60000 ? 'the i-CARE reader has not reported since ' + fmtDate(h.at) : h.state !== 'ok' ? 'the i-CARE reader is stopped: ' + (h.detail || h.state) : '') : '';
-    const txt = !j ? '' : j.status === 'queued' || j.status === 'taken' ? '⏳ Waiting for the i-CARE reader (asked ' + rel(j.requested_at) + ')' : j.status === 'notfound' ? '⚠ Not found in i-CARE: ' + (j.error || '') + ' (' + fmtDate(j.done_at) + ')' : j.status === 'error' ? '⚠ i-CARE could not be read: ' + (j.error || '') + ' (' + fmtDate(j.done_at) + ')' : '';
-    box.replaceChildren(...[txt, reader ? '⚠ ' + reader : ''].filter(Boolean).map(x => el('div', { style: /⚠/.test(x) ? 'color:#8a5200' : '' }, x)));
+    // the reader's real state (28 Nov 2026): last good report, the automatic queue every 10 minutes, members waiting, and a red
+    // warning with the real reason after 20 minutes without a good report; a stale "stopped" message clears with the next good run
+    const prob = h ? (h.problem != null ? h.problem : (h.at && Date.now() - Date.parse(h.at) > 20 * 60000 ? 'not reporting since ' + fmtDate(h.at) : h.state && h.state !== 'ok' ? (h.detail || h.state) : '')) : '';
+    const lastOk = h && (h.lastOk || (h.state === 'ok' ? h.at : '')); const red = !!prob && (!lastOk || Date.now() - Date.parse(lastOk) > 20 * 60000);
+    const au = (h && h.auto) || {};
+    const state = !h || !h.at ? '' : prob ? (red ? '⛔ ' : '⚠ ') + 'i-CARE reader: ' + prob + (lastOk ? ' · last good run ' + rel(lastOk) : '')
+      : '✓ i-CARE reader working · last good run ' + rel(lastOk || h.at) + (au.next ? ' · automatic check every 10 min (next ' + (Date.parse(au.next) > Date.now() ? 'in ' + Math.max(1, Math.round((Date.parse(au.next) - Date.now()) / 60000)) + ' min' : 'now') + ')' : '') + (au.waiting != null ? ' · ' + au.waiting + ' waiting' : '');
+    const txt = !j ? '' : j.status === 'queued' || j.status === 'taken' ? '⏳ Waiting for the i-CARE reader (asked ' + rel(j.requested_at) + (/^automatic/.test(j.requested_by || '') ? ', automatically' : '') + ')' : j.status === 'notfound' ? '⚠ Not available – not found in i-CARE: ' + (j.error || '') + ' (' + fmtDate(j.done_at) + ')' : j.status === 'error' ? '⚠ Not available – i-CARE could not be read: ' + (j.error || '') + ' (' + fmtDate(j.done_at) + '; tried again automatically after 1, 2 and 4 hours, then left for a person)' : '';
+    box.replaceChildren(...[txt, state].filter(Boolean).map(x => el('div', { style: /^⛔/.test(x) ? 'color:var(--bad,#b0281c);font-weight:600' : /⚠/.test(x) ? 'color:#8a5200' : '' }, x)));
   }).catch(() => { });
   return box;
 }
@@ -6276,7 +6282,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-28e';
+const APP_VERSION = '2026-11-28f';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

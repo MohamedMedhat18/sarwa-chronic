@@ -25,7 +25,10 @@ try {
     if ($Test) { & node @args2 2>&1 | ForEach-Object { "$_" }; break }
     & node @args2 2>&1 | ForEach-Object { "$_" } | Out-File -FilePath $logFile -Append -Encoding utf8
     $code = $LASTEXITCODE
-    if ($code -eq 10) { "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE reader needs a person (sign-in / account / page layout) - next try in 1 hour" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 3600; continue }
+    # 10 = i-CARE REALLY refused the account (form + error message) or a page changed: a person is needed - one try per hour, so a
+    #      wrong password can never lock the account. 11 = the sign-in did not finish (i-CARE slow, PC just woke up): again in 5 min.
+    if ($code -eq 10) { "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE reader needs a person (sign-in refused / account / page layout) - next try in 1 hour" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 3600; continue }
+    if ($code -eq 11) { "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE sign-in not finished - next try in 5 minutes" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 300; continue }
     "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE reader stopped (exit $code) - starting it again in 30 s" | Out-File -FilePath $logFile -Append -Encoding utf8
     Start-Sleep -Seconds 30
   }

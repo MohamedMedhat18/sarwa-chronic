@@ -49,18 +49,47 @@ async function health(state, detail = '') {
   await call('icare_health', { state, detail: safe(detail), done }).catch((e) => log('health not sent:', safe(e.message)));
 }
 
-const signedIn = async (page) => (await page.locator('a', { hasText: 'Log Out' }).count().catch(() => 0)) > 0;
+class SlowLogin extends Error {}   // the sign-in did not finish in time (i-CARE slow, PC just woke up) – tried again in a few minutes
+// Signed in = the i-CARE home page: "User Name : …", "[Log Out]", the menu – in ANY frame – and no password box. 28 Nov 2026 20:48:
+// the old check (an <a> "Log Out" in the main frame, 25 s) missed a home page that arrived at second 22 after the PC woke up, and
+// called a good sign-in "not accepted" (stopped for an hour). Pure function on the page text (tested in tests/regressions.mjs).
+const SIGNED_IN_RE = /\[?\s*Log\s?-?\s?Out\s*\]?/i, HOME_RE = /User\s*Name\s*:|Check Eligibility|Prior Approval|Patient Information/i;
+const REFUSED_RE = /invalid|incorrect|wrong|not valid|locked|disabled|password\s*(has\s*)?expired|denied|(login|sign.?in|authentication)\s*failed|غير صحيح|خطأ|مغلق/i;
+function signedInText(text, hasPassword) { const t = norm(text); return !hasPassword && SIGNED_IN_RE.test(t) && HOME_RE.test(t); }
+async function pageState(page) {
+  let text = '', pw = false;
+  for (const f of page.frames()) {
+    try { const r = await f.evaluate(() => ({ t: document.body ? document.body.innerText : '', p: !!document.querySelector('input[type=password]') })); text += '\n' + r.t; pw = pw || r.p; } catch { }
+  }
+  return { text, pw };
+}
+const signedIn = async (page) => { const s = await pageState(page); return signedInText(s.text, s.pw); };
+// the reliable proof: Patient Information (member search) opens with its card number field
+async function searchReady(page) {
+  try {
+    const ok = await page.evaluate(() => { if (!window.ColdFusion || !window.ColdFusion.navigate) return false; window.ColdFusion.navigate('../Assistance/Index.cfm', 'WorkArea'); return true; });
+    if (!ok) return false;
+    await page.locator('#IndNbr').waitFor({ timeout: 30000 }); return true;
+  } catch { return false; }
+}
 async function login(page) {
   if (!USER || !PASS) throw new Blocked('no i-CARE account on this PC – run Set-IcareCredential.ps1');
-  await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  if (await signedIn(page)) return;
+  await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => { throw new SlowLogin('i-CARE did not open (' + safe(e.message) + ')'); });
+  // the session saved in the reader's own profile is reused – a new sign-in only when it has really expired
+  for (let i = 0; i < 5; i++) { if (await signedIn(page)) { if (await searchReady(page)) return; break; } await sleep(1000); }
   const pw = page.locator('input[type=password]').first();
-  try { await pw.waitFor({ timeout: 30000 }); } catch { throw new Layout('the i-CARE sign-in page did not show its form'); }
+  try { await pw.waitFor({ timeout: 30000 }); } catch { if (await signedIn(page) && await searchReady(page)) return; throw new SlowLogin('the i-CARE sign-in page did not show its form'); }
   await page.locator('input[type=text], input:not([type])').first().fill(USER);
   await pw.fill(PASS); await pw.press('Enter');
-  for (let i = 0; i < 25; i++) { await sleep(1000); if (await signedIn(page)) { log('signed in to i-CARE'); return; } }
-  const said = norm(await page.locator('body').innerText().catch(() => '')).slice(0, 160);
-  throw new Blocked('i-CARE did not accept the sign-in' + (said ? ' – the page says: ' + safe(said) : ''));
+  for (let i = 0; i < 90; i++) {   // up to 90 s: i-CARE can be slow, especially right after the PC wakes up
+    await sleep(1000);
+    if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE' + (i > 25 ? ' (slow: ' + i + ' s)' : '')); return; } throw new SlowLogin('signed in, but Patient Information did not open'); }
+  }
+  const s = await pageState(page);
+  if (signedInText(s.text, s.pw) && await searchReady(page)) { log('signed in to i-CARE (very slow)'); return; }
+  // refused only when the sign-in form is still there AND i-CARE shows an error; anything else is "not finished yet"
+  if (s.pw && REFUSED_RE.test(s.text)) throw new Blocked('i-CARE did not accept the sign-in – the page says: ' + safe(norm(s.text).slice(0, 160)));
+  throw new SlowLogin('the i-CARE sign-in did not finish in 90 s' + (s.text.trim() ? ' – the page shows: ' + safe(norm(s.text).slice(0, 120)) : ''));
 }
 // rows of a page inside the signed-in i-CARE (same origin, the page's own session); null = signed out
 const rowsOf = (page, url) => page.evaluate(async (u) => {
@@ -119,6 +148,10 @@ async function readMember(page, member) {
   return { status: 'done', admin: A.admin, dependants: A.dependants, exclusions: A.exclusions, notes: A.notes, limits: cov ? cov.limits : [], cover: cov ? { ...cov.cover, classes } : { classes }, limitsNote: cov ? limitsNote : (limitsNote || 'limits not available'), fetchedAt: new Date().toISOString() };
 }
 
+class TooSlow extends Error {}
+const MEMBER_MS = 3 * 60000;   // the most one member may take (search + Administrative Info + coverage report)
+const withTimeout = (p, ms) => { let tm; p.catch(() => { });   // the abandoned read may still fail later – never an unhandled error
+  return Promise.race([p, new Promise((_, rej) => { tm = setTimeout(() => rej(new TooSlow('too slow')), ms); })]).finally(() => clearTimeout(tm)); };
 let beat = Date.now();
 setInterval(() => { if (Date.now() - beat > 8 * 60000) { log('watchdog: no progress for 8 min – restarting'); process.exit(3); } }, 30000);
 async function main() {
@@ -145,10 +178,14 @@ async function main() {
       for (const job of jobs) {
         beat = Date.now(); let r;
         for (let k = 0; ; k++) {
-          try { r = await readMember(page, job.member); break; }
+          try { r = await withTimeout(readMember(page, job.member), MEMBER_MS); break; }
           catch (e) {
             if (e instanceof SignedOut && k === 0) { log(job.ticket, 'signed out – signing in again'); await login(page); continue; }
             if (e instanceof Layout) { await health('layout_changed', e.message); r = { status: 'error', error: e.message }; break; }
+            if (e instanceof TooSlow) {   // one slow member never freezes the run: reported, the page is reset, the next member goes on
+              r = { status: 'error', error: 'i-CARE did not answer within ' + MEMBER_MS / 60000 + ' minutes for this member (tried again later)' };
+              await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => { }); break;
+            }
             throw e;
           }
         }
@@ -161,6 +198,7 @@ async function main() {
   } catch (e) {
     const msg = safe(e.message || e);
     if (e instanceof Blocked) { await health(/no i-CARE account/.test(msg) ? 'no_account' : 'login_failed', msg); log('stopped: needs a person –', msg); await ctx.close().catch(() => { }); process.exit(10); }
+    if (e instanceof SlowLogin) { await health('unreachable', msg); log('sign-in not finished – trying again in 5 min:', msg); await ctx.close().catch(() => { }); process.exit(11); }
     if (e instanceof Layout) { await health('layout_changed', msg); log('stopped:', msg); await ctx.close().catch(() => { }); process.exit(10); }
     await health('unreachable', msg); log('failed:', msg); await ctx.close().catch(() => { }); process.exit(4);
   }

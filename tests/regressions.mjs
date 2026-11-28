@@ -175,7 +175,7 @@ ok(adm.dependants.length === 1 && adm.dependants[0]['Adherent Eligibility Date']
 ok(P.parseAdmin([['Something else', 'x']]).missing.includes('name'), 'a page without the usual labels → "layout changed", nothing guessed');
 const rd = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
 ok(/SignedOut && k === 0\) \{ log\(job\.ticket, 'signed out – signing in again'\); await login\(page\)/.test(rd), 'signed out → signs in again once per job');
-ok(/throw new Blocked\('i-CARE did not accept the sign-in'/.test(rd) && /process\.exit\(10\)/.test(rd), 'sign-in refused → stop + health alert (no retry loop)');
+ok(rd.includes("throw new Blocked('i-CARE did not accept the sign-in") && /s\.pw && REFUSED_RE\.test/.test(rd) && /process\.exit\(10\)/.test(rd), 'sign-in really refused (form + error message) → stop + health alert (one try per hour, no lockout)');
 ok(/AbortSignal\.timeout\(90000\)/.test(rd) && /health\('unreachable'/.test(rd), 'a timeout → "unreachable" health, the job is given out again later');
 ok(/const safe = \(s\) => norm\(s\)\.replace\(\/\\d\{6,\}\/g, '#'\)/.test(rd) && !/console\.log\([^)]*admin\.name/.test(rd), 'no member numbers or names in the reader log');
 ok(/if \(admin\.individual !== member\) return \{ error: 'the details belong to another member/.test(srv) && /icare_config'\)\)\.off === true/.test(srv), 'server: saves only the asked member; kill switch');
@@ -274,5 +274,21 @@ ok(/cfg\.mode === 'off'\) return 0/.test(djob) && /cfg\.mode !== 'auto'\) hold =
 ok(/DOCREQ_DEFAULT = \{ mode: 'suggest'/.test(srv), 'starts in suggest-only mode');
 ok(/halfTicket\(row\.path\)/.test(app) && /d\.resumed = true/.test(app), 'a half-done import (ticket without its email) is finished, not skipped');
 ok(/docreq: true, fixedId: 'out_docreq_'/.test(app), 'the team\'s Send uses the same fixed id as the automatic send');
+
+// ---- i-CARE reader: a good sign-in called "not accepted" (28 Nov 2026 20:48, after the PC woke up) ----
+const icb = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
+const RD = load(icb, ['norm', 'SIGNED_IN_RE', 'REFUSED_RE', 'signedInText']);
+const home = 'Home Contact User Name : Test User Provider : [Log Out] November 28, 2026 20:48:39 Check Eligibility Assistance Prior Approval Submission Medical';
+ok(RD.signedInText(home, false) === true, 'the i-CARE home page of the screenshot (User Name, [Log Out], menu) = signed in');
+ok(RD.signedInText(home, true) === false && RD.signedInText('User Name Password Login', true) === false, 'a page with a password box is never "signed in"');
+ok(RD.signedInText('Log Out', false) === false, '"Log Out" alone (no i-CARE menu / user name) is not enough');
+ok(!RD.REFUSED_RE.test(home) && RD.REFUSED_RE.test('Invalid user name or password') && RD.REFUSED_RE.test('Your account is locked') && !RD.REFUSED_RE.test('Your session has expired, please log in'), 'refused only on a real error message (not on "session expired")');
+ok(/class SlowLogin/.test(icb) && /process\.exit\(11\)/.test(icb) && /\$code -eq 11/.test(fs.readFileSync(path.join(root, 'tools/portal-bridge/Start-IcareBridge.ps1'), 'utf8')), 'an unfinished sign-in is tried again in 5 minutes, not stopped for an hour');
+ok(/searchReady\(page\)/.test(grab(icb, 'login')) && /i < 90/.test(grab(icb, 'login')), 'signed in is proven by Patient Information opening; up to 90 s for a slow i-CARE');
+ok(/withTimeout\(readMember\(page, job\.member\), MEMBER_MS\)/.test(icb) && /MEMBER_MS = 3 \* 60000/.test(icb), 'one slow member cannot freeze the run (3 minutes each)');
+const IP = new Function(grab(srv, 'icareProblem').replace(/: any/g, '').replace(/: number/g, '').replace(/ as Record<string, string>/g, '') + '\nconst cairo = d => d.toISOString(); return icareProblem;')();
+const nowT = Date.parse('2026-11-28T19:00:00Z');
+ok(IP({ at: '2026-11-28T18:59:00Z', state: 'ok' }, nowT) === '' && /not reporting/.test(IP({ at: '2026-11-28T18:30:00Z', state: 'ok' }, nowT)) && /refused the sign-in/.test(IP({ at: '2026-11-28T18:59:00Z', state: 'login_failed', detail: 'x' }, nowT)), 'the app / alert reason: silent PC, refused sign-in, or nothing');
+ok(/icareAutoEnqueue\(\)/.test(srv) && /p_key: 'icare_auto', p_secs: ICARE_AUTO_MIN \* 60 - 10/.test(srv) && /same member waiting on other tickets/.test(srv), 'the server queues due tickets every 10 minutes (no app needed) and reads each member once');
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

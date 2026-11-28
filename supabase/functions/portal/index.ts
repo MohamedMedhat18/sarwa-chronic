@@ -535,7 +535,7 @@ async function healthHtml(now: number) {
   const { count: icBad } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['error', 'notfound']).gte('done_at', new Date(now - DAY).toISOString());
   const html = `<h3 style="margin:12px 0 4px">Health (last 24 h)</h3>`
     + (mh ? `<p>Outlook PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}</p>` : '')
-    + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed</p>` : '')
+    + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await (async () => { const ar = await getState('aml_report'); const { count: mi } = await db.from('member_icare').select('member', { count: 'exact', head: true }); return `<p>AML report: ${ar.to ? 'monthly to ' + esc2(String(ar.to).split(';').length) + ' internal address(es), threshold ' + (+ar.threshold || 10) + '%' + (ar.lastMonth ? ', last sent for ' + esc2(ar.lastMonth) + ' (' + (ar.lastRows ?? '?') + ' members)' : '') : '<b>no address set yet</b> (Needs attention › AML report › Settings)'} · ${mi || 0} member(s) with an i-CARE read${ar.lastError ? ' · last error: ' + esc2(ar.lastError) : ''}</p>`; })()
     + await (async () => { const dc = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) }; const { data: dr } = await db.from('events').select('d').eq('type', 'docreq').gte('ts', new Date(now - DAY).toISOString()).limit(500);
       const n = (s: string) => ((dr || []) as any[]).filter((x) => x.d?.stage === s).length;
@@ -611,15 +611,57 @@ async function icareResult(b: any) {
     if (admin.name && (!name || nameSrc !== 'i-CARE') && admin.name !== name) { ch.memberName = admin.name; ch._memberSrc = 'i-CARE'; }
     const mob = phoneLocal(admin.mobile); if (/^01[0125]\d{8}$/.test(mob) && phoneLocal(mobile) !== mob) { ch.mobile = mob; ch._mobileSrc = 'i-CARE'; }
     if (Object.keys(ch).length) await insertEv('i-CARE reader', 'update', ticket, ch);
+    // the same member waiting on other tickets: the same read is written there too (one i-CARE visit per member)
+    const { data: twins } = await db.from('icare_queue').select('id,ticket').eq('member', member).eq('status', 'queued').neq('ticket', ticket).neq('ticket', '').limit(10);
+    for (const tw of (twins || []) as any[]) {
+      const { data: took } = await db.from('icare_queue').update({ status: 'done', done_at: nowIso(), error: null }).eq('id', tw.id).eq('status', 'queued').select('id').maybeSingle();
+      if (took) await insertEv('i-CARE reader', 'icare.check', tw.ticket, { ...d, via: 'bridge (same member, read for ' + ticket + ')' });
+    }
   }
   await db.from('icare_queue').update({ status, done_at: nowIso(), error: status === 'done' ? null : short }).eq('id', id);
   await log({ direction: 'system', action: 'icare_read', ok: status !== 'error', error: status === 'done' ? null : status + (short ? ': ' + short : ''), detail: { ticket } });
   return { ok: true };
 }
+// every 10 minutes (asked by the reader's own polling – no app needs to be open): the open tickets due a read go into the queue
+const ICARE_AUTO_MIN = 10;
+async function icareAutoEnqueue() {
+  const { data: go } = await db.rpc('portal_try_lock', { p_key: 'icare_auto', p_secs: ICARE_AUTO_MIN * 60 - 10 }); if (!go) return 0;
+  const { data: due, error } = await db.rpc('icare_due', { p_limit: 40 }); if (error) throw new Error('icare_due: ' + error.message);
+  let n = 0;
+  for (const r of (due || []) as any[]) {   // the unique index (ticket, member, waiting) refuses a second waiting job
+    const { error: e } = await db.from('icare_queue').insert({ ticket: r.ticket, member: r.member, requested_by: 'automatic (every ' + ICARE_AUTO_MIN + ' min)' });
+    if (!e) n++;
+  }
+  const { count: waiting } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
+  await setState('icare_auto', { at: nowIso(), queued: n, due: (due || []).length, waiting: waiting || 0, next: new Date(Date.now() + ICARE_AUTO_MIN * 60000).toISOString() });
+  if (n) await log({ direction: 'system', action: 'icare_auto', ok: true, detail: { queued: n, waiting } });
+  return n;
+}
+// why the reader has not worked (shown in the app and in the alert): the PC / reader silent, or the state it reported
+function icareProblem(h: any, now: number) {
+  if (!h || !h.at) return 'the i-CARE reader has never reported';
+  if (now - Date.parse(h.at) > 20 * 60000) return 'the Chronic PC / i-CARE reader is not reporting since ' + cairo(new Date(h.at)) + ' (PC off, asleep, or no internet)';
+  if (h.state === 'ok') return '';
+  return ({ login_failed: 'i-CARE refused the sign-in', no_account: 'no i-CARE account on the Chronic PC', layout_changed: 'an i-CARE page changed its layout', unreachable: 'i-CARE is not reachable or too slow', error: 'reader error' } as Record<string, string>)[h.state] + (h.detail ? ' – ' + h.detail : '');
+}
+async function icareWatch(c: Cfg, now: number) {
+  const h = await getState('icare_health'); const why = icareProblem(h, now);
+  const lastGood = Date.parse(h.lastOk || '') || 0;
+  if (!why || now - lastGood < 20 * 60000) return;
+  const { count: waiting } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
+  if (!waiting) return;
+  const kind = why.split(' – ')[0].replace(/ since .*$/, '');
+  const subject = '[i-CARE reader] not working: ' + kind;
+  const { data: sent } = await db.from('outbox').select('id').eq('job->>subject', subject).gte('created_at', new Date(now - 6 * 3600000).toISOString()).limit(1);
+  if (sent && sent.length) return;
+  await internalMail(c, '', subject, `<p>The i-CARE reader has not read anything for ${lastGood ? Math.round((now - lastGood) / 60000) + ' minutes' : 'a long time'} and <b>${waiting}</b> ticket(s) are waiting.</p><p>Reason: <b>${String(why).replace(/</g, '&lt;')}</b>.</p><p>It starts again by itself (every 10 minutes, at sign-in and after a restart). If the PC is asleep or off, wake it; if i-CARE refused the sign-in, check the account (Set-IcareCredential.ps1). This email is sent at most once every 6 hours for the same reason.</p>`);
+  await log({ direction: 'system', action: 'icare_alert', ok: false, error: why, detail: { waiting } });
+}
 async function icareHealth(b: any) {
   const state = ['ok', 'login_failed', 'layout_changed', 'unreachable', 'error', 'no_account'].includes(b.state) ? b.state : 'error';
   const prev = await getState('icare_health'); const now = nowIso();
-  const v = { at: now, state, detail: cleanStr(b.detail, 300), pc: cleanStr(b.pc, 60), since: prev.state === state ? (prev.since || now) : now, done: +b.done || 0 };
+  const v: any = { at: now, state, detail: cleanStr(b.detail, 300), pc: cleanStr(b.pc, 60), since: prev.state === state ? (prev.since || now) : now, done: +b.done || 0, lastOk: state === 'ok' ? now : (prev.lastOk || ''), lastProblem: state === 'ok' ? (prev.lastProblem || '') : state + ': ' + cleanStr(b.detail, 200) };
+  if (state === 'ok' && prev.state && prev.state !== 'ok') await log({ direction: 'system', action: 'icare_recovered', ok: true, detail: { from: prev.state } });
   await setState('icare_health', v);
   if (prev.state !== state) await log({ direction: 'system', action: 'icare_health', ok: state === 'ok', error: state === 'ok' ? null : state + ': ' + v.detail });
   // a sign-in or page-layout problem needs a person: one email to the admins per 6 hours
@@ -1191,6 +1233,8 @@ async function sweep(c: Cfg, force = false) {
   }
   // 7) limits, monthly: night reads of the top-cost members, and the AML report email (once the internal address is set)
   await monthlyLimitJobs(c, now).catch((e) => log({ direction: 'system', action: 'aml_monthly', ok: false, error: errMsg(e) }));
+  // 7b) the i-CARE reader: no good report for 20+ minutes while members wait -> one email per reason every 6 hours
+  await icareWatch(c, now).catch((e) => log({ direction: 'system', action: 'icare_watch', ok: false, error: errMsg(e) }));
   // 8) email requests without a card number or documents: related emails first, then merge / possible duplicate / request
   (out as any).docreq = await docRequestJobs(c, now).catch((e) => { log({ direction: 'system', action: 'docreq', ok: false, error: errMsg(e) }); return 0; });
   // 6) a NEW kind of error (not seen in the 7 days before): one alert at once, per kind, at most once a week (checked every 10 min)
@@ -1558,7 +1602,7 @@ Deno.serve(async (req) => {
           const h = await getState('health'); const rc = await getState('reconcile');
           const { count: waiting } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending']);
           const mr = await getState('mcc_reconcile');
-          const sync = { at: h.at || null, problem: bridgeProblem(c, h, Date.now()), waiting: waiting || 0, missing: (rc.missing || []).length + (mr.missing || []).length, checkedAt: rc.at || null, infoDesk: mr.at ? { open: mr.portal_open, missing: (mr.missing || []).length, watching: mr.watching || 0, at: mr.at } : null, mail: await mailHealth(), icare: await getState('icare_health') };
+          const sync = { at: h.at || null, problem: bridgeProblem(c, h, Date.now()), waiting: waiting || 0, missing: (rc.missing || []).length + (mr.missing || []).length, checkedAt: rc.at || null, infoDesk: mr.at ? { open: mr.portal_open, missing: (mr.missing || []).length, watching: mr.watching || 0, at: mr.at } : null, mail: await mailHealth(), icare: { ...(await getState('icare_health')), auto: await getState('icare_auto'), problem: icareProblem(await getState('icare_health'), Date.now()) } };
           return json({ ok: true, browser: true, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], sync });
         }
         const out = c.dryRun !== false ? { dryRun: true } : await pushOut(c);   // dry run pauses OUT only; requests still come IN
@@ -1613,6 +1657,7 @@ Deno.serve(async (req) => {
       switch (body.action) {
         case 'icare_next': {   // one job at a time; a job taken 10+ minutes ago without a result is given out again (3 tries)
           if ((await getState('icare_config')).off === true) return json({ ok: true, off: true, jobs: [] });   // kill switch
+          await icareAutoEnqueue().catch((e) => log({ direction: 'system', action: 'icare_auto', ok: false, error: errMsg(e) }));   // every 10 min, no app needed
           const stale = new Date(Date.now() - 10 * 60000).toISOString();
           await db.from('icare_queue').update({ status: 'error', done_at: nowIso(), error: 'no result after 3 tries' }).eq('status', 'taken').lt('taken_at', stale).gte('tries', 3);
           // ticket jobs first; the monthly night reads (no ticket) only 20:00–07:00 Cairo, so the account is free in the day
