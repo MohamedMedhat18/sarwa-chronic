@@ -633,7 +633,9 @@ async function icareAutoEnqueue() {
     if (!e) n++;
   }
   const { count: waiting } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
-  await setState('icare_auto', { at: nowIso(), queued: n, due: (due || []).length, waiting: waiting || 0, next: new Date(Date.now() + ICARE_AUTO_MIN * 60000).toISOString() });
+  const prev = await getState('icare_auto'); const at = nowIso();
+  const runs = [{ at, queued: n, waiting: waiting || 0 }, ...((Array.isArray(prev.runs) ? prev.runs : []) as any[])].slice(0, 12);   // the last 12 runs (proof of the rhythm)
+  await setState('icare_auto', { at, queued: n, due: (due || []).length, waiting: waiting || 0, next: new Date(Date.now() + ICARE_AUTO_MIN * 60000).toISOString(), runs });
   if (n) await log({ direction: 'system', action: 'icare_auto', ok: true, detail: { queued: n, waiting } });
   return n;
 }
