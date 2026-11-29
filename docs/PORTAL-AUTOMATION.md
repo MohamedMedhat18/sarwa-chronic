@@ -365,3 +365,34 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   for 20 minutes while tickets wait. The daily health report has the line.
 * **Keeps running:** Windows task ChronicIcareReader (at logon + every 10 minutes, one instance), the PowerShell loop restarts
   the reader after any stop. A PC that sleeps stops everything (reader, portal bridge, Outlook) – keep it awake on power.
+
+## Closing, reopening, SMO (HealPath) and cost avoided (29 Nov 2026)
+
+* **What was wrong:** the Info Desk sync turned Call Center status-only lines ("In Progress → Closed (user)") into a
+  "follow-up" and reopened our closed ticket – 34 reopens on 32 tickets (27 were the Call Center closing its own request);
+  33 had to be closed again by hand. Now a line reopens only with text (reason / comment / reply mail, not "→ Closed") or a
+  new file; status-only lines are saved with `noReopen` and logged as `mcc_status_only`. In the app (`reopenKind`) only real
+  new content reopens: client (note "Reopened: client replied"), Sarwa colleague, Call Center line with content; never our
+  own mailbox, automatic mail, or SMO HealPath on an answered / closed ticket (SMO reopens only a waiting ticket).
+* **Decisions:** Approved / Partial / Pending / Rejected only. Approved, Partial and Rejected make the ticket **Answered**
+  (status value `Resolved`); the server closes it after 3 working days (Sun–Thu, Cairo) without a new message
+  (`answered_due`, state `close_rules.since` = switch-on 29 Nov 18:45 UTC – older Answered tickets are never touched;
+  Info Desk tickets wait for the Call Center). Pending as before.
+* **Who closes:** Supervisor (new role, Admin › Team) and Admin – "Close ticket" / bulk Close with a reason, Reopen.
+  Database trigger `events_close_guard` refuses a manual Closed from anyone else (server jobs and the pending auto-close
+  are allowed). "Supervisor review – Rejected / Partial" view + "Mark reviewed". Closed tickets are out of the problem views
+  (Reply All check, Attachments missing, Portal failed) – except "Replies not sent".
+* **SMO:** table `smo_cases` (history of every change, RLS). The sweep (`smoSync`, from the switch-on) opens / moves the case
+  of a ticket from emails to / from / in copy of `@healpath.care` (Sent to SMO → SMO replied, never backwards). Folder
+  "SMO (HealPath)" has the rule "any email from / to / cc @healpath.care" (+ every ticket with an SMO case). Ticket › SMO
+  panel: case fields, "Send to SMO…" (a NEW email to smo@healpath.care with the case details and the ticket's files, shown
+  and confirmed before it goes; Outlook queue), earlier SMO cases of the member, "Probably needs SMO" hint (biologic, 8+
+  medicines, not-justified item for a register diagnosis – suggestion only). Views: SMO waiting / replied / probably needs SMO.
+  Register import (admin, once): SMO page › Import, `smo_import` (no ticket link, `import_key` refuses duplicates).
+* **Cost avoided (estimate):** `med_cost` = median monthly cost per medicine from the GlobeMed files (pg_cron
+  `med_cost_nightly` 01:50 UTC); `cost_avoided(from, to)` = items not approved by our validation (NOT_COVERED,
+  NOT_COVERED_DX, NOT_JUSTIFIED) on answered tickets × usual monthly cost × months (1–12), once per member + medicine per
+  year. SMO: rejected after SMO = monthly requested × months; accepted for less = the difference × months.
+* **SMO & savings page** (`#/smo`, Supervisor / Admin; views and exports logged): tiles, by month / diagnosis / reason /
+  provider / holder / handler, cost avoided by month and reason, decisions by month, Excel. Monthly email on the 1st
+  (`smo_report_config`, internal addresses only). Daily health report: auto-closed, status-only lines, SMO waiting / replied.
