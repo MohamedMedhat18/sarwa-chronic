@@ -899,6 +899,25 @@ const CR_TAG = 'customer_response';
 // when the team last wrote to the customer (helpdesk reply or Outlook reply; not the automatic acknowledgement)
 // automatic-mail subjects (also for emails saved before the "automated" flag existed)
 const isAutoSubject = s => /^\s*(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|رد تلقائي|undeliver|delivery (status|failure|has failed)|mail delivery|returned mail|ticket received|read:)/i.test(String(s || '')) || /no reply mail/i.test(String(s || ''));
+// what kind of new message this is – '' = never reopens (pure; tested). SMO HealPath reopens only a ticket that waits (Pending).
+const SMO_DOMAIN = 'healpath.care';
+const isSmoAddr = s => String(s || '').toLowerCase().includes('@' + SMO_DOMAIN);
+function mccStatusOnly(d) {   // a Call Center line with only "date – A → B (user)" and no file (also for lines saved before noReopen existed)
+  if (!d || !d.mcc || (d.atts || []).length) return false;
+  const lines = String(d.text || '').split('\n').map(x => x.trim()).filter(x => x && !/^Follow-up from the Call Center:?$/i.test(x));
+  const core = x => x.replace(/^[^–]*–\s*/, '').replace(/\s*\([^()]*\)\s*$/, '');   // drop "date – " and "(user)"
+  return lines.length > 0 && lines.every(x => /→/.test(x) && (!/[:·]/.test(core(x)) || /→\s*Closed\s*$/i.test(core(x))));
+}
+function reopenKind(d, t, S) {
+  if (!d || d.noReopen || mccStatusOnly(d)) return '';
+  const from = String(d.fromEmail || '').toLowerCase(), own = String(((S && S.settings && S.settings.general) || {}).mailbox || 'chronic@sarwa.life').toLowerCase();
+  if (from && from === own) return '';
+  if (isSmoAddr(from)) return t && ['Pending', 'Waiting on provider'].includes(t.status) ? 'smo' : '';
+  if (d.mcc) return 'callcenter';
+  if (d.internal || /@sarwa\.(life|insurance)$/i.test(from)) return 'colleague';
+  return 'client';
+}
+const REOPEN_TEXT = { client: 'Reopened: client replied', colleague: 'Reopened: Sarwa colleague wrote', callcenter: 'Reopened: Call Center follow-up', smo: 'Reopened: SMO replied' };
 const lastAgentOut = t => { let x = ''; for (const m of t.msgs) if (m.kind === 'out' && !m.auto) { const a = m.sentAt || m.at || ''; if (a > x) x = a; } return x; };
 function clearCR(t) { if (!t.custResp) return; t.custResp = null; t.tags = (t.tags || []).filter(x => x !== CR_TAG); }
 function applyEv(S, e) {
@@ -938,12 +957,15 @@ function applyEv(S, e) {
       // only an email written AFTER our last reply / the closing is a new customer response. An older email that reaches the helpdesk
       // late (recovered, synced late by Outlook) is added to the conversation but does not reopen a ticket the team already answered.
       // automatic mail (out of office, "No Reply Mail" notifications, delivery reports) joins the conversation but never reopens
-      const newer = !d.automated && !isAutoSubject(d.subject) && Date.parse(at) > Math.max(Date.parse(lastAgentOut(t) || 0) || 0, Date.parse(t.closedAt || t.resolvedAt || 0) || 0);
+      // 29 Nov 2026: only REAL new content reopens (reopenKind): never a status-only Call Center line (it reopened 32 closed
+      // tickets), our own mailbox, or SMO HealPath on an answered / closed ticket (the SMO case shows it instead)
+      const rk = reopenKind(d, t, S);
+      const newer = !!rk && !d.automated && !isAutoSubject(d.subject) && Date.parse(at) > Math.max(Date.parse(lastAgentOut(t) || 0) || 0, Date.parse(t.closedAt || t.resolvedAt || 0) || 0);
       if (!d.initial && !d.historical && newer && ['Pending', 'Waiting on provider', 'Resolved', 'Closed'].includes(t.status)) {
         t.custResp = { at: e.ts, from: t.status, reason: t.pendingReason || (t.status === 'Waiting on provider' ? 'Awaiting third party (GlobeMed / i-CARE / provider)' : '') };
         if (!(t.tags || []).includes(CR_TAG)) t.tags = [...(t.tags || []), CR_TAG];
       }
-      if (!d.initial && !d.historical && newer && t.status !== 'Open') setStatus(t, 'Open', e.ts, 'System (customer replied)');
+      if (!d.initial && !d.historical && newer && t.status !== 'Open') { const from = t.status; setStatus(t, 'Open', e.ts, 'System (customer replied)'); t.reopened = { at: e.ts, from, why: REOPEN_TEXT[rk] || REOPEN_TEXT.client }; t.timeline.push({ ts: e.ts, by: 'System', text: (REOPEN_TEXT[rk] || REOPEN_TEXT.client) + ' (was ' + from + ')' }); }
       if (!d.initial) t.timeline.push({ ts: e.ts, by: 'System', text: (d.historical ? 'Historical import (already handled in Outlook): ' : '') + (d.internal ? 'Sarwa colleague wrote' : 'Provider replied') + (d.threadBy ? ' (joined by ' + d.threadBy + ')' : '') });
       break;
     }
@@ -1121,7 +1143,7 @@ async function poll() {
     const n = await loadEvents();
     if (n) { DB = fold(); scheduleRender(); }
     await syncClock();
-    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
+    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().catch(e => console.warn('SMO', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
     setSync('ok', (STORE.liveOk ? 'Live · ' : 'Synced ') + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   } catch (e) {
     console.error(e);
@@ -1646,15 +1668,16 @@ const VIEW_DEFS = {
   unassigned: { label: 'Unassigned tickets', f: t => !t.agent && t.status !== 'Resolved' && t.status !== 'Closed' },
   overdue: { label: 'Overdue tickets', f: (t, s) => s.overdue },
   today: { label: 'Due today', f: (t, s) => s.dueToday },
-  responded: { label: 'Provider responded', f: t => t.status !== 'Closed' && t.lastIn && (!t.lastOut || t.lastIn > t.lastOut) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
+  responded: { label: 'Provider responded', f: t => openT(t) && t.lastIn && (!t.lastOut || t.lastIn > t.lastOut) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
   notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook – open the ticket and press Try again', f: t => replyFailed(t) },
-  recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open the ticket, nothing is re-sent automatically', f: t => !t.mergedInto && recipMissAt(t).length > 0 },
-  attmiss: { label: 'Attachments missing', desc: 'An email has a file in Outlook that is not in the ticket, or a file that failed to save – open the ticket › Retry (the daily attachment check also recovers them from Outlook)', f: t => !t.mergedInto && attMissAt(t).length > 0 },
+  recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open the ticket, nothing is re-sent automatically', f: t => !t.mergedInto && openT(t) && recipMissAt(t).length > 0 },
+  attmiss: { label: 'Attachments missing', desc: 'An email has a file in Outlook that is not in the ticket, or a file that failed to save – open the ticket › Retry (the daily attachment check also recovers them from Outlook)', f: t => !t.mergedInto && openT(t) && attMissAt(t).length > 0 },
   custresp: { label: 'Customer response', desc: 'Was pending (or closed) – the customer replied. Open, tagged customer_response, until an agent picks it up', f: t => !!t.custResp && openT(t) && !t.mergedInto },
   pendall: { label: 'Pending – all', desc: 'Every pending ticket (SLA paused)', f: t => !!pendingReasonOf(t) && !t.mergedInto },
   remind: { label: 'Pending – reminder due', desc: 'Waiting for the customer longer than the reminder rule – send the reminder (Reply All)', f: t => !t.mergedInto && /^remind/.test(pendingStage(t)) },
   onhold: { label: 'On hold (pending / waiting)', f: t => DB.settings.paused.includes(t.status) },
-  resolved: { label: 'Resolved tickets', f: t => t.status === 'Resolved' },
+  resolved: { label: 'Answered – awaiting close', desc: 'A decision was sent; the ticket closes by itself after ' + 3 + ' working days without a client reply', f: t => t.status === 'Resolved' && !t.mergedInto },
+  review: { label: 'Supervisor review – Rejected / Partial', desc: 'Rejected and partially approved decisions of the last 14 days not yet reviewed by a Supervisor / Admin (the client already has the answer)', f: t => !t.mergedInto && ['Rejected', 'Partially approved'].includes(t.decision) && !t.reviewedAt && Date.now() - Date.parse(t.decisionAt || t.updated) < 14 * 864e5 },
   closed: { label: 'Closed tickets', f: t => t.status === 'Closed' },
   approved: { label: 'Decision: Approved', f: t => t.decision === 'Approved' },
   partial: { label: 'Decision: Partially approved', f: t => t.decision === 'Partially approved' },
@@ -1664,12 +1687,15 @@ const VIEW_DEFS = {
   needid: { label: 'Needs member ID', desc: 'No usable member card no.: none found, a phone / policy / contract number, or on the card review list of 28 Nov – open the ticket › Patient info › Confirm member ID', f: t => needsMemberId(t) },
   docsug: { label: 'Documents request suggested', desc: 'Email requests with no card number and no medical documents, and nothing related from the sender – open › Preview & send (one request, Reply All)', f: t => !!t.docreq && t.docreq.stage === 'suggest' && !docreqWhyNot(t) },
   docdup: { label: 'Possible duplicate – check', desc: 'An empty-looking request whose sender may have sent the documents in another email or on the Portal – check before replying', f: t => !!t.docreq && t.docreq.stage === 'possible' && openT(t) && !t.mergedInto },
+  smowait: { label: 'SMO – waiting for SMO', desc: 'Cases sent to SMO (HealPath) without a reply yet', f: t => { const c = SMO.byTicket.get(t.no); return !!c && ['Sent to SMO', 'Waiting for SMO'].includes(c.status) && !t.mergedInto; } },
+  smoreplied: { label: 'SMO – replied, to act on', desc: 'SMO answered – record the outcome and answer the client', f: t => { const c = SMO.byTicket.get(t.no); return !!c && c.status === 'SMO replied' && !t.mergedInto; } },
+  smohint: { label: 'Probably needs SMO', desc: 'Open tickets that look like past SMO cases (biologics, many items, not-justified items) – a suggestion only, a person decides', f: t => openT(t) && !t.mergedInto && !SMO.byTicket.has(t.no) && smoHint(t).length > 0 },
   docreq: { label: 'Auto-requested documents', desc: 'We asked the client for the card number and the medical documents – waiting for the answer', f: t => (t.tags || []).includes(DOCREQ_TAG) && openT(t) && !t.mergedInto },
   unverified: { label: 'Open, not checked in i-CARE', f: t => !t.icare && t.status !== 'Resolved' && t.status !== 'Closed' && !t.mergedInto },
   portal: { label: 'Portal – open requests', desc: 'Open tickets from the portal (Chronic Attach)', f: t => isPortal(t) && openT(t) && !t.mergedInto },
   infodesk: { label: 'Info Desk', desc: 'Call Center requests handed to the Chronic team (portal Call Center > Chronic / Approval, MCC-…, status In Progress) – open or waiting for the Call Center. Requests still Open at the Call Center are under “Call Center working”.', f: t => !!t.mcc && !t.mergedInto && !mccWithCallCenter(t) && !['Closed', 'Resolved'].includes(t.status) },
-  portalwait: { label: 'Portal – waiting for confirmation', desc: 'A decision is on its way to the portal (not confirmed yet)', f: t => (isPortal(t) || !!t.mcc) && !!t.portalSync && ['queued', 'sending', 'retrying'].includes(t.portalSync.state) },
-  portalfail: { label: 'Portal – sync failed', desc: 'The portal did not take the decision – try again or check the request on the portal', f: t => (isPortal(t) || !!t.mcc) && !!t.portalSync && ['conflict', 'error', 'dead'].includes(t.portalSync.state) },
+  portalwait: { label: 'Portal – waiting for confirmation', desc: 'A decision is on its way to the portal (not confirmed yet)', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && !!t.portalSync && ['queued', 'sending', 'retrying'].includes(t.portalSync.state) },
+  portalfail: { label: 'Portal – sync failed', desc: 'The portal did not take the decision – try again or check the request on the portal', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && t.status !== 'Closed' && !!t.portalSync && ['conflict', 'error', 'dead'].includes(t.portalSync.state) },
   portaldirect: { label: 'Portal – changed on the portal', desc: 'Someone decided on the portal directly while the ticket was open here', f: t => isPortal(t) && !!t.portalDirect && openT(t) && !t.mergedInto },
   all: { label: 'All tickets', f: () => true }
 };
@@ -1684,7 +1710,16 @@ function inFolder(f, t) {
   if (f.group && t.group === f.group) return true;
   if ((f.domains || []).length && f.domains.includes(domainOf(t.requester.email))) return true;
   if (f.tag && (t.tags || []).some(x => x.toLowerCase() === f.tag.toLowerCase())) return true;
+  if ((f.parties || []).length && ticketParties(t).some(a => f.parties.some(d => a.endsWith('@' + d)))) return true;
+  if ((f.parties || []).includes(SMO_DOMAIN) && SMO.byTicket.has(t.no)) return true;
   return false;
+}
+// every address in the ticket's emails (from, to, cc – both directions); cached per message count
+function ticketParties(t) {
+  if (t._pk === t.msgs.length && t._parties) return t._parties;
+  const s = new Set(); for (const m of t.msgs) for (const a of emailsIn([m.fromEmail, m.to, m.cc].join(' '))) s.add(a);
+  if (t.requester && t.requester.email) s.add(String(t.requester.email).toLowerCase());
+  t._pk = t.msgs.length; t._parties = [...s]; return t._parties;
 }
 async function saveFolders(list) { await emit('settings', null, { section: 'folders', value: list }); }
 function folderDialog(f0) {
@@ -1694,16 +1729,18 @@ function folderDialog(f0) {
   const grp = el('select', {}, opt('', '— none —', f.group), DB.settings.groups.map(g => opt(g, g, f.group)));
   const doms = el('input', { type: 'text', dir: 'ltr', value: (f.domains || []).map(d => '@' + d).join(', '), placeholder: '@goodlife.com.eg, @deraya.net' });
   const tag = el('input', { type: 'text', value: f.tag || '', placeholder: 'optional' });
+  const parties = el('input', { type: 'text', dir: 'ltr', value: (f.parties || []).map(d => '@' + d).join(', '), placeholder: '@healpath.care' });
   openDialog(f0 ? 'Edit folder' : 'New folder', [
     el('label', {}, 'Folder name', name), el('div', {}, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Colour'), colors),
     el('div', { class: 'small muted' }, 'Tickets come into the folder when you move them there (ticket › Folder, or select tickets › Move to folder). Optionally also automatically:'),
-    el('label', {}, 'All tickets of group', grp), el('label', {}, 'All tickets from sender domains (comma-separated)', doms), el('label', {}, 'All tickets with tag', tag)],
+    el('label', {}, 'All tickets of group', grp), el('label', {}, 'All tickets from sender domains (comma-separated)', doms), el('label', {}, 'All tickets with tag', tag), el('label', {}, 'All tickets with any email from / to / in copy of these domains (both directions)', parties)],
     [f0 ? el('button', { class: 'btn danger', type: 'button', onclick: async () => { if (!confirm('Delete folder “' + f.name + '”? Tickets stay; only the folder goes.')) return; await saveFolders(folders().filter(x => x.id !== f.id)); closeDialog(); location.hash = '#/tickets'; } }, 'Delete folder') : null,
       el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'),
       el('button', { class: 'btn primary', type: 'button', onclick: async () => {
         f.name = name.value.trim(); if (!f.name) return name.focus();
         f.group = grp.value; f.tag = tag.value.trim();
         f.domains = doms.value.split(/[,;\s]+/).map(x => x.trim().toLowerCase().replace(/^@/, '')).filter(d => d && d.includes('.') && !isFreeMail(d));
+        f.parties = parties.value.split(/[,;\s]+/).map(x => x.trim().toLowerCase().replace(/^@/, '')).filter(d => d && d.includes('.') && !isFreeMail(d));
         const list = folders().filter(x => x.id !== f.id); list.push(f); await saveFolders(list); closeDialog();
         location.hash = '#/tickets?view=' + encodeURIComponent('f:' + f.id); toast('Folder saved for the whole team');
       } }, 'Save')]);
@@ -1732,6 +1769,9 @@ function folderPane(view) {
     link('awaiting', 'Replied – awaiting', cnt(t => VIEW_DEFS.awaiting.f(t)), { icon: '↩', title: VIEW_DEFS.awaiting.desc }),
     link('mine', 'Mine', cnt(t => VIEW_DEFS.mine.f(t)), { icon: '◔' }),
     link('unassigned', 'Unassigned', cnt(t => VIEW_DEFS.unassigned.f(t) && !t.mergedInto), { icon: '○' }),
+    canClose() ? (() => { const n = cnt(t => VIEW_DEFS.review.f(t)); return n ? link('review', 'Supervisor review', n, { icon: '☑', tone: 'warn', title: VIEW_DEFS.review.desc }) : null; })() : null,
+    ...['smoreplied', 'smowait'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'smoreplied' ? '🩺' : '⏳', tone: k === 'smoreplied' ? 'warn' : '', title: VIEW_DEFS[k].desc }) : null; }),
+    canClose() ? el('a', { href: '#/smo', title: 'SMO cases, outcomes and estimated cost avoided' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '📊'), 'SMO & savings') : null,
     link('custresp', 'Customer response', cnt(t => VIEW_DEFS.custresp.f(t)), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
     (() => { const n = cnt(t => needsMemberId(t)); return n ? link('needid', 'Needs member ID', n, { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }) : null; })(),
     ...['docsug', 'docdup', 'docreq'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'docdup' ? '⚠' : '📨', tone: k === 'docreq' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
@@ -1779,6 +1819,24 @@ function afterDone(no) {
   else { location.hash = ORIGIN.hash; toast(no + ' done – back to ' + ORIGIN.label); }
 }
 const isDone = s => s === 'Closed' || s === 'Resolved';
+/* ---- Closing (29 Nov 2026): agents decide (Approved / Partial / Pending / Rejected); a decision makes the ticket Answered
+   (status Resolved), which the server closes after AUTO_CLOSE_DAYS working days without a client reply. Only a Supervisor or
+   Admin closes by hand (with a reason) or reopens; the database refuses a manual "Closed" from anyone else. ---- */
+const AUTO_CLOSE_DAYS = 3;
+const canClose = () => !!ME && ['admin', 'supervisor'].includes(ME.role);
+const stName = s => s === 'Resolved' ? 'Answered' : s;
+const statusChoices = cur => DB.settings.statuses.filter(x => x !== 'Closed' || canClose() || x === cur);
+const CLOSE_REASONS = ['Answered – nothing more to do', 'Duplicate request', 'Not a request / spam', 'Handled outside the helpdesk (Outlook / phone)', 'Client asked to cancel', 'Other'];
+function closeTicketDialog(t, nos) {
+  if (!canClose()) return toast('Only a Supervisor or Admin can close tickets – send the decision instead (the ticket closes by itself)');
+  const list = nos || [t.no]; const r = el('select', { style: 'width:100%' }, CLOSE_REASONS.map(x => opt(x))); const note = el('input', { type: 'text', placeholder: 'Note (optional)', style: 'width:100%' });
+  openDialog('Close ' + (list.length > 1 ? list.length + ' tickets' : list[0]), [el('label', {}, 'Reason', r), el('label', {}, 'Note', note), el('p', { class: 'small muted' }, 'A closed ticket comes back only when the client sends something new – it reopens with the note "Reopened: client replied".')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      e.target.disabled = true;
+      try { for (const no of list) await emit('update', no, { status: 'Closed', _closeReason: r.value + (note.value.trim() ? ' – ' + note.value.trim() : ''), _closedBy: me() }); closeDialog(); toast(list.length + ' ticket(s) closed'); if (list.length === 1) afterDone(list[0]); else { LIST.sel.clear(); scheduleRender(); } }
+      catch (x) { e.target.disabled = false; toast('Not closed: ' + (x.message || x)); }
+    } }, 'Close')]);
+}
 function ticketList(r) {
   const view = r.params.get('view') || 'unresolved', q = r.params.get('q') || ''; const VD = viewDef(view);
   setOrigin('#/tickets?' + (r.params.toString() || 'view=unresolved'), VD.label);
@@ -1891,14 +1949,14 @@ function ticketList(r) {
     return el('div', { class: 'bulk', style: 'flex-basis:100%' },
       el('b', {}, `${n} selected`),
       el('select', { onchange: e => apply('agent', e.target.value) }, opt('', 'Assign to…'), agentsList().map(a => opt(a))),
-      el('select', { onchange: e => apply('status', e.target.value) }, opt('', 'Set status…'), DB.settings.statuses.map(s => opt(s))),
+      el('select', { onchange: e => apply('status', e.target.value) }, opt('', 'Set status…'), statusChoices().map(s => opt(s, stName(s)))),
       el('select', { onchange: e => apply('priority', e.target.value) }, opt('', 'Set priority…'), DB.settings.priorities.map(s => opt(s))),
       el('select', { onchange: e => apply('group', e.target.value) }, opt('', 'Set group…'), DB.settings.groups.map(s => opt(s))),
       el('select', { onchange: async e => { const v = e.target.value; if (v === '__new') { e.target.value = ''; return folderDialog(); } if (!v) return; const fd = folders().find(x => x.id === v); for (const no of sel) await emit('update', no, { folder: v === '__none' ? '' : v }); toast(`${n} ticket(s) ${v === '__none' ? 'taken out of their folder' : 'moved to ' + (fd ? fd.name : 'folder')}`); LIST.sel.clear(); draw(); } },
         opt('', 'Move to folder…'), folders().map(fd => opt(fd.id, '📁 ' + fd.name)), opt('__none', '— Remove from folder —'), opt('__new', '+ New folder…')),
       el('button', { class: 'btn sm', type: 'button', onclick: async () => { const tg = prompt('Add tag to selected tickets:'); if (!tg) return; for (const no of sel) { const t = DB.tickets.get(no); await emit('update', no, { tags: [...new Set([...t.tags, tg.trim()])] }); } LIST.sel.clear(); draw(); } }, 'Add tag'),
       n > 1 ? el('button', { class: 'btn sm', type: 'button', onclick: () => mergeDialog(sel) }, 'Merge') : null,
-      el('button', { class: 'btn sm', type: 'button', onclick: () => apply('status', 'Closed') }, 'Close'),
+      canClose() ? el('button', { class: 'btn sm', type: 'button', onclick: () => closeTicketDialog(null, sel) }, 'Close') : null,
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { LIST.sel.clear(); draw(); } }, 'Clear'));
   }
   function drawFilters() {
@@ -2106,6 +2164,155 @@ function docreqBanner(t) {
   if (d.stage === 'sent' && t.status === 'Pending') return ban('var(--soft,#eef6f4)', '📨 Card number and medical documents requested ' + fmtDate(d.at) + (d.mode === 'auto' ? ' (automatically)' : ' by ' + d.by) + ' – waiting for the client. Nothing more is sent automatically.');
   return null;
 }
+/* ======================= SMO (HealPath) – 29 Nov 2026 =======================
+   One SMO case per ticket (table smo_cases, every change kept in its history). Emails to / from @healpath.care open and move
+   the case by themselves (server). "Send to SMO" prepares the email for a person to check and send (Outlook queue, Sent Items
+   confirmation). "Probably needs SMO" is a hint from the 54 past cases – a person decides, nothing is sent automatically. */
+const SMO = { byTicket: new Map(), all: [], at: 0 };
+const SMO_STATUSES = ['Draft', 'Sent to SMO', 'Waiting for SMO', 'SMO replied', 'Closed'];
+const SMO_OUTCOMES = ['', 'Accepted after SMO', 'Rejected after SMO', 'Member refused SMO', 'Issued without SMO'];
+const SMO_REASONS = ['Unjustified protocol', 'Unjustified procedure', 'Suspected abuser', 'Uncovered procedure', 'Reimbursement (advanced protocol)', 'General consultation', 'Other'];
+const SMO_PROVIDERS = ['HealPath', 'MIH', 'Salam Kattameya', 'Cairo Specialized', 'Other'];
+const SMO_FIELDS = 'id,ticket,member,member_name,mobile,holder,contract,condition,reason,request,provider,doctor,specialty,status,outcome,member_status,sent_at,replied_at,amount_requested,amount_approved,months,handler,notes,source,created_at,created_by,updated_at,updated_by';
+async function loadSmo(force) {
+  if (!SB || !STORE.connected || (!force && Date.now() - SMO.at < 120000)) return; SMO.at = Date.now();
+  const { data, error } = await SB.from('smo_cases').select(SMO_FIELDS).order('id', { ascending: false }).limit(3000); if (error) throw error;
+  SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).map(c => [c.ticket, c])); if (force) scheduleRender();
+}
+// a hint from the register (40 of 54 cases "unjustified protocol"; biologics; polypharmacy) – pure, tested
+const SMO_BIOLOGIC = /cosentyx|secukinumab|skyrizi|risankizumab|simponi|golimumab|emgality|galcanezumab|humira|adalimumab|amgevita|hyrimoz|enbrel|etanercept|stelara|ustekinumab|taltz|ixekizumab|dupixent|dupilumab|xolair|omalizumab|nucala|mepolizumab|fasenra|aimovig|erenumab|ajovy|fremanezumab|remicade|infliximab|actemra|tocilizumab|cimzia|certolizumab|tremfya|guselkumab|rinvoq|upadacitinib|xeljanz|tofacitinib|olumiant|baricitinib|kevzara|orencia|abatacept|entyvio|vedolizumab|bimzelx|kesimpta/i;
+const SMO_DX = /ankylosing|spondyl|psoria|rheumatoid|\bRA\b|urticaria|ulcerative colitis|crohn|asthma|migraine|vitiligo|hidradenitis|interstitial lung|\bILD\b|eczema|atopic|angioedema/i;
+function smoHintOf(items, dx) {
+  const names = (items || []).map(x => String(x.name || x.item || '')), out = [];
+  const bio = names.filter(n => SMO_BIOLOGIC.test(n)); if (bio.length) out.push('biologic / specialty medicine: ' + bio.slice(0, 3).join(', '));
+  if (names.length >= 8) out.push(names.length + ' medicines (polypharmacy)');
+  const nj = (items || []).filter(x => x.final === 'NOT_JUSTIFIED').length; if (nj && SMO_DX.test(String(dx || ''))) out.push(nj + ' item(s) not justified for ' + String(dx).slice(0, 60));
+  return out;
+}
+function smoHint(t) {
+  const v = t.validation || {}; const items = (v.result && v.result.length ? v.result : (((t.aiRead || {}).data || {}).items || []));
+  return smoHintOf(items, v.diagnosis || (((t.aiRead || {}).data || {}).diagnosis) || '');
+}
+async function smoSave(t, ch) {
+  const cur = SMO.byTicket.get(t.no);
+  const q = cur ? SB.from('smo_cases').update({ ...ch, updated_by: me() }).eq('id', cur.id) : SB.from('smo_cases').insert({ ticket: t.no, member: t.member || '', member_name: t.memberName || '', mobile: t.mobile || '', holder: (t.validation || {}).holder || '', contract: (t.validation || {}).contract || '', status: 'Draft', source: 'helpdesk', created_by: me(), ...ch });
+  const { error } = await q; if (error) throw new Error(error.message);
+  await emit('note', t.no, { auto: true, html: '<b>SMO case ' + (cur ? 'updated' : 'opened') + '</b>: ' + esc(Object.entries(ch).filter(([k]) => k !== 'notes').map(([k, v]) => k + ' = ' + (v === null ? '—' : v)).join(', ')) });
+  await loadSmo(true);
+}
+function smoPanel(t) {
+  const c = SMO.byTicket.get(t.no), hint = c ? [] : smoHint(t);
+  if (!c && !hint.length && !ticketParties(t).some(a => isSmoAddr(a))) return el('div', { class: 'small', style: 'margin:6px 0' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Open an SMO case for this ticket (prepare the email to SMO)', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'));
+  const days = c && c.sent_at ? Math.round(((c.replied_at ? Date.parse(c.replied_at) : Date.now()) - Date.parse(c.sent_at)) / 864e5) : null;
+  return [el('h3', {}, 'SMO (HealPath)'), el('div', { class: 'decbox' },
+    !c ? el('div', { class: 'small', style: 'color:#8a5200' }, '🩺 Probably needs SMO: ' + (hint.length ? hint.join(' · ') : 'SMO is on the emails') + '. A suggestion only – you decide.') : null,
+    c ? el('div', { class: 'small' }, el('b', {}, c.status), c.outcome ? ' · ' + c.outcome : '', c.sent_at ? ' · sent ' + fmtDate(c.sent_at) : '', c.replied_at ? ' · replied ' + fmtDate(c.replied_at) : '', days != null ? ' · ' + days + ' day(s)' + (c.replied_at ? '' : ' waiting') : '') : null,
+    c && (c.condition || c.reason) ? el('div', { class: 'small muted' }, [c.condition, c.reason, c.provider].filter(Boolean).join(' · ')) : null,
+    c && (+c.amount_requested || +c.amount_approved) ? el('div', { class: 'small muted' }, 'Monthly requested ' + fmtEgp(+c.amount_requested || 0) + ' · approved ' + fmtEgp(+c.amount_approved || 0) + (c.months ? ' · ' + c.months + ' month(s)' : '')) : null,
+    el('div', { class: 'row', style: 'gap:6px;margin-top:6px' },
+      el('button', { class: 'btn sm' + (c ? '' : ' primary'), type: 'button', onclick: () => smoSendDialog(t) }, c && c.sent_at ? '✉ Email SMO again…' : '🩺 Send to SMO…'),
+      el('button', { class: 'btn sm', type: 'button', onclick: () => smoCaseDialog(t) }, c ? 'Edit case' : 'Open case only')))];
+}
+function smoCaseDialog(t) {
+  const c = SMO.byTicket.get(t.no) || {}; const F = {};
+  const inp = (k, label, type) => el('label', {}, label, F[k] = el('input', { type: type || 'text', value: c[k] ?? '', dir: 'auto', style: 'width:100%' }));
+  const sel2 = (k, label, list) => el('label', {}, label, F[k] = el('select', { style: 'width:100%' }, [...new Set([c[k] || '', ...list])].map(x => opt(x, x || '—', c[k] || ''))));
+  openDialog('🩺 SMO case – ' + t.no, [el('div', { class: 'g2' },
+      sel2('status', 'Status', SMO_STATUSES), sel2('outcome', 'SMO outcome', SMO_OUTCOMES),
+      inp('condition', 'Diagnosis / condition'), sel2('reason', 'Reason for SMO', SMO_REASONS),
+      inp('request', 'Request (medicine / service)'), sel2('provider', 'SMO provider', SMO_PROVIDERS),
+      inp('doctor', 'Doctor'), inp('specialty', 'Specialty'),
+      inp('amount_requested', 'Monthly amount requested (EGP)', 'number'), inp('amount_approved', 'Monthly amount approved (EGP)', 'number'),
+      inp('months', 'Months', 'number'), inp('member_status', 'Member status (e.g. refused, no show)'),
+      inp('handler', 'Handler'), inp('notes', 'Notes')),
+    el('p', { class: 'small muted' }, 'Sent / replied dates fill by themselves from the SMO emails. Every change is kept in the case history. "Estimated cost avoided" = monthly requested − approved, × months (rejected after SMO: all of it).')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      e.target.disabled = true; const ch = {};
+      for (const [k, x] of Object.entries(F)) { let v = x.value.trim(); if (['amount_requested', 'amount_approved', 'months'].includes(k)) v = v === '' ? null : +v; if ((c[k] ?? '') !== (v ?? '') && !(c[k] == null && v === '')) ch[k] = v; }
+      if (!c.handler && !ch.handler) ch.handler = me();
+      try { if (Object.keys(ch).length || !c.id) await smoSave(t, ch); closeDialog(); toast('SMO case saved'); } catch (x) { e.target.disabled = false; toast('Not saved: ' + (x.message || x)); }
+    } }, 'Save')], 'min(760px,calc(100vw - 16px))');
+}
+// the email to SMO: case details + the ticket's own files; a person checks the text and the recipients, then sends (Outlook queue)
+function smoSendDialog(t) {
+  const addr = (DB.settings.smo && DB.settings.smo.address) || 'smo@' + SMO_DOMAIN;
+  const v = t.validation || {}, items = (v.result || []).map(x => x.name).filter(Boolean);
+  const files = filesOf(t); const pick = new Set(files.map(a => a.path));
+  const to = el('input', { type: 'text', dir: 'ltr', value: addr, style: 'width:100%' }), cc = el('input', { type: 'text', dir: 'ltr', value: '', placeholder: 'optional', style: 'width:100%' });
+  const subj = el('input', { type: 'text', dir: 'auto', style: 'width:100%', value: 'SMO request – ' + (t.memberName || 'member') + ' – ' + (t.member || '') + ' [' + t.no + ']' });
+  const why = el('input', { type: 'text', dir: 'auto', style: 'width:100%', value: (SMO.byTicket.get(t.no) || {}).reason || 'Unjustified protocol' });
+  const body = el('textarea', { rows: 12, dir: 'auto', style: 'width:100%' }, ['Dear SMO team,', '', 'Kindly review the following case and send us your report:', '',
+    'Member: ' + (t.memberName || '…') + ' – card no. ' + (t.member || '…'), 'Mobile: ' + (t.mobile || '…'), 'Policy holder: ' + (v.holder || '…') + (v.contract ? ' – contract ' + v.contract : ''),
+    'Diagnosis: ' + (v.diagnosis || '…'), 'Requested medicines / service: ' + (items.length ? items.join(', ') : '…'), 'Reason for SMO: {{reason}}', '', 'The prescription and the medical reports are attached.', '', 'Our reference: ' + t.no].join('\n'));
+  const fl = el('div', { class: 'small' }, files.length ? files.map(a => el('label', { class: 'row', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: true, onchange: e => e.target.checked ? pick.add(a.path) : pick.delete(a.path) }), a.name + ' (' + fmtSize(+a.size || 0) + ')')) : 'No files in this ticket');
+  openDialog('🩺 Send to SMO – ' + t.no, [el('label', {}, 'To', to), el('label', {}, 'Cc', cc), el('label', {}, 'Subject', subj), el('label', {}, 'Reason for SMO', why), el('label', {}, 'Text', body), el('div', {}, el('b', { class: 'small' }, 'Attachments'), fl),
+    el('p', { class: 'small muted' }, 'A new email (not a reply to the client). Outlook sends it; the SMO reply joins this ticket by the ticket number in the subject. Nothing goes until you press Send.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      const T = to.value.trim(); if (!/@/.test(T)) return to.focus();
+      if (!confirm('Send this case to ' + T + '?')) return;
+      e.target.disabled = true;
+      try {
+        const html = '<div dir="auto" style="font-family:Arial,sans-serif;font-size:11pt">' + textToHtml(body.value.replace('{{reason}}', why.value.trim())) + '<br><br>' + fillPlaceholders(DB.settings.signature.EN || '', t) + '</div>';
+        const outId = await queueReply(t, { to: T, cc: cc.value.trim(), subject: subj.value.trim(), html, files: [], reuseAtts: files.filter(a => pick.has(a.path)), exact: true, newEmail: true, fixedId: 'out_smo_' + t.no.replace(/\W/g, '') + '_' + (((SMO.byTicket.get(t.no) || {}).sent_at ? 'r' + Date.now().toString(36) : '1')) });
+        const c = SMO.byTicket.get(t.no);
+        await smoSave(t, { status: c && SMO_STATUSES.indexOf(c.status) > 1 ? c.status : 'Sent to SMO', reason: why.value.trim() || null, ...(c && c.sent_at ? {} : { sent_at: new Date().toISOString() }), ...(c && c.handler ? {} : { handler: me() }) });
+        closeDialog(); toast('Queued for Outlook (' + outId + ')');
+      } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); }
+    } }, 'Send')], 'min(820px,calc(100vw - 16px))');
+}
+/* ---- SMO & savings dashboard (Supervisor / Admin): one server call, the same numbers as the monthly report ---- */
+function smoView() {
+  const root = el('div', { class: 'panel', style: 'max-width:1200px' });
+  if (!canClose()) { root.append(el('p', {}, 'SMO & savings is for Supervisors and Admins.')); return { el: root, update: () => { } }; }
+  const now = new Date(), y0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1));
+  const fromIn = el('input', { type: 'date', value: y0.toISOString().slice(0, 10) }), toIn = el('input', { type: 'date', value: new Date(Date.now() + 864e5).toISOString().slice(0, 10) });
+  const out = el('div', {}, el('p', { class: 'muted' }, 'Loading…')); let R = null;
+  const tile = (l, v, sub) => el('div', { class: 'kpi', style: 'border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:150px' }, el('div', { class: 'small muted' }, l), el('div', { style: 'font-size:22px;font-weight:700' }, v), sub ? el('div', { class: 'small muted' }, sub) : null);
+  const bars = (title, rows) => { const mx = Math.max(1, ...rows.map(r => r[1])); return el('div', { style: 'min-width:260px;flex:1' }, el('h3', {}, title), rows.length ? rows.map(([k, v, txt]) => el('div', { class: 'small', style: 'display:grid;grid-template-columns:150px 1fr 70px;gap:6px;align-items:center;margin:2px 0' }, el('span', { title: k, style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, k), el('span', { style: 'background:var(--accent);height:10px;border-radius:5px;width:' + Math.max(2, Math.round(v / mx * 100)) + '%' }), el('span', { style: 'text-align:right' }, txt || String(v)))) : el('p', { class: 'small muted' }, 'No data')); };
+  const group = (list, key) => { const m = new Map(); for (const x of list) { const k = (typeof key === 'function' ? key(x) : x[key]) || '—'; m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10); };
+  const sumBy = (list, key, val) => { const m = new Map(); for (const x of list) { const k = key(x) || '—'; m.set(k, (m.get(k) || 0) + (+val(x) || 0)); } return [...m.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]))); };
+  const draw = () => {
+    const S = R.smo, CA = R.costAvoided, ans = S.filter(x => x.replied_at), d = ans.map(x => +x.days).filter(x => x >= 0).sort((a, b) => a - b);
+    const acc = S.filter(x => x.outcome === 'Accepted after SMO').length, rej = S.filter(x => x.outcome === 'Rejected after SMO').length;
+    const smoAv = S.reduce((s, x) => s + (+x.avoided || 0), 0), valAv = CA.reduce((s, x) => s + (+x.amount || 0), 0), unpriced = CA.filter(x => !(+x.amount > 0)).length;
+    const decTot = {}; for (const m of Object.values(R.decisions)) for (const [k, v] of Object.entries(m)) decTot[k] = (decTot[k] || 0) + v;
+    const FL = { NOT_COVERED: 'Not covered (exclusion)', NOT_COVERED_DX: 'Not covered for the diagnosis', NOT_JUSTIFIED: 'Not medically justified' };
+    out.replaceChildren(
+      el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:8px 0' },
+        tile('Cases sent to SMO', S.length, S.filter(x => ['Sent to SMO', 'Waiting for SMO'].includes(x.status)).length + ' waiting · ' + S.filter(x => x.status === 'SMO replied').length + ' replied'),
+        tile('SMO reply time', d.length ? d[Math.floor(d.length / 2)] + ' days' : '—', 'median of ' + d.length + ' answered'),
+        tile('SMO outcome', acc + rej ? Math.round(rej / (acc + rej) * 100) + '% rejected' : '—', acc + ' accepted · ' + rej + ' rejected · ' + S.filter(x => x.outcome === 'Member refused SMO').length + ' member refused'),
+        tile('Cost avoided – SMO', fmtEgp(smoAv), 'needs the monthly amounts on each case'),
+        tile('Cost avoided – our validation', fmtEgp(valAv), CA.length + ' refused item(s)' + (unpriced ? ' · ' + unpriced + ' without a price' : '')),
+        tile('Decisions', Object.values(decTot).reduce((a, b) => a + b, 0), Object.entries(decTot).map(([k, v]) => (k === 'Partially approved' ? 'Partial' : k) + ' ' + v).join(' · '))),
+      el('div', { class: 'row', style: 'gap:18px;flex-wrap:wrap;align-items:flex-start' },
+        bars('SMO cases by month', sumBy(S, x => String(x.sent_at || x.created_at).slice(0, 7), () => 1).map(([k, v]) => [k, v])),
+        bars('By diagnosis', group(S, 'condition')), bars('By reason', group(S, 'reason')), bars('By SMO provider', group(S, 'provider')),
+        bars('By policy holder', group(S, 'holder')), bars('By handler', group(S, x => String(x.handler || '').trim().toLowerCase().replace(/^./, c => c.toUpperCase()))),
+        bars('Cost avoided by month (validation)', sumBy(CA, x => String(x.decided_at).slice(0, 7), x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
+        bars('Cost avoided by reason (validation)', sumBy(CA, x => FL[x.final] || x.final, x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
+        bars('Decisions by month', Object.entries(R.decisions).sort().map(([m, o]) => [m, Object.values(o).reduce((a, b) => a + b, 0), Object.entries(o).map(([k, v]) => (k[0]) + v).join(' ')]))),
+      el('h3', {}, 'SMO cases'),
+      el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ['Ticket', 'Member', 'Diagnosis', 'Reason', 'Provider', 'Status', 'Outcome', 'Sent', 'Days', 'Avoided', 'Handler'].map(h => el('th', {}, h)))),
+        el('tbody', {}, S.slice(0, 300).map(x => el('tr', {}, el('td', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : '—'), el('td', {}, x.member_name || x.member || ''), el('td', {}, x.condition || ''), el('td', {}, x.reason || ''), el('td', {}, x.provider || ''), el('td', {}, x.status), el('td', {}, x.outcome || ''), el('td', {}, x.sent_at ? fmtDate(x.sent_at) : ''), el('td', {}, String(x.days ?? '')), el('td', {}, x.avoided ? fmtEgp(x.avoided) : ''), el('td', {}, x.handler || '')))))),
+      el('p', { class: 'small muted' }, 'Cost avoided is an ESTIMATE, not cash. Validation: each item our team did not approve (not covered, not covered for the diagnosis, not medically justified) × the usual monthly cost of that medicine in the GlobeMed files × the months asked (1–12); the same member and medicine count once a year; alternatives, acute items and pending items count 0. SMO: rejected after SMO = monthly requested × months; accepted for less = the difference × months.'));
+  };
+  const load = async (exp) => {
+    out.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
+    try { R = await portalCall({ action: 'smo_report', from: new Date(fromIn.value).toISOString(), to: new Date(toIn.value).toISOString(), export: !!exp }); draw(); } catch (x) { out.replaceChildren(el('p', { class: 'small' }, 'Could not load: ' + (x.message || x))); }
+  };
+  const exportX = async () => { await load(true); if (!R) return; await emit('audit', null, { what: 'SMO & savings exported (' + fromIn.value + ' – ' + toIn.value + ')' }).catch(() => { });
+    xlsxDownload('SMO-and-cost-avoided-' + fromIn.value + '_' + toIn.value + '.xlsx', [{ name: 'SMO cases', rows: R.smo.map(x => ({ Ticket: x.ticket || '', Member: x.member || '', Name: x.member_name || '', Holder: x.holder || '', Diagnosis: x.condition || '', Reason: x.reason || '', Request: x.request || '', Provider: x.provider || '', Status: x.status, Outcome: x.outcome || '', Sent: x.sent_at || '', Replied: x.replied_at || '', Days: x.days, 'Monthly requested': x.amount_requested, 'Monthly approved': x.amount_approved, Months: x.months, 'Cost avoided': x.avoided, Handler: x.handler || '', Source: x.source })) },
+      { name: 'Cost avoided (validation)', rows: R.costAvoided.map(x => ({ Ticket: x.ticket, Answered: x.decided_at, Decision: x.decision, Member: x.member, Holder: x.holder, Item: x.item, Code: x.code || '', 'Our validation': x.final, Months: x.months, 'Usual monthly cost': x.monthly_cost, 'Cost avoided': x.amount })) },
+      { name: 'Decisions by month', rows: Object.entries(R.decisions).sort().map(([m, o]) => ({ Month: m, ...o })) }]); };
+  const isAdm = ME && ME.role === 'admin';
+  const rTo = el('input', { type: 'text', dir: 'ltr', placeholder: 'name@sarwa.life; …', style: 'min-width:260px' });
+  root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel')),
+    out, isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Monthly email (internal)'), el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'To ', rTo, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { try { await portalCall({ action: 'smo_report_config', to: rTo.value }); toast('Saved – sent on the 1st at 07:00 Cairo'); } catch (x) { toast(x.message || x); } } }, 'Save')), el('p', { class: 'small muted' }, 'Internal @sarwa.life / @sarwa.insurance addresses only. Last month\'s SMO cases and cost avoided, two Excel files.')) : null);
+  emit('audit', null, { what: 'SMO & savings opened' }).catch(() => { });
+  load().then(() => { if (R && R.config) rTo.value = R.config.to || ''; });
+  return { el: root, update: () => { } };
+}
 function replySubject(t) { let s = String(t.subject || '').trim(); if (!/^(re|رد)\s*:/i.test(s)) s = 'RE: ' + s; if (!s.includes(t.no)) s += ` [${t.no}]`; return s; }
 // who of the proposed Reply All list is not in the typed To / Cc (the agent removed them in the reply box)
 function removedFrom(prop, to, cc) {
@@ -2144,7 +2351,7 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
   // copy of the original text (fwdHtml) and its attachments (fwdPaths)
   const fwdAtts = forward ? (forward.msg.atts || []).filter(a => a.path && !a.inline) : [];
   for (const a of fwdAtts) atts.push(a);
-  const job = { outId, ticket: t.no, to, cc: cc || '', replyAll: !exact, ...(exact ? { exact: true } : {}), proposed: prop ? { to: prop.to, cc: prop.cc } : null, removed, subject, html, replyToMid: forward ? forward.msg.mid || '' : lastIn ? lastIn.mid || '' : '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), attachmentCids: atts.map(a => a.cid || ''), mailbox: DB.settings.general.mailbox, queuedBy: me(), queuedAt: new Date().toISOString(),
+  const job = { outId, ticket: t.no, to, cc: cc || '', replyAll: !exact, ...(exact ? { exact: true } : {}), proposed: prop ? { to: prop.to, cc: prop.cc } : null, removed, subject, html, replyToMid: forward ? forward.msg.mid || '' : newEmail ? '' : lastIn ? lastIn.mid || '' : '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), attachmentCids: atts.map(a => a.cid || ''), mailbox: DB.settings.general.mailbox, queuedBy: me(), queuedAt: new Date().toISOString(),
     ...(forward ? { forward: true, fwdHtml: forward.html, fwdPaths: fwdAtts.map(a => a.path) } : {}),
     // New email (26 Nov 2026): Bcc, and Schedule send (the queue holds it until sendAt) – only on new emails
     ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true } : {}), ...(docreq ? { docreq: true } : {}) };
@@ -2433,10 +2640,11 @@ function ticketView(r) {
         el('button', { class: 'btn sm primary', type: 'button', onclick: () => validationDialog(no) }, t.validation ? '✓ Validation' : 'Validate medicines'),
         el('button', { class: 'btn sm', type: 'button', onclick: () => mergeDialog([no]) }, 'Merge'),
         el('button', { class: 'btn sm', type: 'button', title: 'Every action on this ticket with its details – who did what and when, including who opened it', onclick: () => activityDialog(no) }, '🕘 Activity ', el('span', { class: 'pill p-muted', style: 'font-size:11px;padding:0 6px' }, String([...STORE.events.values()].filter(e => e.t === no).length))),
-        t.status !== 'Closed' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => {
+        !canClose() ? (t.status === 'Resolved' ? el('span', { class: 'small muted', title: 'Answered tickets close by themselves after ' + AUTO_CLOSE_DAYS + ' working days without a client reply; a Supervisor or Admin can close earlier' }, 'Answered – closes by itself') : null)
+        : t.status !== 'Closed' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => {
           // a portal request stays open on the portal until a decision is sent – closing only here would leave it there
           if (isPortal(t) && !PORTAL_FINAL.includes(+t.portal.statusCode) && !confirm('Portal request #' + t.portal.requestId + ' is still "' + (t.portal.statusName || 'open') + '" on the portal.\n\nUse the Decision buttons to answer it through the portal. Close this ticket here only (the portal stays open)?')) return;
-          try { await emit('update', no, { status: 'Closed' }); afterDone(no); } catch { } } }, 'Close ticket') : el('button', { class: 'btn sm', type: 'button', onclick: () => emit('update', no, { status: 'Open' }) }, 'Reopen'),
+          closeTicketDialog(t); } }, 'Close ticket') : el('button', { class: 'btn sm', type: 'button', onclick: () => emit('update', no, { status: 'Open', _reopenedBy: me() }) }, 'Reopen'),
         el('div', { style: 'flex:1' }),
         prev ? el('a', { class: 'btn sm', href: '#/t/' + prev, title: 'Previous ticket' }, '‹') : null, next ? el('a', { class: 'btn sm', href: '#/t/' + next, title: 'Next ticket' }, '›') : null),
       t.mergedInto ? el('div', { class: 'banner', style: 'border-radius:8px' }, 'This ticket was merged into ', el('a', { href: '#/t/' + t.mergedInto }, t.mergedInto)) : null,
@@ -2449,7 +2657,7 @@ function ticketView(r) {
         h.bothPortal ? el('span', { class: 'small' }, ' Two portal requests: each needs its own answer on the portal (e.g. Rejected – "Duplicate request" on the newer one); not merged.')
           : el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', onclick: () => mergeDialog([t.no, h.o.no]) }, 'Merge…'))),
       attMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Attachment missing or failed to load'), ' – ' + attMissAt(t).flatMap(m => attProblems(m).map(p => p.name)).join(', ') + '. See the email below (Retry), nothing was deleted.') : null,
-      el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'muted' }, t.no), el('span', { class: stCls(t.status) }, t.status), el('span', { class: 'pri pri-' + t.priority }, t.priority), t.tags.map(x => el('span', { class: 'tag' }, '#' + x))),
+      el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'muted' }, t.no), el('span', { class: stCls(t.status) }, stName(t.status)), el('span', { class: 'pri pri-' + t.priority }, t.priority), t.tags.map(x => el('span', { class: 'tag' }, '#' + x))),
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
   function drawThread() {
@@ -2479,10 +2687,11 @@ function ticketView(r) {
       portalRulesBox(t),
       portalHistoryBox(t),
       icarePanel(t),
+      smoPanel(t),
       decisionPanel(t),
       cyclePanel(t),
       el('h3', {}, 'Properties'),
-      el('div', { class: 'f' }, el('label', { for: 'f-status' }, 'Status'), sel('status', S.statuses)),
+      el('div', { class: 'f' }, el('label', { for: 'f-status' }, 'Status'), sel('status', statusChoices(t.status))),
       el('div', { class: 'f' }, el('label', { for: 'f-priority' }, 'Priority'), sel('priority', S.priorities)),
       el('div', { class: 'f' }, el('label', { for: 'f-type' }, 'Type'), sel('type', S.types, '—')),
       el('div', { class: 'f' }, el('label', { for: 'f-group' }, 'Group'), sel('group', S.groups, '—')),
@@ -2516,7 +2725,7 @@ function ticketView(r) {
       el('h3', {}, 'Requester'),
       el('div', { class: 'row', style: 'flex-wrap:nowrap' }, avatar(t.requester.name || t.requester.email), el('div', { style: 'min-width:0' }, el('div', { dir: 'auto', style: 'font-weight:600' }, t.requester.name || '—'), el('div', { class: 'small muted', style: 'overflow-wrap:anywhere' }, t.requester.email || ''))),
       (() => { const P = participantsOf(t).filter(([e]) => e !== String(t.requester.email || '').toLowerCase()); return P.length ? el('div', { style: 'margin-top:8px' }, el('div', { class: 'small muted' }, 'In copy (' + P.length + ') – replies go to all of them'), P.map(([e, n]) => el('div', { class: 'small', style: 'overflow-wrap:anywhere' }, n && n !== e ? n + ' · ' : '', el('span', { class: 'muted' }, e)))) : null; })(),
-      other.length ? el('div', { style: 'margin-top:8px' }, el('div', { class: 'small muted' }, 'Other tickets (same sender or member)'), other.map(x => el('div', { class: 'small' }, el('a', { href: '#/t/' + x.no }, x.no), ' ', el('span', { class: stCls(x.status) }, x.status), ' ', el('span', { dir: 'auto' }, x.subject.slice(0, 50))))) : null,
+      other.length ? el('div', { style: 'margin-top:8px' }, el('div', { class: 'small muted' }, 'Other tickets (same sender or member)'), other.map(x => el('div', { class: 'small' }, el('a', { href: '#/t/' + x.no }, x.no), ' ', el('span', { class: stCls(x.status) }, stName(x.status)), ' ', el('span', { dir: 'auto' }, x.subject.slice(0, 50))))) : null,
       el('h3', {}, 'Activity'),
       el('div', {}, [...t.timeline].reverse().slice(0, 40).map(x => el('div', { class: 'tline' }, el('div', { style: 'color:var(--text)' }, x.text), (x.by || '') + ' · ' + fmtDate(x.ts)))));
   }
@@ -3079,7 +3288,7 @@ function adminView(r) {
       const act = async (body2, okMsg) => { try { await teamCall(body2); await loadTeam(); DB = fold(); toast(okMsg); render(true); } catch (e) { toast(e.message); } };
       body.replaceChildren(...TEAM.map(p => el('tr', {},
         el('td', {}, el('div', { class: 'row', style: 'flex-wrap:nowrap' }, avatar(p.name || p.email, true), el('div', {}, el('b', {}, p.name || '—'), el('div', { class: 'small muted' }, p.email)))),
-        el('td', {}, isAdmin ? el('select', { 'aria-label': 'Role', onchange: e => act({ action: 'update', user_id: p.id, role: e.target.value }, 'Role changed') }, opt('agent', 'Agent', p.role), opt('admin', 'Admin', p.role)) : (ROLE_LABEL[p.role] || 'Agent')),
+        el('td', {}, isAdmin ? el('select', { 'aria-label': 'Role', onchange: e => act({ action: 'update', user_id: p.id, role: e.target.value }, 'Role changed') }, opt('agent', 'Agent', p.role), opt('supervisor', 'Supervisor (closes / reopens, reviews, reports)', p.role), opt('admin', 'Admin', p.role)) : (ROLE_LABEL[p.role] || 'Agent')),
         el('td', { style: 'position:relative' }, groupPicker(p)),
         el('td', {}, isAdmin || p.id === ME.id ? el('button', { class: 'btn sm', type: 'button', title: 'Switch auto-assign for this agent', onclick: async () => { await setAvail(p.id, !availOf(p)); render(true); } }, availOf(p) ? '🟢 On' : '⚪ Off') : (availOf(p) ? '🟢 On' : '⚪ Off')),
         el('td', {}, p.active ? el('span', { class: 'pill p-ok' }, 'Active') : el('span', { class: 'pill p-muted' }, 'Disabled')),
@@ -3094,7 +3303,7 @@ function adminView(r) {
         isAdmin ? el('div', { class: 'row', style: 'margin-top:10px' }, el('button', { class: 'btn primary', type: 'button', onclick: () => save('agentGroups', groups) }, 'Save groups')) : null,
         isAdmin ? el('div', { class: 'panel', style: 'margin-top:16px;background:var(--surface-2)' }, el('h2', {}, 'Add a team member'),
           el('div', { class: 'g2' }, inp('name', 'Name'), inp('email', 'Work email', 'email', { placeholder: 'name@sarwa.life', dir: 'ltr' })),
-          el('div', { class: 'g2', style: 'margin-top:8px' }, inp('password', 'First password (8+ characters)', 'text', { autocomplete: 'off' }), el('label', {}, 'Role', nf.role = el('select', {}, opt('agent', 'Agent', 'agent'), opt('admin', 'Admin', 'agent')))),
+          el('div', { class: 'g2', style: 'margin-top:8px' }, inp('password', 'First password (8+ characters)', 'text', { autocomplete: 'off' }), el('label', {}, 'Role', nf.role = el('select', {}, opt('agent', 'Agent', 'agent'), opt('supervisor', 'Supervisor', 'agent'), opt('admin', 'Admin', 'agent')))),
           el('p', { class: 'small muted' }, 'Give them the link of this app, their email and this first password; they can change it from the account menu (top right).'),
           el('button', { class: 'btn primary', type: 'button', onclick: () => { const b = { action: 'create', name: nf.name.value.trim(), email: nf.email.value.trim(), password: nf.password.value, role: nf.role.value }; if (!b.name || !b.email) return toast('Name and email are required'); act(b, 'Team member added'); } }, 'Add member')) : el('p', { class: 'small muted' }, 'Only an admin can add or change team members.')];
     },
@@ -3199,7 +3408,7 @@ function adminView(r) {
   const root = el('div', { class: 'adm' }, el('nav', { 'aria-label': 'Admin sections' }, SECS.map(([k, l]) => el('a', { href: '#/admin/' + k, class: k === sec ? 'on' : '' }, l))), panel);
   return { el: root, update: null };
 }
-const VIEWS = { tickets: ticketList, t: ticketView, dashboard, ignored: ignoredView, contacts: contactsView, reports: reportsView, admin: adminView, ph: portalHistoryView };
+const VIEWS = { tickets: ticketList, t: ticketView, dashboard, ignored: ignoredView, contacts: contactsView, reports: reportsView, admin: adminView, ph: portalHistoryView, smo: smoView };
 
 /* =====================================================================
    Chronic medication validation (Sarwa rules – from the Chronic Medication Review Module spec)
@@ -3416,7 +3625,7 @@ async function xlsxDownload(name, sheets) {   // sheets: [{ name, rows: [ {col: 
   XLSX.writeFile(wb, `${name}-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 /* ---------------- PSP: EOB (Explanation of Benefits) approvals ---------------- */
-const ROLE_LABEL = { admin: 'Admin', assessor: 'Agent', agent: 'Agent' };
+const ROLE_LABEL = { admin: 'Admin', supervisor: 'Supervisor', assessor: 'Agent', agent: 'Agent' };
 const canEOB = () => !!ME;   // agents are the assessors: any team member uploads the EOB
 const isPSP = t => (t.tags || []).some(x => /^\s*psp\s*$/i.test(x));
 // the reply box's list: when a limit is exhausted, its reply comes first (★) – then the usual canned responses
@@ -4210,7 +4419,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
   // a medical decision needs a verified member card (Pending – e.g. asking for the right card – is always allowed)
   if (d !== 'Pending' && !opts.cardOk) { const go = () => portalDecisionDialog(DB.tickets.get(t.no), d, preset, { ...opts, cardOk: true }); cardGate(t, go).then(ok => { if (ok) go(); }); return; }
   const D = DECISIONS[d];
-  if (D.status === 'Closed' && isPSP(t) && !(t.eobs || []).length) return toast('PSP ticket ' + t.no + ': upload the EOB approval first (PSP panel on the right)');
+  if (isDone(D.status) && isPSP(t) && !(t.eobs || []).length) return toast('PSP ticket ' + t.no + ': upload the EOB approval first (PSP panel on the right)');
   if (portalBusy(t)) return toast('A decision for ' + t.no + ' is already on its way to the portal');
   const list0 = d === 'Pending' ? PENDING_REASONS : REJECT_REASONS;
   const reason = el('select', { style: 'width:100%' }, d === 'Approved' ? [] : [opt('', d === 'Pending' ? '— choose the reason (required) —' : d === 'Partially approved' ? '— reason for the items not approved —' : '— rejection reason —', '')].concat(list0.map(x => opt(x, (d === 'Pending' ? 'Pending – ' : '') + x, PR_LEGACY[preset] || preset || ''))));
@@ -4230,7 +4439,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
     if (!edited) msg.value = d === 'Pending' ? portalText(t, 'Pending', { list: missing.value.trim() || ('- ' + ((t.lang === 'EN' ? reason.value : PR_AR[reason.value]) || '…')) }) : portalText(t, d, { reason: [reason.value, d !== 'Approved' ? note.value.trim() : ''].filter(Boolean).join(' – '), note: d === 'Approved' ? note.value.trim() : '' });
     msgBox.hidden = internal(); drawPrev();
     if (goBtn) goBtn.textContent = internal() ? 'Set Pending (internal)' : (PORTAL_DRY ? 'Preview (dry run) – ' : !portalLiveOk(t) ? 'Preview (not live) – ' : 'Send to the portal – ') + d;
-    hint.textContent = internal() ? 'Internal only: the ticket goes to Pending – ' + reason.value + '. Nothing is sent to the portal or the member.' : D.status === 'Closed' ? 'The portal records the decision and sends this message to ' + portalRecipient(t) + '. The ticket closes when the portal confirms.' : 'The portal keeps the request Pending and sends this request to ' + portalRecipient(t) + '. The ticket goes to Pending – reason when the portal confirms; the member\'s answer reopens it (customer_response).';
+    hint.textContent = internal() ? 'Internal only: the ticket goes to Pending – ' + reason.value + '. Nothing is sent to the portal or the member.' : isDone(D.status) ? 'The portal records the decision and sends this message to ' + portalRecipient(t) + '. The ticket closes when the portal confirms.' : 'The portal keeps the request Pending and sends this request to ' + portalRecipient(t) + '. The ticket goes to Pending – reason when the portal confirms; the member\'s answer reopens it (customer_response).';
   };
   const hint = el('div', { class: 'small muted' }); let goBtn = null;
   [reason, note, missing].forEach(x => x.addEventListener(x.tagName === 'SELECT' ? 'change' : 'input', refresh));
@@ -4659,10 +4868,10 @@ function portalHistoryView(r) {
 /* ---------------- Decision on the request: Approved / Partially approved → closed, Pending (with the reason) → pending,
    Rejected (with the reason, e.g. item not covered) → closed. Suggested from the medicine validation. ---------------- */
 const DECISIONS = {
-  Approved: { icon: '✓', c: '#1b7344', bg: 'var(--ok-bg)', status: 'Closed', ar: 'معتمد' },
-  'Partially approved': { icon: '◐', c: '#1d5ca8', bg: 'var(--info-bg)', status: 'Closed', ar: 'معتمد جزئياً' },
+  Approved: { icon: '✓', c: '#1b7344', bg: 'var(--ok-bg)', status: 'Resolved', ar: 'معتمد' },
+  'Partially approved': { icon: '◐', c: '#1d5ca8', bg: 'var(--info-bg)', status: 'Resolved', ar: 'معتمد جزئياً' },
   Pending: { icon: '⏸', c: '#8a5200', bg: 'var(--warn-bg)', status: 'Pending', ar: 'معلق' },
-  Rejected: { icon: '✕', c: '#b0281c', bg: 'var(--bad-bg)', status: 'Closed', ar: 'مرفوض' }
+  Rejected: { icon: '✕', c: '#b0281c', bg: 'var(--bad-bg)', status: 'Resolved', ar: 'مرفوض' }
 };
 /* ---- Pending cycle: Pending is always "Pending – <reason>"; the reason is mandatory and decides the sub-folder.
    Customer-facing reasons get a request email (Reply All), reminders and – with no answer – an automatic close. ---- */
@@ -5063,7 +5272,7 @@ function decisionDialog(t, d, preset, cardDone) {
   const note = el('textarea', { rows: 3, dir: 'auto', style: 'width:100%', placeholder: d === 'Pending' ? 'What exactly is missing / who we are waiting for (shown in the ticket)' : d === 'Rejected' ? 'Short justification, e.g. “Zinctron – zinc supplement, not covered under the chronic benefit”' : 'Optional note' }, t.decision === d ? (t.decisionNote || '') : '');
   const D = DECISIONS[d];
   openDialog(D.icon + ' ' + d + ' – ' + t.no, [
-    el('div', { class: 'small muted' }, d === 'Pending' ? 'The ticket becomes Pending (SLA paused) until the reason is cleared.' : 'The ticket will be closed with this decision' + (isPSP(t) && !(t.eobs || []).length ? ' – PSP tickets need the EOB approval first.' : '.')),
+    el('div', { class: 'small muted' }, d === 'Pending' ? 'The ticket becomes Pending (SLA paused) until the reason is cleared.' : 'The ticket becomes Answered with this decision and closes by itself after ' + AUTO_CLOSE_DAYS + ' working days without a client reply' + (isPSP(t) && !(t.eobs || []).length ? ' – PSP tickets need the EOB approval first.' : '.')),
     needs ? el('label', {}, d === 'Pending' ? 'Pending reason' : d === 'Rejected' ? 'Rejection reason' : 'Reason for the rejected items', reason) : null,
     el('label', {}, 'Note', note)],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', style: 'background:' + D.c + ';border-color:' + D.c, onclick: async e => {
@@ -5080,20 +5289,23 @@ function decisionPanel(t) {
   const cur = t.decision && DECISIONS[t.decision] ? t.decision : ''; const sug = suggestedDecision(t);
   const SHORT = { Approved: 'Approved', 'Partially approved': 'Partial', Pending: 'Pending', Rejected: 'Rejected' };
   const btn = d => { const D = DECISIONS[d], on = cur === d;
-    return el('button', { class: 'decbtn' + (on ? ' on' : ''), type: 'button', style: '--c:' + D.c, title: d + ' – ' + D.ar + (D.status === 'Closed' ? ' (closes the ticket)' : ' (keeps it open)'), 'aria-pressed': on ? 'true' : 'false',
+    return el('button', { class: 'decbtn' + (on ? ' on' : ''), type: 'button', style: '--c:' + D.c, title: d + ' – ' + D.ar + (isDone(D.status) ? ' (answers the ticket – it closes by itself after ' + AUTO_CLOSE_DAYS + ' working days without a reply)' : ' (keeps it open)'), 'aria-pressed': on ? 'true' : 'false',
       onclick: () => decisionDialog(t, d, d === cur ? t.decisionReason : (sug && sug.d === d ? sug.reason : '')) }, el('span', { class: 'di', 'aria-hidden': 'true' }, D.icon), SHORT[d]); };
   const D = cur ? DECISIONS[cur] : null;
   return [el('h3', {}, 'Decision'), el('div', { class: 'decbox' },
     el('div', { class: 'decgrid' }, Object.keys(DECISIONS).map(btn)),
     cur ? el('div', { class: 'deccur', style: '--c:' + D.c },
-        el('div', { class: 'row', style: 'justify-content:space-between;gap:6px;flex-wrap:nowrap' }, el('b', {}, D.icon + ' ' + cur), el('span', { class: 'small muted' }, D.status === 'Closed' ? 'ticket closed' : 'ticket pending')),
+        el('div', { class: 'row', style: 'justify-content:space-between;gap:6px;flex-wrap:nowrap' }, el('b', {}, D.icon + ' ' + cur), el('span', { class: 'small muted' }, isDone(D.status) ? 'answered – closes by itself' : 'ticket pending')),
         t.decisionReason ? el('div', { class: 'small' }, t.decisionReason) : null,
         t.decisionNote ? el('div', { class: 'small', dir: 'auto', style: 'color:var(--muted)' }, '“' + t.decisionNote + '”') : null,
-        el('div', { class: 'small muted' }, (t.decisionBy || '') + (t.decisionAt ? ' · ' + fmtDate(t.decisionAt) : '')))
+        el('div', { class: 'small muted' }, (t.decisionBy || '') + (t.decisionAt ? ' · ' + fmtDate(t.decisionAt) : '')),
+        ['Rejected', 'Partially approved'].includes(cur) ? (t.reviewedAt ? el('div', { class: 'small muted' }, '✓ Reviewed by ' + (t.reviewedBy || '') + ' · ' + fmtDate(t.reviewedAt))
+          : canClose() ? el('button', { class: 'btn sm', type: 'button', title: 'Supervisor review: the decision is right (nothing is sent)', onclick: () => emit('update', t.no, { _reviewedAt: new Date().toISOString(), _reviewedBy: me() }) }, '✓ Mark reviewed') : el('div', { class: 'small muted' }, 'Waiting for supervisor review')) : null,
+        t.closeReason && t.status === 'Closed' ? el('div', { class: 'small muted' }, 'Closed by ' + (t.closedBy || '') + ': ' + t.closeReason) : null)
       : sug ? el('div', { class: 'decsug' },
           el('div', { style: 'min-width:0' }, el('div', { class: 'small muted' }, sug.prelim ? 'Preliminary – AI reading + team rules (validate first)' : 'Suggested from the validation'), el('div', { class: 'small', style: 'font-weight:600;color:' + DECISIONS[sug.d].c }, DECISIONS[sug.d].icon + ' ' + sug.d), sug.reason ? el('div', { class: 'small muted', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', title: sug.reason }, sug.reason) : null),
           el('button', { class: 'btn sm', type: 'button', onclick: () => decisionDialog(t, sug.d, sug.reason) }, 'Apply'))
-      : el('div', { class: 'small muted' }, 'Approved, Partial and Rejected close the ticket. Pending keeps it open with its reason.'),
+      : el('div', { class: 'small muted' }, 'Approved, Partial and Rejected answer the ticket (it closes by itself after ' + AUTO_CLOSE_DAYS + ' working days without a client reply). Pending keeps it open with its reason.'),
     teamRulesBox(t, cur, sug))];
 }
 // "Why": item by item, the confirmed team rule that applies, where the saved decision differs from team practice,
@@ -6282,7 +6494,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-28f';
+const APP_VERSION = '2026-11-29a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
