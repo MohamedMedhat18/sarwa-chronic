@@ -2202,7 +2202,7 @@ async function smoSave(t, ch) {
 }
 function smoPanel(t) {
   const c = SMO.byTicket.get(t.no), hint = c ? [] : smoHint(t);
-  const past = /^d{6,10}$/.test(String(t.member || '')) ? SMO.all.filter(x => x.member === t.member && x.ticket !== t.no) : [];   // the member's earlier SMO cases (register / other tickets)
+  const past = /^\d{6,10}$/.test(String(t.member || '')) ? SMO.all.filter(x => x.member === t.member && x.ticket !== t.no) : [];   // the member's earlier SMO cases (register / other tickets)
   const pastLine = past.length ? el('div', { class: 'small muted' }, 'Earlier SMO for this member: ' + past.slice(0, 3).map(x => (x.sent_at ? String(x.sent_at).slice(0, 10) + ' ' : '') + (x.condition || '') + ' – ' + (x.outcome || x.status)).join(' · ') + (past.length > 3 ? ' · +' + (past.length - 3) : '')) : null;
   if (!c && !hint.length && !past.length && !ticketParties(t).some(a => isSmoAddr(a))) return el('div', { class: 'small', style: 'margin:6px 0' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Open an SMO case for this ticket (prepare the email to SMO)', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'));
   const days = c && c.sent_at ? Math.round(((c.replied_at ? Date.parse(c.replied_at) : Date.now()) - Date.parse(c.sent_at)) / 864e5) : null;
