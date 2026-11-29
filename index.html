@@ -2311,7 +2311,20 @@ function smoView() {
   const isAdm = ME && ME.role === 'admin';
   const rTo = el('input', { type: 'text', dir: 'ltr', placeholder: 'name@sarwa.life; …', style: 'min-width:260px' });
   root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel')),
-    out, isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Monthly email (internal)'), el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'To ', rTo, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { try { await portalCall({ action: 'smo_report_config', to: rTo.value }); toast('Saved – sent on the 1st at 07:00 Cairo'); } catch (x) { toast(x.message || x); } } }, 'Save')), el('p', { class: 'small muted' }, 'Internal @sarwa.life / @sarwa.insurance addresses only. Last month\'s SMO cases and cost avoided, two Excel files.')) : null);
+    out, isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Monthly email (internal)'), el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'To ', rTo, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { try { await portalCall({ action: 'smo_report_config', to: rTo.value }); toast('Saved – sent on the 1st at 07:00 Cairo'); } catch (x) { toast(x.message || x); } } }, 'Save')), el('p', { class: 'small muted' }, 'Internal @sarwa.life / @sarwa.insurance addresses only. Last month\'s SMO cases and cost avoided, two Excel files.')) : null,
+    isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Import the old SMO register (once, admin)'),
+      el('p', { class: 'small muted' }, 'Pick smo-register-import.json (prepared from a copy of "SMO WORK Sheet .xlsx"). You see the counts first; rows already imported are skipped (no duplicates). The cases are not linked to tickets – each ticket shows the member\'s earlier SMO cases.'),
+      el('input', { type: 'file', accept: '.json,application/json', onchange: async e => {
+        const f = e.target.files[0]; if (!f) return; let rows;
+        try { rows = JSON.parse(await f.text()); if (!Array.isArray(rows)) throw new Error('not a list'); } catch (x) { return toast('Not a register file: ' + (x.message || x)); }
+        try {
+          const dry = await portalCall({ action: 'smo_import', dryRun: true, rows });
+          if (!confirm('Import ' + dry.rows + ' SMO case(s) from the register?\n' + dry.already + ' are already imported and will be skipped.')) return;
+          const r = await portalCall({ action: 'smo_import', rows }); await emit('audit', null, { what: 'SMO register imported: ' + r.inserted + ' of ' + r.rows + ' row(s)' }).catch(() => { });
+          toast(r.inserted + ' case(s) imported'); await loadSmo(true); load();
+        } catch (x) { toast('Not imported: ' + (x.message || x)); }
+        e.target.value = '';
+      } })) : null);
   emit('audit', null, { what: 'SMO & savings opened' }).catch(() => { });
   load().then(() => { if (R && R.config) rTo.value = R.config.to || ''; });
   return { el: root, update: () => { } };
@@ -6497,7 +6510,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-29a';
+const APP_VERSION = '2026-11-29b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
