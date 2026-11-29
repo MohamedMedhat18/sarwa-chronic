@@ -2202,12 +2202,15 @@ async function smoSave(t, ch) {
 }
 function smoPanel(t) {
   const c = SMO.byTicket.get(t.no), hint = c ? [] : smoHint(t);
-  if (!c && !hint.length && !ticketParties(t).some(a => isSmoAddr(a))) return el('div', { class: 'small', style: 'margin:6px 0' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Open an SMO case for this ticket (prepare the email to SMO)', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'));
+  const past = /^d{6,10}$/.test(String(t.member || '')) ? SMO.all.filter(x => x.member === t.member && x.ticket !== t.no) : [];   // the member's earlier SMO cases (register / other tickets)
+  const pastLine = past.length ? el('div', { class: 'small muted' }, 'Earlier SMO for this member: ' + past.slice(0, 3).map(x => (x.sent_at ? String(x.sent_at).slice(0, 10) + ' ' : '') + (x.condition || '') + ' – ' + (x.outcome || x.status)).join(' · ') + (past.length > 3 ? ' · +' + (past.length - 3) : '')) : null;
+  if (!c && !hint.length && !past.length && !ticketParties(t).some(a => isSmoAddr(a))) return el('div', { class: 'small', style: 'margin:6px 0' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Open an SMO case for this ticket (prepare the email to SMO)', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'));
   const days = c && c.sent_at ? Math.round(((c.replied_at ? Date.parse(c.replied_at) : Date.now()) - Date.parse(c.sent_at)) / 864e5) : null;
   return [el('h3', {}, 'SMO (HealPath)'), el('div', { class: 'decbox' },
     !c ? el('div', { class: 'small', style: 'color:#8a5200' }, '🩺 Probably needs SMO: ' + (hint.length ? hint.join(' · ') : 'SMO is on the emails') + '. A suggestion only – you decide.') : null,
     c ? el('div', { class: 'small' }, el('b', {}, c.status), c.outcome ? ' · ' + c.outcome : '', c.sent_at ? ' · sent ' + fmtDate(c.sent_at) : '', c.replied_at ? ' · replied ' + fmtDate(c.replied_at) : '', days != null ? ' · ' + days + ' day(s)' + (c.replied_at ? '' : ' waiting') : '') : null,
     c && (c.condition || c.reason) ? el('div', { class: 'small muted' }, [c.condition, c.reason, c.provider].filter(Boolean).join(' · ')) : null,
+    pastLine,
     c && (+c.amount_requested || +c.amount_approved) ? el('div', { class: 'small muted' }, 'Monthly requested ' + fmtEgp(+c.amount_requested || 0) + ' · approved ' + fmtEgp(+c.amount_approved || 0) + (c.months ? ' · ' + c.months + ' month(s)' : '')) : null,
     el('div', { class: 'row', style: 'gap:6px;margin-top:6px' },
       el('button', { class: 'btn sm' + (c ? '' : ' primary'), type: 'button', onclick: () => smoSendDialog(t) }, c && c.sent_at ? '✉ Email SMO again…' : '🩺 Send to SMO…'),

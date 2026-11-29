@@ -81,9 +81,9 @@ create or replace function public.refresh_med_cost() returns int language plpgsq
 declare n int;
 begin
   create temp table _m on commit drop as
-    select med_code, round(percentile_cont(0.5) within group (order by monthly * unit_price)::numeric, 2) c, count(*)::int n
+    select med_code, round(percentile_cont(0.5) within group (order by monthly * unit_price)::numeric, 2) c, count(*)::int cnt
     from member_meds where monthly > 0 and unit_price > 0 and med_code is not null group by med_code;
-  insert into med_cost (med_code, monthly_cost, members, updated_at) select med_code, c, n, now() from _m
+  insert into med_cost (med_code, monthly_cost, members, updated_at) select med_code, c, cnt, now() from _m
   on conflict (med_code) do update set monthly_cost = excluded.monthly_cost, members = excluded.members, updated_at = now();
   get diagnostics n = row_count; return n;
 end $$;

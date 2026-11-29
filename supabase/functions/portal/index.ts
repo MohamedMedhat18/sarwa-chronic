@@ -1685,6 +1685,19 @@ Deno.serve(async (req) => {
         const R = await smoReport(from, to); const cfg = await getState('smo_report');
         return json({ ok: true, from, to, ...R, config: { to: cfg.to || '', lastMonth: cfg.lastMonth || '' }, smoAddress: (await getState('smo_settings')).address || 'smo@' + SMO_DOMAIN });
       }
+      case 'smo_import': {   // the old SMO register, once (admin / token): no ticket link, duplicates refused by import_key
+        if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);
+        const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 500);
+        const S = (v: unknown, n = 300) => (v == null || v === '' ? null : String(v).slice(0, n));
+        const ST = ['Draft', 'Sent to SMO', 'Waiting for SMO', 'SMO replied', 'Closed'], OC = ['', 'Accepted after SMO', 'Rejected after SMO', 'Member refused SMO', 'Issued without SMO'];
+        const clean = rows.filter((r: any) => /^register:/.test(String(r.import_key || ''))).map((r: any) => ({ ticket: null, member: S(r.member, 12), mobile: S(r.mobile, 15), condition: S(r.condition, 200), reason: S(r.reason, 120), provider: S(r.provider, 60), doctor: S(r.doctor, 120), specialty: S(r.specialty, 120),
+          status: ST.includes(r.status) ? r.status : 'Sent to SMO', outcome: OC.includes(r.outcome) ? r.outcome : '', member_status: S(r.member_status, 80) || '', sent_at: S(r.sent_at, 30), replied_at: S(r.replied_at, 30), handler: S(r.handler, 60), notes: S(r.notes, 1000), source: 'register', import_key: S(r.import_key, 120), created_by: 'Register import', updated_by: 'Register import' }));
+        if (body.dryRun) { const { data: have } = await db.from('smo_cases').select('import_key').in('import_key', clean.map((c: any) => c.import_key)); return json({ ok: true, dryRun: true, rows: clean.length, already: (have || []).length }); }
+        const { data, error } = await db.from('smo_cases').upsert(clean, { onConflict: 'import_key', ignoreDuplicates: true }).select('id');
+        if (error) return json({ error: error.message }, 400);
+        await log({ direction: 'system', action: 'smo_import', ok: true, actor: who.kind === 'user' ? who.name : 'token', detail: { sent: clean.length, inserted: (data || []).length } });
+        return json({ ok: true, rows: clean.length, inserted: (data || []).length });
+      }
       case 'smo_report_config': {   // the monthly report's internal address (admin)
         if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);
         const to = String(body.to || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
