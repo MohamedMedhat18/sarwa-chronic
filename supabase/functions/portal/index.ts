@@ -1206,7 +1206,7 @@ async function manualSend(c: Cfg, kind: 'aml' | 'smo', who: Who, body: any) {
     name = `SMO-register-manual-${at.slice(0, 10)}.csv`; subject = `[Sarwa Chronic] SMO & cost avoided (manual send) – ${day}: ${count} SMO case(s)`;
     const av = Math.round(R.costAvoided.reduce((s: number, x: any) => s + (+x.amount || 0), 0));
     html = `<p><b>Manual send</b> by ${String(by).replace(/</g, '&lt;')} on ${day} (Cairo) – the monthly email is not affected.</p><p>Period ${from.slice(0, 10)} – ${to2.slice(0, 10)}: <b>${count}</b> SMO case(s), ${R.smo.filter((x: any) => x.replied_at).length} answered (${R.smo.filter((x: any) => x.within_sla === 'yes').length} within 7 days), ${R.smo.filter((x: any) => x.mismatch).length} where SMO and our decision differ. Estimated cost avoided by our validation: <b>${av.toLocaleString('en')} EGP</b> (an estimate, not cash).</p><p>The register file opens in Excel (same columns as the old SMO Work Sheet first). Sensitive member data: internal use only.</p>`;
-    extra = { from, to: to2 };
+    extra = { periodFrom: from, periodTo: to2 };
   }
   const chk = manualSendCheck(cfg.to, lastHour || 0);
   if (body.preview) return { ok: true, preview: true, to: cfg.to || '', threshold: th || null, count, at, error: chk.error || '', sentLastHour: lastHour || 0, limit: MANUAL_SENDS_PER_HOUR, ...extra };
