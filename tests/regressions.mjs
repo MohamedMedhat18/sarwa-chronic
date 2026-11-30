@@ -1,6 +1,6 @@
 // Regression tests for real failures (run: node tests/regressions.mjs). No network, no member data: synthetic texts only.
 // The functions are taken from the app (index.html) and the bridge (tools/portal-bridge/bridge.mjs) as they are written there.
-import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+import fs from 'node:fs'; import crypto from 'node:crypto'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const app = fs.readFileSync(path.join(root, 'index.html'), 'utf8'), bridge = fs.readFileSync(path.join(root, 'tools/portal-bridge/bridge.mjs'), 'utf8');
 // the source of one top-level declaration: "const X = ...;" (one line) or "function X(...) { ... }" (to its closing brace)
@@ -224,7 +224,7 @@ const img = (name, size, inline, cls) => ({ name, mime: 'image/png', size, inlin
 const base = { subject: 'علاج شهري', own: 'برجاء الموافقة على العلاج الشهري', quoted: '', fromEmail: 'test.sender@example.com', to: 'Chronic <chronic@sarwa.life>', mailbox: 'Chronic@sarwa.life', automated: false, skip: ['noreply'], docs: [], card: false };
 const I = x => IN.intakeOf({ ...base, ...x });
 ok(I({}).empty === true, 'a clear request with no card and no document is "empty"');
-ok(I({ docs: [img('image001.png', 25000, true), img('image002.png', 33000, true), img('logo.png', 9000, false, 'readable')] }).empty === true, 'only signature logos / icons (CHR-1044 style) count as no documents');
+ok(I({ docs: [img('image001.png', 25000, true), img('image002.png', 33000, true), img('logo.png', 9000, false, 'ignore')] }).empty === true, 'only signature logos / icons (CHR-1044 style: known fingerprints, marked at import) count as no documents');
 ok(I({ docs: [{ name: '15623.jpg', mime: 'image/jpeg', size: 3377599, inline: true, cls: 'readable' }] }).empty === false, 'big photos pasted into the text (CHR-001055) are documents');
 ok(I({ docs: [{ name: 'roshta.pdf', mime: 'application/pdf', size: 90000, cls: 'readable' }] }).empty === false && I({ card: true }).empty === false, 'a PDF or a card number: not empty');
 ok(I({ subject: 'Re: علاج شهري' }).empty === false && I({ quoted: 'From: x Sent: y ' + 'z'.repeat(60) }).empty === false, 'a reply / forward of an earlier email is never asked automatically');
@@ -374,5 +374,28 @@ const msF = grab(srv, 'manualSend');
 ok(/out_\$\{kind\}now_\$\{rid\}/.test(msF) && /if \(had\) return \{ ok: true, already: true/.test(msF) && /duplicate key/.test(msF) && !/setState\(/.test(msF) && msF.includes('extra = { periodFrom: from, periodTo: to2 }'), 'Send now: one outbox id per confirmation (double click / retry never sends twice) and it changes no saved setting or schedule');
 ok(/if \(!count && !body\.allowEmpty\)/.test(msF) && /\(manual send\)/.test(msF) && /Manual send<\/b> by/.test(msF), 'Send now: an empty report needs "send anyway"; subject says manual send, the email says who and when');
 ok(/case 'report_send_now': \{[^}]*if \(!isSupervisor\(who\)\) return json/.test(srv) && /canClose\(\) \? el\('button', \{ class: 'btn sm primary', type: 'button', title: 'Send this report now/.test(app) && /if \(e\.target\.disabled\) return; e\.target\.disabled = true;/.test(app), 'Send now: Supervisor / Admin only (button hidden, server refuses); the button disables itself on click');
+
+// ---- pictures (30 Nov 2026, CHR-001212: a pasted screenshot was hidden as a "small inline picture") ----
+const PC = load(app, ['extOf', 'READABLE_EXT', 'READABLE_MIME', 'TINY_IMG', 'md5hex', 'isPic', 'picHiddenOf', 'classify'], 'const IMGLIB = new Map();\n');
+const nodeMd5 = b => crypto.createHash('md5').update(b).digest('hex');
+const rb = n => crypto.randomBytes(n), shot = rb(10749), logo = rb(28206), badge = rb(169175), icon = rb(1200);
+ok(['', 'abc'].every(x => PC.md5hex(new TextEncoder().encode(x)) === nodeMd5(x)) && PC.md5hex(new Uint8Array(badge)) === nodeMd5(badge), 'the picture fingerprint (MD5) is the same as the stored file eTag');
+const pic = (name, bytes, inline) => ({ name, mime: 'image/png', inline, bytes: new Uint8Array(bytes) });
+let k = PC.classify(pic('image004.png', shot, true)); ok(k.cls === 'readable' && /pasted/.test(k.why) && k.fp === nodeMd5(shot), 'a pasted 10.7 KB screenshot (inline, "image004.png", after a signature) is SHOWN');
+ok(PC.classify(pic('image001.png', icon, true)).cls === 'ignore', 'a tiny icon / tracking pixel (< 2.5 KB) is hidden');
+const PC2 = load(app, ['extOf', 'READABLE_EXT', 'READABLE_MIME', 'TINY_IMG', 'md5hex', 'isPic', 'picHiddenOf', 'classify'], `const IMGLIB = new Map([['${nodeMd5(logo)}', { kind: 'signature', source: 'auto', tickets: 32 }], ['${nodeMd5(badge)}', { kind: 'signature', source: 'auto', tickets: 127 }], ['${nodeMd5(icon)}', { kind: 'content', source: 'manual' }]]);\n`);
+ok(PC2.classify(pic('sarwalife_x.bmp'.replace('.bmp', '.png'), logo, true)).cls === 'ignore' && /same picture in 32\+ tickets/.test(PC2.classify(pic('x.png', logo, true)).why), 'a signature logo repeated across tickets (fingerprint) is hidden');
+ok(PC2.classify(pic('award2022.png', badge, true)).cls === 'ignore', 'the award badge (169 KB, in 127 tickets) is hidden by its fingerprint – not by size');
+ok(PC2.classify(pic('tiny-but-content.png', icon, true)).cls === 'readable', 'a picture a person marked "Content" is never hidden, even if tiny');
+ok(PC2.classify(pic('Screenshot 2026-11-30.png', shot, false)).cls === 'readable' && PC2.classify(pic('image003.png', shot, true)).cls === 'readable', 'an email with only a screenshot: the screenshot is a document');
+const H = (a, lib) => PC.picHiddenOf(a, lib);
+ok(H({ name: 'image004.png', mime: 'image/png', size: 10749, cls: 'ignore', hidden: true, why: 'signature logo / small inline picture' }, null) === false, 'old emails: a picture the old size rule hid is shown again (no data changed)');
+ok(H({ name: 'a.png', mime: 'image/png', size: 11853, hidden: true }, { kind: 'signature' }) === true && H({ name: 'b.png', mime: 'image/png', size: 900 }, null) === true && H({ name: 'c.ics', mime: 'text/calendar', size: 900, hidden: true }, null) === true && H({ name: 'd.png', mime: 'image/png', size: 900 }, { kind: 'content' }) === false, 'hidden only: known signature, tiny icon, calendar / signature files; "content" always shown');
+const IN2 = load(app, ['RE_FOLLOW', 'RE_ASK', 'RE_REQUEST', 'RE_NOISE', 'intakeOf']);
+ok(IN2.intakeOf({ subject: 'علاج شهري', own: 'برجاء الموافقة', fromEmail: 'x@example.com', to: 'Chronic', docs: [{ name: 'image004.png', mime: 'image/png', size: 10749, cls: 'readable' }] }).empty === false, '"missing documents": a content picture counts as a document (no request for something already sent)');
+ok(/a\.size < 2500\)\)\.length;/.test(grab(srv, 'realDocs')), 'server documents count: only pictures under 2.5 KB are not documents');
+ok(/if \(pics\.length\) parts\.push\(\{ src: 'form', text: pics\.join/.test(grab(app, 'cardParts')) && /Arabic and\/or English/.test(app) && /"card":"an 8-digit member card number/.test(app), 'card detection reads the text found in pictures (Arabic / English) before "not found"');
+ok(/loadImgLib\(\)\.catch\(e => console\.warn\('picture library', e\)\);/.test(app) && /count\(distinct t\) >= 3 and count\(distinct who\) >= 3/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261130120000_picture_library.sql'), 'utf8')), 'the signature library is loaded before import; it learns only pictures repeated in 3+ tickets of 3+ members (a screenshot quoted in one thread never becomes a "signature")');
+ok(app.includes("some(a => a.path && !picHidden(a)))) return 'documents arrived'") &&!/\(m\.atts \|\| \[\]\)\.filter\(a => a\.path && !a\.hidden\)/.test(app), 'every place that showed / counted pictures uses the same rule (thread, missing documents, portal files, AI reader)');
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

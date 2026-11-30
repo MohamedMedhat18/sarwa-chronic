@@ -644,7 +644,15 @@ function classify(a) {
   if (['ics', 'vcs', 'vcf', 'p7s', 'p7m', 'asc', 'sig'].includes(ext) || /^(text\/calendar|text\/x-vcard|application\/(x-)?pkcs7)/.test(a.mime)) return { cls: 'ignore', why: 'calendar / signature file' };
   if (['emz', 'wmz', 'wmf', 'thmx', 'mso', 'xml'].includes(ext) && a.inline) return { cls: 'ignore', why: 'Outlook formatting file' };
   if (size === 0) return { cls: 'ignore', why: 'empty file' };
-  if (isImg && (a.inline || /^image\d{3}\./i.test(a.name) || /^outlook-/i.test(a.name)) && size < 60 * 1024) return { cls: 'ignore', why: 'signature logo / small inline picture' };
+  // pictures (30 Nov 2026, CHR-001212): hidden ONLY when the same file is a known signature / logo (fingerprint) or tiny;
+  // a pasted screenshot, a chat / WhatsApp picture or a photo stays visible – anything uncertain is shown
+  if (isImg) {
+    const fp = a.bytes ? md5hex(a.bytes) : ''; const lib = fp ? IMGLIB.get(fp) : null;
+    if (lib && lib.kind === 'content') return { cls: 'readable', why: 'marked as content', fp };
+    if (lib && lib.kind === 'signature') return { cls: 'ignore', why: 'signature / logo (' + (lib.source === 'manual' ? 'marked by the team' : 'same picture in ' + (lib.tickets || 3) + '+ tickets') + ')', fp };
+    if (size < TINY_IMG) return { cls: 'ignore', why: 'tiny icon', fp };
+    if ((READABLE_EXT.includes(ext) || READABLE_MIME.includes(a.mime)) && size <= 20 * 1048576) return { cls: 'readable', why: a.inline ? 'picture pasted in the email' : '', fp };
+  }
   if ((READABLE_EXT.includes(ext) || READABLE_MIME.includes(a.mime)) && size <= 20 * 1048576) return { cls: 'readable', why: a.inline ? 'picture pasted in the email' : '' };
   return { cls: 'unreadable', why: size > 20 * 1048576 ? 'larger than 20 MB' : 'open in Outlook / Word' };
 }
@@ -1143,7 +1151,7 @@ async function poll() {
     const n = await loadEvents();
     if (n) { DB = fold(); scheduleRender(); }
     await syncClock();
-    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
+    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
     setSync('ok', (STORE.liveOk ? 'Live · ' : 'Synced ') + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   } catch (e) {
     console.error(e);
@@ -1202,6 +1210,7 @@ function slaOf(t) {
 let importing = false;
 async function runImporter() {
   if (importing || !DB || !STORE.connected) return; importing = true;
+  await loadImgLib().catch(e => console.warn('picture library', e));   // the signature fingerprints, before any email is classified
   try {
     for (let round = 0; round < 20; round++) {
       // claim_mail3 also hands out historical emails (Outlook "Done" folder) – older app versions use claim_mail2, which leaves them alone
@@ -1286,8 +1295,9 @@ function cardParts(t) {
   const parts = [{ src: 'subject', text: t.subject || '' }];
   const first = t.msgs.find(m => m.kind === 'in');
   if (first) { const [own, quoted] = splitQuoted(first.text || stripHtml(first.html || '')); parts.push({ src: 'body', text: own }, { src: 'quoted', text: quoted }); }
-  const names = []; for (const m of t.msgs) if (m.kind === 'in') for (const a of m.atts || []) if (a.cls !== 'ignore' && a.name) names.push(a.name.replace(/[_.]/g, ' '));
+  const names = [], pics = []; for (const m of t.msgs) if (m.kind === 'in') for (const a of m.atts || []) { if (a.name && !picHidden(a)) names.push(a.name.replace(/[_.]/g, ' ')); const o = IMGOCR.get(picFp(a)); if (o && o.state === 'done' && !picHidden(a)) pics.push([o.card, o.text].filter(Boolean).join(' ')); }
   if (names.length) parts.push({ src: 'file', text: names.join(' | ') });
+  if (pics.length) parts.push({ src: 'form', text: pics.join(' | ') });   // text read from pictures (pasted screenshots, photos)
   const form = t.aiRead && t.aiRead.data && t.aiRead.data.member; if (form) parts.push({ src: 'form', text: String(form) });
   const portal = (t.portal && t.portal.memberId) || ((t.source === 'portal' || t.mcc) && t.memberHist && t.memberHist[0] && t.memberHist[0].to) || '';
   if (portal) parts.push({ src: 'portal', text: String(portal) });
@@ -1403,7 +1413,7 @@ async function saveAtts(no, list) {
   const out = [];
   for (const a of list) {
     const size = a.bytes ? a.bytes.length : 0;
-    const rec = { name: a.name, mime: attMime(a), size, cls: a.cls, why: a.why, inline: !!a.inline, via: a.via || '', ...(a.cls === 'ignore' ? { hidden: true } : {}) };
+    const rec = { name: a.name, mime: attMime(a), size, cls: a.cls, why: a.why, inline: !!a.inline, via: a.via || '', ...(a.fp ? { fp: a.fp } : {}), ...(a.cls === 'ignore' ? { hidden: true } : {}) };
     if (!size) { out.push({ ...rec, hidden: true, why: 'empty file (0 bytes) in the email' }); continue; }
     const path = `${HD}/files/${no}/${rand(5)}_${safeName(a.name)}`; let err = null;
     for (let i = 0; i < 3; i++) {
@@ -1511,7 +1521,7 @@ function intakeOf(x) {
   if (own.length > 500) blocks.push('long message – a person should read it');
   const request = RE_REQUEST.test(all);
   if (!request) blocks.push('not clearly a request');
-  const docs = (x.docs || []).filter(a => a && a.cls !== 'ignore' && !(/^image\//.test(String(a.mime || '')) && +(a.size || (a.bytes && a.bytes.length) || 0) > 0 && +(a.size || (a.bytes && a.bytes.length)) < 15000)).length;
+  const docs = (x.docs || []).filter(a => a && a.cls !== 'ignore').length;
   const card = !!x.card;
   return { empty: docs === 0 && !card && blocks.length === 0, docs, card, request, blocks };
 }
@@ -1998,7 +2008,107 @@ function attChip(a) {
   const save = el('a', { class: 'btn sm', href: '#', onclick: async e => { e.preventDefault(); try { const u = await fileUrl(a.path); const x = el('a', { href: u, download: a.name }); document.body.append(x); x.click(); x.remove(); } catch { toast('File not available yet'); } } }, 'Save');
   return el('div', { class: 'att' }, th, el('div', { class: 'nm', dir: 'auto' }, a.name),
     el('div', { class: 'small muted', style: 'padding:0 7px 4px' }, fmtSize(a.size || 0), a.cls === 'unreadable' ? ' · open in Outlook/Word' : '', a.via ? ' · forwarded' : '', a.inline && a.cls === 'readable' ? ' · in email body' : ''),
-    el('div', { class: 'ac' }, el('button', { class: 'btn sm', type: 'button', onclick: open }, 'Open'), save));
+    picOcrLine(a),
+    el('div', { class: 'ac' }, el('button', { class: 'btn sm', type: 'button', onclick: open }, 'Open'), save),
+    isImg ? el('div', { class: 'ac', style: 'gap:4px' },
+      el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 5px;font-size:11px', title: 'This picture is part of a signature / logo – hide it here and in every email from now on', onclick: () => markPicture(a, 'signature') }, 'Signature'),
+      el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 5px;font-size:11px', title: 'This picture is content (screenshot, prescription, chat) – never hide it', onclick: () => markPicture(a, 'content') }, 'Content'),
+      AI.on() && !IMGOCR.has(picFp(a)) ? el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 5px;font-size:11px', title: 'Read the text in this picture (Arabic / English)', onclick: e => { e.target.disabled = true; readPicture(a, true).catch(x => toast(x.message || x)); } }, 'Read text') : null) : null);
+}
+/* ---- Pictures (30 Nov 2026, CHR-001212) ----
+   A picture is hidden only when its fingerprint (MD5 of the file = the storage eTag) is a known signature / logo in IMGLIB
+   (learned every hour: the same file in 3+ tickets of 3+ members; or marked by a person), or when it is tiny (< 2.5 KB icon /
+   tracking pixel). A person's "Content" mark always wins. Old emails are re-judged when the ticket is opened (their stored
+   "small inline picture" flag is no longer trusted). Text in content pictures is read by the AI reader once per file. */
+const TINY_IMG = 2500;
+// MD5 of the file bytes (hex) – the same value storage keeps as the file's eTag, so a picture is recognised before it is saved
+function md5hex(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); const n = b.length, words = ((n + 8) >>> 6) + 1, X = new Int32Array(words * 16);
+  for (let i = 0; i < n; i++) X[i >> 2] |= b[i] << ((i % 4) * 8);
+  X[n >> 2] |= 0x80 << ((n % 4) * 8); X[words * 16 - 2] = (n * 8) | 0; X[words * 16 - 1] = Math.floor(n / 0x20000000);
+  const S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21], K = []; for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0;
+  let a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+  for (let o = 0; o < X.length; o += 16) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g; const r = i >> 4;
+      if (r === 0) { F = (B & C) | (~B & D); g = i; } else if (r === 1) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; } else if (r === 2) { F = B ^ C ^ D; g = (3 * i + 5) % 16; } else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      const s = S[r * 4 + (i % 4)]; const x = (A + F + K[i] + X[o + g]) | 0; A = D; D = C; C = B; B = (B + ((x << s) | (x >>> (32 - s)))) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  return [a0, b0, c0, d0].map(v => [0, 8, 16, 24].map(s => ((v >>> s) & 255).toString(16).padStart(2, '0')).join('')).join('');
+}
+const IMGLIB = new Map(); let IMGLIB_AT = 0;
+const FPCACHE = new Map();   // path → fingerprint, for pictures saved before fingerprints were stored
+const IMGOCR = new Map();    // fingerprint → { state, text, card, medicines, pharmacy }
+async function loadImgLib(force) {
+  if (!SB || (!force && Date.now() - IMGLIB_AT < 600000)) return; IMGLIB_AT = Date.now();
+  const { data, error } = await SB.from('img_lib').select('etag,kind,source,tickets').limit(20000); if (error) throw error;
+  IMGLIB.clear(); for (const r of data || []) IMGLIB.set(r.etag, r);
+}
+const isPic = a => !!a && (String(a.mime || '').startsWith('image/') || /\.(png|jpe?g|gif|bmp|webp)$/i.test(String(a.name || '')));
+const picFp = a => (a && (a.fp || FPCACHE.get(a.path))) || '';
+// pure (tested): hidden or shown
+function picHiddenOf(a, lib) {
+  if (!a) return true;
+  if (!isPic(a)) return !!a.hidden;
+  if (lib && lib.kind === 'content') return false;
+  if (lib && lib.kind === 'signature') return true;
+  if (+a.size > 0 && +a.size < TINY_IMG) return true;
+  if (!+a.size) return !!a.hidden;
+  return false;   // uncertain = visible (also pictures the old size rule had hidden)
+}
+const picHidden = a => picHiddenOf(a, IMGLIB.get(picFp(a)));
+// the fingerprints of a ticket's older pictures + their text (one call per ticket view)
+const FP_ASKED = new Set();
+async function loadTicketPics(t) {
+  const paths = []; for (const m of t.msgs) for (const a of m.atts || []) if (a.path && isPic(a) && !a.fp && !FPCACHE.has(a.path) && !FP_ASKED.has(a.path)) { paths.push(a.path); FP_ASKED.add(a.path); }
+  if (paths.length) { const { data } = await SB.rpc('att_kinds', { p_paths: paths.slice(0, 300) }); for (const r of data || []) FPCACHE.set(r.path, r.etag); }
+  const fps = []; for (const m of t.msgs) for (const a of m.atts || []) { const f = picFp(a); if (f && !IMGOCR.has(f)) fps.push(f); }
+  if (fps.length) { const { data } = await SB.from('img_ocr').select('etag,state,text,card,medicines,pharmacy').in('etag', [...new Set(fps)].slice(0, 200)); for (const r of data || []) IMGOCR.set(r.etag, r); }
+  if (paths.length || fps.length) scheduleRender();
+}
+async function markPicture(a, kind) {
+  let fp = picFp(a);
+  if (!fp && a.path) { const { data } = await SB.rpc('att_kinds', { p_paths: [a.path] }); fp = ((data || [])[0] || {}).etag || ''; if (fp) FPCACHE.set(a.path, fp); }
+  if (!fp) return toast('This picture has no fingerprint yet – try again in a moment');
+  const row = { etag: fp, kind, source: 'manual', size: +a.size || null, name: a.name || '', by: me(), at: new Date().toISOString() };
+  const { error } = await SB.from('img_lib').upsert(row); if (error) return toast('Not saved: ' + error.message);
+  IMGLIB.set(fp, row); await emit('audit', null, { what: 'Picture marked as ' + kind, name: a.name, fp }).catch(() => { });
+  toast(kind === 'signature' ? 'Marked as signature – hidden here and in future emails' : 'Marked as content – never hidden'); scheduleRender();
+}
+const OCR_PROMPT = 'Read ALL text in this picture (it may be a screenshot of a chat / WhatsApp message, a prescription, a medical report, a card or a document; Arabic and/or English, printed or handwritten). Return ONLY a JSON object: {"text":"all the text, line by line, as written","card":"an 8-digit member card number if one is shown, else empty","medicines":"medicine names, comma separated, else empty","pharmacy":"pharmacy or provider name if shown, else empty"}.';
+async function readPicture(a, manual) {
+  const fp = picFp(a); if (!fp || !a.path) throw new Error('No fingerprint for this picture yet');
+  if (!AI.on()) throw new Error('AI reading is switched off (Admin › AI reading)');
+  const { error: claim } = await SB.from('img_ocr').insert({ etag: fp, state: 'reading', by: me() });
+  if (claim && !manual) return false;   // another device reads it (or it was read)
+  if (claim && manual) await SB.from('img_ocr').update({ state: 'reading', by: me(), at: new Date().toISOString() }).eq('etag', fp);
+  try {
+    const r = await AI.extract([{ path: a.path, mime: attMime(a) }], OCR_PROMPT);
+    const card = (normDigits(String(r.card || '')).match(/\b\d{8}\b/) || [''])[0];
+    const row = { state: 'done', text: String(r.text || '').slice(0, 4000), card, medicines: String(r.medicines || '').slice(0, 500), pharmacy: String(r.pharmacy || '').slice(0, 200), at: new Date().toISOString() };
+    await SB.from('img_ocr').update(row).eq('etag', fp); IMGOCR.set(fp, { etag: fp, ...row }); scheduleRender(); return true;
+  } catch (x) { await SB.from('img_ocr').update({ state: 'failed', error: String(x.message || x).slice(0, 200) }).eq('etag', fp); IMGOCR.set(fp, { state: 'failed' }); throw x; }
+}
+function picOcrLine(a) {
+  const o = IMGOCR.get(picFp(a)); if (!o || o.state !== 'done' || !(o.text || o.card || o.medicines)) return null;
+  return el('details', { class: 'small', style: 'padding:0 7px 4px;max-width:240px' }, el('summary', { style: 'cursor:pointer' }, '📝 Text read from picture' + (o.card ? ' · card ' + o.card : '')),
+    el('div', { dir: 'auto', style: 'white-space:pre-wrap' }, [o.text, o.medicines ? 'Medicines: ' + o.medicines : '', o.pharmacy ? 'Pharmacy / provider: ' + o.pharmacy : ''].filter(Boolean).join('\n')));
+}
+// automatic: content pictures of new emails (last 2 days, open tickets) – one device reads each file once, 3 per round
+let picAutoAt = 0;
+async function autoReadPictures() {
+  if (!DB || !AI.on() || Date.now() - picAutoAt < 120000) return; picAutoAt = Date.now(); let n = 0;
+  for (const t of DB.tickets.values()) {
+    if (n >= 3) break; if (!openT(t) || t.mergedInto) continue;
+    for (const m of t.msgs) { if (m.kind !== 'in' || Date.now() - Date.parse(m.at) > 2 * 864e5) continue;
+      for (const a of (m.atts || []).filter(x => x.path && isPic(x) && x.inline && !picHidden(x) && +x.size >= 5000 && +x.size <= 5 * 1048576).slice(0, 3)) {
+        const fp = picFp(a); if (!fp || IMGOCR.has(fp)) continue; IMGOCR.set(fp, { state: 'reading' });
+        try { if (await readPicture(a, false)) n++; } catch (e) { console.warn('picture text', e.message); }
+        if (n >= 3) break; } }
+  }
 }
 // show pictures pasted into our replies / notes (cid: → the stored inline attachment)
 function htmlBox(m) {
@@ -2082,11 +2192,11 @@ function msgCard(m, t, fromNo) {
       el('div', { class: 'small muted', dir: 'auto' }, (m.to ? 'To: ' + m.to + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
       el('div', { class: 'small muted', dir: 'auto' }, m.subject))),
     el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox),
-    (() => { const vis = (m.atts || []).filter(a => a.path && !a.hidden); return vis.length ? el('div', { class: 'atts' }, vis.map(attChip)) : null; })(),
+    (() => { const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); return vis.length ? el('div', { class: 'atts' }, vis.map(attChip)) : null; })(),
     m.links && m.links.length ? el('div', { class: 'small', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '🔗 Files shared as a link (OneDrive / SharePoint / cloud): ', m.links.map((u, i) => [i ? ' · ' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, u.length > 70 ? u.slice(0, 67) + '…' : u)])) : null,
     attProblemBox(m, t),
     el('div', { style: 'padding:0 14px 10px 54px' },
-      (() => { const hid = (m.atts || []).filter(a => a.path && a.hidden); const n = hid.length || m.ignoredAtts || 0;
+      (() => { const hid = (m.atts || []).filter(a => a.path && picHidden(a)); const n = hid.length || m.ignoredAtts || 0;
         if (!n) return null; if (!hid.length) return el('span', { class: 'small muted' }, `${n} signature/calendar file(s) hidden. `);
         return el('details', { style: 'display:inline-block;margin-right:8px' }, el('summary', { class: 'small muted', style: 'cursor:pointer' }, `${n} small picture(s) / signature file(s) hidden – show`), el('div', { class: 'atts', style: 'padding:6px 0 0' }, hid.map(attChip))); })(),
       m.htmlPath ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => showOriginal(m) }, 'View original email') : null));
@@ -2132,7 +2242,7 @@ function docreqWhyNot(t) {
   if (isPortal(t) || t.mcc) return 'Portal / Info Desk request';
   if (t.msgs.some(m => m.kind === 'out' && (!m.auto || m.docreq))) return 'the team already replied';
   if (t.msgs.filter(m => m.kind === 'in' && !m.automated).length > 1) return 'the client wrote again';
-  if (t.msgs.some(m => m.kind === 'in' && (m.atts || []).some(a => !a.hidden && a.cls !== 'ignore'))) return 'documents arrived';
+  if (t.msgs.some(m => m.kind === 'in' && (m.atts || []).some(a => a.path && !picHidden(a)))) return 'documents arrived';
   if (t.member) return 'a member card number was added';
   return '';
 }
@@ -2843,7 +2953,7 @@ function ticketView(r) {
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
   function drawThread() {
-    const t = DB.tickets.get(no); const all = t.msgs.map(m => ({ m, from: '' }));
+    const t = DB.tickets.get(no); loadTicketPics(t).catch(e => console.warn('pictures', e)); const all = t.msgs.map(m => ({ m, from: '' }));
     for (const s of t.mergedFrom) { const st = DB.tickets.get(s); if (st) all.push(...st.msgs.map(m => ({ m, from: s }))); }
     const newest = newestFirst(); const dir = newest ? -1 : 1;
     all.sort((a, b) => (a.m.at < b.m.at ? -1 : a.m.at > b.m.at ? 1 : 0) * dir);
@@ -4977,7 +5087,7 @@ const phPill = s => { const n = String(s || ''); const bg = /reject/i.test(n) ? 
 let PORTAL_LEVELS = { missing_docs: 2, approve: 2, reject: 2, partial: 3, duplicate: 3, medical_team: 3, review: 3 };
 function portalSuggestion(t) {
   const r = t.portalRules; const srv = r && r.suggestion;
-  const hasFiles = t.msgs.some(m => m.kind === 'in' && (m.atts || []).some(a => a.path && !a.hidden && a.source !== 'Sarwa'));
+  const hasFiles = t.msgs.some(m => m.kind === 'in' && (m.atts || []).some(a => a.path && !picHidden(a) && a.source !== 'Sarwa'));
   if (srv && srv.kind === 'missing_docs' && !hasFiles) return { d: 'Pending', reason: 'Missing documents', why: 'No prescription or document on the portal', conf: srv.confidence, kind: 'missing_docs' };
   if (srv && srv.kind === 'duplicate') return { d: null, why: srv.reason, conf: srv.confidence, kind: 'duplicate' };
   // the AI reader found files but no prescription in them -> the prescription itself is missing
@@ -6037,7 +6147,7 @@ function validationDialog(no) {
   }
   async function runAI(ev) {
     const tk = DB.tickets.get(no); const atts = [];
-    for (const m of tk.msgs) for (const a of (m.atts || [])) if (a.cls === 'readable' && /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(attMime(a))) atts.push({ path: a.path, mime: attMime(a) });
+    for (const m of tk.msgs) for (const a of (m.atts || [])) if ((a.cls === 'readable' || (a.cls === 'ignore' && a.path && !picHidden(a))) && /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(attMime(a))) atts.push({ path: a.path, mime: attMime(a) });
     if (!atts.length) { toast('No readable images or PDFs on this ticket'); return; }
     const btn = ev && ev.target; if (btn) btn.disabled = true;
     aiStatus('Reading ' + Math.min(atts.length, 12) + ' file(s) with AI… (up to a minute)', true);
@@ -6678,7 +6788,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-30c';
+const APP_VERSION = '2026-11-30d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

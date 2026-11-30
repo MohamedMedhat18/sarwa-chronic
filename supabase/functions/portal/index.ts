@@ -546,7 +546,7 @@ async function healthHtml(now: number) {
       const { count: sw } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).in('status', ['Sent to SMO', 'Waiting for SMO']);
       const { count: sr } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).eq('status', 'SMO replied');
       const sr2 = await getState('smo_report');
-      return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>`; })()
+      return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>${await picHealth(now)}`; })()
     + (kinds.length ? `<p>Kinds of errors (${kinds.length}):</p><ul>${kinds.slice(0, 25).map((k) => `<li>${k.fresh ? '<b style="color:#b0281c">NEW</b> ' : ''}${k.n}× ${esc2(k.kind)}${k.tickets.length ? ' – ' + k.tickets.slice(0, 6).join(', ') : ''}</li>`).join('')}</ul>` : '<p>No errors in the last 24 hours.</p>')
     + (twice.length ? `<p><b>The same text went twice to the same portal request</b> (member got it twice): ${esc2(twice.join(', '))}</p>` : '')
     + (emails.length ? `<p><b>Emails not sent</b>: ${esc2(emails.map((x) => x.ticket + ' ' + x.status + (x.error ? ' (' + String(x.error).slice(0, 80) + ')' : '')).join('; '))}</p>` : '')
@@ -788,7 +788,7 @@ const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|rocketmail|hotmail|outlook|liv
 const docreqName = (s: unknown) => String(s || '').trim().replace(/["']/g, '').replace(/\s+/g, ' ').toLowerCase();
 // real documents of an email: not hidden (signature logo, calendar file, empty file) and not a tiny picture (icons)
 function realDocs(atts: any) {
-  return (Array.isArray(atts) ? atts : []).filter((a: any) => a && !a.hidden && a.cls !== 'ignore' && !(/^image\//.test(String(a.mime || '')) && +a.size > 0 && +a.size < 15000)).length;
+  return (Array.isArray(atts) ? atts : []).filter((a: any) => a && !a.hidden && a.cls !== 'ignore' && !(/^image\//.test(String(a.mime || '')) && +a.size > 0 && +a.size < 2500)).length;   // a small pasted screenshot is a document (CHR-001212)
 }
 // what the check needs to know about one ticket, folded from its events (the same rules as the app, kept small)
 function ticketBrief(no: string, evs: any[]) {
@@ -1174,6 +1174,15 @@ async function monthlySmoReport(c: Cfg, now: number) {
   await log({ direction: 'system', action: 'smo_report', ok: true, detail: { month: pm, cases: R.smo.length, items: R.costAvoided.length } });
 }
 
+// pictures of the last 24 h: shown, hidden as a known signature, tiny; and any picture still hidden by the OLD size rule
+async function picHealth(now: number) {
+  const { data } = await db.from('events').select('d').eq('type', 'msg.in').gte('ts', new Date(now - DAY).toISOString()).limit(2000);
+  let shown = 0, sig = 0, tiny = 0, old = 0;
+  for (const e of (data || []) as any[]) for (const a of (e.d?.atts || [])) { if (!String(a.mime || '').startsWith('image/')) continue;
+    if (a.cls !== 'ignore') shown++; else if (String(a.why || '').startsWith('signature / logo')) sig++; else if (a.why === 'tiny icon') tiny++; else if (/small inline picture/.test(String(a.why || ''))) old++; }
+  const { count: lib } = await db.from('img_lib').select('etag', { count: 'exact', head: true });
+  return `<p>Pictures (last 24 h): ${shown} shown · ${sig} hidden as a known signature / logo · ${tiny} tiny icons${old ? ' · <b>' + old + ' hidden by the old size rule – check</b>' : ''} · signature library: ${lib || 0} picture(s)</p>`;
+}
 // ---------- "Send now" of the AML / SMO reports (30 Nov 2026) ----------
 // Sends the current report to the SAVED internal recipients, now. Changes nothing: not the recipients, the threshold, the
 // monthly schedule (aml_report.lastMonth / smo_report.lastMonth stay as they are), no member, ticket or ID.
