@@ -415,3 +415,18 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
 * Excel register keeps the 15 columns of the old sheet (same names and order) + ticket, our decision, days, within 7 days,
   SMO vs our decision, reminder, amounts, SMO fee, cost avoided, net. Admin: SMO page › "SMO cases from past emails"
   (`smo_backfill`, preview first) and "Import the old SMO register" (`smo_import`, preview first).
+
+## Pictures: signature or content (30 Nov 2026, CHR-001212)
+
+* What went wrong: `classify()` hid every inline picture under 60 KB as "signature logo / small inline picture". In CHR-001212 the
+  Call Center pasted a 10.7 KB screenshot ("Dr. Adel Pharmacy – 6th October") – it was saved but hidden; ~300 pictures in 60
+  days the same way (list kept outside the repository). Nothing was lost.
+* Now a picture is hidden only when (a) its fingerprint – the MD5 of the file, the same as the storage eTag – is in `img_lib`
+  as a signature (learned every hour by `img_lib_learn()`: the identical file in 3+ tickets of 3+ different members, e.g. the
+  award badge in 127 tickets; or marked "Signature" by a person), or (b) it is a tiny icon (< 2.5 KB). A "Content" mark always
+  wins. Anything uncertain is shown. Emails imported before are re-judged when the ticket is opened (`att_kinds`), without
+  changing them.
+* Every picture has "Signature" / "Content" (team learning) and "Read text" (AI reader, Arabic / English). Pasted pictures
+  of new emails are read automatically (once per file, `img_ocr`); the text shows as "Text read from picture" and is used by
+  the member card detection. The missing-documents check counts content pictures as documents.
+* Daily health report: pictures shown / hidden as signature / tiny, and any still hidden by the old rule.
