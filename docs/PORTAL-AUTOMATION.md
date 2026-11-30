@@ -430,3 +430,17 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   of new emails are read automatically (once per file, `img_ocr`); the text shows as "Text read from picture" and is used by
   the member card detection. The missing-documents check counts content pictures as documents.
 * Daily health report: pictures shown / hidden as signature / tiny, and any still hidden by the old rule.
+
+## Original view and email snapshots (30 Nov 2026)
+
+* Every email has "🖹 Original view" / "≡ Simplified view" (and a default switch next to "Newest first", saved per PC). The
+  original view shows the email's own HTML with a header block (From, Sent, To, Cc, Subject, attachments); pasted pictures
+  are put back in their place by Content-ID, else by file name (Outlook's "image004.png@…"), else in order. Signatures stay in
+  place here – hiding them is only for the simplified view. The quoted history is folded under "Show quoted text".
+* Safety: the email is cleaned (scripts, frames, plugins, forms, on… handlers, javascript: links removed) and shown in a frame
+  with no scripts and no forms; its Content-Security-Policy allows only pictures embedded in the email – outside pictures
+  load only after "Load external pictures". Links open in a new tab.
+* Snapshot: a PNG of the original view (html2canvas 1.4.1, 900 px wide, at most 14,000 px tall), made in the background by a
+  signed-in app – newest first over the last 60 days, CHR-001212 first, 4 per 2 minutes, one device per email (`msg_snap`
+  claim), failures kept with the reason and retried up to 3 times. Stored in the ticket's storage folder. Buttons: Snapshot,
+  ⬇, Copy as image, Attach to reply. The email itself is never changed. Daily health report line.
