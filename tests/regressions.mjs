@@ -398,4 +398,18 @@ ok(/if \(pics\.length\) parts\.push\(\{ src: 'form', text: pics\.join/.test(grab
 ok(/loadImgLib\(\)\.catch\(e => console\.warn\('picture library', e\)\);/.test(app) && /count\(distinct t\) >= 3 and count\(distinct who\) >= 3/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261130120000_picture_library.sql'), 'utf8')), 'the signature library is loaded before import; it learns only pictures repeated in 3+ tickets of 3+ members (a screenshot quoted in one thread never becomes a "signature")');
 ok(app.includes("some(a => a.path && !picHidden(a)))) return 'documents arrived'") &&!/\(m\.atts \|\| \[\]\)\.filter\(a => a\.path && !a\.hidden\)/.test(app), 'every place that showed / counted pictures uses the same rule (thread, missing documents, portal files, AI reader)');
 
+// ---- Original view + snapshot (30 Nov 2026) ----
+const OV = load(app, ['isPic', 'cidMatch']);
+const ia = [{ name: 'image001.png', path: 'p1', inline: true, mime: 'image/png' }, { name: 'image004.png', path: 'p4', inline: true, mime: 'image/png' }, { name: 'photo.jpg', path: 'p9', inline: true, mime: 'image/jpeg', cid: 'ii_abc123' }, { name: 'report.pdf', path: 'pd', mime: 'application/pdf' }];
+const mt = OV.cidMatch(['cid:image004.png@01DC0000.AAAA0000', 'cid:ii_abc123', 'cid:image001.png@01DC0000.AAAA0000'], ia);
+ok(mt[0].path === 'p4' && mt[1].path === 'p9' && mt[2].path === 'p1', 'pasted pictures go back to their place: by Content-ID, else by name (Outlook "image004.png@…")');
+ok(OV.cidMatch(['cid:unknown-1', 'cid:unknown-2'], [{ name: 'a.png', path: 'a', inline: true, mime: 'image/png' }, { name: 'b.png', path: 'b', inline: true, mime: 'image/png' }]).map(x => x.path).join() === 'a,b' && OV.cidMatch(['cid:x'], [{ name: 'r.pdf', path: 'r', mime: 'application/pdf' }])[0] === null, 'no Content-ID / name match: the inline pictures in order; never a PDF');
+ok(/const ORIG_SANDBOX = 'allow-same-origin allow-popups allow-popups-to-escape-sandbox'/.test(app) && !/ORIG_SANDBOX = '[^']*allow-scripts/.test(app) && !/ORIG_SANDBOX = '[^']*allow-forms/.test(app), 'the original view runs in a frame with no scripts and no forms');
+ok(app.includes(`"default-src 'none'; img-src data:" + (remote ? ' https: http:' : '')`) && /Load ' \+ d\.remoteN \+ ' external picture\(s\)/.test(app), 'outside pictures are not loaded until the person clicks "Load external pictures"');
+ok(/doc\.querySelectorAll\('script,noscript,iframe,frame,frameset,object,embed,applet,form,input,button/.test(grab(app, 'cleanEmailHtml')) && /n\.startsWith\('on'\)/.test(grab(app, 'cleanEmailHtml')), 'scripts, frames, plugins, forms and on… handlers are removed before showing');
+ok(/#divRplyFwdMsg, #appendonsend, div\.gmail_quote, blockquote\[type="cite"\]/.test(grab(app, 'collapseQuoted')), 'long threads: the quoted history (Outlook / Gmail / Apple) is folded under "Show quoted text"');
+const ms2 = grab(app, 'makeSnapshot');
+ok(/from\('msg_snap'\)\.insert\(\{ msg: m\.id/.test(ms2) && /neq\('state', 'making'\)/.test(ms2) && /state: 'failed'/.test(ms2) && /\(s\.tries \|\| 0\) >= 3/.test(grab(app, 'autoSnapshots')) && /'CHR-001212'/.test(grab(app, 'autoSnapshots')), 'snapshots: one device per email (claimed), failures kept with the reason and retried up to 3 times, CHR-001212 first, newest first');
+ok(/window\.__hdAttach = f => addFiles\(\[f\]\)/.test(app) && /ClipboardItem\(\{ 'image\/png'/.test(app), 'snapshot: open, download, copy as image, attach to the reply / forward box');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

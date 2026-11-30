@@ -1151,7 +1151,7 @@ async function poll() {
     const n = await loadEvents();
     if (n) { DB = fold(); scheduleRender(); }
     await syncClock();
-    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
+    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); autoSnapshots().catch(e => console.warn('snapshots', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
     setSync('ok', (STORE.liveOk ? 'Live · ' : 'Synced ') + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   } catch (e) {
     console.error(e);
@@ -1413,7 +1413,7 @@ async function saveAtts(no, list) {
   const out = [];
   for (const a of list) {
     const size = a.bytes ? a.bytes.length : 0;
-    const rec = { name: a.name, mime: attMime(a), size, cls: a.cls, why: a.why, inline: !!a.inline, via: a.via || '', ...(a.fp ? { fp: a.fp } : {}), ...(a.cls === 'ignore' ? { hidden: true } : {}) };
+    const rec = { name: a.name, mime: attMime(a), size, cls: a.cls, why: a.why, inline: !!a.inline, via: a.via || '', ...(a.fp ? { fp: a.fp } : {}), ...(a.cid ? { cid: String(a.cid).slice(0, 200) } : {}), ...(a.cls === 'ignore' ? { hidden: true } : {}) };
     if (!size) { out.push({ ...rec, hidden: true, why: 'empty file (0 bytes) in the email' }); continue; }
     const path = `${HD}/files/${no}/${rand(5)}_${safeName(a.name)}`; let err = null;
     for (let i = 0; i < 3; i++) {
@@ -2191,7 +2191,7 @@ function msgCard(m, t, fromNo) {
       el('div', {}, el('span', { class: 'who', dir: 'auto' }, m.fromName || m.fromEmail), ' ', el('span', { class: 'muted small' }, '<' + (m.fromEmail || '') + '>'), m.initial ? null : el('span', { class: 'pill p-resp', style: 'margin-left:6px' }, m.internal ? 'Sarwa colleague' : 'reply'), m.threadBy ? el('span', { class: 'pill p-muted', title: 'How this email was linked to the ticket', style: 'margin-left:4px' }, 'linked by ' + m.threadBy) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null),
       el('div', { class: 'small muted', dir: 'auto' }, (m.to ? 'To: ' + m.to + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
       el('div', { class: 'small muted', dir: 'auto' }, m.subject))),
-    el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox),
+    origOn(m) ? origFrame(m, t) : el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox),
     (() => { const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); return vis.length ? el('div', { class: 'atts' }, vis.map(attChip)) : null; })(),
     m.links && m.links.length ? el('div', { class: 'small', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '🔗 Files shared as a link (OneDrive / SharePoint / cloud): ', m.links.map((u, i) => [i ? ' · ' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, u.length > 70 ? u.slice(0, 67) + '…' : u)])) : null,
     attProblemBox(m, t),
@@ -2199,7 +2199,180 @@ function msgCard(m, t, fromNo) {
       (() => { const hid = (m.atts || []).filter(a => a.path && picHidden(a)); const n = hid.length || m.ignoredAtts || 0;
         if (!n) return null; if (!hid.length) return el('span', { class: 'small muted' }, `${n} signature/calendar file(s) hidden. `);
         return el('details', { style: 'display:inline-block;margin-right:8px' }, el('summary', { class: 'small muted', style: 'cursor:pointer' }, `${n} small picture(s) / signature file(s) hidden – show`), el('div', { class: 'atts', style: 'padding:6px 0 0' }, hid.map(attChip))); })(),
-      m.htmlPath ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => showOriginal(m) }, 'View original email') : null));
+      origButtons(m, t)));
+}
+/* ======================= Original view + snapshot (30 Nov 2026, after CHR-001212) =======================
+   Original: the email as Outlook shows it – its own HTML, fonts, tables, RTL, the header block (From / Sent / To / Cc /
+   Subject / attachments) and the pasted pictures back in their place (matched by Content-ID, else by name, else by order).
+   Signatures and logos stay in place here; hiding them is only for the Simplified view. Rendered in a locked frame:
+   no scripts, forms, plugins; outside pictures are not loaded until "Load external pictures" is pressed.
+   Snapshot: a PNG of that view, made once in the background (newest first, last 60 days), kept with the ticket (msg_snap),
+   to open, download, copy, or attach to a reply / forward. Nothing of the email itself is changed. */
+const origDefault = () => lsGet('hd-origview', '0') === '1';
+const ORIG_ON = new Map();
+const origOn = m => (ORIG_ON.has(m.id) ? ORIG_ON.get(m.id) : origDefault()) && origAvailable(m);
+const origAvailable = m => !!(m && (m.htmlPath || m.html || m.text));
+const blobToDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('read failed')); r.readAsDataURL(blob); });
+// pure (tested): make an email HTML safe to show – no active content, no forms, links open outside
+function cleanEmailHtml(html) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  doc.querySelectorAll('script,noscript,iframe,frame,frameset,object,embed,applet,form,input,button,textarea,select,option,link,meta,base,svg,math,video,audio,source,track,portal').forEach(x => x.remove());
+  for (const e of doc.querySelectorAll('*')) for (const at of [...e.attributes]) {
+    const n = at.name.toLowerCase(), v = String(at.value || '');
+    if (n.startsWith('on') || n === 'srcdoc' || n === 'formaction' || n === 'action' || n === 'ping') e.removeAttribute(at.name);
+    else if (/^(href|src|background|xlink:href|data)$/.test(n) && /^\s*(javascript|vbscript|data:text\/html)/i.test(v)) e.removeAttribute(at.name);
+  }
+  for (const a of doc.querySelectorAll('a[href]')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
+  return doc;
+}
+// pure (tested): which saved attachment each <img src="cid:…"> is
+function cidMatch(cids, atts) {
+  const pics = (atts || []).filter(a => a && a.path && isPic(a)), used = new Set(), out = [];
+  const norm = s => decodeURIComponent(String(s || '')).replace(/^cid:/i, '').replace(/^<|>$/g, '').trim().toLowerCase();
+  for (const c0 of cids) {
+    const c = norm(c0);
+    let a = pics.find(x => !used.has(x) && x.cid && norm(x.cid) === c)
+      || pics.find(x => !used.has(x) && x.name && (c === String(x.name).toLowerCase() || c.startsWith(String(x.name).toLowerCase() + '@')))
+      || pics.find(x => !used.has(x) && x.inline && !x.cid);
+    if (a) used.add(a); out.push(a || null);
+  }
+  return out;
+}
+// pure (tested): fold the quoted history into "Show quoted text"
+function collapseQuoted(doc) {
+  const body = doc.body; if (!body) return false;
+  let q = doc.querySelector('#divRplyFwdMsg, #appendonsend, div.gmail_quote, blockquote[type="cite"], div.moz-cite-prefix, div.yahoo_quoted');
+  if (!q) q = [...doc.querySelectorAll('div[style]')].find(d => /border-top:\s*solid\s*#(e1e1e1|b5c4df)/i.test(d.getAttribute('style') || ''));
+  if (!q) return false;
+  while (q.parentElement && q.parentElement !== body && q.parentElement.children.length === 1) q = q.parentElement;
+  const prev = q.previousElementSibling; if (prev && prev.tagName === 'HR') q = prev;
+  const det = doc.createElement('details'), sum = doc.createElement('summary'); sum.textContent = 'Show quoted text'; sum.setAttribute('style', 'cursor:pointer;color:#56607a;font:12px Arial;margin:8px 0'); det.appendChild(sum);
+  const parent = q.parentNode; parent.insertBefore(det, q);
+  let n = q; while (n) { const nx = n.nextSibling; det.appendChild(n); n = nx; }
+  return true;
+}
+function origHeader(m, t) {
+  const r = (k, v) => v ? '<tr><td style="color:#56607a;padding:1px 10px 1px 0;vertical-align:top;white-space:nowrap"><b>' + k + ':</b></td><td dir="auto">' + esc(v) + '</td></tr>' : '';
+  const files = (m.atts || []).filter(a => a.path && !a.inline).map(a => a.name + ' (' + fmtSize(+a.size || 0) + ')').join('; ');
+  const from = m.kind === 'out' && !m.outlook ? (m.by || 'Chronic') + ' <' + (DB.settings.general.mailbox || 'Chronic@sarwa.life') + '>' : (m.fromName || '') + (m.fromEmail ? ' <' + m.fromEmail + '>' : '');
+  return '<table role="presentation" style="font:13px Arial,Helvetica,sans-serif;border-bottom:1px solid #d6d9e0;margin:0 0 12px;padding-bottom:8px;width:100%">' + r('From', from) + r('Sent', fmtDate(m.sentAt || m.at)) + r('To', m.to) + r('Cc', m.cc) + r('Subject', m.subject || (t && t.subject)) + r('Attachments', files) + '</table>';
+}
+// the full document for the frame / the snapshot
+async function origDoc(m, t, remote) {
+  let html = m.htmlPath ? await FS.text(m.htmlPath) : m.html ? String(m.html) : '<div dir="auto" style="white-space:pre-wrap;font:14px Arial,Helvetica,sans-serif">' + esc(m.text || '') + '</div>';
+  const doc = cleanEmailHtml(html);
+  const imgs = [...doc.querySelectorAll('img[src^="cid:" i], img[src^="CID:"]')];
+  const atts = cidMatch(imgs.map(i => i.getAttribute('src')), m.atts);
+  for (let i = 0; i < imgs.length; i++) {
+    const a = atts[i]; if (!a || +a.size > 8 * 1048576) { imgs[i].setAttribute('alt', '[picture not saved]'); imgs[i].removeAttribute('src'); continue; }
+    try { imgs[i].setAttribute('src', await blobToDataUrl(await FS.file(a.path))); } catch { imgs[i].setAttribute('alt', '[picture not available yet]'); imgs[i].removeAttribute('src'); }
+  }
+  let remoteN = 0; for (const im of doc.querySelectorAll('img[src]')) if (/^https?:/i.test(im.getAttribute('src'))) { remoteN++; if (!remote) { im.setAttribute('data-remote', im.getAttribute('src')); im.removeAttribute('src'); im.setAttribute('alt', '[outside picture – not loaded]'); } }
+  const quoted = collapseQuoted(doc);
+  doc.body.insertAdjacentHTML('afterbegin', origHeader(m, t));
+  const csp = "default-src 'none'; img-src data:" + (remote ? ' https: http:' : '') + "; style-src 'unsafe-inline'; font-src data:";
+  const head = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + csp + '"><style>body{margin:12px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style>';
+  const styles = [...doc.querySelectorAll('style')].map(s => s.outerHTML).join('');   // the email's own styles (inside the frame only)
+  doc.querySelectorAll('head style').forEach(s => s.remove());
+  return { srcdoc: '<!doctype html><html><head>' + head + styles + '</head><body' + (doc.body.getAttribute('dir') ? ' dir="' + esc(doc.body.getAttribute('dir')) + '"' : '') + '>' + doc.body.innerHTML + '</body></html>', remoteN, quoted };
+}
+const ORIG_SANDBOX = 'allow-same-origin allow-popups allow-popups-to-escape-sandbox';   // no scripts, no forms
+function origFrame(m, t) {
+  const box = el('div', { class: 'mb', style: 'padding:0 14px 8px 54px' }, el('div', { class: 'small muted' }, 'Loading the original view…'));
+  const draw = async remote => {
+    try {
+      const d = await origDoc(m, t, remote);
+      const fr = el('iframe', { sandbox: ORIG_SANDBOX, title: 'Original email', style: 'width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;height:240px' });
+      const fit = () => { try { const h = fr.contentDocument.documentElement.scrollHeight; fr.style.height = Math.min(Math.max(h + 6, 80), 2400) + 'px'; } catch { } };
+      fr.addEventListener('load', () => { fit(); try { fr.contentDocument.addEventListener('toggle', fit, true); for (const im of fr.contentDocument.images) im.addEventListener('load', fit); } catch { } });
+      fr.srcdoc = d.srcdoc;
+      box.replaceChildren(fr, !remote && d.remoteN ? el('button', { class: 'btn sm ghost', type: 'button', style: 'margin-top:4px', title: 'Pictures from outside servers can tell the sender the email was opened', onclick: () => draw(true) }, '🖼 Load ' + d.remoteN + ' external picture(s)') : null);
+    } catch (x) { box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad,#b0281c)' }, 'Original view not available: ' + (x.message || x))); }
+  };
+  draw(false); return box;
+}
+function origButtons(m, t) {
+  if (!origAvailable(m)) return null;
+  const on = origOn(m), s = SNAP.get(m.id);
+  return el('span', { class: 'row', style: 'gap:4px;display:inline-flex;flex-wrap:wrap' },
+    el('button', { class: 'btn sm ghost', type: 'button', title: 'Show this email as Outlook shows it (or the simplified text)', onclick: () => { ORIG_ON.set(m.id, !on); scheduleRender(); } }, on ? '≡ Simplified view' : '🖹 Original view'),
+    s && s.state === 'done' ? el('span', { class: 'row', style: 'gap:4px;display:inline-flex' },
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: () => snapOpen(s) }, '🖼 Snapshot'),
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: () => snapDownload(s, t, m) }, '⬇'),
+      el('button', { class: 'btn sm ghost', type: 'button', title: 'Copy the snapshot as a picture (paste it anywhere)', onclick: () => snapCopy(s) }, 'Copy as image'),
+      el('button', { class: 'btn sm ghost', type: 'button', title: 'Add the snapshot to the reply / forward box of this ticket', onclick: () => snapAttach(s, t, m) }, '📎 Attach to reply')) : null,
+    s && s.state === 'failed' ? el('span', { class: 'small', style: 'color:#8a5200' }, 'Snapshot could not be made' + (s.error ? ': ' + s.error : '') + (s.tries >= 3 ? ' (stopped after 3 tries)' : ' – retried automatically'), ' ',
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: e => { e.target.disabled = true; makeSnapshot(m, t, true).then(() => scheduleRender(), x => toast(x.message || x)); } }, 'Retry')) : null,
+    !s ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Make the snapshot of this email now', onclick: e => { e.target.disabled = true; makeSnapshot(m, t, true).then(() => scheduleRender(), x => { toast(x.message || x); scheduleRender(); }); } }, '🖼 Make snapshot') : null);
+}
+// ---- snapshots ----
+const SNAP = new Map(); const SNAP_ASKED = new Set();
+async function loadSnaps(t) {
+  const ids = t.msgs.filter(m => origAvailable(m) && !SNAP.has(m.id) && !SNAP_ASKED.has(m.id)).map(m => m.id); if (!ids.length) return;
+  ids.forEach(i => SNAP_ASKED.add(i));
+  const { data } = await SB.from('msg_snap').select('msg,state,path,error,tries,w,h,size').in('msg', ids.slice(0, 200)); for (const r of data || []) SNAP.set(r.msg, r);
+  if ((data || []).length) scheduleRender();
+}
+const H2C = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+async function renderSnapshot(m, t) {
+  const d = await origDoc(m, t, false);
+  const fr = el('iframe', { sandbox: ORIG_SANDBOX, 'aria-hidden': 'true', style: 'position:fixed;left:-10000px;top:0;width:900px;height:200px;border:0;background:#fff' });
+  document.body.append(fr);
+  try {
+    await new Promise((res, rej) => { const tm = setTimeout(() => rej(new Error('the email did not load in 20 s')), 20000); fr.onload = () => { clearTimeout(tm); res(); }; fr.srcdoc = d.srcdoc; });
+    const doc = fr.contentDocument; await Promise.all([...doc.images].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; setTimeout(r, 5000); })));
+    const h = Math.min(doc.documentElement.scrollHeight + 10, 14000); fr.style.height = h + 'px';
+    await loadScript(H2C);
+    const canvas = await window.html2canvas(doc.body, { backgroundColor: '#ffffff', scale: 1, width: 900, height: h, windowWidth: 900, windowHeight: h, logging: false, useCORS: false, allowTaint: false });
+    const blob = await new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('no picture')), 'image/png'));
+    if (blob.size > 12 * 1048576) throw new Error('snapshot too large (' + fmtSize(blob.size) + ')');
+    return { blob, w: canvas.width, h: canvas.height };
+  } finally { fr.remove(); }
+}
+async function makeSnapshot(m, t, manual) {
+  const prev = SNAP.get(m.id);
+  if (!prev) { const { error } = await SB.from('msg_snap').insert({ msg: m.id, ticket: t.no, state: 'making', by: me(), tries: 1 }); if (error && !manual) return false; if (error && manual) await SB.from('msg_snap').update({ state: 'making', by: me(), at: new Date().toISOString() }).eq('msg', m.id); }
+  else { const { data: got } = await SB.from('msg_snap').update({ state: 'making', by: me(), tries: (prev.tries || 0) + 1, at: new Date().toISOString() }).eq('msg', m.id).neq('state', 'making').select('msg'); if (!got || !got.length) return false; }
+  SNAP.set(m.id, { msg: m.id, state: 'making', tries: ((prev && prev.tries) || 0) + 1 });
+  try {
+    const r = await renderSnapshot(m, t); const path = HD + '/files/' + t.no + '/snap_' + String(m.id).replace(/\W/g, '') + '.png';
+    await FS.write(path, r.blob);
+    const row = { state: 'done', path, w: r.w, h: r.h, size: r.blob.size, error: null, at: new Date().toISOString() };
+    await SB.from('msg_snap').update(row).eq('msg', m.id); SNAP.set(m.id, { msg: m.id, ...row, tries: ((prev && prev.tries) || 0) + 1 }); return true;
+  } catch (x) {
+    const row = { state: 'failed', error: String(x.message || x).slice(0, 200), at: new Date().toISOString() };
+    await SB.from('msg_snap').update(row).eq('msg', m.id); SNAP.set(m.id, { msg: m.id, ...row, tries: ((prev && prev.tries) || 0) + 1 }); throw x;
+  }
+}
+async function snapBlob(s) { return await FS.file(s.path); }
+async function snapOpen(s) { try { window.open(await fileUrl(s.path), '_blank', 'noopener'); } catch { toast('Snapshot not available yet'); } }
+const snapName = (t, m) => t.no + '_email_' + String(m.at || '').slice(0, 10) + '.png';
+async function snapDownload(s, t, m) { try { const u = await fileUrl(s.path); const a = el('a', { href: u, download: snapName(t, m) }); document.body.append(a); a.click(); a.remove(); emit('audit', null, { what: 'Email snapshot downloaded', ticket: t.no }).catch(() => { }); } catch { toast('Snapshot not available yet'); } }
+async function snapCopy(s) {
+  try { const b = await snapBlob(s); await navigator.clipboard.write([new ClipboardItem({ 'image/png': b.type === 'image/png' ? b : new Blob([await b.arrayBuffer()], { type: 'image/png' }) })]); toast('Copied – paste it anywhere (Ctrl+V)'); }
+  catch (x) { toast('Could not copy: ' + (x.message || x)); }
+}
+async function snapAttach(s, t, m) {
+  try { const b = await snapBlob(s); const f = new File([b], snapName(t, m), { type: 'image/png' });
+    if (typeof window.__hdAttach === 'function' && window.__hdAttachNo === t.no) { window.__hdAttach(f); toast('Snapshot added to the reply / forward box below'); } else toast('Open the reply / forward box of this ticket first');
+  } catch { toast('Snapshot not available yet'); }
+}
+// background: snapshots of the last 60 days, newest first (CHR-001212 first), a few per round, one device per email
+let snapAutoAt = 0;
+async function autoSnapshots() {
+  if (!DB || !SB || document.hidden || Date.now() - snapAutoAt < 120000) return; snapAutoAt = Date.now();
+  const since = Date.now() - 60 * 864e5, list = [];
+  for (const t of DB.tickets.values()) { for (const m of t.msgs) if ((m.kind === 'in' || (m.kind === 'out' && m.outlook)) && origAvailable(m) && Date.parse(m.at) > since) list.push([t, m]); }
+  list.sort((a, b) => (b[0].no === 'CHR-001212') - (a[0].no === 'CHR-001212') || String(b[1].at).localeCompare(String(a[1].at)));
+  const head = list.slice(0, 120).filter(([, m]) => !SNAP.has(m.id));
+  if (head.length) { const { data } = await SB.from('msg_snap').select('msg,state,path,error,tries,w,h,size').in('msg', head.map(([, m]) => m.id)); for (const r of data || []) SNAP.set(r.msg, r); }
+  let n = 0;
+  for (const [t, m] of list.slice(0, 120)) {
+    if (n >= 4 || document.hidden) break; const s = SNAP.get(m.id);
+    if (s && (s.state === 'done' || s.state === 'making' || (s.state === 'failed' && ((s.tries || 0) >= 3 || Date.now() - Date.parse(s.at || 0) < 30 * 60000)))) continue;
+    try { if (await makeSnapshot(m, t, false)) n++; } catch (e) { console.warn('snapshot', t.no, e.message); n++; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
 }
 async function showOriginal(m) {
   try {
@@ -2758,6 +2931,7 @@ function ticketView(r) {
     for (const f of list) { if (!f || !f.size) continue; if (totalSize() + f.size > MAX_TOTAL) { toast('Too large: the email would be over 20 MB – ' + f.name + ' not added'); continue; } files.push(f); }
     drawFiles();
   }
+  window.__hdAttach = f => addFiles([f]); window.__hdAttachNo = no;   // "Attach to reply" of an email snapshot
   function insertImage(file) {
     if (totalSize() + file.size > MAX_TOTAL) return toast('Too large: the email would be over 20 MB');
     const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg'); const cid = 'img' + Date.now().toString(36) + rand(4) + '@sarwa';
@@ -2953,14 +3127,15 @@ function ticketView(r) {
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
   function drawThread() {
-    const t = DB.tickets.get(no); loadTicketPics(t).catch(e => console.warn('pictures', e)); const all = t.msgs.map(m => ({ m, from: '' }));
+    const t = DB.tickets.get(no); loadTicketPics(t).catch(e => console.warn('pictures', e)); loadSnaps(t).catch(e => console.warn('snapshots', e)); const all = t.msgs.map(m => ({ m, from: '' }));
     for (const s of t.mergedFrom) { const st = DB.tickets.get(s); if (st) all.push(...st.msgs.map(m => ({ m, from: s }))); }
     const newest = newestFirst(); const dir = newest ? -1 : 1;
     all.sort((a, b) => (a.m.at < b.m.at ? -1 : a.m.at > b.m.at ? 1 : 0) * dir);
     const created = el('div', { class: 'sys' }, `Created ${fmtDate(t.created)}${t.ruleNames && t.ruleNames.length ? ' · rules applied: ' + t.ruleNames.join(', ') : ''}`);
     const head = el('div', { class: 'row', style: 'justify-content:space-between;margin:2px 2px 8px' },
       el('span', { class: 'small muted' }, `Conversation · ${all.filter(x => x.m.kind === 'in' || x.m.kind === 'out').length} email(s)` + (all.some(x => x.m.kind === 'sms') ? ` · ${all.filter(x => x.m.kind === 'sms').length} WhatsApp/SMS` : '') + (all.some(x => x.m.kind === 'note') ? ` · ${all.filter(x => x.m.kind === 'note').length} note(s)` : '')),
-      el('button', { class: 'btn sm ghost', type: 'button', title: 'Change the order of the conversation', onclick: () => { lsSet('hd-newest', newest ? '0' : '1'); layout(); threadSig = ''; drawThreadIfChanged(); } }, newest ? '⇅ Newest first' : '⇅ Oldest first'));
+      el('button', { class: 'btn sm ghost', type: 'button', title: 'Change the order of the conversation', onclick: () => { lsSet('hd-newest', newest ? '0' : '1'); layout(); threadSig = ''; drawThreadIfChanged(); } }, newest ? '⇅ Newest first' : '⇅ Oldest first'),
+      el('button', { class: 'btn sm ghost', type: 'button', title: 'Show every email as Outlook shows it (on this PC) – each email still has its own switch', onclick: () => { lsSet('hd-origview', origDefault() ? '0' : '1'); ORIG_ON.clear(); threadSig = ''; drawThreadIfChanged(); } }, origDefault() ? '🖹 Original view: on' : '≡ Simplified view'));
     const cards = all.length ? all.map(x => msgCard(x.m, t, x.from)) : [el('div', { class: 'sys' }, 'No messages yet.')];
     thread.replaceChildren(head, ...(newest ? [...cards, created] : [created, ...cards]));
   }
@@ -6788,7 +6963,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-30d';
+const APP_VERSION = '2026-11-30e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

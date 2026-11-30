@@ -1181,7 +1181,9 @@ async function picHealth(now: number) {
   for (const e of (data || []) as any[]) for (const a of (e.d?.atts || [])) { if (!String(a.mime || '').startsWith('image/')) continue;
     if (a.cls !== 'ignore') shown++; else if (String(a.why || '').startsWith('signature / logo')) sig++; else if (a.why === 'tiny icon') tiny++; else if (/small inline picture/.test(String(a.why || ''))) old++; }
   const { count: lib } = await db.from('img_lib').select('etag', { count: 'exact', head: true });
-  return `<p>Pictures (last 24 h): ${shown} shown · ${sig} hidden as a known signature / logo · ${tiny} tiny icons${old ? ' · <b>' + old + ' hidden by the old size rule – check</b>' : ''} · signature library: ${lib || 0} picture(s)</p>`;
+  const snapN = async (st: string) => (await db.from('msg_snap').select('msg', { count: 'exact', head: true }).eq('state', st)).count || 0;
+  const snaps = `<p>Email snapshots: ${await snapN('done')} made · ${await snapN('making')} in progress · ${await snapN('failed') ? '<b>' + (await snapN('failed')) + ' failed</b> (retried automatically, 3 tries)' : '0 failed'}</p>`;
+  return `<p>Pictures (last 24 h): ${shown} shown · ${sig} hidden as a known signature / logo · ${tiny} tiny icons${old ? ' · <b>' + old + ' hidden by the old size rule – check</b>' : ''} · signature library: ${lib || 0} picture(s)</p>` + snaps;
 }
 // ---------- "Send now" of the AML / SMO reports (30 Nov 2026) ----------
 // Sends the current report to the SAVED internal recipients, now. Changes nothing: not the recipients, the threshold, the
