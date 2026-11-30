@@ -982,53 +982,154 @@ async function autoCloseAnswered(now: number) {
   return n;
 }
 
-// ---------- SMO (HealPath) cases ----------
-// Every email from / to / in copy of @healpath.care (the Outlook PC's copies of what we send, and what SMO sends us) updates the
-// SMO case of its ticket: sent → "Sent to SMO" (sent_at), a reply from SMO → "SMO replied" (replied_at). Never backwards, never a
-// closed case; the person fills diagnosis, reason, outcome and amounts. Starts from the switch-on (older ones by the register import).
+// ---------- SMO (HealPath) cases – the register, filled from the emails (30 Nov 2026) ----------
+// Each SMO case is REBUILT from its ticket's events (and the tickets merged into it) every time something new arrives, so a
+// restart or a second run gives the same result (no duplicates, nothing lost). Only the automatic fields are written; what a
+// person entered (diagnosis, reason, outcome, amounts, notes, confirmations) is never overwritten.
+//   Sent to SMO → Waiting for SMO (appointment / not reachable / needs info) → SMO replied (report) → Decision recorded (our
+//   Approved / Partial / Pending / Rejected after the report) → Closed (the reply to the client was sent). A closed case comes
+//   back only for real new content: a new SMO email, or a client email. Our own sent copies and automatic mail never reopen it.
 const SMO_DOMAIN = 'healpath.care';
-const SMO_STATUS_ORDER = ['Draft', 'Sent to SMO', 'Waiting for SMO', 'SMO replied', 'Closed'];
+const SMO_REMIND_DAYS = 7;   // no SMO email for 7 days (or 3 days after the appointment without a report) → "reminder needed"
+const isSmo = (s: unknown) => String(s || '').toLowerCase().includes('@' + SMO_DOMAIN);
+// HealPath's own sentences (pure – tested): report > needs info > not reachable > appointment > other update
+function smoParse(text: string, emailDate?: string) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const own = t.split(/\b(From|De|Von|من)\s*:|-----Original Message|_{10,}|On .{4,120} wrote:/i)[0] || t;
+  let kind = 'update';
+  if (/\battended\b|final report|medical report is attached|report (is )?attached|attached (the )?(final )?report|التقرير/i.test(own)) kind = 'report';
+  else if (/further clarification|provide (us with )?(more|further|additional) (information|details|clarification)|kindly (provide|send) .{0,40}(report|investigation|lab)/i.test(own)) kind = 'needs_info';
+  else if (/contacted multiple times|no response|did not (respond|answer|attend|show)|not (reachable|responding|available)|unreachable|could not be reached|refused/i.test(own)) kind = 'not_reachable';
+  else if (/appointment (has been |was )?(successfully )?(scheduled|booked|arranged)|scheduled (for|on)\b|appointment .{0,30}\b(on|for)\b/i.test(own)) kind = 'appointment';
+  let appointment = '';
+  const M: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  const y0 = (Date.parse(emailDate || '') ? new Date(emailDate as string) : new Date()).getUTCFullYear();
+  const m1 = own.match(/\b(?:on|for)\s+(?:\w+day,?\s+)?(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/i);
+  const m2 = own.match(/\b(?:on|for)\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+  if (m1) appointment = `${m1[3] || y0}-${String(M[m1[1].slice(0, 3).toLowerCase()]).padStart(2, '0')}-${m1[2].padStart(2, '0')}`;
+  else if (m2) appointment = `${m2[3]}-${m2[2].padStart(2, '0')}-${m2[1].padStart(2, '0')}`;
+  return { kind, appointment: kind === 'report' ? '' : appointment };
+}
+// an attachment that is SMO's signature banner / a logo (never a document)
+function smoBanner(a: any, banners: Set<number>) {
+  if (!a || a.hidden || a.cls === 'ignore') return true;
+  const img = /^image\//.test(String(a.mime || '')) || /\.(png|jpe?g|gif)$/i.test(String(a.name || ''));
+  return img && (banners.has(+a.size) || (/^(\d{1,2}|image\d{3})\.png$/i.test(String(a.name || '')) && +a.size < 300000) || +a.size < 15000);
+}
+// the case built from the events (pure – tested). evs: every event of the ticket (+ merged ones), any order.
+function smoCaseFromEvents(evs: any[], banners: Set<number>) {
+  const E = [...evs].sort((a, b) => String(a.ts).localeCompare(String(b.ts)) || String(a.id || '').localeCompare(String(b.id || '')));
+  const sentOk = new Set(E.filter((e) => e.type === 'out.status' && e.d?.status === 'sent').map((e) => e.d.outId));
+  const c: any = { status: 'Draft', sub_status: '', sent_at: null, replied_at: null, last_smo_at: null, appointment_at: null, subject: null, handler: null, attachments: [], our_decision: '', our_decision_at: null, our_decision_by: null, client_replied_at: null, reopened_at: null, reopen_why: null, smo_emails: 0 };
+  const att = (e: any, dir: string) => { for (const a of (e.d?.atts || [])) { if (dir === 'from SMO' && smoBanner(a, banners)) continue; if (dir !== 'from SMO' && (a.hidden || a.cls === 'ignore' || +a.size < 15000)) continue;
+    const kind = dir === 'from SMO' ? (/invoice/i.test(a.name) ? 'invoice' : 'report') : 'sent'; if (!c.attachments.some((x: any) => x.path && x.path === a.path)) c.attachments.push({ name: a.name, size: +a.size || 0, at: e.d?.date || e.ts, dir, kind, path: a.path || '' }); } };
+  const reopen = (at: string, why: string, to: string) => { if (c.status === 'Closed') { c.reopened_at = at; c.reopen_why = why; c.status = to; } };
+  for (const e of E) {
+    const d = e.d || {}; const at = d.date || e.ts;
+    const toSmo = (e.type === 'msg.out' && isSmo([d.to, d.cc].join(' '))) || (e.type === 'msg.in' && !isSmo(d.fromEmail) && isSmo([d.to, d.cc].join(' ')));
+    const fromSmo = e.type === 'msg.in' && isSmo(d.fromEmail) && !d.automated;
+    if (toSmo) {   // we (helpdesk, Outlook, or a colleague with SMO in To / Cc) wrote to SMO
+      if (!c.sent_at) { c.sent_at = at; c.subject = d.subject || null; c.handler = e.type === 'msg.in' ? (d.fromName || d.fromEmail || null) : (d.outlook ? d.sender || null : e.actor || null); }
+      if (c.status === 'Draft') c.status = 'Sent to SMO';
+      att(e, 'to SMO');
+    } else if (fromSmo) {
+      c.smo_emails++; c.last_smo_at = at; if (!c.subject) c.subject = d.subject || null;
+      const p = smoParse(d.text || '', at); const files = (d.atts || []).filter((a: any) => !smoBanner(a, banners));
+      const report = p.kind === 'report' || files.some((a: any) => !/invoice/i.test(a.name) && +a.size > 100000 && /pdf|image/.test(String(a.mime || a.name)));
+      att(e, 'from SMO');
+      if (report) { reopen(at, 'new SMO report', 'SMO replied'); if (!c.replied_at || ['Sent to SMO', 'Waiting for SMO', 'Draft'].includes(c.status)) c.replied_at = at; if (['Draft', 'Sent to SMO', 'Waiting for SMO'].includes(c.status)) c.status = 'SMO replied'; c.sub_status = 'report'; }
+      else { reopen(at, 'new SMO email', 'Waiting for SMO'); if (['Draft', 'Sent to SMO', 'Waiting for SMO'].includes(c.status)) { c.status = 'Waiting for SMO'; c.sub_status = p.kind; if (p.appointment) c.appointment_at = p.appointment; } }
+    } else if (e.type === 'update' && d.decision && c.replied_at && e.ts >= c.replied_at) {   // OUR decision after the SMO report
+      c.our_decision = d.decision; c.our_decision_at = e.ts; c.our_decision_by = d._decisionBy || e.actor || null;
+      if (['SMO replied', 'Decision recorded'].includes(c.status)) c.status = 'Decision recorded';
+    } else if (c.status === 'Decision recorded' && c.our_decision_at && e.ts >= c.our_decision_at && (
+      (e.type === 'msg.out' && !d.auto && !isSmo([d.to, d.cc].join(' ')) && (d.outlook || sentOk.has(d.outId))) || (e.type === 'portal.status' && d.status === 'sent'))) {
+      c.client_replied_at = d.sentAt || at; c.status = 'Closed';   // the client has our answer
+    } else if (e.type === 'msg.in' && c.status === 'Closed' && !isSmo(d.fromEmail) && !d.automated && !d.noReopen && !d.mcc && !/@sarwa\.(life|insurance)$/i.test(String(d.fromEmail || ''))) {
+      reopen(at, 'client replied', 'Decision recorded');   // the client wrote again after our answer: it needs an answer again
+    }
+  }
+  return c;
+}
+// due a reminder to SMO? (pure – tested) – a suggestion only, the team sends it
+function smoReminderDue(c: any, now: number) {
+  if (!c || !['Sent to SMO', 'Waiting for SMO'].includes(c.status)) return '';
+  const last = Date.parse(c.last_smo_at || c.sent_at || '') || 0; if (!last) return '';
+  if (c.appointment_at && now - Date.parse(c.appointment_at + 'T23:59:59Z') > 3 * DAY && !c.replied_at) return 'appointment ' + c.appointment_at + ' passed 3+ days ago – no report';
+  if (now - last > SMO_REMIND_DAYS * DAY) return 'no SMO email for ' + Math.floor((now - last) / DAY) + ' days';
+  return '';
+}
 async function ticketMember(no: string) {
   const { data } = await db.from('events').select('type,d').eq('t', no).in('type', ['ticket.create', 'update', 'validation']).order('ts');
-  const m: any = { member: '', member_name: '', mobile: '', holder: '', contract: '' };
-  for (const e of (data || []) as any[]) { const d = e.d || {}; if ('member' in d && e.type !== 'validation') m.member = d.member || ''; if (d.memberName) m.member_name = d.memberName; if (d.mobile) m.mobile = d.mobile; if (e.type === 'validation') { if (d.holder) m.holder = d.holder; if (d.contract) m.contract = d.contract; } }
+  const m: any = { member: '', member_name: '', mobile: '', holder: '', contract: '', condition: '', request: '' };
+  for (const e of (data || []) as any[]) { const d = e.d || {}; if ('member' in d && e.type !== 'validation') m.member = d.member || ''; if (d.memberName) m.member_name = d.memberName; if (d.mobile) m.mobile = d.mobile; if (e.type === 'validation') { if (d.holder) m.holder = d.holder; if (d.contract) m.contract = d.contract; if (d.diagnosis) m.condition = d.diagnosis; const it = (d.result || []).map((x: any) => x.name).filter(Boolean); if (it.length) m.request = it.slice(0, 12).join(', '); } }
   return m;
 }
+// rebuild the case of one ticket (final ticket after merges) – idempotent
+async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: boolean } = {}) {
+  const no = await finalTicket(no0);
+  const { data: mg } = await db.from('events').select('t').eq('type', 'merge').eq('d->>into', no).limit(20);
+  const nos = [no, ...((mg || []) as any[]).map((r) => r.t)];
+  const { data: evs } = await db.from('events').select('id,ts,type,t,actor,d').in('t', nos).in('type', ['msg.in', 'msg.out', 'out.status', 'update', 'portal.status']).order('ts').limit(4000);
+  const c = smoCaseFromEvents((evs || []) as any[], banners);
+  if (!c.sent_at && !c.smo_emails) return { no, skip: 'no SMO email' };
+  const { data: cur } = await db.from('smo_cases').select('*').eq('ticket', no).maybeSingle();
+  // a case an Admin closed by hand stays closed until real new content after that moment
+  if (cur?.manual_close_at && !(c.reopened_at && c.reopened_at > cur.manual_close_at) && !((c.last_smo_at || '') > cur.manual_close_at)) c.status = 'Closed';
+  const auto: Record<string, unknown> = { status: c.status, sub_status: c.sub_status, sent_at: c.sent_at, replied_at: c.replied_at, last_smo_at: c.last_smo_at, appointment_at: c.appointment_at, attachments: c.attachments,
+    our_decision: c.our_decision, our_decision_at: c.our_decision_at, our_decision_by: c.our_decision_by, client_replied_at: c.client_replied_at, reopened_at: c.reopened_at, reopen_why: c.reopen_why, updated_by: 'SMO sync' };
+  const keepIfSet = (k: string, v: unknown) => { if (v != null && v !== '' && (!cur || cur[k] == null || cur[k] === '')) auto[k] = v; };
+  keepIfSet('subject', c.subject); keepIfSet('handler', c.handler); keepIfSet('provider', 'HealPath');
+  const m = await ticketMember(no); for (const k of ['member', 'member_name', 'mobile', 'holder', 'contract', 'condition', 'request']) keepIfSet(k, (m as any)[k]);
+  const conf = { ...((cur && cur.field_conf) || {}) } as Record<string, string>;
+  for (const k of ['sent_at', 'replied_at', 'subject', 'member', 'member_name', 'holder', 'contract', 'appointment_at']) if (auto[k] != null && !conf[k]) conf[k] = 'high';
+  for (const k of ['condition', 'request', 'handler']) if (auto[k] != null && !conf[k]) conf[k] = 'review';
+  auto.field_conf = conf;
+  if (opts.dryRun) return { no, status: c.status, isNew: !cur, sent: c.sent_at, replied: c.replied_at, files: c.attachments.length, decision: c.our_decision };
+  const same = cur && Object.entries(auto).every(([k, v]) => k === 'updated_by' || JSON.stringify(cur[k] ?? null) === JSON.stringify(v ?? null));
+  if (same) return { no, same: true };
+  if (cur) { const { error } = await db.from('smo_cases').update(auto).eq('id', cur.id); if (error) throw new Error('smo update ' + no + ': ' + error.message); }
+  else { const { error } = await db.from('smo_cases').insert({ ticket: no, source: 'email', ...auto }); if (error && !/duplicate key/i.test(error.message)) throw new Error('smo insert ' + no + ': ' + error.message);
+    if (!error) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case opened</b> from the SMO emails in this ticket (${String(c.status).replace(/</g, '&lt;')}). The SMO panel on the right shows the case.` }); }
+  if (cur && cur.status !== c.status) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case: ${String(cur.status)} → ${String(c.status)}</b>${c.reopened_at && c.reopened_at !== cur.reopened_at ? ' (reopened: ' + String(c.reopen_why || '') + ')' : ''}` });
+  return { no, status: c.status, isNew: !cur };
+}
+async function smoBanners() { const { data } = await db.rpc('smo_banner_sizes'); return new Set<number>(((data || []) as any[]).map((r) => +r.size)); }
+// every 2 minutes: the tickets touched since the last run (SMO emails, or anything on a ticket that has an open SMO case)
 async function smoSync() {
   const { data: go } = await db.rpc('portal_try_lock', { p_key: 'smo_sync', p_secs: 110 }); if (!go) return 0;
-  let st = await getState('smo_sync');
-  if (!st.seq) { const { data: mx } = await db.from('events').select('seq').order('seq', { ascending: false }).limit(1); await setState('smo_sync', { seq: (mx && mx[0]?.seq) || 1, since: nowIso() }); return 0; }
-  const like = `%@${SMO_DOMAIN}%`;
-  const { data: evs } = await db.from('events').select('seq,ts,type,t,d').gt('seq', st.seq).in('type', ['msg.in', 'msg.out']).or(`d->>fromEmail.ilike.${like},d->>to.ilike.${like},d->>cc.ilike.${like}`).order('seq').limit(200);
-  const { data: mx } = await db.from('events').select('seq').order('seq', { ascending: false }).limit(1);
-  let n = 0;
-  for (const e of (evs || []) as any[]) {
-    if (!e.t) continue;
-    const no = await finalTicket(e.t); const d = e.d || {}; const at = d.date || e.ts;
-    const fromSmo = String(d.fromEmail || '').toLowerCase().endsWith('@' + SMO_DOMAIN);
-    const sent = e.type === 'msg.out' && !fromSmo;
-    const want = fromSmo ? 'SMO replied' : sent ? 'Sent to SMO' : '';   // an incoming email that only has SMO in copy: case opened, nothing more
-    const { data: cur } = await db.from('smo_cases').select('id,status,sent_at,replied_at').eq('ticket', no).maybeSingle();
-    if (!cur) {
-      const m = await ticketMember(no);
-      const { error } = await db.from('smo_cases').insert({ ticket: no, ...m, status: want || 'Sent to SMO', sent_at: sent || !fromSmo ? at : null, replied_at: fromSmo ? at : null, source: 'email', updated_by: 'SMO sync' });
-      if (!error) { n++; await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case opened</b> – ${fromSmo ? 'an email from SMO (HealPath)' : 'an email to SMO (HealPath)'} is in this ticket. Fill the case on the right (SMO panel).` }); }
-      continue;
-    }
-    if (cur.status === 'Closed') continue;
-    const ch: Record<string, unknown> = { updated_by: 'SMO sync' };
-    if (sent && (!cur.sent_at || at < cur.sent_at)) ch.sent_at = at;
-    if (fromSmo && (!cur.replied_at || at > cur.replied_at)) ch.replied_at = at;
-    if (want && SMO_STATUS_ORDER.indexOf(want) > SMO_STATUS_ORDER.indexOf(cur.status)) ch.status = want;
-    if (Object.keys(ch).length > 1) { await db.from('smo_cases').update(ch).eq('id', cur.id); n++; }
-  }
-  const last = (evs || []).length === 200 ? (evs as any[])[199].seq : ((mx && mx[0]?.seq) || st.seq);
-  await setState('smo_sync', { ...st, seq: Math.max(st.seq, last), at: nowIso(), updated: n });
+  const st = await getState('smo_sync');
+  const { data: mx } = await db.from('events').select('seq').order('seq', { ascending: false }).limit(1); const top = (mx && mx[0]?.seq) || 0;
+  if (!st.seq) { await setState('smo_sync', { seq: top, since: nowIso() }); return 0; }
+  const { data: evs } = await db.from('events').select('seq,t,type,d').gt('seq', st.seq).lte('seq', top).in('type', ['msg.in', 'msg.out', 'out.status', 'update', 'portal.status', 'merge']).order('seq').limit(1000);
+  const list = (evs || []) as any[]; if (!list.length) { await setState('smo_sync', { ...st, seq: top, at: nowIso() }); return 0; }
+  const { data: open } = await db.from('smo_cases').select('ticket').neq('status', 'Closed').not('ticket', 'is', null).limit(2000);
+  const openSet = new Set(((open || []) as any[]).map((r) => r.ticket));
+  const { data: closed } = await db.from('smo_cases').select('ticket').eq('status', 'Closed').not('ticket', 'is', null).limit(5000);
+  const closedSet = new Set(((closed || []) as any[]).map((r) => r.ticket));
+  const touched = new Set<string>();
+  for (const e of list) { if (!e.t) continue; const d = e.d || {};
+    if (['msg.in', 'msg.out'].includes(e.type) && (isSmo(d.fromEmail) || isSmo([d.to, d.cc].join(' ')))) touched.add(e.t);
+    else if (openSet.has(e.t) || (closedSet.has(e.t) && e.type === 'msg.in')) touched.add(e.t); }
+  const banners = touched.size ? await smoBanners() : new Set<number>(); let n = 0;
+  for (const t of touched) { const r: any = await smoRebuild(t, banners); if (!r.skip && !r.same) n++; }
+  const last = list.length === 1000 ? list[999].seq : top;
+  await setState('smo_sync', { ...st, seq: last, at: nowIso(), updated: n });
   if (n) await log({ direction: 'system', action: 'smo_sync', ok: true, detail: { updated: n } });
   return n;
 }
 // SMO + cost avoided: the dashboard and the monthly report use the same numbers
-const SMO_COLS: [string, string][] = [['ticket', 'Ticket'], ['member', 'Member card'], ['member_name', 'Name'], ['holder', 'Policy holder'], ['condition', 'Diagnosis / condition'], ['reason', 'Reason for SMO'], ['request', 'Request'], ['provider', 'SMO provider'], ['status', 'Status'], ['outcome', 'Outcome'], ['sent_at', 'Sent to SMO'], ['replied_at', 'SMO replied'], ['days', 'Days to reply'], ['amount_requested', 'Monthly amount requested'], ['amount_approved', 'Monthly amount approved'], ['months', 'Months'], ['avoided', 'Estimated cost avoided'], ['handler', 'Handler'], ['source', 'Source']];
+// the register in the SAME shape as the old "SMO Work Sheet" (its 15 columns first), then what the system adds
+const SMO_COLS: [string, string][] = [['sent_at', 'Reception Date'], ['subject', 'Subject mail'], ['member', 'ID Number'], ['mobile', 'Tel'], ['condition', 'Condition'], ['reason', 'Reason of SMO'], ['provider', 'Provider referral'], ['doctor', 'Doctor Name'], ['specialty', 'Doctor specialty'], ['status', 'Request Status'], ['member_status', 'Member status'], ['replied_at', 'Report Date'], ['outcome', 'SMO decision'], ['handler', 'Assessor'], ['notes', 'Notes'],
+  ['ticket', 'Ticket'], ['member_name', 'Member name'], ['holder', 'Policy holder'], ['our_decision', 'Our decision'], ['our_decision_at', 'Our decision date'], ['client_replied_at', 'Client answered'], ['days', 'Days to report'], ['within_sla', 'Report within 7 days'], ['mismatch', 'SMO vs our decision'], ['reminder', 'Reminder due'], ['amount_requested', 'Monthly amount requested'], ['amount_approved', 'Monthly amount approved'], ['months', 'Months'], ['fee_amount', 'SMO fee'], ['avoided', 'Estimated cost avoided'], ['net', 'Net (after SMO fee)'], ['source', 'Source']];
+// SMO says one thing, we decided the other (pure – tested): shown for a Supervisor / Admin to review
+function smoMismatch(c: any) {
+  const rec = String((c && c.smo_rec && c.smo_rec.recommendation) || ''), our = String((c && c.our_decision) || '');
+  const smoNo = c.outcome === 'Rejected after SMO' || rec === 'not_justified', smoYes = c.outcome === 'Accepted after SMO' || rec === 'justified';
+  if (smoNo && our === 'Approved') return 'SMO: not justified – we approved';
+  if (smoYes && our === 'Rejected') return 'SMO: justified – we rejected';
+  return '';
+}
 function smoAvoided(c: any) {   // rejected after SMO: requested × months; accepted for less: the difference × months; else 0
   const req = +c.amount_requested || 0, ok = +c.amount_approved || 0, mo = Math.max(1, Math.min(12, +c.months || 1));
   if (c.outcome === 'Rejected after SMO') return req * mo;
@@ -1037,7 +1138,8 @@ function smoAvoided(c: any) {   // rejected after SMO: requested × months; acce
 }
 async function smoReport(from: string, to: string) {
   const { data: cases } = await db.from('smo_cases').select('*').gte('created_at', '2000-01-01').limit(5000);
-  const rows = ((cases || []) as any[]).filter((c) => { const at = c.sent_at || c.created_at; return at >= from && at < to; }).map((c) => ({ ...c, days: c.sent_at && c.replied_at ? Math.max(0, Math.round((Date.parse(c.replied_at) - Date.parse(c.sent_at)) / 864e5)) : '', avoided: Math.round(smoAvoided(c)) }));
+  const rows = ((cases || []) as any[]).filter((c) => { const at = c.sent_at || c.created_at; return at >= from && at < to; }).map((c) => { const days = c.sent_at && c.replied_at ? Math.max(0, Math.round((Date.parse(c.replied_at) - Date.parse(c.sent_at)) / 864e5)) : ''; const av = Math.round(smoAvoided(c));
+    return { ...c, days, within_sla: days === '' ? '' : days <= SMO_REMIND_DAYS ? 'yes' : 'no', mismatch: smoMismatch(c), reminder: smoReminderDue(c, Date.now()), avoided: av, net: av ? av - (+c.fee_amount || 0) : 0 }; });
   const { data: ca, error } = await db.rpc('cost_avoided', { p_from: from, p_to: to }); if (error) throw new Error('cost_avoided: ' + error.message);
   const { data: decs } = await db.from('events').select('t,ts,d').eq('type', 'update').not('d->>decision', 'is', null).gte('ts', from).lt('ts', to).limit(20000);
   const last = new Map<string, any>(); for (const e of (decs || []) as any[]) { const p = last.get(e.t); if (!p || e.ts > p.ts) last.set(e.t, e); }
@@ -1060,7 +1162,7 @@ async function monthlySmoReport(c: Cfg, now: number) {
   const sum = (a: any[], k: string) => Math.round(a.reduce((s, x) => s + (+x[k] || 0), 0));
   const out = R.smo.filter((x: any) => x.outcome); const acc = out.filter((x: any) => x.outcome === 'Accepted after SMO').length, rej = out.filter((x: any) => x.outcome === 'Rejected after SMO').length;
   const dec = Object.values(R.decisions).reduce((a: Record<string, number>, m) => { for (const [k, v] of Object.entries(m)) a[k] = (a[k] || 0) + v; return a; }, {});
-  const html = `<p>SMO and cost avoided for <b>${pm}</b> (internal – sensitive member data).</p><ul><li>Cases sent to SMO: <b>${R.smo.length}</b> · answered: ${R.smo.filter((x: any) => x.replied_at).length} · accepted ${acc} / rejected ${rej}</li><li>Estimated cost avoided by SMO: <b>${sum(R.smo, 'avoided').toLocaleString('en')} EGP</b> (needs the amounts on each case)</li><li>Estimated cost avoided by our validation: <b>${sum(R.costAvoided, 'amount').toLocaleString('en')} EGP</b> – ${R.costAvoided.length} item(s) not approved (not covered / not justified), priced at the usual monthly cost × months</li><li>Decisions: ${Object.entries(dec).map(([k, v]) => k + ' ' + v).join(' · ') || 'none'}</li></ul><p>"Cost avoided" is an estimate, not cash: what the refused items would have cost at the usual GlobeMed price. Both files open in Excel.</p>`;
+  const html = `<p>SMO and cost avoided for <b>${pm}</b> (internal – sensitive member data).</p><ul><li>Cases sent to SMO: <b>${R.smo.length}</b> · answered: ${R.smo.filter((x: any) => x.replied_at).length} (${R.smo.filter((x: any) => x.within_sla === 'yes').length} within 7 days) · accepted ${acc} / rejected ${rej} · SMO and our decision differ: <b>${R.smo.filter((x: any) => x.mismatch).length}</b> · reminders due now: ${R.smo.filter((x: any) => x.reminder).length}</li><li>Estimated cost avoided by SMO: <b>${sum(R.smo, 'avoided').toLocaleString('en')} EGP</b> (needs the amounts on each case)</li><li>Estimated cost avoided by our validation: <b>${sum(R.costAvoided, 'amount').toLocaleString('en')} EGP</b> – ${R.costAvoided.length} item(s) not approved (not covered / not justified), priced at the usual monthly cost × months</li><li>Decisions: ${Object.entries(dec).map(([k, v]) => k + ' ' + v).join(' · ') || 'none'}</li></ul><p>"Cost avoided" is an estimate, not cash: what the refused items would have cost at the usual GlobeMed price. Both files open in Excel.</p>`;
   await db.from('outbox').insert({ id: outId, ticket: '', status: 'queued', job: { outId, ticket: '', to: cfg.to, cc: '', replyAll: false, subject: `[Sarwa Chronic] SMO & cost avoided ${pm}`, html, replyToMid: '', attachments: paths, attachmentNames: names, attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: 'SMO report', queuedAt: nowIso(), internal: true } });
   await setState('smo_report', { ...cfg, lastMonth: month, lastSentAt: nowIso() });
   await log({ direction: 'system', action: 'smo_report', ok: true, detail: { month: pm, cases: R.smo.length, items: R.costAvoided.length } });
@@ -1697,6 +1799,23 @@ Deno.serve(async (req) => {
         if (error) return json({ error: error.message }, 400);
         await log({ direction: 'system', action: 'smo_import', ok: true, actor: who.kind === 'user' ? who.name : 'token', detail: { sent: clean.length, inserted: (data || []).length } });
         return json({ ok: true, rows: clean.length, inserted: (data || []).length });
+      }
+      case 'smo_backfill': {   // the SMO cases of the tickets that already had SMO emails (admin): dryRun shows what would be written
+        if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);
+        const { data: tk } = await db.from('events').select('t').in('type', ['msg.in', 'msg.out']).not('t', 'is', null).or(`d->>fromEmail.ilike.%@${SMO_DOMAIN}%,d->>to.ilike.%@${SMO_DOMAIN}%,d->>cc.ilike.%@${SMO_DOMAIN}%`).limit(5000);
+        const finals = [...new Set(await Promise.all([...new Set(((tk || []) as any[]).map((r) => r.t))].map((t) => finalTicket(t))))];
+        const banners = await smoBanners(); const out: any[] = [];
+        for (const t of finals) out.push(await smoRebuild(t, banners, { dryRun: !!body.dryRun }));
+        if (!body.dryRun) await log({ direction: 'system', action: 'smo_backfill', ok: true, actor: who.kind === 'user' ? who.name : 'token', detail: { tickets: finals.length } });
+        return json({ ok: true, dryRun: !!body.dryRun, tickets: finals.length, cases: out });
+      }
+      case 'smo_case_close': {   // an Admin closes an SMO case by hand (it reopens only for real new content after this)
+        if (!isSupervisor(who)) return json({ error: 'Supervisor or Admin only' }, 403);
+        const t = String(body.ticket || ''); const at = nowIso();
+        const { data: u, error } = await db.from('smo_cases').update({ status: 'Closed', manual_close_at: at, updated_by: who.kind === 'user' ? who.name : 'token', notes: body.reason ? String(body.reason).slice(0, 300) : undefined }).eq('ticket', t).select('id').maybeSingle();
+        if (error || !u) return json({ error: error ? error.message : 'No SMO case on ' + t }, 400);
+        await insertEv(who.kind === 'user' ? who.name : 'Admin', 'note', t, { auto: true, html: '<b>SMO case closed by hand</b>' + (body.reason ? ': ' + String(body.reason).replace(/</g, '&lt;').slice(0, 300) : '') });
+        return json({ ok: true });
       }
       case 'smo_report_config': {   // the monthly report's internal address (admin)
         if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);
