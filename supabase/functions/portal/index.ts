@@ -1006,7 +1006,11 @@ function smoParse(text: string, emailDate?: string) {
   const y0 = (Date.parse(emailDate || '') ? new Date(emailDate as string) : new Date()).getUTCFullYear();
   const m1 = own.match(/\b(?:on|for)\s+(?:\w+day,?\s+)?(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/i);
   const m2 = own.match(/\b(?:on|for)\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
-  if (m1) appointment = `${m1[3] || y0}-${String(M[m1[1].slice(0, 3).toLowerCase()]).padStart(2, '0')}-${m1[2].padStart(2, '0')}`;
+  if (m1) {   // no year written: the next such date after the email (an email of late November about "January 3" = next year)
+    let y = +(m1[3] || y0); const mm = String(M[m1[1].slice(0, 3).toLowerCase()]).padStart(2, '0'), dd = m1[2].padStart(2, '0');
+    if (!m1[3] && Date.parse(emailDate || '') && Date.parse(`${y}-${mm}-${dd}T00:00:00Z`) < Date.parse(emailDate as string) - 60 * 864e5) y++;
+    appointment = `${y}-${mm}-${dd}`;
+  }
   else if (m2) appointment = `${m2[3]}-${m2[2].padStart(2, '0')}-${m2[1].padStart(2, '0')}`;
   return { kind, appointment: kind === 'report' ? '' : appointment };
 }
