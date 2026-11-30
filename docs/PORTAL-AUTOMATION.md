@@ -396,3 +396,22 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
 * **SMO & savings page** (`#/smo`, Supervisor / Admin; views and exports logged): tiles, by month / diagnosis / reason /
   provider / holder / handler, cost avoided by month and reason, decisions by month, Excel. Monthly email on the 1st
   (`smo_report_config`, internal addresses only). Daily health report: auto-closed, status-only lines, SMO waiting / replied.
+
+## SMO register – automatic from the emails (30 Nov 2026)
+
+* The manual "SMO Work Sheet" is replaced by `smo_cases`, filled from the emails to / from / in copy of `@healpath.care`.
+  Every case is REBUILT from its ticket's events (and the tickets merged into it) by `smoRebuild` – idempotent: a restart, a
+  second run or the backfill gives the same result; only automatic fields are written, what a person entered is kept.
+* Status: Sent to SMO → Waiting for SMO (HealPath's own sentences: "appointment has been scheduled for …", "contacted multiple
+  times …", "Kindly provide further clarification") → SMO replied ("attended … the final report is attached", or a report
+  file) → Decision recorded (our Approved / Partial / Pending / Rejected AFTER the report) → Closed (our reply to the client
+  confirmed sent by Outlook, or the Portal). A closed case reopens only for a new SMO email or a real client email.
+* Files: what we send and what SMO sends (report, invoice) are listed on the case with name, size, date and a link; SMO's
+  signature banner (an image repeated in 3+ SMO emails, e.g. 165 KB "3.png") is left out.
+* The SMO report is read once by the AI reader (one device claims it) and stored as "needs review" until a person confirms;
+  confirming sets the SMO outcome. SMO outcome and our decision are shown side by side; a disagreement is flagged.
+* Reminder suggested (never sent automatically) after 7 days without an SMO email, or 3 days after the appointment without a
+  report – "Remind SMO" prepares a reply in the SMO thread. Views: SMO – needs attention / waiting / differs.
+* Excel register keeps the 15 columns of the old sheet (same names and order) + ticket, our decision, days, within 7 days,
+  SMO vs our decision, reminder, amounts, SMO fee, cost avoided, net. Admin: SMO page › "SMO cases from past emails"
+  (`smo_backfill`, preview first) and "Import the old SMO register" (`smo_import`, preview first).

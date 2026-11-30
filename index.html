@@ -2435,6 +2435,19 @@ function smoView() {
   const rTo = el('input', { type: 'text', dir: 'ltr', placeholder: 'name@sarwa.life; …', style: 'min-width:260px' });
   root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel')),
     out, isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Monthly email (internal)'), el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'To ', rTo, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { try { await portalCall({ action: 'smo_report_config', to: rTo.value }); toast('Saved – sent on the 1st at 07:00 Cairo'); } catch (x) { toast(x.message || x); } } }, 'Save')), el('p', { class: 'small muted' }, 'Internal @sarwa.life / @sarwa.insurance addresses only. Last month\'s SMO cases and cost avoided, two Excel files.')) : null,
+    isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'SMO cases from past emails (once, admin)'),
+      el('p', { class: 'small muted' }, 'Builds the SMO case of every ticket that already has emails to / from @healpath.care (status, dates, files, our decision) – the same rules as for new emails. You see the list first; nothing is sent, no ticket changes. Running it again changes nothing.'),
+      el('button', { class: 'btn sm', type: 'button', onclick: async e => {
+        e.target.disabled = true;
+        try {
+          const p = await portalCall({ action: 'smo_backfill', dryRun: true });
+          const rows = (p.cases || []).filter(x => !x.skip);
+          const txt = rows.map(x => x.no + ': ' + x.status + (x.isNew ? ' (new)' : '') + (x.files ? ' · ' + x.files + ' file(s)' : '') + (x.decision ? ' · our decision ' + x.decision : '')).join('\n');
+          if (!confirm('SMO cases for ' + rows.length + ' ticket(s):\n\n' + txt + '\n\nCreate / update them now?')) { e.target.disabled = false; return; }
+          const r = await portalCall({ action: 'smo_backfill' }); await emit('audit', null, { what: 'SMO cases built from past emails: ' + r.tickets + ' ticket(s)' }).catch(() => { });
+          toast('SMO cases ready for ' + r.tickets + ' ticket(s)'); await loadSmo(true); load();
+        } catch (x) { toast(x.message || x); } e.target.disabled = false;
+      } }, 'Preview & build…')) : null,
     isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Import the old SMO register (once, admin)'),
       el('p', { class: 'small muted' }, 'Pick smo-register-import.json (prepared from a copy of "SMO WORK Sheet .xlsx"). You see the counts first; rows already imported are skipped (no duplicates). The cases are not linked to tickets – each ticket shows the member\'s earlier SMO cases.'),
       el('input', { type: 'file', accept: '.json,application/json', onchange: async e => {
@@ -6633,7 +6646,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-30a';
+const APP_VERSION = '2026-11-30b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
