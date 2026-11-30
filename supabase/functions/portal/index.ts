@@ -1086,7 +1086,9 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   for (const k of ['condition', 'request', 'handler']) if (auto[k] != null && !conf[k]) conf[k] = 'review';
   auto.field_conf = conf;
   if (opts.dryRun) return { no, status: c.status, isNew: !cur, sent: c.sent_at, replied: c.replied_at, files: c.attachments.length, decision: c.our_decision };
-  const same = cur && Object.entries(auto).every(([k, v]) => k === 'updated_by' || JSON.stringify(cur[k] ?? null) === JSON.stringify(v ?? null));
+  // the same content (JSON key order and date formats do not count) = nothing to write
+  const norm = (v: any): any => v == null || v === '' ? null : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, norm(v[k])])) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v) ? new Date(v.replace(' ', 'T').replace(/\+00$/, 'Z')).toISOString() : v;
+  const same = cur && Object.entries(auto).every(([k, v]) => k === 'updated_by' || JSON.stringify(norm(cur[k])) === JSON.stringify(norm(v)));
   if (same) return { no, same: true };
   if (cur) { const { error } = await db.from('smo_cases').update(auto).eq('id', cur.id); if (error) throw new Error('smo update ' + no + ': ' + error.message); }
   else { const { error } = await db.from('smo_cases').insert({ ticket: no, source: 'email', ...auto }); if (error && !/duplicate key/i.test(error.message)) throw new Error('smo insert ' + no + ': ' + error.message);
