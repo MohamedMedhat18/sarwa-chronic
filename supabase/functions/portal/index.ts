@@ -546,7 +546,7 @@ async function healthHtml(now: number) {
       const { count: sw } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).in('status', ['Sent to SMO', 'Waiting for SMO']);
       const { count: sr } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).eq('status', 'SMO replied');
       const sr2 = await getState('smo_report');
-      return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p>`; })()
+      return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>`; })()
     + (kinds.length ? `<p>Kinds of errors (${kinds.length}):</p><ul>${kinds.slice(0, 25).map((k) => `<li>${k.fresh ? '<b style="color:#b0281c">NEW</b> ' : ''}${k.n}× ${esc2(k.kind)}${k.tickets.length ? ' – ' + k.tickets.slice(0, 6).join(', ') : ''}</li>`).join('')}</ul>` : '<p>No errors in the last 24 hours.</p>')
     + (twice.length ? `<p><b>The same text went twice to the same portal request</b> (member got it twice): ${esc2(twice.join(', '))}</p>` : '')
     + (emails.length ? `<p><b>Emails not sent</b>: ${esc2(emails.map((x) => x.ticket + ' ' + x.status + (x.error ? ' (' + String(x.error).slice(0, 80) + ')' : '')).join('; '))}</p>` : '')
@@ -1172,6 +1172,62 @@ async function monthlySmoReport(c: Cfg, now: number) {
   await db.from('outbox').insert({ id: outId, ticket: '', status: 'queued', job: { outId, ticket: '', to: cfg.to, cc: '', replyAll: false, subject: `[Sarwa Chronic] SMO & cost avoided ${pm}`, html, replyToMid: '', attachments: paths, attachmentNames: names, attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: 'SMO report', queuedAt: nowIso(), internal: true } });
   await setState('smo_report', { ...cfg, lastMonth: month, lastSentAt: nowIso() });
   await log({ direction: 'system', action: 'smo_report', ok: true, detail: { month: pm, cases: R.smo.length, items: R.costAvoided.length } });
+}
+
+// ---------- "Send now" of the AML / SMO reports (30 Nov 2026) ----------
+// Sends the current report to the SAVED internal recipients, now. Changes nothing: not the recipients, the threshold, the
+// monthly schedule (aml_report.lastMonth / smo_report.lastMonth stay as they are), no member, ticket or ID.
+// One outbox id per confirmation (out_<kind>now_<requestId>) – a double click, a retry or a restart cannot send twice.
+const MANUAL_SENDS_PER_HOUR = 3;
+const INTERNAL_RE = /^[^@\s]+@sarwa\.(life|insurance)$/i;
+function manualSendCheck(to: string, sentLastHour: number) {   // pure – tested
+  const list = String(to || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+  if (!list.length) return { error: 'No recipients saved yet – set them under "Monthly email" first (nothing was sent).' };
+  const bad = list.filter((x) => !INTERNAL_RE.test(x));
+  if (bad.length) return { error: 'Not sent: only internal addresses (@sarwa.life / @sarwa.insurance) are allowed – fix the saved list: ' + bad.join(', ') };
+  if (sentLastHour >= MANUAL_SENDS_PER_HOUR) return { error: `Not sent: the limit of ${MANUAL_SENDS_PER_HOUR} manual sends per hour was reached – try again later (the monthly email is not affected).` };
+  return { list };
+}
+async function manualSend(c: Cfg, kind: 'aml' | 'smo', who: Who, body: any) {
+  const by = who.kind === 'user' ? who.name : 'token', at = nowIso(), day = cairo(new Date());
+  const cfg = await getState(kind === 'aml' ? 'aml_report' : 'smo_report');
+  const { count: lastHour } = await db.from('outbox').select('id', { count: 'exact', head: true }).like('id', `out_${kind}now_%`).gte('created_at', new Date(Date.now() - 3600000).toISOString());
+  // the report as it is now
+  let rows: any[] = [], cols: [string, string][] = [], name = '', subject = '', html = '', count = 0, th = 0, extra: any = {};
+  if (kind === 'aml') {
+    th = +cfg.threshold > 0 ? +cfg.threshold : 10; rows = await amlReportRows(th); cols = AML_COLS; count = rows.length;
+    name = `AML-report-manual-${at.slice(0, 10)}.csv`; subject = `[Sarwa Chronic] AML report (manual send) – ${day}: ${count} member(s) exhausted or under ${th}%`;
+    html = `<p><b>Manual send</b> by ${String(by).replace(/</g, '&lt;')} on ${day} (Cairo) – the monthly email on the 1st is not affected.</p><p>Members whose annual limit (AML) is used up or has ${th}% or less left – ${count} member(s), from the latest i-CARE read of each member (members with tickets and the monthly night reads).</p><p>Exhausted: <b>${rows.filter((r: any) => +r.amlBalance <= 0).length}</b> · ${th}% or less left: <b>${rows.filter((r: any) => +r.amlBalance > 0).length}</b>.</p><p>The file opens in Excel. "Suggested action" is for a person to decide – no ID is stopped by the system. Sensitive member data: internal use only.</p>`;
+    extra = { exhausted: rows.filter((r: any) => +r.amlBalance <= 0).length };
+  } else {
+    const from = /^\d{4}-\d{2}-\d{2}/.test(String(body.from || '')) ? String(body.from) : new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+    const to2 = /^\d{4}-\d{2}-\d{2}/.test(String(body.to || '')) ? String(body.to) : new Date(Date.now() + DAY).toISOString();
+    const R = await smoReport(from, to2); rows = R.smo; cols = SMO_COLS; count = R.smo.length;
+    name = `SMO-register-manual-${at.slice(0, 10)}.csv`; subject = `[Sarwa Chronic] SMO & cost avoided (manual send) – ${day}: ${count} SMO case(s)`;
+    const av = Math.round(R.costAvoided.reduce((s: number, x: any) => s + (+x.amount || 0), 0));
+    html = `<p><b>Manual send</b> by ${String(by).replace(/</g, '&lt;')} on ${day} (Cairo) – the monthly email is not affected.</p><p>Period ${from.slice(0, 10)} – ${to2.slice(0, 10)}: <b>${count}</b> SMO case(s), ${R.smo.filter((x: any) => x.replied_at).length} answered (${R.smo.filter((x: any) => x.within_sla === 'yes').length} within 7 days), ${R.smo.filter((x: any) => x.mismatch).length} where SMO and our decision differ. Estimated cost avoided by our validation: <b>${av.toLocaleString('en')} EGP</b> (an estimate, not cash).</p><p>The register file opens in Excel (same columns as the old SMO Work Sheet first). Sensitive member data: internal use only.</p>`;
+    extra = { from, to: to2 };
+  }
+  const chk = manualSendCheck(cfg.to, lastHour || 0);
+  if (body.preview) return { ok: true, preview: true, to: cfg.to || '', threshold: th || null, count, at, error: chk.error || '', sentLastHour: lastHour || 0, limit: MANUAL_SENDS_PER_HOUR, ...extra };
+  if (chk.error) return { error: chk.error };
+  if (!count && !body.allowEmpty) return { error: 'The report is empty – confirm "Send an empty report anyway?" to send it.', empty: true };
+  const rid = String(body.requestId || ''); if (!/^[a-z0-9]{8,40}$/.test(rid)) return { error: 'Missing request id' };
+  const outId = `out_${kind}now_${rid}`;
+  const { data: had } = await db.from('outbox').select('id,status').eq('id', outId).maybeSingle();
+  if (had) return { ok: true, already: true, outId, status: had.status };   // the same confirmation again (double click / retry)
+  const csv = '﻿' + [cols.map((x) => x[1]).join(','), ...rows.map((r: any) => cols.map(([k]) => csvCell(r[k])).join(','))].join('\r\n');
+  const path = `hd/outbox/${outId}/${name}`;
+  const up = await db.storage.from(BUCKET).upload(path, new TextEncoder().encode(csv), { contentType: 'text/csv', upsert: true });
+  if (up.error) return { error: 'The file could not be saved: ' + up.error.message };
+  const { error } = await db.from('outbox').insert({ id: outId, ticket: '', status: 'queued', job: { outId, ticket: '', to: cfg.to, cc: '', replyAll: false, subject, html, replyToMid: '', attachments: [path], attachmentNames: [name], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: (kind === 'aml' ? 'AML' : 'SMO') + ' report – manual (' + by + ')', queuedAt: at, internal: true, manual: true } });
+  if (error) { if (/duplicate key/i.test(error.message)) return { ok: true, already: true, outId }; return { error: 'Not queued: ' + error.message }; }
+  await log({ direction: 'system', action: kind + '_report_manual', ok: true, actor: by, detail: { outId, recipients: String(cfg.to).split(/[;,]/).filter((x) => x.trim()).length, rows: count, ...(th ? { threshold: th } : {}) } });
+  return { ok: true, outId, status: 'queued', count, to: cfg.to };
+}
+async function manualSendStatus(kind: string) {   // the last manual sends with their Outlook status (Sent / Failed / Waiting)
+  const { data } = await db.from('outbox').select('id,status,created_at,sent_at,error,job').like('id', `out_${kind}now_%`).order('created_at', { ascending: false }).limit(5);
+  return ((data || []) as any[]).map((r) => ({ id: r.id, status: r.status, at: r.created_at, sentAt: r.sent_at, error: r.error, by: String(r.job?.queuedBy || '').replace(/^.*\(|\)$/g, ''), to: r.job?.to || '' }));
 }
 
 // ---------- who is calling ----------
@@ -1805,6 +1861,13 @@ Deno.serve(async (req) => {
         if (error) return json({ error: error.message }, 400);
         await log({ direction: 'system', action: 'smo_import', ok: true, actor: who.kind === 'user' ? who.name : 'token', detail: { sent: clean.length, inserted: (data || []).length } });
         return json({ ok: true, rows: clean.length, inserted: (data || []).length });
+      }
+      case 'report_send_now': {   // "Send now" (AML / SMO): Supervisor / Admin; the saved internal recipients; nothing else changes
+        if (!isSupervisor(who)) return json({ error: 'Supervisor or Admin only' }, 403);
+        const kind = body.kind === 'smo' ? 'smo' : 'aml';
+        if (body.status) return json({ ok: true, sends: await manualSendStatus(kind) });
+        const r = await manualSend(c, kind, who, body);
+        return json(r, r.error ? 400 : 200);
       }
       case 'smo_backfill': {   // the SMO cases of the tickets that already had SMO emails (admin): dryRun shows what would be written
         if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);

@@ -2283,6 +2283,36 @@ function smoRemindDialog(t, c) {
 const SMO_REG_COLS = [['sent_at', 'Reception Date'], ['subject', 'Subject mail '], ['member', 'ID Number '], ['mobile', 'Tel'], ['condition', 'Condition'], ['reason', 'Reason of SMO'], ['provider', 'Provider referral'], ['doctor', 'Doctor Name'], ['specialty', 'Doctor specialty '], ['status', 'Request Status'], ['member_status', 'Member status '], ['replied_at', 'Report Date'], ['outcome', 'SMO decision '], ['handler', 'Acsseror '], ['notes', 'Notes'],
   ['ticket', 'Ticket'], ['member_name', 'Member name'], ['holder', 'Policy holder'], ['our_decision', 'Our decision'], ['our_decision_at', 'Our decision date'], ['client_replied_at', 'Client answered'], ['days', 'Days to report'], ['within_sla', 'Report within 7 days'], ['mismatch', 'SMO vs our decision'], ['reminder', 'Reminder due'], ['amount_requested', 'Monthly amount requested'], ['amount_approved', 'Monthly amount approved'], ['months', 'Months'], ['fee_amount', 'SMO fee'], ['avoided', 'Estimated cost avoided'], ['net', 'Net (after SMO fee)'], ['source', 'Source']];
 const smoRegisterRow = x => Object.fromEntries(SMO_REG_COLS.map(([k, h]) => [h, /_at$/.test(k) && x[k] ? String(x[k]).slice(0, 10) : (x[k] ?? '')]));
+/* ---- "Send now" (AML / SMO reports, 30 Nov 2026): the current report to the SAVED internal recipients, at once. Changes
+   nothing (recipients, threshold, monthly schedule, members, tickets). One request id per confirmation: a double click or a
+   retry cannot send twice. Supervisor / Admin; at most 3 manual sends an hour. ---- */
+async function sendNowDialog(kind, extra) {
+  if (!canClose()) return toast('Supervisor or Admin only');
+  const name = kind === 'aml' ? 'AML report' : 'SMO & cost avoided report';
+  let p; try { p = await portalCall({ action: 'report_send_now', kind, preview: true, ...(extra || {}) }); } catch (x) { return toast(x.message || x); }
+  const rid = rand(16).toLowerCase().replace(/[^a-z0-9]/g, '0');
+  const lines = [el('div', {}, 'To: ', el('b', {}, p.to || '— none saved —')), p.threshold ? el('div', {}, 'Threshold: ', el('b', {}, p.threshold + '%')) : null,
+    el('div', {}, (kind === 'aml' ? 'Members in the report: ' : 'SMO cases in the report: '), el('b', {}, String(p.count))), el('div', {}, 'Report as of: ', el('b', {}, fmtDate(p.at))),
+    el('div', { class: 'small muted' }, 'Manual sends in the last hour: ' + p.sentLastHour + ' of ' + p.limit + '. The saved recipients, the threshold and the monthly email (1st, 07:00 Cairo) do not change.')];
+  if (p.error) return openDialog('✉ Send ' + name + ' now', [...lines, el('p', { style: 'color:var(--bad,#b0281c);font-weight:600' }, p.error)], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')]);
+  openDialog('✉ Send ' + name + ' now', lines, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+    if (e.target.disabled) return; e.target.disabled = true;
+    let allowEmpty = false; if (!p.count) { if (!confirm('The report is empty. Send an empty report anyway?')) { e.target.disabled = false; return; } allowEmpty = true; }
+    try {
+      const r = await portalCall({ action: 'report_send_now', kind, requestId: rid, allowEmpty, ...(extra || {}) });
+      await emit('audit', null, { what: name + ' – manual send', to: p.to, rows: p.count, outId: r.outId }).catch(() => { });
+      closeDialog(); toast(r.already ? 'Already queued – not sent twice' : 'Queued for Outlook – ' + p.count + ' row(s) to ' + p.to); document.querySelectorAll('[data-sendnow="' + kind + '"]').forEach(x => x.dispatchEvent(new Event('refresh')));
+    } catch (x) { e.target.disabled = false; toast(x.message || x); }
+  } }, 'Confirm and send')]);
+}
+function sendNowStatus(kind) {   // the last manual send: Sent / Failed / Waiting, with the time
+  const box = el('span', { class: 'small muted', 'data-sendnow': kind });
+  const load = async () => { try { const r = await portalCall({ action: 'report_send_now', kind, status: true }); const s = (r.sends || [])[0]; if (!s) { box.textContent = ''; return; }
+    const st = s.status === 'sent' ? '✓ Sent ' + fmtDate(s.sentAt || s.at) : s.status === 'error' || s.status === 'failed' ? '✕ Failed ' + fmtDate(s.at) + (s.error ? ' – ' + s.error : '') : '⏳ Waiting for Outlook (queued ' + fmtDate(s.at) + ')';
+    box.textContent = 'Last manual send: ' + st + (s.by ? ' · by ' + s.by : ''); box.style.color = s.status === 'sent' ? 'var(--ok,#1b7344)' : /error|failed/.test(s.status) ? 'var(--bad,#b0281c)' : '';
+    if (!['sent', 'error', 'failed'].includes(s.status)) setTimeout(() => { if (box.isConnected) load(); }, 20000); } catch { } };
+  box.addEventListener('refresh', load); load(); return box;
+}
 function smoPanel(t) {
   const c = SMO.byTicket.get(t.no), hint = c ? [] : smoHint(t);
   const past = /^\d{6,10}$/.test(String(t.member || '')) ? SMO.all.filter(x => x.member === t.member && x.ticket !== t.no) : [];   // the member's earlier SMO cases (register / other tickets)
@@ -2433,7 +2463,7 @@ function smoView() {
       { name: 'Decisions by month', rows: Object.entries(R.decisions).sort().map(([m, o]) => ({ Month: m, ...o })) }]); };
   const isAdm = ME && ME.role === 'admin';
   const rTo = el('input', { type: 'text', dir: 'ltr', placeholder: 'name@sarwa.life; …', style: 'min-width:260px' });
-  root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel')),
+  root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel'), el('button', { class: 'btn primary', type: 'button', title: 'Send this report now to the saved recipients – nothing else changes', onclick: () => sendNowDialog('smo', { from: new Date(fromIn.value).toISOString(), to: new Date(toIn.value).toISOString() }) }, '✉ Send now'), sendNowStatus('smo')),
     out, isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Monthly email (internal)'), el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'To ', rTo, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { try { await portalCall({ action: 'smo_report_config', to: rTo.value }); toast('Saved – sent on the 1st at 07:00 Cairo'); } catch (x) { toast(x.message || x); } } }, 'Save')), el('p', { class: 'small muted' }, 'Internal @sarwa.life / @sarwa.insurance addresses only. Last month\'s SMO cases and cost avoided, two Excel files.')) : null,
     isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'SMO cases from past emails (once, admin)'),
       el('p', { class: 'small muted' }, 'Builds the SMO case of every ticket that already has emails to / from @healpath.care (status, dates, files, our decision) – the same rules as for new emails. You see the list first; nothing is sent, no ticket changes. Running it again changes nothing.'),
@@ -4016,7 +4046,9 @@ async function amlReportDialog() {
     box.replaceChildren(
       el('div', { class: 'small' }, 'Members whose annual limit (AML) is used up or has ', el('b', {}, th + '%'), ' or less left – from the latest i-CARE read of each member (members with tickets, and from December the monthly night reads of the 1,500 members with the highest monthly treatment cost). ', el('b', {}, 'The system never stops an ID'), ' – "Suggested action" is for a person to decide. Sensitive member data: internal use only; views and downloads are recorded.'),
       el('div', { class: 'row', style: 'gap:8px' }, el('span', { class: 'pill p-over' }, rows.filter(r => r['AML balance'] <= 0).length + ' exhausted'), el('span', { class: 'pill p-due' }, rows.filter(r => r['AML balance'] > 0).length + ' at ' + th + '% or less'),
-        el('button', { class: 'btn sm', type: 'button', onclick: async () => { await xlsxDownload('AML-report-' + new Date().toISOString().slice(0, 10), [{ name: 'AML', rows }]); emit('audit', null, { what: 'AML report downloaded', rows: rows.length, threshold: th }).catch(() => { }); } }, '⬇ Excel')),
+        el('button', { class: 'btn sm', type: 'button', onclick: async () => { await xlsxDownload('AML-report-' + new Date().toISOString().slice(0, 10), [{ name: 'AML', rows }]); emit('audit', null, { what: 'AML report downloaded', rows: rows.length, threshold: th }).catch(() => { }); } }, '⬇ Excel'),
+        canClose() ? el('button', { class: 'btn sm primary', type: 'button', title: 'Send this report now to the saved recipients – nothing else changes', onclick: () => sendNowDialog('aml') }, '✉ Send now') : null,
+        canClose() ? sendNowStatus('aml') : null),
       rows.length ? el('div', { class: 'tw', style: 'max-height:55vh;overflow:auto' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, cols.map(c => el('th', {}, c)))), el('tbody', {}, rows.map(r => el('tr', {}, cols.map(c => el('td', { class: typeof r[c] === 'number' ? 'n' : '', dir: 'auto' }, c === 'Tickets' ? String(r[c]).split(' ').filter(Boolean).map(n => [el('a', { href: '#/t/' + n, onclick: closeDialog }, n), ' ']) : typeof r[c] === 'number' ? fmtEgp(r[c]) : r[c]))))))) : el('div', { class: 'small muted' }, 'No member at ' + th + '% or less of the AML in the i-CARE reads so far.'),
       el('details', { class: 'small' }, el('summary', { style: 'cursor:pointer' }, 'Monthly email' + (cfg.to ? ' – to ' + cfg.to : ' – no address set yet') + (cfg.lastMonth ? ' · last sent for ' + cfg.lastMonth : '')),
         el('div', { style: 'display:grid;gap:6px;margin-top:6px' }, el('div', { class: 'muted' }, 'Sent on the 1st of each month (07:00 Cairo) with the list as an Excel-readable file. Internal addresses only (@sarwa.life / @sarwa.insurance).'),
@@ -6646,7 +6678,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-30b';
+const APP_VERSION = '2026-11-30c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
