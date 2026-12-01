@@ -548,6 +548,7 @@ async function healthHtml(now: number) {
       const sr2 = await getState('smo_report');
       return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>${await picHealth(now)}`; })()
     + await replyAllHealth(now)
+    + await teamHealth(now)
     + (kinds.length ? `<p>Kinds of errors (${kinds.length}):</p><ul>${kinds.slice(0, 25).map((k) => `<li>${k.fresh ? '<b style="color:#b0281c">NEW</b> ' : ''}${k.n}× ${esc2(k.kind)}${k.tickets.length ? ' – ' + k.tickets.slice(0, 6).join(', ') : ''}</li>`).join('')}</ul>` : '<p>No errors in the last 24 hours.</p>')
     + (twice.length ? `<p><b>The same text went twice to the same portal request</b> (member got it twice): ${esc2(twice.join(', '))}</p>` : '')
     + (emails.length ? `<p><b>Emails not sent</b>: ${esc2(emails.map((x) => x.ticket + ' ' + x.status + (x.error ? ' (' + String(x.error).slice(0, 80) + ')' : '')).join('; '))}</p>` : '')
@@ -1280,6 +1281,17 @@ async function replyAllHealth(now: number) {
   const mm = ((cm || []) as any[]).map((x) => e3(x.d?.view) + ' (banner ' + (+x.d?.banner || 0) + ', list ' + (+x.d?.list || 0) + ')');
   return `<p>Reply All check (last 24 h): ${checked} sent repl${checked === 1 ? 'y' : 'ies'} checked · ${missed.size ? '<b>' + missed.size + ' ticket(s) with someone not reached: ' + e3([...missed].slice(0, 8).join(', ')) + '</b>' : 'nobody missed'}${unreadable ? ' · ' + unreadable + ' copy(ies) read too early (not counted as missed)' : ''}</p>`
     + (mm.length ? `<p><b>Banner / counter did not match its list</b>: ${mm.join('; ')}</p>` : '<p>Banners and counters: all matched their lists.</p>');
+}
+// roles, queue auto-assign, policy tasks, card confirmations (2 Dec 2026) – last 24 h
+async function teamHealth(now: number) {
+  const since = new Date(now - DAY).toISOString(), e3 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
+  const { data: tc } = await db.from('events').select('d').eq('type', 'ticket.create').gte('ts', since).limit(3000);
+  const created = (tc || []) as any[], qa = created.filter((x) => x.d?.qAssign?.agent).length, task = created.filter((x) => (x.d?.ruleNames || []).some((r: string) => /^Chronic Task/.test(r))).length;
+  const { data: up } = await db.from('events').select('d').eq('type', 'update').gte('ts', since).limit(5000);
+  const U = (up || []) as any[], qaMove = U.filter((x) => x.d?._qAssign?.agent).length, conf = U.filter((x) => x.d?._memberConfirm?.auto).length, taskNo = U.filter((x) => x.d?._taskDismissed).length;
+  const { data: au } = await db.from('events').select('d').eq('type', 'audit').gte('ts', since).limit(2000);
+  const A = (au || []) as any[], refused = A.filter((x) => /^Refused for role/.test(String(x.d?.what || ''))).length, qset = A.filter((x) => /^Queue settings changed/.test(String(x.d?.what || ''))).map((x) => e3(String(x.d.what).replace('Queue settings changed: ', '')));
+  return `<p>Team queues: ${qa + qaMove} ticket(s) auto-assigned by a queue (${qa} new, ${qaMove} moved in)${qset.length ? ' · settings changed: ' + qset.join(', ') : ''} · policy tasks moved to Chronic Task automatically: ${task}, marked "not a task": ${taskNo} · member cards confirmed automatically (GlobeMed + i-CARE): ${conf} · pages refused for a role: ${refused}</p>`;
 }
 async function picHealth(now: number) {
   const { data } = await db.from('events').select('d').eq('type', 'msg.in').gte('ts', new Date(now - DAY).toISOString()).limit(2000);

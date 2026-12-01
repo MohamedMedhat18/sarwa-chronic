@@ -82,7 +82,8 @@ textarea{resize:vertical}
 .av{width:30px;height:30px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;color:#fff}
 .av.sm{width:24px;height:24px;font-size:10.5px}
 /* tickets list */
-.lt{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100%}
+.lt{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100%}
+body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="contacts"], body:not(.is-mgr) .rail a[data-r="reports"]{display:none}
 /* ---- views sidebar ---- */
 /* the folder pane scrolls on its own and always fits the visible area under the top bar (it used to be 100vh tall, so the last
    entries – Closed, All tickets – were hidden below the window) */
@@ -633,6 +634,22 @@ const READABLE_MIME = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp
 // a picture is "inline" only when the email text really shows it (hidden by Outlook, or its Content-ID is used by the HTML).
 // Zoho Desk and other help desks give NORMAL attachments a Content-ID too: CHR-000570's prescription photo (43 KB) was taken for a
 // signature logo and dropped. Without HTML (Outlook keeps many emails as RTF) only Outlook's own "hidden" flag counts.
+// 2 Dec 2026: Outlook's own file list (the Outlook PC sends it with every email) is the truth for "pasted in the text" vs "real
+// attachment": in 7 days 37 pasted pictures were shown as attachments (emails kept as RTF have no HTML to tell) – pure, tested
+function outlookInline(atts, oatts) {
+  if (!Array.isArray(atts) || !Array.isArray(oatts) || !oatts.length) return atts;
+  const files = oatts.filter(o => o && (+o.type || 1) === 1), used = new Set();
+  for (const a of atts) { const n = String(a.name || '').toLowerCase(); const i = files.findIndex((o, k) => !used.has(k) && String(o.name || '').toLowerCase() === n); if (i < 0) continue; used.add(i); a.inline = !!files[i].inline; a.olInline = !!files[i].inline; }
+  return atts;
+}
+const OLATTS = new Map();   // email file → Outlook's own list (read once per ticket, for emails imported before 2 Dec)
+async function loadOutlookAtts(t) {
+  const keys = t.msgs.filter(m => m.kind === 'in' && m.key && /^inbox\//.test(m.key) && !OLATTS.has(m.key)).map(m => m.key).slice(0, 60); if (!keys.length) return false;
+  keys.forEach(k => OLATTS.set(k, null));
+  const { data } = await SB.from('mail_inbox').select('path,meta').in('path', keys); for (const r of data || []) OLATTS.set(r.path, ((r.meta || {}).atts) || null);
+  return (data || []).some(r => Array.isArray((r.meta || {}).atts));
+}
+const olFix = m => { const o = m && m.key && OLATTS.get(m.key); if (o) outlookInline(m.atts, o); return m; };
 function fixInline(atts, html) {
   const h = String(html || '').toLowerCase();
   for (const a of atts) if (!a.hidden && a.cid) a.inline = !!h && h.includes('cid:' + String(a.cid).toLowerCase());
@@ -664,8 +681,8 @@ function detectMember(text) { const m = normDigits(text).match(/(?<![\d\/.\-])\d
    Now EVERY 8-digit number of the subject, the email text, the attachment names, the form (AI reader) and the Portal field is a
    candidate, scored by where it is, the words in front of it, the GlobeMed files (known members; contract and policy numbers are
    never cards) and the team's corrections. Member cards usually start with 5 – only a bonus, never a rule. */
-const CARD_W = { portal: 70, subject: 45, form: 40, file: 30, body: 20, quoted: 8 };
-const CARD_SRC = { portal: 'Portal', subject: 'subject', form: 'form (AI)', file: 'attachment name', body: 'email text', quoted: 'older email' };
+const CARD_W = { portal: 70, subject: 45, form: 40, pic: 35, doc: 35, file: 30, sender: 25, body: 20, later: 15, quoted: 8 };
+const CARD_SRC = { portal: 'Portal', subject: 'subject', form: 'form (AI)', pic: 'picture text', doc: 'PDF / Excel', file: 'attachment name', sender: 'same sender\'s confirmed ticket', body: 'email text', later: 'later email / note', quoted: 'older email' };
 const CARD_PHONE_BEFORE = /(?:\b(?:tel|phone|ph|mob|mobile|cell|fax|hot ?line|ext|call|whats ?app|t|m|f)\b|هاتف|تليفون|تلفون|موبايل|جوال|فاكس|محمول|واتس)\s*[.:]?\s*(?:\+?\s*\d{1,3}[\s\-.]*)?\(?\d{0,3}\)?[\s\-.]*$|\+\s*\d{1,3}[\s\-.]*\(?\d{0,3}\)?[\s\-.]*$|\b0\d{1,2}[\s\-]+$/i;
 // policy / contract words always; request, approval, ticket… only with "No." / "#" / ":" ("Atlantic approval -52874285" is a card)
 const CARD_NOT_BEFORE = /(?:(?:polic(?:y|ies)|pol|contract|contr|عقد|العقد|وثيقة|الوثيقة|بوليصة|tpa)\s*(?:no\.?|number|nbr|num)?\s*[#:.\-\/]*\s*|(?:request|req|ticket|claim|approval|ref|reference|invoice|account|order|ssnbr|batch|code)\s*(?:no\.?|number|nbr|num|#|:)\s*[#:.\-\/]*\s*|(?:طلب|الطلب|موافقة|الموافقة|فاتورة|الفاتورة|كود)\s*[#:]?\s*)$/i;
@@ -946,7 +963,7 @@ function applyEv(S, e) {
         fromKey: d.fromKey || '', intake: d.intake || null,   // the email that opened it; the "request without documents" check made at import
         historical: !!d.historical,   // handled in Outlook before it reached the helpdesk (Outlook "Done" folder): closed, no SLA
         // portal request (Chronic Attach): request no., channel, policy holder, Starting Day, items – replies go back through the portal
-        portal: d.portal || null, mcc: d.mcc || null, mobile: d.mobile || '', portalSync: null,
+        portal: d.portal || null, mcc: d.mcc || null, mobile: d.mobile || '', portalSync: null, qAssign: d.qAssign || null,
         // member card no.: who set it, from where (history of every change; a manual change is never replaced automatically)
         memberAuto: true, memberWhy: d.memberWhy || '', memberConfirm: null, memberHist: d.member ? [{ ts: e.ts, by: e.by, from: '', to: d.member, auto: true, why: d.memberWhy || 'set when the ticket was created' }] : []
       });
@@ -1032,6 +1049,7 @@ function applyEv(S, e) {
         if (k === 'status') { setStatus(t, v, e.ts, e.by); continue; }
         if (k === 'pendingReason') { t.pendingReason = v; if (v) t.timeline.push({ ts: e.ts, by: e.by, text: 'Pending reason: ' + v }); continue; }
         if (k === 'tags' && t.custResp && !(v || []).includes(CR_TAG)) { t.tags = v; t.custResp = null; continue; }
+        if (k === '_qAssign') { t.qAssign = v; if (v && v.agent) t.timeline.push({ ts: e.ts, by: e.by, text: 'Auto-assigned to ' + v.agent + ' – queue ' + (v.qName || '') + ': ' + (v.why || '') }); continue; }
         if (k.startsWith('_')) { t[k.slice(1)] = v; continue; }   // quiet fields (no timeline line)
         const from = t[k]; t[k] = v;
         const show = x => Array.isArray(x) ? (x.join(', ') || '—') : k === 'folder' && x ? '📁 ' + (((S.settings.folders || []).find(f => f.id === x) || {}).name || x) : (x || '—');
@@ -1121,6 +1139,44 @@ function pickAgent(group, D = DB) {
   const load = n => { let k = 0; for (const t of D.tickets.values()) if (t.agent === n && t.status !== 'Resolved' && t.status !== 'Closed' && !t.mergedInto) k++; return k; };
   return c.map(a => [a.name, load(a.name)]).sort((x, y) => x[1] - y[1])[0][0];
 }
+/* ---- Auto-assign by team queue (2 Dec 2026). Per queue (Admin › Team queues › Edit): on/off, the people, round-robin or fewest
+   open tickets, a maximum of open tickets per person, a default owner, a fallback person, working hours only. "Available" = the
+   person's own Auto-assign switch is On (Off, on leave or offline = skipped – the switch keeps working as before). A ticket that
+   already has an agent is NEVER reassigned. The reason is written in the ticket history. Pure on (queue, data, time) – tested. ---- */
+const QA_DEFAULT = { on: false, members: [], mode: 'least', max: 0, owner: '', fallback: '', hours: true };
+function inWorkHours(S, now) { const h = (S && S.hours) || { days: [0, 1, 2, 3, 4], start: 9, end: 17 }; const d = new Date(now); return (h.days || []).includes(d.getDay()) && d.getHours() >= +h.start && d.getHours() < +h.end; }
+function queueAssignee(fd, D, now) {
+  const A = { ...QA_DEFAULT, ...((fd && fd.assign) || {}) }; if (!A.on) return null;
+  const agents = (D.settings.agents || []).filter(a => a.active !== false), by = n => agents.find(a => a.name === n);
+  const openOf = n => { let k = 0; for (const t of D.tickets.values()) if (t.agent === n && t.status !== 'Resolved' && t.status !== 'Closed' && !t.mergedInto) k++; return k; };
+  const ok = n => { const a = by(n); return !!a && !!a.avail && (!+A.max || openOf(n) < +A.max); };
+  const fb = why => A.fallback && by(A.fallback) ? { agent: A.fallback, why: why + ' → fallback person' } : { agent: '', why: why + ' – left for the team' };
+  if (A.hours && !inWorkHours(D.settings, now)) return fb('outside working hours');
+  if (A.owner && ok(A.owner)) return { agent: A.owner, why: 'default owner of the queue' };
+  const c = (A.members || []).filter(ok);
+  if (!c.length) return fb('nobody available');
+  if (A.mode === 'rr') {
+    let last = null; for (const t of D.tickets.values()) if (t.qAssign && t.qAssign.q === fd.id && t.qAssign.agent && (!last || String(t.qAssign.at) > String(last.at))) last = t.qAssign;
+    const i = last ? A.members.indexOf(last.agent) : -1;
+    for (let k = 1; k <= A.members.length; k++) { const n = A.members[(i + k + A.members.length) % A.members.length]; if (c.includes(n)) return { agent: n, why: 'round-robin' }; }
+  }
+  const best = c.map(n => [n, openOf(n)]).sort((x, y) => x[1] - y[1] || A.members.indexOf(x[0]) - A.members.indexOf(y[0]))[0];
+  return { agent: best[0], why: 'fewest open tickets (' + best[1] + ')' };
+}
+// the first queue of this ticket that has auto-assign on → who gets it (null = no such queue)
+function queueAutoAssign(t, D = DB, now = Date.now()) {
+  for (const fd of ((D.settings && D.settings.folders) || [])) { if (!fd.assign || !fd.assign.on) continue; let inQ = false; try { inQ = inFolder(fd, t); } catch { }
+    if (!inQ) continue; const r = queueAssignee(fd, D, now); if (r) return { ...r, q: fd.id, qName: fd.name, at: new Date(now).toISOString() }; }
+  return null;
+}
+// after tickets were moved into a queue by hand: the unassigned ones get the queue's person (never one that has an agent)
+async function queueAssignAfterMove(nos) {
+  let n = 0;
+  for (const no of nos) { const t = DB.tickets.get(no); if (!t || t.agent || !openT(t) || t.mergedInto) continue;
+    const qa = queueAutoAssign(t); if (!qa || !qa.agent) continue;
+    await emit('update', no, { agent: qa.agent, _qAssign: qa }); n++; }
+  if (n) toast(n + ' ticket(s) auto-assigned by the queue');
+}
 const DAY = 86400000;
 // new rows since the last one we have (cached in this browser, so start-up is instant)
 async function loadEvents() {
@@ -1153,7 +1209,7 @@ async function poll() {
     const n = await loadEvents();
     if (n) { DB = fold(); scheduleRender(); }
     await syncClock();
-    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); autoSnapshots().catch(e => console.warn('snapshots', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
+    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); autoSnapshots().catch(e => console.warn('snapshots', e)); needIdAuto().catch(e => console.warn('needs member ID', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
     setSync('ok', (STORE.liveOk ? 'Live · ' : 'Synced ') + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   } catch (e) {
     console.error(e);
@@ -1297,9 +1353,14 @@ function cardParts(t) {
   const parts = [{ src: 'subject', text: t.subject || '' }];
   const first = t.msgs.find(m => m.kind === 'in');
   if (first) { const [own, quoted] = splitQuoted(first.text || stripHtml(first.html || '')); parts.push({ src: 'body', text: own }, { src: 'quoted', text: quoted }); }
-  const names = [], pics = []; for (const m of t.msgs) if (m.kind === 'in') for (const a of m.atts || []) { if (a.name && !picHidden(a)) names.push(a.name.replace(/[_.]/g, ' ')); const o = IMGOCR.get(picFp(a)); if (o && o.state === 'done' && !picHidden(a)) pics.push([o.card, o.text].filter(Boolean).join(' ')); }
+  const names = [], pics = []; for (const m of t.msgs) if (m.kind === 'in') for (const a of m.atts || []) { if (a.name && !picHidden(a)) names.push(a.name.replace(/[_.]/g, ' ')); const o = IMGOCR.get(picFp(a)); if (o && o.state === 'done' && !picHidden(a)) { if (o.card) parts.push({ src: 'form', text: String(o.card) }); if (o.text) pics.push(o.text); } }
   if (names.length) parts.push({ src: 'file', text: names.join(' | ') });
-  if (pics.length) parts.push({ src: 'form', text: pics.join(' | ') });   // text read from pictures (pasted screenshots, photos)
+  if (pics.length) parts.push({ src: 'pic', text: pics.join(' | ') });   // text read from pictures (pasted screenshots, photos)
+  for (const m of t.msgs) if ((m.kind === 'in' && m !== first) || (m.kind === 'note' && !m.auto)) parts.push({ src: 'later', text: m.kind === 'in' ? splitQuoted(m.text || stripHtml(m.html || ''))[0] : stripHtml(m.html || '') });
+  const docs = []; for (const m of t.msgs) for (const a of m.atts || []) { const x = DOCTEXT.get(a.path); if (x && new Set(x.match(/(?<!\d)\d{8}(?!\d)/g) || []).size <= 3) docs.push(x); }
+  if (docs.length) parts.push({ src: 'doc', text: docs.join('\n') });
+  const se = String((t.requester || {}).email || '').toLowerCase();
+  if (se && isFreeMail(domainOf(se)) && typeof DB !== 'undefined' && DB) { const nos = new Set(); for (const o of DB.tickets.values()) if (o.no !== t.no && String((o.requester || {}).email || '').toLowerCase() === se && o.memberConfirm && o.memberConfirm.no === o.member) nos.add(o.member); if (nos.size === 1) parts.push({ src: 'sender', text: [...nos][0] }); }
   const form = t.aiRead && t.aiRead.data && t.aiRead.data.member; if (form) parts.push({ src: 'form', text: String(form) });
   const portal = (t.portal && t.portal.memberId) || ((t.source === 'portal' || t.mcc) && t.memberHist && t.memberHist[0] && t.memberHist[0].to) || '';
   if (portal) parts.push({ src: 'portal', text: String(portal) });
@@ -1327,6 +1388,7 @@ const cardOk = r => r && r.status === 'verified';
 const CARD_REVIEW_NOS = new Set(['CHR-000133', 'CHR-000169', 'CHR-000421', 'CHR-000432', 'CHR-000459', 'CHR-000590', 'CHR-000679', 'CHR-000948', 'CHR-000467', 'CHR-000492', 'CHR-000713', 'CHR-000373', 'CHR-000377']);
 function needsMemberId(t) {
   if (!t || t.mergedInto) return false;
+  if (inTaskQueue(t) || policyTaskOf(t).level === 'high') return false;   // a policy-level task has a contract number, no member card
   if (t.memberConfirm && t.memberConfirm.no === t.member) return false;
   if (CARD_REVIEW_NOS.has(t.no)) { const last = (t.memberHist || []).slice(-1)[0]; return !(last && !last.auto && last.ts >= '2026-11-28'); }
   if (!openT(t)) return false;
@@ -1385,6 +1447,45 @@ async function autoCardFix() {
     try { await emit('update', t.no, ch); CARDS.cache.delete(t.no); } catch { }
   }
 }
+/* ---- Needs member ID – automatic search and confirmation (2 Dec 2026) ----
+   For each open ticket of the view: PDF / Excel text is read (this device), content pictures are read once (AI, one device), the
+   candidates are scored, i-CARE is asked (read only) for the best number found in the GlobeMed files, and the card is CONFIRMED
+   only when the GlobeMed files and i-CARE both have that number and the names do not disagree. Anything else stays a suggestion
+   ("Use this number") for a person. Every automatic change is in the ticket history. ---- */
+const DOCTEXT = new Map();   // file path → text of a PDF / Excel (read once per device)
+async function docTextOf(a) {
+  try { const f = await FS.file(a.path); const buf = await f.arrayBuffer(); let txt = '';
+    if (/\.pdf$/i.test(a.name || '')) txt = (await pdfLines(buf)).join('\n');
+    else { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'); const wb = XLSX.read(new Uint8Array(buf), { type: 'array' }); txt = wb.SheetNames.slice(0, 3).map(n => XLSX.utils.sheet_to_csv(wb.Sheets[n]).split('\n').slice(0, 400).join('\n')).join('\n'); }
+    DOCTEXT.set(a.path, normDigits(txt).slice(0, 20000)); } catch { DOCTEXT.set(a.path, ''); }
+}
+// pure (tested): the number both the GlobeMed files and i-CARE have for this ticket, with names that do not disagree – else null
+function bothAgree(t, cands, known) {
+  const a = (t && t.icare && t.icare.admin) || {}, ic = String(a.individual || ''); if (!/^\d{6,10}$/.test(ic) || /problem/i.test(String((t.icare || {}).verdict || ''))) return null;
+  const nos = new Set([String(t.member || ''), ...(cands || []).map(c => c.no)]); if (!nos.has(ic)) return null;
+  const k = known.get(ic); if (!k) return null;
+  if (a.name && k.name && sameName(a.name, k.name) === false) return null;
+  return { no: ic, why: 'GlobeMed files (' + (k.name || '') + ') and i-CARE (' + (a.name || '') + ') agree' };
+}
+const NEEDID_ASKED = new Set();
+async function needIdAuto() {
+  if (!DB || !STORE.connected || Date.now() - (needIdAuto.at || 0) < 120000) return; needIdAuto.at = Date.now();
+  let reads = 0, done = 0;
+  for (const t of [...DB.tickets.values()].filter(x => openT(x) && needsMemberId(x)).slice(0, 15)) {
+    for (const m of t.msgs) for (const a of (m.atts || [])) { if (!a.path) continue;
+      if (/\.(pdf|xlsx?|csv)$/i.test(a.name || '') && !DOCTEXT.has(a.path) && +a.size < 5e6) await docTextOf(a);
+      if (isPic(a) && !picHidden(a) && reads < 3 && AI.on() && picFp(a) && !IMGOCR.get(picFp(a))) { reads++; readPicture(a, false).catch(() => { }); } }
+    CARDS.cache.delete(t.no); let r; try { r = await cardCheck(t); } catch { continue; } if (!r) continue;
+    const ok = bothAgree(t, r.cands, cardCtx(t).known);
+    if (ok) { if (await loadEvents()) DB = fold(); const t2 = DB.tickets.get(t.no); if (!t2 || !needsMemberId(t2)) continue;
+      const ch = { _memberConfirm: { no: ok.no, by: 'Automatic (' + ok.why + ')', at: new Date().toISOString(), auto: true } }; if (ok.no !== t2.member) { ch.member = ok.no; ch._memberAuto = true; ch._memberWhy = ok.why; }
+      try { await emit('update', t.no, ch); await emit('note', t.no, { auto: true, html: '<b>Member card confirmed automatically</b>: ' + esc(ok.no) + ' – ' + esc(ok.why) + '.' }); done++; } catch { } continue; }
+    const top = r.cands.find(c => c.known); const ask = top ? top.no : (/^\d{6,10}$/.test(String(t.member || '')) && CARDS.known.get(String(t.member)) ? String(t.member) : '');
+    if (ask && !NEEDID_ASKED.has(t.no + ask) && !(t.icare && t.icare.admin && t.icare.admin.individual === ask)) { NEEDID_ASKED.add(t.no + ask);
+      const { error } = await SB.from('icare_queue').insert({ ticket: t.no, member: ask, requested_by: 'Needs member ID' }); if (error && !/duplicate|unique/i.test(error.message)) console.warn('i-CARE ask', error.message); }
+  }
+  if (done) toast(done + ' member card(s) confirmed automatically (GlobeMed files + i-CARE)');
+}
 // same person? (Latin names: shared name parts; Arabic vs English cannot be compared)
 function sameName(a, b) {
   const w = s => String(s || '').toUpperCase().replace(/[^A-Z ]+/g, ' ').split(/\s+/).filter(x => x.length >= 3 && !/^(ABD|EL|AL)$/.test(x));
@@ -1406,6 +1507,12 @@ function applyRules(base, email, hasAtt) {
     if (r.set && r.set.tags) out.tags = [...new Set([...(out.tags || []), ...String(r.set.tags).split(',').map(s => s.trim()).filter(Boolean)])];
     used.push(r.name || 'Rule');
   }
+  if (!out.folder && taskRuleOf() === 'auto' && chronicTaskQueue()) {
+    const p = policyTaskScore(email.subject, splitQuoted(email.body || '')[0], email.fromEmail, taskKnownDomains(), false);
+    if (p.level === 'high') { out.folder = chronicTaskQueue().id; used.push('Chronic Task (policy-level task: ' + p.why.join(', ') + ')'); }
+  }
+  if (!out.agent) { const qa = queueAutoAssign({ no: '', folder: out.folder || '', group: out.group || '', tags: out.tags || [], requester: out.requester || base.requester || {}, msgs: [] });
+    if (qa && qa.agent) { out.agent = qa.agent; out.qAssign = qa; used.push('Auto-assign (queue ' + qa.qName + ': ' + qa.why + ')'); } }
   if (!out.agent) { const a = pickAgent(out.group); if (a) { out.agent = a; used.push('Auto-assign'); } }
   out.ruleNames = used; return out;
 }
@@ -1543,7 +1650,7 @@ async function importFile(name, opts) {
     // the bridge sends the real addresses of To / Cc (the .msg itself only names them: "Portfolio Management; Local Med Life")
     const mm = opts.meta || {}; if (mm.toAddr) email.to = mm.toAddr; if (mm.ccAddr) email.cc = mm.ccAddr;
   } catch (e) { await emit('email.ignored', null, { key: name, file: name, why: 'could not be read: ' + e.message }); return; }
-  const flat = flatten(email); const atts = flat.atts.map(a => ({ ...a, ...classify(a) })); const counted = atts.filter(a => a.cls !== 'ignore');
+  const flat = flatten(email); outlookInline(flat.atts, (opts.meta || {}).atts); const atts = flat.atts.map(a => ({ ...a, ...classify(a) })); const counted = atts.filter(a => a.cls !== 'ignore');
   const mid = String(email.messageId || '').toLowerCase();
   const half = opts.dir !== 'out' ? halfTicket(name) : null;
   if (half) {   // finish a half-done import: the email goes into the ticket that was already created for it (no new ticket, no email sent)
@@ -1595,7 +1702,7 @@ async function importFile(name, opts) {
   // historical import (already handled in Outlook, "Done" folder): closed straight away, tagged, no rules / auto-assign / auto-reply / SLA
   const fields = opts.historical ? { ...base, status: 'Closed', tags: ['Historical Import'], ruleNames: [] } : applyRules(base, email, counted.length > 0);
   const { seq, no } = await nextNo();
-  await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(intake ? { intake } : {}) });
+  await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(opts.fromIgnored ? { fromIgnored: true } : {}), ...(intake ? { intake } : {}) });
   const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
   await emit('msg.in', no, d); await autoEOB(no, atts, d.atts);
   if (!opts.historical && !opts.noAck && !isAutomatedMail(email)) await maybeAutoAck(no, email);
@@ -1641,7 +1748,7 @@ function render(nav) {
   const r = route(); const key = r.name + '/' + r.arg + '?' + r.params.toString();
   $$('.rail a').forEach(a => a.classList.toggle('on', a.dataset.r === (r.name === 't' ? 'tickets' : r.name)));
   updateBadges();
-  const V = VIEWS[r.name] || VIEWS.tickets;
+  const V = MGR_PAGES.has(r.name) && !isMgr() ? () => noAccessView(r.name) : (VIEWS[r.name] || VIEWS.tickets);
   if (nav || key !== CUR.key || !CUR.view) {
     const host = $('#view');
     if (CUR.key && CUR.key.startsWith('tickets/')) LIST_SCROLL.set(CUR.key, host.scrollTop);   // keep each list's scroll position
@@ -1697,7 +1804,9 @@ const VIEW_DEFS = {
   pending: { label: 'Decision: Pending', f: t => t.decision === 'Pending' && t.status !== 'Closed' },
   rejected: { label: 'Decision: Rejected', f: t => t.decision === 'Rejected' },
   nodecision: { label: 'Open without a decision', f: t => !t.decision && t.status !== 'Resolved' && t.status !== 'Closed' },
-  needid: { label: 'Needs member ID', desc: 'No usable member card no.: none found, a phone / policy / contract number, or on the card review list of 28 Nov – open the ticket › Patient info › Confirm member ID', f: t => needsMemberId(t) },
+  chrtask: { label: 'Policy task? (suggested)', desc: 'Open tickets that look like a policy-level task (renew a whole contract, a chronic report / list / itemized sheet) – open › Move to Chronic Task or Not a task', f: t => taskSuggested(t) },
+  needidold: { label: 'Needs member ID – closed (review list of 28 Nov)', desc: 'Closed / answered tickets of the 28 Nov card review whose card nobody confirmed yet – for the records', f: t => !openT(t) && needsMemberId(t) },
+  needid: { label: 'Needs member ID', desc: 'No usable member card no.: none found, a phone / policy / contract number – the search runs by itself (all emails, notes, pictures, PDF / Excel, the form, the Portal); a number is confirmed automatically only when the GlobeMed files and i-CARE agree, else open the ticket › Patient info › Confirm member ID', f: t => openT(t) && needsMemberId(t) },
   docsug: { label: 'Documents request suggested', desc: 'Email requests with no card number and no medical documents, and nothing related from the sender – open › Preview & send (one request, Reply All)', f: t => !!t.docreq && t.docreq.stage === 'suggest' && !docreqWhyNot(t) },
   docdup: { label: 'Possible duplicate – check', desc: 'An empty-looking request whose sender may have sent the documents in another email or on the Portal – check before replying', f: t => !!t.docreq && t.docreq.stage === 'possible' && openT(t) && !t.mergedInto },
   smoall: { label: 'SMO (HealPath) – open cases', desc: 'Every SMO case not closed yet (all channels: email, Portal, WhatsApp, phone, client)', f: t => { const c = SMO.byTicket.get(t.no); return !!c && c.ticket === t.no && c.status !== 'Closed' && !t.mergedInto; } },
@@ -1745,10 +1854,32 @@ function folderDialog(f0) {
   const doms = el('input', { type: 'text', dir: 'ltr', value: (f.domains || []).map(d => '@' + d).join(', '), placeholder: '@goodlife.com.eg, @deraya.net' });
   const tag = el('input', { type: 'text', value: f.tag || '', placeholder: 'optional' });
   const parties = el('input', { type: 'text', dir: 'ltr', value: (f.parties || []).map(d => '@' + d).join(', '), placeholder: '@healpath.care' });
+  // auto-assign of this queue (2 Dec 2026)
+  const A = { ...QA_DEFAULT, ...(f.assign || {}) }, people = (DB.settings.agents || []).filter(a => a.active !== false).map(a => a.name);
+  const qaOn = el('input', { type: 'checkbox', checked: !!A.on, style: 'width:auto' }), qaHours = el('input', { type: 'checkbox', checked: A.hours !== false, style: 'width:auto' });
+  const qaMem = new Set(A.members || []), qaBox = el('div', { class: 'small', style: 'display:flex;flex-wrap:wrap;gap:4px 14px' }, people.map(n => el('label', { style: 'display:flex;gap:6px;align-items:center' }, el('input', { type: 'checkbox', style: 'width:auto', checked: qaMem.has(n), onchange: e => e.target.checked ? qaMem.add(n) : qaMem.delete(n) }), n)));
+  const qaMode = el('select', {}, opt('least', 'Fewest open tickets first', A.mode), opt('rr', 'Round-robin (one after the other)', A.mode));
+  const qaMax = el('input', { type: 'number', min: 0, value: +A.max || '', placeholder: 'no limit' });
+  const qaOwner = el('select', {}, opt('', '— none —', A.owner), people.map(n => opt(n, n, A.owner))), qaFb = el('select', {}, opt('', '— none (leave unassigned) —', A.fallback), people.map(n => opt(n, n, A.fallback)));
+  const qaNow = () => ({ on: qaOn.checked, members: people.filter(n => qaMem.has(n)), mode: qaMode.value, max: +qaMax.value || 0, owner: qaOwner.value, fallback: qaFb.value, hours: qaHours.checked });
+  const qaOut = el('div', { class: 'small', style: 'min-height:18px' });
+  const TR = { ...TASK_RULE_DEFAULT, ...(f.taskRule || {}) };
+  const trMode = el('select', {}, opt('suggest-then-auto', 'Suggest only until the date below, then automatic for high confidence', TR.mode), opt('suggest', 'Suggest only (a banner + the "Policy task?" view)', TR.mode), opt('auto', 'Automatic for high confidence (medium is still suggested)', TR.mode), opt('off', 'Off', TR.mode));
+  const trFrom = el('input', { type: 'date', value: TR.autoFrom });
+  const trSec = /^chronic\s*task$/i.test(String(f.name || '').trim()) ? el('details', { open: true, style: 'border:1px solid var(--border);border-radius:8px;padding:6px 10px' }, el('summary', { style: 'font-weight:600' }, '🗂 Policy-level tasks come here'),
+    el('p', { class: 'small muted', style: 'margin:4px 0' }, 'Requests to renew the chronic medicines of a whole contract, or for a contract\'s chronic report / list / itemized sheet (what the team moved here by hand). High confidence = that wording + a contract number + no member card, or a sender who already sent such tasks.'),
+    el('div', { class: 'g2' }, el('label', {}, 'Mode', trMode), el('label', {}, 'Automatic from', trFrom))) : null;
+  const qaSec = el('details', { open: !!A.on, style: 'border:1px solid var(--border);border-radius:8px;padding:6px 10px' }, el('summary', { style: 'font-weight:600' }, '🤖 Auto-assign for this queue'),
+    el('p', { class: 'small muted', style: 'margin:4px 0' }, 'A new ticket that enters this queue (or one you move here) goes to one of these people. Only people whose own Auto-assign switch is On get tickets (Off, on leave or offline = skipped). A ticket that already has an agent is never reassigned. The reason is written in the ticket history.'),
+    el('label', { style: 'display:flex;gap:8px;align-items:center' }, qaOn, 'Auto-assign tickets of this queue'),
+    el('div', { class: 'small', style: 'margin:6px 0 2px' }, 'People'), qaBox,
+    el('div', { class: 'g2' }, el('label', {}, 'How', qaMode), el('label', {}, 'Max open tickets per person', qaMax), el('label', {}, 'Default owner (gets everything while available)', qaOwner), el('label', {}, 'Fallback when nobody is available', qaFb)),
+    el('label', { style: 'display:flex;gap:8px;align-items:center' }, qaHours, 'Only during working hours (Admin › SLA hours); outside them the fallback person, or nobody'),
+    el('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, el('button', { class: 'btn sm', type: 'button', onclick: () => { const r = queueAssignee({ id: f.id, assign: { ...qaNow(), on: true } }, DB, Date.now()); qaOut.textContent = r && r.agent ? 'Test: the next ticket would go to ' + r.agent + ' (' + r.why + ').' : 'Test: nobody would get it now (' + ((r && r.why) || 'no one set') + ').'; } }, 'Test – who gets the next ticket?'), qaOut));
   openDialog(f0 ? 'Edit folder' : 'New folder', [
     el('label', {}, 'Folder name', name), el('div', {}, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Colour'), colors),
     el('div', { class: 'small muted' }, 'Tickets come into the folder when you move them there (ticket › Folder, or select tickets › Move to folder). Optionally also automatically:'),
-    el('label', {}, 'All tickets of group', grp), el('label', {}, 'All tickets from sender domains (comma-separated)', doms), el('label', {}, 'All tickets with tag', tag), el('label', {}, 'All tickets with any email from / to / in copy of these domains (both directions)', parties)],
+    el('label', {}, 'All tickets of group', grp), el('label', {}, 'All tickets from sender domains (comma-separated)', doms), el('label', {}, 'All tickets with tag', tag), el('label', {}, 'All tickets with any email from / to / in copy of these domains (both directions)', parties), qaSec, trSec],
     [f0 ? el('button', { class: 'btn danger', type: 'button', onclick: async () => { if (!confirm('Delete folder “' + f.name + '”? Tickets stay; only the folder goes.')) return; await saveFolders(folders().filter(x => x.id !== f.id)); closeDialog(); location.hash = '#/tickets'; } }, 'Delete folder') : null,
       el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'),
       el('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -1756,7 +1887,10 @@ function folderDialog(f0) {
         f.group = grp.value; f.tag = tag.value.trim();
         f.domains = doms.value.split(/[,;\s]+/).map(x => x.trim().toLowerCase().replace(/^@/, '')).filter(d => d && d.includes('.') && !isFreeMail(d));
         f.parties = parties.value.split(/[,;\s]+/).map(x => x.trim().toLowerCase().replace(/^@/, '')).filter(d => d && d.includes('.') && !isFreeMail(d));
+        const before = JSON.stringify([f.assign || null, f.taskRule || null]); f.assign = qaNow(); if (trSec) f.taskRule = { mode: trMode.value, autoFrom: trFrom.value || TASK_RULE_DEFAULT.autoFrom };
+        if (f.assign.on && !f.assign.members.length && !f.assign.owner) return toast('Auto-assign: tick at least one person or choose a default owner');
         const list = folders().filter(x => x.id !== f.id); list.push(f); await saveFolders(list); closeDialog();
+        if (JSON.stringify([f.assign, f.taskRule || null]) !== before) emit('audit', null, { what: 'Queue settings changed: ' + f.name, assign: f.assign, taskRule: f.taskRule || null }).catch(() => { });
         location.hash = '#/tickets?view=' + encodeURIComponent('f:' + f.id); toast('Folder saved for the whole team');
       } }, 'Save')]);
   name.focus();
@@ -1764,67 +1898,97 @@ function folderDialog(f0) {
 // the tickets of a view WITHOUT the person's own list filters / search – what every banner and counter shows (pure on DB)
 function viewMatch(view, VD, t, s) { return !!VD.f(t, s) && (view === 'all' || view === 'closed' || !t.mergedInto); }
 function viewTickets(view) { const VD = viewDef(view); return [...DB.tickets.values()].filter(t => viewMatch(view, VD, t, slaOf(t))); }
+// one agent's tickets by kind (Team workload): open now, overdue, waiting (Pending / on hold / waiting on provider), answered (we
+// replied, waiting for them), closed today, closed in the last 7 days. "Unassigned" = no agent. Pure on the ticket + its SLA.
+const AGENT_KINDS = { open: 'open', overdue: 'overdue', waiting: 'waiting', answered: 'answered', closedtoday: 'closed today', closedweek: 'closed in the last 7 days' };
+function agentKind(kind, name, t, s, now) {
+  if (!t || t.mergedInto || (t.agent || 'Unassigned') !== name) return false;
+  now = now || Date.now();
+  if (kind === 'closedtoday' || kind === 'closedweek') { if (openT(t)) return false; const x = Date.parse(t.resolvedAt || t.closedAt || ''); if (!x) return false;
+    return kind === 'closedtoday' ? new Date(x).toDateString() === new Date(now).toDateString() : now - x <= 7 * 864e5; }
+  if (!openT(t)) return false;
+  if (kind === 'open') return true;
+  if (kind === 'overdue') return !!(s && s.overdue);
+  if (kind === 'waiting') return ['Pending', 'On hold', 'Waiting on provider', 'Waiting on customer'].includes(t.status);
+  if (kind === 'answered') return !['Pending', 'On hold', 'Waiting on provider', 'Waiting on customer'].includes(t.status) && !needsReply(t);
+  return false;
+}
 function viewDef(view) {
+  if (view && view.startsWith('a:')) { const i = view.indexOf(':', 2), kind = view.slice(2, i), name = view.slice(i + 1);
+    return { label: name + ' – ' + (AGENT_KINDS[kind] || kind), desc: 'Team workload: the tickets behind the number (' + (AGENT_KINDS[kind] || kind) + ')', f: (t, s) => agentKind(kind, name, t, s) }; }
   if (view && view.startsWith('g:')) { const g = view.slice(2); return { label: g, desc: 'Team queue – open tickets of group ' + g, f: t => t.group === g && openT(t) && !t.mergedInto }; }
   if (view && view.startsWith('f:')) { const fd = folders().find(x => x.id === view.slice(2)); return fd ? { label: fd.name, desc: 'Team queue – open tickets in this folder' + (fd.group ? ' · group ' + fd.group : '') + ((fd.domains || []).length ? ' · from @' + fd.domains.join(', @') : '') + (fd.tag ? ' · tag #' + fd.tag : ''), f: t => inFolder(fd, t) && openT(t) && !t.mergedInto, folder: fd } : VIEW_DEFS.unresolved; }
   if (view && view.startsWith('pr:')) { const r = view.slice(3); return { label: 'Pending – ' + r, desc: 'Pending tickets with this reason (SLA paused)', f: t => pendingReasonOf(t) === r && !t.mergedInto }; }
   if (view === 'mygroups') { const mine = ME ? agentGroupsOf(DB.settings, ME.id) : []; return { label: 'My groups', f: t => mine.includes(t.group) && openT(t) }; }
   return VIEW_DEFS[view] || VIEW_DEFS.unresolved;
 }
+// The left menu (2 Dec 2026): clear sections, full names, colour only when it means something (red = a real problem: overdue,
+// not sent, sync failed; amber = needs attention; grey = a plain count). What a role may not see is not shown here, and the list
+// itself refuses it (canSeeView). Every number = its list (vc → viewMatch, the same rule as the list).
 function folderPane(view) {
   const T = [...DB.tickets.values()].filter(t => !t.mergedInto);
   const S = new Map(T.map(t => [t.no, slaOf(t)]));
   const cnt = f => { let k = 0; for (const t of T) if (f(t, S.get(t.no))) k++; return k; };
   const vc = k => { const VD = viewDef(k); return cnt((t, s) => viewMatch(k, VD, t, s)); };   // a counter = its list (same rule)
-  const link = (key, label, n, opts = {}) => el('a', { href: '#/tickets?view=' + encodeURIComponent(key), class: (key === view ? 'on' : '') + (opts.tone ? ' ' + opts.tone : ''), title: opts.title || label },
-    opts.dot ? el('span', { class: 'dot', style: 'background:' + opts.dot }) : el('span', { class: 'ico', 'aria-hidden': 'true' }, opts.icon || ''), el('span', { class: 'nm', dir: 'auto' }, label), n ? el('b', { class: 'n' }, n > 999 ? '999+' : n) : null);
+  const link = (key, label, n, opts = {}) => canSeeView(key) ? el('a', { href: '#/tickets?view=' + encodeURIComponent(key), class: (key === view ? 'on' : '') + (opts.tone && n ? ' ' + opts.tone : ''), title: opts.title || label },
+    opts.dot ? el('span', { class: 'dot', style: 'background:' + opts.dot }) : el('span', { class: 'ico', 'aria-hidden': 'true' }, opts.icon || ''), el('span', { class: 'nm', dir: 'auto' }, label), n ? el('b', { class: 'n' }, n > 999 ? '999+' : n) : null) : null;
+  const ifN = (key, label, opts) => { const n = vc(key); return n ? link(key, label, n, opts) : null; };   // shown only when there is something
+  const page = (href, icon, label, title) => el('a', { href, title: title || label, class: location.hash.startsWith(href) ? 'on' : '' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, icon), el('span', { class: 'nm' }, label));
   const myG = ME ? agentGroupsOf(DB.settings, ME.id) : [];
   const queues = [
     ...folders().map(fd => ({ key: 'f:' + fd.id, name: fd.name, color: fd.color, n: vc('f:' + fd.id), fd })),
     ...DB.settings.groups.filter(g => g !== DB.settings.general.defaultGroup && !folders().some(fd => fd.group === g)).map(g => ({ key: 'g:' + g, name: g, color: '#6a3fb0', n: vc('g:' + g) }))];
+  const mgr = isMgr();
+  const problems = [ifN('notsent', 'Replies not sent', { icon: '✕', tone: 'bad', title: VIEW_DEFS.notsent.desc }), ifN('recipmiss', 'Reply All check failed', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.recipmiss.desc }),
+    ifN('attmiss', 'Attachments missing', { icon: '📎', tone: 'warn', title: VIEW_DEFS.attmiss.desc })].filter(Boolean);
   return el('nav', { class: 'fpane', 'aria-label': 'Views and queues' },
-    el('h4', {}, 'Inbox'),
+    el('h4', {}, 'My work'),
     link('unresolved', 'Unresolved', vc('unresolved'), { icon: '●', title: VIEW_DEFS.unresolved.desc }),
+    link('mine', 'Mine', vc('mine'), { icon: '◔', title: 'My open tickets (Pending ones included)' }),
     link('awaiting', 'Replied – awaiting', vc('awaiting'), { icon: '↩', title: VIEW_DEFS.awaiting.desc }),
-    link('mine', 'Mine', vc('mine'), { icon: '◔' }),
     link('unassigned', 'Unassigned', vc('unassigned'), { icon: '○' }),
-    canClose() ? (() => { const n = vc('review'); return n ? link('review', 'Supervisor review', n, { icon: '☑', tone: 'warn', title: VIEW_DEFS.review.desc }) : null; })() : null,
-    ...['smoall', 'smoattn', 'smowait', 'smodiff'].map(k => { const n = vc(k); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'smoall' ? '📁' : k === 'smoattn' ? '🩺' : k === 'smodiff' ? '⚠' : '⏳', tone: k === 'smowait' || k === 'smoall' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
-    canClose() ? el('a', { href: '#/smo', title: 'SMO cases, outcomes and estimated cost avoided' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '📊'), 'SMO & savings') : null,
-    link('custresp', 'Customer response', vc('custresp'), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
-    (() => { const n = vc('needid'); return n ? link('needid', 'Needs member ID', n, { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }) : null; })(),
-    ...['docsug', 'docdup', 'docreq'].map(k => { const n = vc(k); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'docdup' ? '⚠' : '📨', tone: k === 'docreq' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
-    el('a', { href: '#', class: 'warn', title: 'Members whose annual limit (AML) is used up or nearly used up – for a person to decide on stopping the ID', onclick: e => { e.preventDefault(); amlReportDialog(); } }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '💳'), el('span', { class: 'nm' }, 'AML – needs attention')),
-    (() => { const n = vc('notsent'); return n ? link('notsent', 'Replies not sent', n, { icon: '✕', tone: 'bad', title: VIEW_DEFS.notsent.desc }) : null; })(),
-    link('responded', 'Provider responded', vc('responded'), { icon: '↘' }),
-    link('overdue', 'Overdue', vc('overdue'), { icon: '!', tone: 'bad' }),
     link('today', 'Due today', vc('today'), { icon: '◷', tone: 'warn' }),
-    (() => { const n = vc('recipmiss'); return n ? link('recipmiss', 'Reply All check failed', n, { icon: '⚠', tone: 'warn', title: VIEW_DEFS.recipmiss.desc }) : null; })(),
-    (() => { const n = vc('attmiss'); return n ? link('attmiss', 'Attachments missing', n, { icon: '📎', tone: 'warn', title: VIEW_DEFS.attmiss.desc }) : null; })(),
+    link('overdue', 'Overdue', vc('overdue'), { icon: '!', tone: 'bad' }),
+    link('custresp', 'Customer replied', vc('custresp'), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
+    link('responded', 'Provider replied', vc('responded'), { icon: '↘', title: VIEW_DEFS.responded.desc || 'The provider wrote after our last reply' }),
+    ifN('needid', 'Needs member ID', { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }),
+    ifN('docsug', 'Documents – suggested', { icon: '📨', tone: 'warn', title: VIEW_DEFS.docsug.desc }), ifN('docdup', 'Documents – check', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.docdup.desc }), ifN('docreq', 'Documents requested', { icon: '📨', title: VIEW_DEFS.docreq.desc }),
+    ifN('chrtask', 'Policy task? (suggested)', { icon: '🗂', tone: 'warn', title: VIEW_DEFS.chrtask.desc }),
     myG.length ? link('mygroups', 'My groups', vc('mygroups'), { icon: '◎' }) : null,
-    el('h4', {}, 'Team queues', el('button', { class: 'btn ghost sm', type: 'button', title: 'New folder (queue)', style: 'padding:0 6px', onclick: () => folderDialog() }, '+ New')),
-    queues.length ? queues.map(q => { const a = link(q.key, q.name, q.n, { dot: q.color }); if (q.fd) a.append(el('button', { class: 'ed', type: 'button', title: 'Edit folder', onclick: e => { e.preventDefault(); e.stopPropagation(); folderDialog(q.fd); } }, '⋯')); return a; })
-      : el('div', { class: 'small muted', style: 'padding:4px 8px' }, 'No queues yet. “+ New” to make one, e.g. Glow And Fast Track.'),
-    // Pending folder with one sub-folder per reason (the reason is mandatory, so every pending ticket is in exactly one)
-    el('h4', {}, 'Pending'),
-    link('pendall', 'All pending', vc('pendall'), { icon: '⏸', title: VIEW_DEFS.pendall.desc }),
-    [...PENDING_REASONS, 'Reason not set'].map(r => { const n = vc('pr:' + r); return r === 'Reason not set' && !n ? null : el('div', { class: 'sub' }, link('pr:' + r, r, n, { dot: r === 'Reason not set' ? 'var(--bad)' : PR_CUSTOMER.includes(r) ? '#c98a00' : '#8a6fb0', title: 'Pending – ' + r })); }),
-    link('remind', 'Reminder due', vc('remind'), { icon: '🔔', tone: 'warn', title: VIEW_DEFS.remind.desc }),
+    problems.length ? [el('h4', {}, 'Needs fixing'), problems] : null,
+    el('h4', {}, 'Team queues', canClose() ? el('button', { class: 'btn ghost sm', type: 'button', title: 'New team queue', style: 'padding:0 6px', onclick: () => folderDialog() }, '+ New') : null),
+    queues.length ? queues.map(q => { const a = link(q.key, q.name, q.n, { dot: q.color }); if (a && q.fd && canClose()) a.append(el('button', { class: 'ed', type: 'button', title: 'Edit queue', onclick: e => { e.preventDefault(); e.stopPropagation(); folderDialog(q.fd); } }, '⋯')); return a; })
+      : el('div', { class: 'small muted', style: 'padding:4px 8px' }, 'No team queues yet.'),
+    el('h4', {}, 'SMO (HealPath)'),
+    link('smoall', 'SMO cases', vc('smoall'), { icon: '📁', title: VIEW_DEFS.smoall.desc }),
+    ifN('smoattn', 'SMO – needs attention', { icon: '🩺', tone: 'warn', title: VIEW_DEFS.smoattn.desc }),
+    ifN('smowait', 'SMO – waiting', { icon: '⏳', title: VIEW_DEFS.smowait.desc }),
+    ifN('smodiff', 'SMO – differs from us', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.smodiff.desc }),
+    page('#/smo', '📊', 'SMO & savings', 'SMO cases, outcomes and estimated cost avoided'),
+    el('a', { href: '#', title: 'Members whose annual limit (AML) is used up or nearly used up – for a person to decide on stopping the ID', onclick: e => { e.preventDefault(); amlReportDialog(); } }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '💳'), el('span', { class: 'nm' }, 'AML – needs attention')),
     // portal (Chronic Attach): shown once the first portal request arrived
-    T.some(isPortal) ? [el('h4', {}, 'Portal (Chronic Attach)'),
+    T.some(isPortal) ? [el('h4', {}, 'Portal'),
       link('portal', 'Open requests', vc('portal'), { icon: '⇄', title: VIEW_DEFS.portal.desc }),
-      link('portalwait', 'Waiting for portal', vc('portalwait'), { icon: '⏳', title: VIEW_DEFS.portalwait.desc }),
-      link('portalfail', 'Sync failed', vc('portalfail'), { icon: '⚠', tone: 'bad', title: VIEW_DEFS.portalfail.desc }),
+      link('portalwait', 'Waiting for the portal', vc('portalwait'), { icon: '⏳', title: VIEW_DEFS.portalwait.desc }),
+      ifN('portalfail', 'Sync failed', { icon: '⚠', tone: 'bad', title: VIEW_DEFS.portalfail.desc }),
       link('infodesk', 'Info Desk', vc('infodesk'), { icon: '☎', title: VIEW_DEFS.infodesk.desc }),
       el('div', { class: 'sub' }, el('a', { href: '#', title: 'Call Center requests still Open (the Call Center is working on them): watched only, no ticket. They become an Info Desk ticket when the Call Center hands them over (In Progress).', onclick: e => { e.preventDefault(); mccWatchDialog(); } },
         el('span', { class: 'ico', 'aria-hidden': 'true' }, '◌'), el('span', { class: 'nm' }, 'Call Center working'), MCC_WATCH_N ? el('b', { class: 'n' }, MCC_WATCH_N) : null)),
-      link('portaldirect', 'Changed on the portal', vc('portaldirect'), { icon: '!', tone: 'warn', title: VIEW_DEFS.portaldirect.desc }),
-      el('a', { href: '#/ph', title: 'Every portal request, old ones included' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '🗂'), el('span', { class: 'nm' }, 'Portal history'))] : null,
-    el('h4', {}, 'Decisions'),
-    link('pending', 'Decision: Pending', vc('pending'), { dot: '#c98a00' }),
-    link('nodecision', 'No decision yet', vc('nodecision'), { dot: 'var(--border)' }),
-    link('approved', 'Approved', 0, { dot: '#2f8a4f' }), link('partial', 'Partially approved', 0, { dot: '#2f6fb0' }), link('rejected', 'Rejected', 0, { dot: 'var(--bad)' }),
-    el('h4', {}, 'More'),
+      ifN('portaldirect', 'Changed on the portal', { icon: '!', tone: 'warn', title: VIEW_DEFS.portaldirect.desc }),
+      page('#/ph', '🗂', 'Portal history', 'Every portal request, old ones included')] : null,
+    // management: Senior, Supervisor, Admin
+    mgr ? [el('h4', {}, 'Management'),
+      ifN('review', 'Supervisor review', { icon: '☑', title: VIEW_DEFS.review.desc }), ifN('needidold', 'Member ID – old review list', { icon: '🆔', title: VIEW_DEFS.needidold.desc }),
+      page('#/dashboard', '▦', 'Dashboard & team workload'), page('#/reports', '📈', 'Reports'), page('#/contacts', '👥', 'Contacts'), page('#/ignored', '✉', 'Emails not turned into tickets'),
+      el('h4', {}, 'Pending'),
+      link('pendall', 'All pending', vc('pendall'), { icon: '⏸', title: VIEW_DEFS.pendall.desc }),
+      [...PENDING_REASONS, 'Reason not set'].map(r => { const n = vc('pr:' + r); return r === 'Reason not set' && !n ? null : el('div', { class: 'sub' }, link('pr:' + r, r, n, { dot: r === 'Reason not set' ? 'var(--bad)' : PR_CUSTOMER.includes(r) ? '#c98a00' : '#8a6fb0', title: 'Pending – ' + r })); }),
+      link('remind', 'Reminder due', vc('remind'), { icon: '🔔', tone: 'warn', title: VIEW_DEFS.remind.desc }),
+      el('h4', {}, 'Decisions'),
+      link('pending', 'Pending', vc('pending'), { dot: '#c98a00' }),
+      link('nodecision', 'No decision yet', vc('nodecision'), { dot: 'var(--border)' }),
+      link('approved', 'Approved', 0, { dot: '#2f8a4f' }), link('partial', 'Partially approved', 0, { dot: '#2f6fb0' }), link('rejected', 'Rejected', 0, { dot: 'var(--bad)' })] : null,
+    el('h4', {}, 'All tickets'),
     link('open', 'All open', vc('open'), { icon: '≡' }), link('onhold', 'On hold', vc('onhold'), { icon: '⏸' }),
     link('unverified', 'Not checked in i-CARE', vc('unverified'), { icon: '🔎' }),
     link('resolved', 'Resolved', 0, { icon: '✓' }), link('closed', 'Closed', 0, { icon: '✕' }), link('all', 'All tickets', T.length, { icon: '∑' }));
@@ -1845,6 +2009,18 @@ const isDone = s => s === 'Closed' || s === 'Resolved';
    Admin closes by hand (with a reason) or reopens; the database refuses a manual "Closed" from anyone else. ---- */
 const AUTO_CLOSE_DAYS = 3;
 const canClose = () => !!ME && ['admin', 'supervisor'].includes(ME.role);
+// 2 Dec 2026 – what each role sees: Agent = his own work, team queues, SMO (incl. SMO & savings, AML); Senior = + the management
+// views (Pending, Decisions, Supervisor review, Reports, Contacts, Emails not turned into tickets) VIEW ONLY; Supervisor = + changes
+// and closing; Admin = everything. A refused view / page is refused on a typed link too (and the database refuses the changes).
+const roleOf = () => (ME && ME.role) || 'agent';
+const isMgr = () => ['admin', 'supervisor', 'senior'].includes(roleOf());
+const MGR_VIEWS = new Set(['review', 'pendall', 'remind', 'pending', 'nodecision', 'approved', 'partial', 'rejected', 'needidold']);
+const canSeeView = v => isMgr() || !(MGR_VIEWS.has(String(v)) || String(v).startsWith('pr:'));
+const MGR_PAGES = new Set(['ignored', 'contacts', 'reports']);
+function noAccessView(what) {
+  emit('audit', null, { what: 'Refused for role ' + roleOf() + ': ' + what }).catch(() => { });
+  return { el: el('div', { class: 'pad' }, el('h2', { style: 'margin:0 0 6px;font-size:18px' }, 'Not available for your role'), el('p', { class: 'muted' }, 'This page is for Seniors, Supervisors and Admins. Ask your supervisor if you need it.'), el('a', { href: '#/tickets?view=mine' }, '← My tickets')), update: () => { } };
+}
 const stName = s => s === 'Resolved' ? 'Answered' : s;
 const statusChoices = cur => DB.settings.statuses.filter(x => x !== 'Closed' || canClose() || x === cur);
 const CLOSE_REASONS = ['Answered – nothing more to do', 'Duplicate request', 'Not a request / spam', 'Handled outside the helpdesk (Outlook / phone)', 'Client asked to cancel', 'Other'];
@@ -1860,6 +2036,7 @@ function closeTicketDialog(t, nos) {
 }
 function ticketList(r) {
   const view = r.params.get('view') || 'unresolved', q = r.params.get('q') || ''; const VD = viewDef(view);
+  if (!canSeeView(view)) return noAccessView('view ' + view);
   setOrigin('#/tickets?' + (r.params.toString() || 'view=unresolved'), VD.label);
   const F = LIST.filters; F.sort = F.sort || 'created'; F.dir = F.dir || 'desc';
   const root = el('div', { class: 'lt' }); const left = el('div'); const filters = el('aside', { class: 'filters', 'aria-label': 'Filters' });
@@ -1942,7 +2119,7 @@ function ticketList(r) {
     const myG = ME ? agentGroupsOf(DB.settings, ME.id) : [];
     const gCount = g => { let k = 0; for (const t of DB.tickets.values()) if (t.group === g && openT(t) && !t.mergedInto) k++; return k; };
     const vs = el('select', { class: 'viewsel', 'aria-label': 'Ticket view', onchange: e => setParam('view', e.target.value) },
-      Object.entries(VIEW_DEFS).map(([k, v]) => opt(k, v.label, view)),
+      Object.entries(VIEW_DEFS).filter(([k]) => canSeeView(k)).map(([k, v]) => opt(k, v.label, view)),
       el('optgroup', { label: 'Team queues' }, myG.length ? opt('mygroups', 'My groups (' + myG.join(', ') + ')', view) : null, DB.settings.groups.map(g => opt('g:' + g, g + ' (' + gCount(g) + ')', view)), folders().map(fd => opt('f:' + fd.id, '📁 ' + fd.name, view))));
     const editF = VD.folder ? el('button', { class: 'btn sm', type: 'button', onclick: () => folderDialog(VD.folder) }, 'Edit queue') : null;
     const sortSel = el('select', { class: 'sm', 'aria-label': 'Sort by', onchange: e => { F.sort = e.target.value; saveF(); draw(); } }, [['created', 'Date created'], ['updated', 'Last activity'], ['due', 'Due time (SLA)'], ['priority', 'Priority'], ['status', 'Status']].map(([v, l]) => opt(v, 'Sort: ' + l, F.sort)));
@@ -1957,7 +2134,7 @@ function ticketList(r) {
     const tools = el('div', { class: 'tools' }, q ? el('span', { class: 'chip' }, 'Search: ' + q, el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', onclick: () => { $('#q').value = ''; setParam('q', ''); } }, '×')) : null, sortSel, dirB,
       el('button', { class: 'btn sm' + (nF ? ' primary' : ''), type: 'button', onclick: () => filters.classList.toggle('show') }, 'Filters' + (nF ? ' · ' + nF : '')),
       el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv(LIST.last.map(x => x.t)) }, 'Export'),
-      el('button', { class: 'btn sm', type: 'button', title: 'New team queue (folder)', onclick: () => folderDialog() }, '+ Queue'), editF);
+      canClose() ? el('button', { class: 'btn sm', type: 'button', title: 'New team queue (folder)', onclick: () => folderDialog() }, '+ Queue') : null, canClose() ? editF : null);
     const sortBy = (k, label, cls) => el('button', { type: 'button', class: 'th ' + (cls || '') + (F.sort === k ? ' on' : ''), title: 'Sort by ' + label, onclick: () => { if (F.sort === k) F.dir = F.dir === 'asc' ? 'desc' : 'asc'; else { F.sort = k; F.dir = k === 'due' ? 'asc' : 'desc'; } saveF(); draw(); } }, label, F.sort === k ? (F.dir === 'asc' ? ' ↑' : ' ↓') : '');
     const allCb = el('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: LIST.last.length > 0 && LIST.last.slice(0, LIST.shown).every(x => LIST.sel.has(x.t.no)), onchange: e => { for (const x of LIST.last.slice(0, LIST.shown)) e.target.checked ? LIST.sel.add(x.t.no) : LIST.sel.delete(x.t.no); draw(); } });
     const thead = el('div', { class: 'thead' }, allCb, el('span'), sortBy('created', 'Ticket', 'tl0'), el('div', { class: 'cols' }, sortBy('status', 'Status'), sortBy('priority', 'Priority'), el('span', { class: 'th' }, 'Agent'), sortBy('due', 'SLA'), sortBy('updated', 'Activity')));
@@ -1982,8 +2159,8 @@ function ticketList(r) {
       el('select', { onchange: e => apply('status', e.target.value) }, opt('', 'Set status…'), statusChoices().map(s => opt(s, stName(s)))),
       el('select', { onchange: e => apply('priority', e.target.value) }, opt('', 'Set priority…'), DB.settings.priorities.map(s => opt(s))),
       el('select', { onchange: e => apply('group', e.target.value) }, opt('', 'Set group…'), DB.settings.groups.map(s => opt(s))),
-      el('select', { onchange: async e => { const v = e.target.value; if (v === '__new') { e.target.value = ''; return folderDialog(); } if (!v) return; const fd = folders().find(x => x.id === v); for (const no of sel) await emit('update', no, { folder: v === '__none' ? '' : v }); toast(`${n} ticket(s) ${v === '__none' ? 'taken out of their folder' : 'moved to ' + (fd ? fd.name : 'folder')}`); LIST.sel.clear(); draw(); } },
-        opt('', 'Move to folder…'), folders().map(fd => opt(fd.id, '📁 ' + fd.name)), opt('__none', '— Remove from folder —'), opt('__new', '+ New folder…')),
+      el('select', { onchange: async e => { const v = e.target.value; if (v === '__new') { e.target.value = ''; return folderDialog(); } if (!v) return; const fd = folders().find(x => x.id === v); for (const no of sel) await emit('update', no, { folder: v === '__none' ? '' : v }); if (v !== '__none') await queueAssignAfterMove(sel); toast(`${n} ticket(s) ${v === '__none' ? 'taken out of their folder' : 'moved to ' + (fd ? fd.name : 'folder')}`); LIST.sel.clear(); draw(); } },
+        opt('', 'Move to folder…'), folders().map(fd => opt(fd.id, '📁 ' + fd.name)), opt('__none', '— Remove from folder —'), canClose() ? opt('__new', '+ New folder…') : null),
       el('button', { class: 'btn sm', type: 'button', onclick: async () => { const tg = prompt('Add tag to selected tickets:'); if (!tg) return; for (const no of sel) { const t = DB.tickets.get(no); await emit('update', no, { tags: [...new Set([...t.tags, tg.trim()])] }); } LIST.sel.clear(); draw(); } }, 'Add tag'),
       n > 1 ? el('button', { class: 'btn sm', type: 'button', onclick: () => mergeDialog(sel) }, 'Merge') : null,
       canClose() ? el('button', { class: 'btn sm', type: 'button', onclick: () => closeTicketDialog(null, sel) }, 'Close') : null,
@@ -2018,9 +2195,18 @@ function ticketList(r) {
 /* ---------------- Ticket detail ---------------- */
 const blobUrls = new Map();
 async function fileUrl(path) { if (blobUrls.has(path)) return blobUrls.get(path); const f = await FS.file(path); const u = URL.createObjectURL(f); blobUrls.set(path, u); return u; }
+// a picture pasted in the email (or sent on the Portal): shown as a picture, readable size, click = full size; its buttons below
+function inPic(a) {
+  const img = el('img', { alt: a.name, loading: 'lazy', style: 'max-width:min(520px,100%);max-height:420px;border:1px solid var(--line);border-radius:6px;cursor:zoom-in;display:block' });
+  fileUrl(a.path).then(u => { img.src = u; }).catch(() => { img.alt = a.name + ' (not available yet)'; });
+  img.onclick = async () => { try { window.open(await fileUrl(a.path), '_blank', 'noopener'); } catch { toast('File not available yet'); } };
+  return el('figure', { style: 'margin:0' }, img, el('figcaption', { class: 'small muted' }, a.name + ' · ' + fmtSize(+a.size || 0) + ' · picture in the email', ' ',
+    el('a', { href: '#', onclick: async e => { e.preventDefault(); try { const u = await fileUrl(a.path); const x = el('a', { href: u, download: a.name }); document.body.append(x); x.click(); x.remove(); } catch { toast('File not available yet'); } } }, 'Save'), ' · ',
+    el('a', { href: '#', title: 'A signature / logo – hide it here and in every email', onclick: e => { e.preventDefault(); markPicture(a, 'signature'); } }, 'Signature')), picOcrLine(a));
+}
 function attChip(a) {
   const ext = (extOf(a.name) || 'file').toUpperCase(); const th = el('div', { class: 'th', title: 'Open' }, ext);
-  const isImg = attMime(a).startsWith('image/') && a.cls !== 'unreadable';
+  const isImg = attMime(a).startsWith('image/') && (a.cls !== 'unreadable' || /\.(bmp|webp|gif|png|jpe?g)$/i.test(a.name || ''));
   const open = async () => { try { window.open(await fileUrl(a.path), '_blank', 'noopener'); } catch (e) { toast('File not available yet (OneDrive still syncing?)'); } };
   th.onclick = open;
   if (isImg) fileUrl(a.path).then(u => th.replaceChildren(el('img', { src: u, alt: a.name, loading: 'lazy' }))).catch(() => { });
@@ -2212,8 +2398,11 @@ function msgCard(m, t, fromNo) {
       el('div', {}, el('span', { class: 'who', dir: 'auto' }, m.fromName || m.fromEmail), ' ', el('span', { class: 'muted small' }, '<' + (m.fromEmail || '') + '>'), m.initial ? null : el('span', { class: 'pill p-resp', style: 'margin-left:6px' }, m.internal ? 'Sarwa colleague' : 'reply'), m.threadBy ? el('span', { class: 'pill p-muted', title: 'How this email was linked to the ticket', style: 'margin-left:4px' }, 'linked by ' + m.threadBy) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null),
       el('div', { class: 'small muted', dir: 'auto' }, (m.to ? 'To: ' + m.to + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
       el('div', { class: 'small muted', dir: 'auto' }, m.subject))),
-    origOn(m) ? origFrame(m, t) : el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox),
-    (() => { const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); return vis.length ? el('div', { class: 'atts' }, vis.map(attChip)) : null; })(),
+    (olFix(m), origOn(m) ? origFrame(m, t) : el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox)),
+    (() => { const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); const pics = vis.filter(a => isPic(a) && (a.inline || m.portal || m.mcc)), files = vis.filter(a => !pics.includes(a));
+      return [pics.length && !origOn(m) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
+        pics.length && origOn(m) && (m.portal || m.mcc) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
+        files.length ? el('div', { class: 'atts' }, files.map(attChip)) : null]; })(),
     m.links && m.links.length ? el('div', { class: 'small', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '🔗 Files shared as a link (OneDrive / SharePoint / cloud): ', m.links.map((u, i) => [i ? ' · ' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, u.length > 70 ? u.slice(0, 67) + '…' : u)])) : null,
     attProblemBox(m, t),
     el('div', { style: 'padding:0 14px 10px 54px' },
@@ -2229,7 +2418,7 @@ function msgCard(m, t, fromNo) {
    no scripts, forms, plugins; outside pictures are not loaded until "Load external pictures" is pressed.
    Snapshot: a PNG of that view, made once in the background (newest first, last 60 days), kept with the ticket (msg_snap),
    to open, download, copy, or attach to a reply / forward. Nothing of the email itself is changed. */
-const origDefault = () => lsGet('hd-origview', '0') === '1';
+const origDefault = () => lsGet('hd-origview2', '1') === '1';   // team default: Original view (2 Dec 2026)
 const ORIG_ON = new Map();
 const origOn = m => (ORIG_ON.has(m.id) ? ORIG_ON.get(m.id) : origDefault()) && origAvailable(m);
 const origAvailable = m => !!(m && (m.htmlPath || m.html || m.text));
@@ -2288,6 +2477,12 @@ async function origDoc(m, t, remote) {
     const a = atts[i]; if (!a || +a.size > 8 * 1048576) { imgs[i].setAttribute('alt', '[picture not saved]'); imgs[i].removeAttribute('src'); continue; }
     try { imgs[i].setAttribute('src', await blobToDataUrl(await FS.file(a.path))); } catch { imgs[i].setAttribute('alt', '[picture not available yet]'); imgs[i].removeAttribute('src'); }
   }
+  const placed = new Set(atts.filter(Boolean).map(a => a.path));
+  const extra = (m.atts || []).filter(a => a.path && a.inline && isPic(a) && !picHidden(a) && !placed.has(a.path) && +a.size <= 8 * 1048576);
+  if (extra.length) { const box = doc.createElement('div'); box.setAttribute('style', 'margin-top:10px;border-top:1px dashed #ccc;padding-top:6px');
+    for (const a of extra) { try { const im = doc.createElement('img'); im.setAttribute('src', await blobToDataUrl(await FS.file(a.path))); im.setAttribute('alt', a.name); im.setAttribute('data-path', a.path); im.setAttribute('style', 'max-width:100%;display:block;margin:4px 0'); box.appendChild(im); } catch { } }
+    doc.body.appendChild(box); }
+  for (let i = 0; i < imgs.length; i++) if (atts[i] && atts[i].path) imgs[i].setAttribute('data-path', atts[i].path);
   let remoteN = 0; for (const im of doc.querySelectorAll('img[src]')) if (/^https?:/i.test(im.getAttribute('src'))) { remoteN++; if (!remote) { im.setAttribute('data-remote', im.getAttribute('src')); im.removeAttribute('src'); im.setAttribute('alt', '[outside picture – not loaded]'); } }
   const quoted = collapseQuoted(doc);
   doc.body.insertAdjacentHTML('afterbegin', origHeader(m, t));
@@ -2305,7 +2500,8 @@ function origFrame(m, t) {
       const d = await origDoc(m, t, remote);
       const fr = el('iframe', { sandbox: ORIG_SANDBOX, title: 'Original email', style: 'width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;height:240px' });
       const fit = () => { try { const h = fr.contentDocument.documentElement.scrollHeight; fr.style.height = Math.min(Math.max(h + 6, 80), 2400) + 'px'; } catch { } };
-      fr.addEventListener('load', () => { fit(); try { fr.contentDocument.addEventListener('toggle', fit, true); for (const im of fr.contentDocument.images) im.addEventListener('load', fit); } catch { } });
+      fr.addEventListener('load', () => { fit(); try { fr.contentDocument.addEventListener('toggle', fit, true); for (const im of fr.contentDocument.images) { im.addEventListener('load', fit);
+        const p = im.getAttribute('data-path'); if (p) { im.style.cursor = 'zoom-in'; im.title = 'Click for full size'; im.addEventListener('click', async () => { try { window.open(await fileUrl(p), '_blank', 'noopener'); } catch { } }); } } } catch { } });
       fr.srcdoc = d.srcdoc;
       box.replaceChildren(fr, !remote && d.remoteN ? el('button', { class: 'btn sm ghost', type: 'button', style: 'margin-top:4px', title: 'Pictures from outside servers can tell the sender the email was opened', onclick: () => draw(true) }, '🖼 Load ' + d.remoteN + ' external picture(s)') : null);
     } catch (x) { box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad,#b0281c)' }, 'Original view not available: ' + (x.message || x))); }
@@ -2455,6 +2651,65 @@ function docreqPreview(t) {
   openDialog('📨 Ask for the card number and documents – ' + t.no, [el('div', { class: 'small' }, 'Reply All to ', el('b', {}, R.to || t.requester.email || '—'), R.cc ? ' + ' + R.cc.split(';').length + ' in copy' : '', ' · subject ', el('b', {}, replySubject(t))),
     el('p', { class: 'small muted' }, 'After sending: Pending – Missing documents, tag "' + DOCREQ_TAG + '". The client\'s answer joins this ticket. Sent once only.'), box],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { e.target.disabled = true; try { if (await docreqSendNow(t)) closeDialog(); else e.target.disabled = false; } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); } } }, 'Send request')], 'min(760px,calc(100vw - 16px))');
+}
+/* ---- Policy-level tasks → "Chronic Task" (2 Dec 2026). What the team moved there by hand in 60 days: a broker or Corporate
+   Portfolio asking to renew the chronic medicines of a whole contract, or for a contract's chronic report / list / itemized sheet.
+   Score (pure – tested): the wording, a contract / policy number, no individual card, and a sender the team already sent there.
+   One week "suggest only" (a banner + the "Policy task?" view), then automatic for HIGH confidence (the queue's own setting). ---- */
+const TASK_RE = /(chronic(al)?|chronics)\s+(report|list|sheet|itemi[sz]ed|data)|itemi[sz]ed\s+sheet|renew\w*\s.{0,60}\b(all|whole|company|the)\s+(members|employees|staff|company)|\ball\s+(company\s+)?members\b|(renew\w*|transfer\w*)\s.{0,80}\b(active\s+)?(contract|policy)\b|\bfor\s+this\s+(active\s+)?contract|previous\s+contract|policy\s+renewal|تجديد.{0,40}(كل|جميع)\s+(الأعضاء|الموظفين|المشتركين)|تقرير\s+(الأمراض\s+)?المزمن/i;
+const TASK_CONTRACT_RE = /\b(contract|policy|عقد|وثيقة)\b\s*(no\.?|number|num|#|رقم)?\s*[:#-]?\s*\d{4,}|\bGM\s+contract/i;
+const chronicTaskQueue = (S = DB.settings) => ((S && S.folders) || []).find(f => /^chronic\s*task$/i.test(String(f.name || '').trim())) || null;
+const TASK_RULE_DEFAULT = { mode: 'suggest-then-auto', autoFrom: '2026-12-09' };
+function taskRuleOf(S = DB.settings, now = Date.now()) {   // → 'off' | 'suggest' | 'auto'
+  const q = chronicTaskQueue(S); if (!q) return 'off'; const r = { ...TASK_RULE_DEFAULT, ...(q.taskRule || {}) };
+  if (r.mode === 'off' || r.mode === 'suggest' || r.mode === 'auto') return r.mode;
+  return now >= Date.parse(r.autoFrom + 'T06:00:00Z') ? 'auto' : 'suggest';
+}
+// the WHOLE contract (not one member): "all (company) members", "for this / the mentioned contract", a contract's chronic report /
+// list / sheet, "itemized sheet"
+const TASK_WHOLE_RE = /renew\w*\s.{0,60}\b(all|whole|company)\s+(members|employees|staff)|\ball\s+(company\s+|policy\s+)?members\b|(for|of)\s+(this|the\s+mentioned|the\s+above|the\s+attached)\s+(active\s+)?(contract|policy)|chronic(al)?\s+(report|list|sheet|data|itemi[sz]ed\s+sheet)\s+(of|for)\s+(the\s+)?(entity|contract|company|policy|client|account|group)|itemi[sz]ed\s+sheet|transfer\w*\s+(the\s+)?medications?\s+from\s+the\s+previous\s+contract|تجديد.{0,40}(كل|جميع)\s+(الأعضاء|الموظفين|المشتركين)/i;
+// one member's request: a labelled card / ID number, or "… for <name>" in the subject
+const TASK_ONE_RE = /\b(id|card|member(ship)?\s*(no\.?|number)|individual(\s+number)?|national\s+id)\b\s*[:#.]?\s*\d{8}\b|كارني[هة]\s*(رقم)?\s*[:#]?\s*\d{8}/i;
+// pure: { level: '' | 'medium' | 'high', why: [] } from the subject, the first email's own text, the sender and the domains the team
+// moved to Chronic Task at least twice (Sarwa's own mailboxes never count – colleagues forward everything)
+function policyTaskScore(subject, own, fromEmail, knownDomains, hasCard) {
+  const txt = String(subject || '') + '\n' + String(own || '').slice(0, 3000); const why = [];
+  if (!TASK_RE.test(txt)) return { level: '', why };
+  const whole = TASK_WHOLE_RE.test(txt), one = !!hasCard || TASK_ONE_RE.test(txt) || /\bfor\s+(mr\.?|mrs\.?|ms\.?)?\s*[a-z]+\s+[a-z]+/i.test(String(subject || '').replace(/\bfor\s+(all|this|the)\b.*/i, ''));
+  if (whole) why.push('asks for the whole contract'); else why.push('mentions a chronic list / report / contract');
+  if (TASK_CONTRACT_RE.test(txt)) why.push('contract / policy number');
+  const dom = domainOf(fromEmail), known = !!dom && !/(^|\.)sarwa\.(life|insurance)$/.test(dom) && (knownDomains || new Set()).has(dom);
+  if (known) why.push('sender already sent such tasks (' + dom + ')');
+  if (one) why.push('but one member\'s ID / name is there');
+  const level = whole && !one && (known || TASK_CONTRACT_RE.test(txt)) ? 'high' : whole || (!one && TASK_CONTRACT_RE.test(txt)) ? 'medium' : '';
+  return { level, why };
+}
+let TASK_DOMS = { at: 0, set: new Set() };
+function taskKnownDomains() {   // domains of tickets the team put in Chronic Task (learns by itself)
+  if (Date.now() - TASK_DOMS.at < 60000) return TASK_DOMS.set; const q = chronicTaskQueue(); const s = new Set();
+  const n = new Map(); if (q) for (const t of DB.tickets.values()) if (t.folder === q.id || t.folder === q.name) { const d = domainOf(t.requester && t.requester.email); if (d && !isFreeMail(d)) n.set(d, (n.get(d) || 0) + 1); }
+  for (const [d, k] of n) if (k >= 2) s.add(d);
+  TASK_DOMS = { at: Date.now(), set: s }; return s;
+}
+const TASK_CACHE = new Map();
+function policyTaskOf(t) {
+  if (!t || t.mergedInto) return { level: '', why: [] };
+  const key = [t.msgs.length, t.member, (t.memberConfirm || {}).no, t.subject, TASK_DOMS.at].join('|'), c = TASK_CACHE.get(t.no);
+  if (c && c.key === key) return c.r;
+  const r = policyTaskOf0(t); TASK_CACHE.set(t.no, { key, r }); return r;
+}
+function policyTaskOf0(t) {
+  const first = t.msgs.find(m => m.kind === 'in'); const own = first ? splitQuoted(first.text || stripHtml(first.html || ''))[0] : '';
+  const hasCard = /^\d{6,10}$/.test(String(t.member || '')) && !!(t.memberConfirm && t.memberConfirm.no === t.member);
+  return policyTaskScore(t.subject, own, t.requester && t.requester.email, taskKnownDomains(), hasCard);
+}
+const inTaskQueue = t => { const q = chronicTaskQueue(); return !!q && (t.folder === q.id || t.folder === q.name); };
+const taskSuggested = t => !!t && openT(t) && !t.mergedInto && !inTaskQueue(t) && !t.taskDismissed && !!policyTaskOf(t).level;
+function policyTaskBanner(t) {
+  if (!taskSuggested(t)) return null; const p = policyTaskOf(t), q = chronicTaskQueue();
+  return el('div', { class: 'banner', style: 'border-radius:9px;margin:6px 0' }, '🗂 ', el('b', {}, 'Looks like a policy-level task (' + (p.level === 'high' ? 'high' : 'medium') + ' confidence)'), ' – ' + p.why.join(' · ') + '. ',
+    el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { await emit('update', t.no, { folder: q.id }); await queueAssignAfterMove([t.no]); toast('Moved to ' + q.name); } }, 'Move to ' + q.name),
+    ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { await emit('update', t.no, { _taskDismissed: new Date().toISOString() }); toast('OK – not a policy task'); } }, 'Not a task'));
 }
 function docreqBanner(t) {
   const d = t.docreq; if (!d || t.mergedInto) return null;
@@ -3543,7 +3798,7 @@ function ticketView(r) {
       t.mergedInto ? el('div', { class: 'banner', style: 'border-radius:8px' }, 'This ticket was merged into ', el('a', { href: '#/t/' + t.mergedInto }, t.mergedInto)) : null,
       recipMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Reply All check: ' + recipMissAt(t).length + ' repl' + (recipMissAt(t).length > 1 ? 'ies' : 'y') + ' did not reach everyone'), ' – not received by ' + [...new Set(recipMissAt(t).flatMap(m => recipMissing(m).map(recipText)))].join('; ') + '. See the reply below (nothing is re-sent automatically).') : null,
       ...dupSendsOf(t).slice(0, 2).map(([a, b]) => el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'The same email went twice'), ' to ' + a.to + ' (' + fmtDate(a.at) + ' and ' + fmtDate(b.at) + '). Nothing is sent automatically – decide whether the client needs a note.')),
-      docreqBanner(t),
+      docreqBanner(t), policyTaskBanner(t),
       // not certain enough to merge by itself: shown for the team to confirm (certain ones are merged by the server)
       ...dupHints(t).map(h => el('div', { class: 'banner', style: 'border-radius:8px;background:var(--warn-bg);color:inherit' },
         el('b', {}, h.file ? '⚠ Same request? ' : 'Possible duplicate: '), el('a', { href: '#/t/' + h.o.no }, h.o.no), ' (' + h.o.status + (isPortal(h.o) ? ' · portal #' + h.o.portal.requestId : '') + ') – ' + h.why + (h.file ? ' and a file of the same size ("' + h.file + '")' : ', within 3 days') + '.',
@@ -3554,7 +3809,7 @@ function ticketView(r) {
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
   function drawThread() {
-    const t = DB.tickets.get(no); loadTicketPics(t).catch(e => console.warn('pictures', e)); loadSnaps(t).catch(e => console.warn('snapshots', e)); const all = t.msgs.map(m => ({ m, from: '' }));
+    const t = DB.tickets.get(no); loadTicketPics(t).catch(e => console.warn('pictures', e)); loadOutlookAtts(t).then(ch => { if (ch) { threadSig = ''; drawThreadIfChanged(); } }).catch(e => console.warn('Outlook list', e)); loadSnaps(t).catch(e => console.warn('snapshots', e)); const all = t.msgs.map(m => ({ m, from: '' }));
     for (const s of t.mergedFrom) { const st = DB.tickets.get(s); if (st) all.push(...st.msgs.map(m => ({ m, from: s }))); }
     const newest = newestFirst(); const dir = newest ? -1 : 1;
     all.sort((a, b) => (a.m.at < b.m.at ? -1 : a.m.at > b.m.at ? 1 : 0) * dir);
@@ -3562,7 +3817,7 @@ function ticketView(r) {
     const head = el('div', { class: 'row', style: 'justify-content:space-between;margin:2px 2px 8px' },
       el('span', { class: 'small muted' }, `Conversation · ${all.filter(x => x.m.kind === 'in' || x.m.kind === 'out').length} email(s)` + (all.some(x => x.m.kind === 'sms') ? ` · ${all.filter(x => x.m.kind === 'sms').length} WhatsApp/SMS` : '') + (all.some(x => x.m.kind === 'note') ? ` · ${all.filter(x => x.m.kind === 'note').length} note(s)` : '')),
       el('button', { class: 'btn sm ghost', type: 'button', title: 'Change the order of the conversation', onclick: () => { lsSet('hd-newest', newest ? '0' : '1'); layout(); threadSig = ''; drawThreadIfChanged(); } }, newest ? '⇅ Newest first' : '⇅ Oldest first'),
-      el('button', { class: 'btn sm ghost', type: 'button', title: 'Show every email as Outlook shows it (on this PC) – each email still has its own switch', onclick: () => { lsSet('hd-origview', origDefault() ? '0' : '1'); ORIG_ON.clear(); threadSig = ''; drawThreadIfChanged(); } }, origDefault() ? '🖹 Original view: on' : '≡ Simplified view'));
+      el('button', { class: 'btn sm ghost', type: 'button', title: 'Show every email as Outlook shows it (on this PC) – each email still has its own switch', onclick: () => { lsSet('hd-origview2', origDefault() ? '0' : '1'); ORIG_ON.clear(); threadSig = ''; drawThreadIfChanged(); } }, origDefault() ? '🖹 Original view: on' : '≡ Simplified view'));
     const cards = all.length ? all.map(x => msgCard(x.m, t, x.from)) : [el('div', { class: 'sys' }, 'No messages yet.')];
     thread.replaceChildren(head, ...(newest ? [...cards, created] : [created, ...cards]));
   }
@@ -3604,6 +3859,7 @@ function ticketView(r) {
         const toPending = ch.status === 'Pending'; if (toPending) delete ch.status;
         if (!Object.keys(ch).length && !toPending) { toast('Nothing changed'); return; }
         if (Object.keys(ch).length) await emit('update', no, ch);
+        if (ch.folder && !ch.agent) await queueAssignAfterMove([no]);
         if ('member' in ch) { CARDS.cache.delete(no); cardLearn(t, t.member, ch.member).catch(() => { }); }
         if (toPending) return pendingDialog(DB.tickets.get(no));
         if (isDone(ch.status)) afterDone(no); else toast('Ticket updated');
@@ -3794,11 +4050,26 @@ function dashboard() {
           Object.keys(reasons).length ? hbars(Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([r, v]) => [r, v, '#/tickets?view=pending', '#c98a00'])) : el('div', { class: 'small muted' }, 'Nothing pending.'),
           Object.keys(rejReasons).length ? [el('div', { class: 'small muted', style: 'margin:12px 0 6px' }, 'Rejected – why'), hbars(Object.entries(rejReasons).sort((a, b) => b[1] - a[1]).map(([r, v]) => [r, v, '#/tickets?view=rejected', 'var(--bad)']))] : null,
           el('a', { class: 'small', href: '#/tickets?view=nodecision', style: 'display:inline-block;margin-top:10px' }, open.filter(t => !t.decision).length + ' open without a decision →')),
-        el('section', { class: 'panel span2' }, el('div', { class: 'phead' }, el('h3', {}, 'Team workload'), el('span', { class: 'small muted' }, 'open now · in the period')),
-          el('div', { class: 'tw' }, el('table', { class: 't dt' }, el('thead', {}, el('tr', {}, ['Agent', 'Open', 'Overdue', 'Closed', 'Replies', 'First response'].map((h, i) => el('th', { class: i ? 'n' : '' }, h)))),
-            el('tbody', {}, [...agents.entries()].sort((a, b) => (b[1].open + b[1].closed) - (a[1].open + a[1].closed)).map(([n, a]) => el('tr', {},
-              el('td', {}, el('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, avatar(n, true), n, DB.avail && Object.values(DB.avail).length ? null : null)),
-              el('td', { class: 'n' }, el('a', { href: n === 'Unassigned' ? '#/tickets?view=unassigned' : '#/tickets?view=open' }, a.open)), el('td', { class: 'n', style: a.overdue ? 'color:var(--bad);font-weight:600' : '' }, a.overdue), el('td', { class: 'n' }, a.closed), el('td', { class: 'n' }, a.replies), el('td', { class: 'n' }, dur(median(a.fr))))))))),
+        // Team workload (2 Dec 2026): every number opens EXACTLY its tickets (the same rule: view "a:<what>:<agent>"); Supervisor /
+        // Admin see everyone (filter by team); everyone else sees only his own row
+        (() => {
+          const all = canClose(), teamSel = lsGet('hd-dash-team', '');
+          const names = new Set(); for (const t of DB.tickets.values()) if (!t.mergedInto && (openT(t) || inR(t.resolvedAt))) names.add(t.agent || 'Unassigned');
+          for (const a of (DB.settings.agents || []).filter(a => a.active !== false)) names.add(a.name);
+          let rows = [...names]; if (!all) rows = rows.filter(n => n === me());
+          if (all && teamSel) rows = rows.filter(n => { const a = (DB.settings.agents || []).find(x => x.name === n); return !!a && (a.groups || []).includes(teamSel); });
+          const cell = (n, w) => { const k = 'a:' + w + ':' + n, v = viewTickets(k).length; return el('td', { class: 'n', style: w === 'overdue' && v ? 'color:var(--bad);font-weight:600' : '' }, v ? el('a', { href: '#/tickets?view=' + encodeURIComponent(k), title: viewDef(k).label }, v) : '0'); };
+          const per = n => agents.get(n) || { replies: 0, fr: [] };
+          const sla = n => { const c = closed.filter(t => (t.agent || 'Unassigned') === n); if (!c.length) return '—'; return Math.round(c.filter(t => !slaOf(t).resLate).length / c.length * 100) + '%'; };
+          return el('section', { class: 'panel span2' }, el('div', { class: 'phead' }, el('h3', {}, all ? 'Team workload' : 'My workload'),
+              el('span', { class: 'small muted' }, 'Open · Overdue · Waiting · Answered = now; Closed = today / last 7 days; Replies, first response and SLA met = in the period above'),
+              all ? el('select', { class: 'sm', 'aria-label': 'Team', onchange: e => { lsSet('hd-dash-team', e.target.value); draw(); } }, opt('', 'All teams', teamSel), (DB.settings.groups || []).map(g => opt(g, g, teamSel))) : null),
+            el('div', { class: 'tw' }, el('table', { class: 't dt' }, el('thead', {}, el('tr', {}, ['Agent', 'Open', 'Overdue', 'Waiting', 'Answered', 'Closed today', 'Closed 7 days', 'Replies', 'First response', 'SLA met'].map((h, i) => el('th', { class: i ? 'n' : '' }, h)))),
+              el('tbody', {}, rows.map(n => [n, viewTickets('a:open:' + n).length]).sort((a, b) => b[1] - a[1]).map(([n]) => el('tr', {},
+                el('td', {}, el('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, avatar(n, true), n)),
+                cell(n, 'open'), cell(n, 'overdue'), cell(n, 'waiting'), cell(n, 'answered'), cell(n, 'closedtoday'), cell(n, 'closedweek'),
+                el('td', { class: 'n' }, per(n).replies), el('td', { class: 'n' }, dur(median(per(n).fr))), el('td', { class: 'n' }, sla(n))))))));
+        })(),
         // Policy holders with open requests – same look as "Domains Open Requests"; a bar filters the whole dashboard to that holder
         (() => {
           const rows = hRows.filter(([, x]) => x.open).sort((a, b) => (a[0] === 'Others') - (b[0] === 'Others') || b[1].open - a[1].open);
@@ -3833,7 +4104,7 @@ function ignoredView() {
       el('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Emails without attachments (and files that could not be read) are kept here. Press "Create ticket" to open a ticket for one.'),
       list.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, el('th', {}, 'Received'), el('th', {}, 'From / subject'), el('th', {}, 'Reason'), el('th', {}, ''))),
         el('tbody', {}, list.slice(0, 300).map(x => el('tr', {}, el('td', { class: 'n' }, fmtDate(x.date || x.ts)), el('td', { dir: 'auto' }, el('div', { style: 'font-weight:600' }, x.subject || x.file), el('div', { class: 'small muted' }, [x.fromName, x.fromEmail].filter(Boolean).join(' · '))), el('td', { class: 'small' }, x.why),
-          el('td', {}, pending.has(x.file) ? el('span', { class: 'small muted' }, 'Creating…') : el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await importFile(x.file, { force: true }); toast('Ticket created'); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Create ticket'))))))) : el('div', { class: 'empty' }, 'Nothing here.'));
+          el('td', {}, pending.has(x.file) ? el('span', { class: 'small muted' }, 'Creating…') : !canClose() ? el('span', { class: 'small muted' }, 'view only') : el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await importFile(x.file, { force: true, fromIgnored: true }); toast('Ticket created'); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Create ticket'))))))) : el('div', { class: 'empty' }, 'Nothing here.'));
   }
   draw(); return { el: root, update: draw };
 }
@@ -4182,7 +4453,7 @@ function adminView(r) {
       const act = async (body2, okMsg) => { try { await teamCall(body2); await loadTeam(); DB = fold(); toast(okMsg); render(true); } catch (e) { toast(e.message); } };
       body.replaceChildren(...TEAM.map(p => el('tr', {},
         el('td', {}, el('div', { class: 'row', style: 'flex-wrap:nowrap' }, avatar(p.name || p.email, true), el('div', {}, el('b', {}, p.name || '—'), el('div', { class: 'small muted' }, p.email)))),
-        el('td', {}, isAdmin ? el('select', { 'aria-label': 'Role', onchange: e => act({ action: 'update', user_id: p.id, role: e.target.value }, 'Role changed') }, opt('agent', 'Agent', p.role), opt('supervisor', 'Supervisor (closes / reopens, reviews, reports)', p.role), opt('admin', 'Admin', p.role)) : (ROLE_LABEL[p.role] || 'Agent')),
+        el('td', {}, isAdmin ? el('select', { 'aria-label': 'Role', onchange: e => act({ action: 'update', user_id: p.id, role: e.target.value }, 'Role changed') }, opt('agent', 'Agent', p.role === 'assessor' ? 'agent' : p.role), opt('senior', 'Senior (sees management views, read only)', p.role), opt('supervisor', 'Supervisor (closes / reopens, reviews, reports)', p.role), opt('admin', 'Admin', p.role)) : (ROLE_LABEL[p.role] || 'Agent')),
         el('td', { style: 'position:relative' }, groupPicker(p)),
         el('td', {}, isAdmin || p.id === ME.id ? el('button', { class: 'btn sm', type: 'button', title: 'Switch auto-assign for this agent', onclick: async () => { await setAvail(p.id, !availOf(p)); render(true); } }, availOf(p) ? '🟢 On' : '⚪ Off') : (availOf(p) ? '🟢 On' : '⚪ Off')),
         el('td', {}, p.active ? el('span', { class: 'pill p-ok' }, 'Active') : el('span', { class: 'pill p-muted' }, 'Disabled')),
@@ -4197,7 +4468,7 @@ function adminView(r) {
         isAdmin ? el('div', { class: 'row', style: 'margin-top:10px' }, el('button', { class: 'btn primary', type: 'button', onclick: () => save('agentGroups', groups) }, 'Save groups')) : null,
         isAdmin ? el('div', { class: 'panel', style: 'margin-top:16px;background:var(--surface-2)' }, el('h2', {}, 'Add a team member'),
           el('div', { class: 'g2' }, inp('name', 'Name'), inp('email', 'Work email', 'email', { placeholder: 'name@sarwa.life', dir: 'ltr' })),
-          el('div', { class: 'g2', style: 'margin-top:8px' }, inp('password', 'First password (8+ characters)', 'text', { autocomplete: 'off' }), el('label', {}, 'Role', nf.role = el('select', {}, opt('agent', 'Agent', 'agent'), opt('supervisor', 'Supervisor', 'agent'), opt('admin', 'Admin', 'agent')))),
+          el('div', { class: 'g2', style: 'margin-top:8px' }, inp('password', 'First password (8+ characters)', 'text', { autocomplete: 'off' }), el('label', {}, 'Role', nf.role = el('select', {}, opt('agent', 'Agent', 'agent'), opt('senior', 'Senior', 'agent'), opt('supervisor', 'Supervisor', 'agent'), opt('admin', 'Admin', 'agent')))),
           el('p', { class: 'small muted' }, 'Give them the link of this app, their email and this first password; they can change it from the account menu (top right).'),
           el('button', { class: 'btn primary', type: 'button', onclick: () => { const b = { action: 'create', name: nf.name.value.trim(), email: nf.email.value.trim(), password: nf.password.value, role: nf.role.value }; if (!b.name || !b.email) return toast('Name and email are required'); act(b, 'Team member added'); } }, 'Add member')) : el('p', { class: 'small muted' }, 'Only an admin can add or change team members.')];
     },
@@ -4519,7 +4790,7 @@ async function xlsxDownload(name, sheets) {   // sheets: [{ name, rows: [ {col: 
   XLSX.writeFile(wb, `${name}-${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 /* ---------------- PSP: EOB (Explanation of Benefits) approvals ---------------- */
-const ROLE_LABEL = { admin: 'Admin', supervisor: 'Supervisor', assessor: 'Agent', agent: 'Agent' };
+const ROLE_LABEL = { admin: 'Admin', supervisor: 'Supervisor', senior: 'Senior', assessor: 'Agent', agent: 'Agent' };
 const canEOB = () => !!ME;   // agents are the assessors: any team member uploads the EOB
 const isPSP = t => (t.tags || []).some(x => /^\s*psp\s*$/i.test(x));
 // the reply box's list: when a limit is exhausted, its reply comes first (★) – then the usual canned responses
@@ -7378,7 +7649,7 @@ async function start() {
   if (!prof || prof.active === false) { await SB.auth.signOut(); return showSetup('This account is not active in the helpdesk. Ask the admin.'); }
   ME = prof;
   $('#meName').textContent = ME.name || ME.email; $('#meAv').replaceWith(Object.assign(avatar(ME.name || ME.email, true), { id: 'meAv' }));
-  document.body.classList.toggle('is-admin', ME.role === 'admin');
+  document.body.classList.toggle('is-admin', ME.role === 'admin'); document.body.classList.toggle('is-mgr', ['admin', 'supervisor', 'senior'].includes(ME.role));
   connect();
 }
 /* Auto-assign switch (per agent, like Freshdesk's availability) */
@@ -7420,7 +7691,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-01d';
+const APP_VERSION = '2026-12-02a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
