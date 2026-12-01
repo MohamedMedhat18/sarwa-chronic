@@ -1079,6 +1079,11 @@ async function ticketMember(no: string) {
   for (const e of (data || []) as any[]) { const d = e.d || {}; if ('member' in d && e.type !== 'validation') m.member = d.member || ''; if (d.memberName) m.member_name = d.memberName; if (d.mobile) m.mobile = d.mobile; if (e.type === 'validation') { if (d.holder) m.holder = d.holder; if (d.contract) m.contract = d.contract; if (d.diagnosis) m.condition = d.diagnosis; const it = (d.result || []).map((x: any) => x.name).filter(Boolean); if (it.length) m.request = it.slice(0, 12).join(', '); } }
   return m;
 }
+// a ticket made by the history import (Outlook "Done" / handled before the helpdesk)
+async function ticketHistorical(no: string) {
+  const { data } = await db.from('events').select('d').eq('t', no).eq('type', 'ticket.create').limit(1);
+  return !!(data && (data as any[])[0] && (data as any[])[0].d && (data as any[])[0].d.historical);
+}
 // rebuild the case of one ticket (final ticket after merges) – idempotent
 // 1 Dec 2026: a separate email about the same case (another ticket, same card number, within 60 days) joins that case
 // (linked_tickets) instead of opening a second one; the case is rebuilt from all its tickets.
@@ -1096,7 +1101,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const { data: evs } = await db.from('events').select('id,ts,type,t,actor,d').in('t', nos).in('type', ['msg.in', 'msg.out', 'out.status', 'update', 'portal.status']).order('ts').limit(4000);
   const c = smoCaseFromEvents((evs || []) as any[], banners);
   if (!c.sent_at && !c.smo_emails) return { no, skip: 'no SMO email' };
-  const { data: cur } = await db.from('smo_cases').select('*').eq('ticket', no).maybeSingle();
+  let { data: cur } = await db.from('smo_cases').select('*').eq('ticket', no).maybeSingle();
   const m = await ticketMember(no);
   if (!cur && (opts.depth || 0) < 2) {   // no case on this ticket yet: the same member's case on another ticket?
     const card = /^\d{6,10}$/.test(String(m.member || '')) ? String(m.member) : (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0];
@@ -1114,6 +1119,20 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
       }
     }
   }
+  // 1 Dec 2026: the same case from the old register (imported row, no ticket, same card, within 60 days) becomes THIS case –
+  // one row with the register's own values (doctor, SMO decision, member status, notes…) and the facts from the emails
+  let adopt = false;
+  if (!cur) {
+    const card = /^\d{6,10}$/.test(String(m.member || '')) ? String(m.member) : (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0];
+    if (card) {
+      const base = Date.parse(c.sent_at || c.last_smo_at || '') || Date.now();
+      const { data: regs } = await db.from('smo_cases').select('*').is('ticket', null).eq('member', card).limit(20);
+      const near = ((regs || []) as any[]).map((r) => [r, Math.abs((Date.parse(r.sent_at || r.created_at) || 0) - base)] as [any, number]).filter(([, d]) => d <= SMO_SAME_CASE_DAYS * DAY).sort((a, b) => a[1] - b[1]);
+      if (near.length) { cur = near[0][0]; adopt = true; }
+    }
+  }
+  // a case handled in Outlook before the helpdesk (history import): never "needs attention" – the register's status, else Closed
+  if (await ticketHistorical(no) && c.status !== 'Closed') { c.status = adopt && cur.status ? cur.status : 'Closed'; c.reopened_at = null; c.reopen_why = null; }
   // a case an Admin closed by hand stays closed until real new content after that moment
   if (cur?.manual_close_at && !(c.reopened_at && c.reopened_at > cur.manual_close_at) && !((c.last_smo_at || '') > cur.manual_close_at)) c.status = 'Closed';
   const auto: Record<string, unknown> = { status: c.status, sub_status: c.sub_status, sent_at: c.sent_at, replied_at: c.replied_at, last_smo_at: c.last_smo_at, appointment_at: c.appointment_at, attachments: c.attachments,
@@ -1123,11 +1142,15 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   for (const k of ['member', 'member_name', 'mobile', 'holder', 'contract', 'condition', 'request']) keepIfSet(k, (m as any)[k]);
   if (!(m as any).member) keepIfSet('member', (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0]);   // the card in the subject: "( 11223344)"
   keepIfSet('booking_confirmed_at', c.booking_confirmed_at); keepIfSet('seen_at', c.seen_at);   // a date typed by a person is kept
+  if (adopt) {   // the register's reception / report dates stay; the row now belongs to this ticket
+    for (const k of ['sent_at', 'replied_at']) if (cur[k]) delete auto[k];
+    auto.ticket = no; auto.channel = 'Email';
+  }
   const conf = { ...((cur && cur.field_conf) || {}) } as Record<string, string>;
   for (const k of ['sent_at', 'replied_at', 'subject', 'member', 'member_name', 'holder', 'contract', 'appointment_at']) if (auto[k] != null && !conf[k]) conf[k] = 'high';
   for (const k of ['condition', 'request', 'handler']) if (auto[k] != null && !conf[k]) conf[k] = 'review';
   auto.field_conf = conf;
-  if (opts.dryRun) return { no, status: c.status, isNew: !cur, sent: c.sent_at, replied: c.replied_at, files: c.attachments.length, decision: c.our_decision };
+  if (opts.dryRun) return { no, status: c.status, isNew: !cur, joinsRegisterRow: adopt, sent: c.sent_at, replied: c.replied_at, files: c.attachments.length, decision: c.our_decision };
   // the same content (JSON key order and date formats do not count) = nothing to write
   const norm = (v: any): any => v == null || v === '' ? null : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, norm(v[k])])) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v) ? new Date(v.replace(' ', 'T').replace(/\+00$/, 'Z')).toISOString() : v;
   const same = cur && Object.entries(auto).every(([k, v]) => k === 'updated_by' || JSON.stringify(norm(cur[k])) === JSON.stringify(norm(v)));
@@ -1932,11 +1955,27 @@ Deno.serve(async (req) => {
         const ST = ['Draft', 'Sent to SMO', 'Waiting for SMO', 'SMO replied', 'Closed'], OC = ['', 'Accepted after SMO', 'Rejected after SMO', 'Member refused SMO', 'Issued without SMO'];
         const clean = rows.filter((r: any) => /^register:/.test(String(r.import_key || ''))).map((r: any) => ({ ticket: null, member: S(r.member, 12), mobile: S(r.mobile, 15), condition: S(r.condition, 200), reason: smoCanonReason(S(r.reason, 120)), provider: S(r.provider, 60), channel: 'Register', doctor: S(r.doctor, 120), specialty: S(r.specialty, 120),
           status: ST.includes(r.status) ? r.status : 'Sent to SMO', outcome: OC.includes(r.outcome) ? r.outcome : '', member_status: S(r.member_status, 80) || '', sent_at: S(r.sent_at, 30), replied_at: S(r.replied_at, 30), handler: S(r.handler, 60), notes: S(r.notes, 1000), source: 'register', import_key: S(r.import_key, 120), created_by: 'Register import', updated_by: 'Register import' }));
-        if (body.dryRun) { const { data: have } = await db.from('smo_cases').select('import_key').in('import_key', clean.map((c: any) => c.import_key)); return json({ ok: true, dryRun: true, rows: clean.length, already: (have || []).length }); }
-        const { data, error } = await db.from('smo_cases').upsert(clean, { onConflict: 'import_key', ignoreDuplicates: true }).select('id');
+        // 1 Dec 2026: the same case already on a ticket (same card, within 60 days, not imported yet) gets the register's values in its
+        // EMPTY fields (nothing typed or read from the emails is overwritten) – one row per case
+        const { data: onTk } = await db.from('smo_cases').select('*').not('ticket', 'is', null).is('import_key', null).in('member', clean.map((r: any) => r.member).filter(Boolean)).limit(500);
+        const used = new Set<number>(); const fresh: any[] = []; let merged = 0;
+        for (const r of clean) {
+          const t0 = Date.parse(r.sent_at || '') || 0;
+          const hit = ((onTk || []) as any[]).filter((x) => x.member === r.member && !used.has(x.id) && Math.abs((Date.parse(x.sent_at || x.created_at) || 0) - t0) <= SMO_SAME_CASE_DAYS * DAY)
+            .sort((a, b) => Math.abs((Date.parse(a.sent_at || a.created_at) || 0) - t0) - Math.abs((Date.parse(b.sent_at || b.created_at) || 0) - t0))[0];
+          if (!hit) { fresh.push(r); continue; }
+          used.add(hit.id); merged++;
+          if (body.dryRun) continue;
+          const ch: Record<string, unknown> = { import_key: r.import_key, updated_by: 'Register import' };
+          for (const k of ['mobile', 'condition', 'reason', 'provider', 'doctor', 'specialty', 'member_status', 'handler', 'notes', 'replied_at']) if (r[k] != null && r[k] !== '' && (hit[k] == null || hit[k] === '')) ch[k] = r[k];
+          if (r.outcome && !hit.outcome) ch.outcome = r.outcome;
+          const { error: e2 } = await db.from('smo_cases').update(ch).eq('id', hit.id); if (e2) return json({ error: e2.message }, 400);
+        }
+        if (body.dryRun) { const { data: have } = await db.from('smo_cases').select('import_key').in('import_key', fresh.map((c: any) => c.import_key)); return json({ ok: true, dryRun: true, rows: clean.length, already: (have || []).length, joinsTicketCase: merged }); }
+        const { data, error } = await db.from('smo_cases').upsert(fresh, { onConflict: 'import_key', ignoreDuplicates: true }).select('id');
         if (error) return json({ error: error.message }, 400);
-        await log({ direction: 'system', action: 'smo_import', ok: true, actor: who.kind === 'user' ? who.name : 'token', detail: { sent: clean.length, inserted: (data || []).length } });
-        return json({ ok: true, rows: clean.length, inserted: (data || []).length });
+        await log({ direction: 'system', action: 'smo_import', ok: true, actor: who.kind === 'user' ? who.name : 'token', detail: { sent: clean.length, inserted: (data || []).length, merged } });
+        return json({ ok: true, rows: clean.length, inserted: (data || []).length, merged });
       }
       case 'report_send_now': {   // "Send now" (AML / SMO): Supervisor / Admin; the saved internal recipients; nothing else changes
         if (!isSupervisor(who)) return json({ error: 'Supervisor or Admin only' }, 403);

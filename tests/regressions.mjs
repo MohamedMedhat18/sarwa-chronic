@@ -471,4 +471,9 @@ ok(!SM.smoBanner({ name: '33445566_Test_SMO_report.jpeg', mime: 'image/jpeg', si
 const CR = new Function(['SMO_REASON_LIST', 'smoCanonReason'].map(n => strip(grab(srv, n))).join('\n') + '\nreturn { smoCanonReason };')();
 ok(CR.smoCanonReason('Unjustified Protocol') === 'Unjustified protocol' && CR.smoCanonReason(' unjustified  procedure ') === 'Unjustified procedure' && CR.smoCanonReason('Protocol Simpone') === 'Protocol Simpone' && /channel: 'Register'/.test(srv), 'register import: reasons written the same way (capitals / spaces only), channel "Register"');
 
+const rbA = grab(srv, 'smoRebuild');
+ok(/is\('ticket', null\)\.eq\('member', card\)/.test(rbA) && /cur = near\[0\]\[0\]; adopt = true/.test(rbA) && /for \(const k of \['sent_at', 'replied_at'\]\) if \(cur\[k\]\) delete auto\[k\]/.test(rbA) && /auto\.ticket = no/.test(rbA), 'one row per case: an email case adopts the imported register row of the same card (register dates and values kept)');
+ok(/await ticketHistorical\(no\) && c\.status !== 'Closed'/.test(rbA) && /d\.historical/.test(grab(srv, 'ticketHistorical')), 'history-import cases (handled in Outlook) are never "needs attention": the register status, else Closed');
+ok(/\.is\('import_key', null\)/.test(srv) && /joinsTicketCase: merged/.test(srv) && /\(hit\[k\] == null \|\| hit\[k\] === ''\)/.test(srv), 'register import: a case already on a ticket gets the register values in its EMPTY fields only – no second row');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
