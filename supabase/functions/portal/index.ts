@@ -1174,6 +1174,9 @@ function smoMismatch(c: any) {
   if (smoYes && our === 'Rejected') return 'SMO: justified – we rejected';
   return '';
 }
+// the register's reasons written the same way (1 Dec 2026): "Unjustified Protocol" = "Unjustified protocol" (pure – tested)
+const SMO_REASON_LIST = ['Unjustified protocol', 'Unjustified procedure', 'Suspected abuser', 'Uncovered procedure', 'Reimbursement (advanced protocol)', 'General consultation', 'Other'];
+function smoCanonReason(r: any) { if (!r) return r; const t = r.trim().replace(/\s+/g, ' '); return SMO_REASON_LIST.find((x) => x.toLowerCase() === t.toLowerCase()) || t; }
 // the 7 stages the team sees (pure – the same in the app): worked out from the status and the dates, nothing stored
 function smoStage(c: any) {
   if (!c) return '';
@@ -1927,7 +1930,7 @@ Deno.serve(async (req) => {
         const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 500);
         const S = (v: unknown, n = 300) => (v == null || v === '' ? null : String(v).slice(0, n));
         const ST = ['Draft', 'Sent to SMO', 'Waiting for SMO', 'SMO replied', 'Closed'], OC = ['', 'Accepted after SMO', 'Rejected after SMO', 'Member refused SMO', 'Issued without SMO'];
-        const clean = rows.filter((r: any) => /^register:/.test(String(r.import_key || ''))).map((r: any) => ({ ticket: null, member: S(r.member, 12), mobile: S(r.mobile, 15), condition: S(r.condition, 200), reason: S(r.reason, 120), provider: S(r.provider, 60), doctor: S(r.doctor, 120), specialty: S(r.specialty, 120),
+        const clean = rows.filter((r: any) => /^register:/.test(String(r.import_key || ''))).map((r: any) => ({ ticket: null, member: S(r.member, 12), mobile: S(r.mobile, 15), condition: S(r.condition, 200), reason: smoCanonReason(S(r.reason, 120)), provider: S(r.provider, 60), channel: 'Register', doctor: S(r.doctor, 120), specialty: S(r.specialty, 120),
           status: ST.includes(r.status) ? r.status : 'Sent to SMO', outcome: OC.includes(r.outcome) ? r.outcome : '', member_status: S(r.member_status, 80) || '', sent_at: S(r.sent_at, 30), replied_at: S(r.replied_at, 30), handler: S(r.handler, 60), notes: S(r.notes, 1000), source: 'register', import_key: S(r.import_key, 120), created_by: 'Register import', updated_by: 'Register import' }));
         if (body.dryRun) { const { data: have } = await db.from('smo_cases').select('import_key').in('import_key', clean.map((c: any) => c.import_key)); return json({ ok: true, dryRun: true, rows: clean.length, already: (have || []).length }); }
         const { data, error } = await db.from('smo_cases').upsert(clean, { onConflict: 'import_key', ignoreDuplicates: true }).select('id');

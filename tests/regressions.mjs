@@ -468,4 +468,7 @@ ok(!/[\x01-\x08\x0b\x0c\x0e-\x1f]/.test(srv) && !/[\x01-\x08\x0b\x0c\x0e-\x1f]/.
 
 ok(!SM.smoBanner({ name: '33445566_Test_SMO_report.jpeg', mime: 'image/jpeg', size: 70000 }, new Set([70000])) && SM.smoBanner({ name: 'x.jpeg', mime: 'image/jpeg', size: 70000 }, new Set([70000])), 'a file named "..._SMO_report" is never taken for the banner, even when its size repeats');
 
+const CR = new Function(['SMO_REASON_LIST', 'smoCanonReason'].map(n => strip(grab(srv, n))).join('\n') + '\nreturn { smoCanonReason };')();
+ok(CR.smoCanonReason('Unjustified Protocol') === 'Unjustified protocol' && CR.smoCanonReason(' unjustified  procedure ') === 'Unjustified procedure' && CR.smoCanonReason('Protocol Simpone') === 'Protocol Simpone' && /channel: 'Register'/.test(srv), 'register import: reasons written the same way (capitals / spaces only), channel "Register"');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
