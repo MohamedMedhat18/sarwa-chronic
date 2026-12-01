@@ -479,3 +479,16 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   -Phase in` then `-Phase out` – read-only in Outlook, through the bridge's own settings. The emails arrive as history (folder
   "Done"): Closed tickets tagged "Historical Import", no acknowledgement, rules, SLA or reopening; cases built from them are
   Closed (or the register's status) and never "need attention". Our first sent email of an old thread joins its history ticket.
+
+## Banners, counters and their lists always match (1 Dec 2026, CHR-001370 / 001371)
+
+- The "Reply All check" banner said 2, its view showed 0: the banner counted every ticket, the view only open ones – both
+  tickets had been answered (Resolved) right after the reply. Now every banner and left-pane counter counts with its view's own
+  rule (`viewMatch` / `viewTickets` / `vc`), so the number and the list cannot differ. The Attachments banner had the same issue.
+- Both flags were false alarms: the Outlook PC read the Sent Items copy before Exchange had filled in its recipients (one empty
+  entry → everyone "missing"); the Sent copies show everyone received both replies. The Outlook PC now waits (up to ~20 s) for a
+  copy with real addresses, else uses the list it sent with; the helpdesk treats a list with no address as "not checked".
+- "Reply All check failed" view: open, answered and closed tickets; each flagged reply with should reach / Outlook sent it to /
+  missing; "Send this reply to them only…" (a person sends) and "Mark as reviewed…" (note required, nothing sent).
+- The list says when the person's own filters or search hide tickets of the view ("Show all"). A banner number that its list
+  does not show is recorded and appears in the daily health report, with the Reply All check of the last 24 h.

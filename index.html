@@ -1018,7 +1018,8 @@ function applyEv(S, e) {
     }
     case 'msg.recips': { if (!t) return; const m = t.msgs.find(x => x.kind === 'in' && ((d.mid && normMid(x.mid) === normMid(d.mid)) || (d.key && x.key === d.key))); if (m) { if (d.to) m.to = d.to; if (d.cc != null) m.cc = d.cc; } break; }
     case 'note': if (!t) return; t.msgs.push({ kind: 'note', id: e.id, at: e.ts, by: e.by, html: d.html, desc: !!d.desc, atts: d.atts || [] }); t.updated = e.ts; if (!d.auto) clearCR(t);
-      if (d.missFixFor) { const o = t.msgs.find(x => x.kind === 'out' && x.outId === d.missFixFor); if (o) o.missFixed = e.ts; } break;
+      if (d.missFixFor) { const o = t.msgs.find(x => x.kind === 'out' && x.outId === d.missFixFor); if (o) o.missFixed = e.ts; }
+      if (d.missReviewFor) { const o = t.msgs.find(x => x.kind === 'out' && x.outId === d.missReviewFor); if (o) { o.missReviewed = e.ts; o.missReviewBy = e.by; } } break;
     case 'update': {
       if (!t) return;
       // an agent picking the ticket up (status change, "Start working") ends "customer response"; system updates do not
@@ -1682,7 +1683,7 @@ const VIEW_DEFS = {
   today: { label: 'Due today', f: (t, s) => s.dueToday },
   responded: { label: 'Provider responded', f: t => openT(t) && t.lastIn && (!t.lastOut || t.lastIn > t.lastOut) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
   notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook – open the ticket and press Try again', f: t => replyFailed(t) },
-  recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open the ticket, nothing is re-sent automatically', f: t => !t.mergedInto && openT(t) && recipMissAt(t).length > 0 },
+  recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open, answered or closed tickets. Send it again to them, or mark it reviewed; nothing is re-sent automatically', f: t => recipFlagged(t) },
   attmiss: { label: 'Attachments missing', desc: 'An email has a file in Outlook that is not in the ticket, or a file that failed to save – open the ticket › Retry (the daily attachment check also recovers them from Outlook)', f: t => !t.mergedInto && openT(t) && attMissAt(t).length > 0 },
   custresp: { label: 'Customer response', desc: 'Was pending (or closed) – the customer replied. Open, tagged customer_response, until an agent picks it up', f: t => !!t.custResp && openT(t) && !t.mergedInto },
   pendall: { label: 'Pending – all', desc: 'Every pending ticket (SLA paused)', f: t => !!pendingReasonOf(t) && !t.mergedInto },
@@ -1760,6 +1761,9 @@ function folderDialog(f0) {
       } }, 'Save')]);
   name.focus();
 }
+// the tickets of a view WITHOUT the person's own list filters / search – what every banner and counter shows (pure on DB)
+function viewMatch(view, VD, t, s) { return !!VD.f(t, s) && (view === 'all' || view === 'closed' || !t.mergedInto); }
+function viewTickets(view) { const VD = viewDef(view); return [...DB.tickets.values()].filter(t => viewMatch(view, VD, t, slaOf(t))); }
 function viewDef(view) {
   if (view && view.startsWith('g:')) { const g = view.slice(2); return { label: g, desc: 'Team queue – open tickets of group ' + g, f: t => t.group === g && openT(t) && !t.mergedInto }; }
   if (view && view.startsWith('f:')) { const fd = folders().find(x => x.id === view.slice(2)); return fd ? { label: fd.name, desc: 'Team queue – open tickets in this folder' + (fd.group ? ' · group ' + fd.group : '') + ((fd.domains || []).length ? ' · from @' + fd.domains.join(', @') : '') + (fd.tag ? ' · tag #' + fd.tag : ''), f: t => inFolder(fd, t) && openT(t) && !t.mergedInto, folder: fd } : VIEW_DEFS.unresolved; }
@@ -1771,55 +1775,58 @@ function folderPane(view) {
   const T = [...DB.tickets.values()].filter(t => !t.mergedInto);
   const S = new Map(T.map(t => [t.no, slaOf(t)]));
   const cnt = f => { let k = 0; for (const t of T) if (f(t, S.get(t.no))) k++; return k; };
+  const vc = k => { const VD = viewDef(k); return cnt((t, s) => viewMatch(k, VD, t, s)); };   // a counter = its list (same rule)
   const link = (key, label, n, opts = {}) => el('a', { href: '#/tickets?view=' + encodeURIComponent(key), class: (key === view ? 'on' : '') + (opts.tone ? ' ' + opts.tone : ''), title: opts.title || label },
     opts.dot ? el('span', { class: 'dot', style: 'background:' + opts.dot }) : el('span', { class: 'ico', 'aria-hidden': 'true' }, opts.icon || ''), el('span', { class: 'nm', dir: 'auto' }, label), n ? el('b', { class: 'n' }, n > 999 ? '999+' : n) : null);
   const myG = ME ? agentGroupsOf(DB.settings, ME.id) : [];
   const queues = [
-    ...folders().map(fd => ({ key: 'f:' + fd.id, name: fd.name, color: fd.color, n: cnt(t => openT(t) && inFolder(fd, t)), fd })),
-    ...DB.settings.groups.filter(g => g !== DB.settings.general.defaultGroup && !folders().some(fd => fd.group === g)).map(g => ({ key: 'g:' + g, name: g, color: '#6a3fb0', n: cnt(t => openT(t) && t.group === g) }))];
+    ...folders().map(fd => ({ key: 'f:' + fd.id, name: fd.name, color: fd.color, n: vc('f:' + fd.id), fd })),
+    ...DB.settings.groups.filter(g => g !== DB.settings.general.defaultGroup && !folders().some(fd => fd.group === g)).map(g => ({ key: 'g:' + g, name: g, color: '#6a3fb0', n: vc('g:' + g) }))];
   return el('nav', { class: 'fpane', 'aria-label': 'Views and queues' },
     el('h4', {}, 'Inbox'),
-    link('unresolved', 'Unresolved', cnt(t => VIEW_DEFS.unresolved.f(t)), { icon: '●', title: VIEW_DEFS.unresolved.desc }),
-    link('awaiting', 'Replied – awaiting', cnt(t => VIEW_DEFS.awaiting.f(t)), { icon: '↩', title: VIEW_DEFS.awaiting.desc }),
-    link('mine', 'Mine', cnt(t => VIEW_DEFS.mine.f(t)), { icon: '◔' }),
-    link('unassigned', 'Unassigned', cnt(t => VIEW_DEFS.unassigned.f(t) && !t.mergedInto), { icon: '○' }),
-    canClose() ? (() => { const n = cnt(t => VIEW_DEFS.review.f(t)); return n ? link('review', 'Supervisor review', n, { icon: '☑', tone: 'warn', title: VIEW_DEFS.review.desc }) : null; })() : null,
-    ...['smoall', 'smoattn', 'smowait', 'smodiff'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'smoall' ? '📁' : k === 'smoattn' ? '🩺' : k === 'smodiff' ? '⚠' : '⏳', tone: k === 'smowait' || k === 'smoall' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
+    link('unresolved', 'Unresolved', vc('unresolved'), { icon: '●', title: VIEW_DEFS.unresolved.desc }),
+    link('awaiting', 'Replied – awaiting', vc('awaiting'), { icon: '↩', title: VIEW_DEFS.awaiting.desc }),
+    link('mine', 'Mine', vc('mine'), { icon: '◔' }),
+    link('unassigned', 'Unassigned', vc('unassigned'), { icon: '○' }),
+    canClose() ? (() => { const n = vc('review'); return n ? link('review', 'Supervisor review', n, { icon: '☑', tone: 'warn', title: VIEW_DEFS.review.desc }) : null; })() : null,
+    ...['smoall', 'smoattn', 'smowait', 'smodiff'].map(k => { const n = vc(k); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'smoall' ? '📁' : k === 'smoattn' ? '🩺' : k === 'smodiff' ? '⚠' : '⏳', tone: k === 'smowait' || k === 'smoall' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
     canClose() ? el('a', { href: '#/smo', title: 'SMO cases, outcomes and estimated cost avoided' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '📊'), 'SMO & savings') : null,
-    link('custresp', 'Customer response', cnt(t => VIEW_DEFS.custresp.f(t)), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
-    (() => { const n = cnt(t => needsMemberId(t)); return n ? link('needid', 'Needs member ID', n, { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }) : null; })(),
-    ...['docsug', 'docdup', 'docreq'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'docdup' ? '⚠' : '📨', tone: k === 'docreq' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
+    link('custresp', 'Customer response', vc('custresp'), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
+    (() => { const n = vc('needid'); return n ? link('needid', 'Needs member ID', n, { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }) : null; })(),
+    ...['docsug', 'docdup', 'docreq'].map(k => { const n = vc(k); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'docdup' ? '⚠' : '📨', tone: k === 'docreq' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
     el('a', { href: '#', class: 'warn', title: 'Members whose annual limit (AML) is used up or nearly used up – for a person to decide on stopping the ID', onclick: e => { e.preventDefault(); amlReportDialog(); } }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '💳'), el('span', { class: 'nm' }, 'AML – needs attention')),
-    (() => { const n = cnt(t => VIEW_DEFS.notsent.f(t)); return n ? link('notsent', 'Replies not sent', n, { icon: '✕', tone: 'bad', title: VIEW_DEFS.notsent.desc }) : null; })(),
-    link('responded', 'Provider responded', cnt(t => VIEW_DEFS.responded.f(t) && openT(t)), { icon: '↘' }),
-    link('overdue', 'Overdue', cnt((t, s) => s.overdue), { icon: '!', tone: 'bad' }),
-    link('today', 'Due today', cnt((t, s) => s.dueToday), { icon: '◷', tone: 'warn' }),
-    myG.length ? link('mygroups', 'My groups', cnt(t => myG.includes(t.group) && openT(t)), { icon: '◎' }) : null,
+    (() => { const n = vc('notsent'); return n ? link('notsent', 'Replies not sent', n, { icon: '✕', tone: 'bad', title: VIEW_DEFS.notsent.desc }) : null; })(),
+    link('responded', 'Provider responded', vc('responded'), { icon: '↘' }),
+    link('overdue', 'Overdue', vc('overdue'), { icon: '!', tone: 'bad' }),
+    link('today', 'Due today', vc('today'), { icon: '◷', tone: 'warn' }),
+    (() => { const n = vc('recipmiss'); return n ? link('recipmiss', 'Reply All check failed', n, { icon: '⚠', tone: 'warn', title: VIEW_DEFS.recipmiss.desc }) : null; })(),
+    (() => { const n = vc('attmiss'); return n ? link('attmiss', 'Attachments missing', n, { icon: '📎', tone: 'warn', title: VIEW_DEFS.attmiss.desc }) : null; })(),
+    myG.length ? link('mygroups', 'My groups', vc('mygroups'), { icon: '◎' }) : null,
     el('h4', {}, 'Team queues', el('button', { class: 'btn ghost sm', type: 'button', title: 'New folder (queue)', style: 'padding:0 6px', onclick: () => folderDialog() }, '+ New')),
     queues.length ? queues.map(q => { const a = link(q.key, q.name, q.n, { dot: q.color }); if (q.fd) a.append(el('button', { class: 'ed', type: 'button', title: 'Edit folder', onclick: e => { e.preventDefault(); e.stopPropagation(); folderDialog(q.fd); } }, '⋯')); return a; })
       : el('div', { class: 'small muted', style: 'padding:4px 8px' }, 'No queues yet. “+ New” to make one, e.g. Glow And Fast Track.'),
     // Pending folder with one sub-folder per reason (the reason is mandatory, so every pending ticket is in exactly one)
     el('h4', {}, 'Pending'),
-    link('pendall', 'All pending', cnt(t => VIEW_DEFS.pendall.f(t)), { icon: '⏸', title: VIEW_DEFS.pendall.desc }),
-    [...PENDING_REASONS, 'Reason not set'].map(r => { const n = cnt(t => pendingReasonOf(t) === r); return r === 'Reason not set' && !n ? null : el('div', { class: 'sub' }, link('pr:' + r, r, n, { dot: r === 'Reason not set' ? 'var(--bad)' : PR_CUSTOMER.includes(r) ? '#c98a00' : '#8a6fb0', title: 'Pending – ' + r })); }),
-    link('remind', 'Reminder due', cnt(t => VIEW_DEFS.remind.f(t)), { icon: '🔔', tone: 'warn', title: VIEW_DEFS.remind.desc }),
+    link('pendall', 'All pending', vc('pendall'), { icon: '⏸', title: VIEW_DEFS.pendall.desc }),
+    [...PENDING_REASONS, 'Reason not set'].map(r => { const n = vc('pr:' + r); return r === 'Reason not set' && !n ? null : el('div', { class: 'sub' }, link('pr:' + r, r, n, { dot: r === 'Reason not set' ? 'var(--bad)' : PR_CUSTOMER.includes(r) ? '#c98a00' : '#8a6fb0', title: 'Pending – ' + r })); }),
+    link('remind', 'Reminder due', vc('remind'), { icon: '🔔', tone: 'warn', title: VIEW_DEFS.remind.desc }),
     // portal (Chronic Attach): shown once the first portal request arrived
     T.some(isPortal) ? [el('h4', {}, 'Portal (Chronic Attach)'),
-      link('portal', 'Open requests', cnt(t => VIEW_DEFS.portal.f(t)), { icon: '⇄', title: VIEW_DEFS.portal.desc }),
-      link('portalwait', 'Waiting for portal', cnt(t => VIEW_DEFS.portalwait.f(t)), { icon: '⏳', title: VIEW_DEFS.portalwait.desc }),
-      link('portalfail', 'Sync failed', cnt(t => VIEW_DEFS.portalfail.f(t)), { icon: '⚠', tone: 'bad', title: VIEW_DEFS.portalfail.desc }),
-      link('infodesk', 'Info Desk', cnt(t => VIEW_DEFS.infodesk.f(t)), { icon: '☎', title: VIEW_DEFS.infodesk.desc }),
+      link('portal', 'Open requests', vc('portal'), { icon: '⇄', title: VIEW_DEFS.portal.desc }),
+      link('portalwait', 'Waiting for portal', vc('portalwait'), { icon: '⏳', title: VIEW_DEFS.portalwait.desc }),
+      link('portalfail', 'Sync failed', vc('portalfail'), { icon: '⚠', tone: 'bad', title: VIEW_DEFS.portalfail.desc }),
+      link('infodesk', 'Info Desk', vc('infodesk'), { icon: '☎', title: VIEW_DEFS.infodesk.desc }),
       el('div', { class: 'sub' }, el('a', { href: '#', title: 'Call Center requests still Open (the Call Center is working on them): watched only, no ticket. They become an Info Desk ticket when the Call Center hands them over (In Progress).', onclick: e => { e.preventDefault(); mccWatchDialog(); } },
         el('span', { class: 'ico', 'aria-hidden': 'true' }, '◌'), el('span', { class: 'nm' }, 'Call Center working'), MCC_WATCH_N ? el('b', { class: 'n' }, MCC_WATCH_N) : null)),
-      link('portaldirect', 'Changed on the portal', cnt(t => VIEW_DEFS.portaldirect.f(t)), { icon: '!', tone: 'warn', title: VIEW_DEFS.portaldirect.desc }),
+      link('portaldirect', 'Changed on the portal', vc('portaldirect'), { icon: '!', tone: 'warn', title: VIEW_DEFS.portaldirect.desc }),
       el('a', { href: '#/ph', title: 'Every portal request, old ones included' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '🗂'), el('span', { class: 'nm' }, 'Portal history'))] : null,
     el('h4', {}, 'Decisions'),
-    link('pending', 'Decision: Pending', cnt(t => VIEW_DEFS.pending.f(t)), { dot: '#c98a00' }),
-    link('nodecision', 'No decision yet', cnt(t => VIEW_DEFS.nodecision.f(t) && !t.mergedInto), { dot: 'var(--border)' }),
+    link('pending', 'Decision: Pending', vc('pending'), { dot: '#c98a00' }),
+    link('nodecision', 'No decision yet', vc('nodecision'), { dot: 'var(--border)' }),
     link('approved', 'Approved', 0, { dot: '#2f8a4f' }), link('partial', 'Partially approved', 0, { dot: '#2f6fb0' }), link('rejected', 'Rejected', 0, { dot: 'var(--bad)' }),
     el('h4', {}, 'More'),
-    link('open', 'All open', cnt(t => openT(t)), { icon: '≡' }), link('onhold', 'On hold', cnt(t => VIEW_DEFS.onhold.f(t)), { icon: '⏸' }),
-    link('unverified', 'Not checked in i-CARE', cnt(t => VIEW_DEFS.unverified.f(t)), { icon: '🔎' }),
+    link('open', 'All open', vc('open'), { icon: '≡' }), link('onhold', 'On hold', vc('onhold'), { icon: '⏸' }),
+    link('unverified', 'Not checked in i-CARE', vc('unverified'), { icon: '🔎' }),
     link('resolved', 'Resolved', 0, { icon: '✓' }), link('closed', 'Closed', 0, { icon: '✕' }), link('all', 'All tickets', T.length, { icon: '∑' }));
 }
 // The list a ticket was opened from (queue / folder / view + search): "← Back" and closing a ticket return there.
@@ -1863,12 +1870,12 @@ function ticketList(r) {
   function setParam(k, v) { const p = new URLSearchParams(r.params); if (v) p.set(k, v); else p.delete(k); location.hash = '#/tickets?' + p.toString(); }
 
   function compute() {
-    const out = [];
+    const out = []; LIST.allN = 0;
     const ql = normDigits(q.trim().toLowerCase());
     for (const t of DB.tickets.values()) {
       const s = slaOf(t);
-      if (!VD.f(t, s)) continue;
-      if (view !== 'all' && view !== 'closed' && t.mergedInto) continue;
+      if (!viewMatch(view, VD, t, s)) continue;
+      LIST.allN = (LIST.allN || 0) + 1;   // before the person's own filters / search
       if (F.agent && (F.agent === '__none' ? t.agent : t.agent !== F.agent)) continue;
       if (F.group && t.group !== F.group) continue;
       if (F.type && t.type !== F.type) continue;
@@ -1926,6 +1933,12 @@ function ticketList(r) {
     return rowEl;
   }
   function drawHead() {
+    const exp = r.params.get('expect');
+    if (exp != null) {   // opened from a banner that said N: the list must show N (before the person's own filters)
+      if (+exp !== LIST.allN) { const k = 'hd-cm-' + view + '-' + new Date().toISOString().slice(0, 10); let seen = false; try { seen = !!localStorage.getItem(k); localStorage.setItem(k, '1'); } catch { }
+        if (!seen) emit('audit', null, { what: 'Counter mismatch', view, banner: +exp, list: LIST.allN }).catch(() => { }); }
+      const p = new URLSearchParams(r.params); p.delete('expect'); history.replaceState(null, '', '#/tickets?' + p.toString()); r.params.delete('expect');
+    }
     const myG = ME ? agentGroupsOf(DB.settings, ME.id) : [];
     const gCount = g => { let k = 0; for (const t of DB.tickets.values()) if (t.group === g && openT(t) && !t.mergedInto) k++; return k; };
     const vs = el('select', { class: 'viewsel', 'aria-label': 'Ticket view', onchange: e => setParam('view', e.target.value) },
@@ -1937,7 +1950,10 @@ function ticketList(r) {
     const nF = ['agent', 'group', 'type', 'created', 'tag'].filter(k => F[k]).length + ((F.status || []).length ? 1 : 0) + ((F.priority || []).length ? 1 : 0);
     const title = el('div', { class: 'vtitle' },
       el('div', { class: 'row', style: 'gap:10px;flex-wrap:nowrap;min-width:0' }, VD.folder ? el('span', { class: 'dot', style: 'background:' + (VD.folder.color || 'var(--accent)') }) : null, el('h2', { dir: 'auto' }, VD.label), el('span', { class: 'count' }, LIST.last.length), vs),
-      VD.desc ? el('div', { class: 'small muted' }, VD.desc) : null);
+      VD.desc ? el('div', { class: 'small muted' }, VD.desc) : null,
+      LIST.allN > LIST.last.length ? el('div', { class: 'small', style: 'color:#8a5200;font-weight:600' }, '⚠ ' + (LIST.allN - LIST.last.length) + ' more ticket(s) in this view are hidden by your ' + [nF ? 'filters' : '', q ? 'search' : ''].filter(Boolean).join(' and ') + ' ',
+        el('button', { class: 'btn sm', type: 'button', onclick: () => { for (const k of ['agent', 'group', 'type', 'created', 'tag']) delete F[k]; F.status = []; F.priority = []; saveF(); if (q) { $('#q').value = ''; setParam('q', ''); } else draw(); } }, 'Show all')) : null,
+      view === 'recipmiss' ? recipMissPanel() : null);
     const tools = el('div', { class: 'tools' }, q ? el('span', { class: 'chip' }, 'Search: ' + q, el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', onclick: () => { $('#q').value = ''; setParam('q', ''); } }, '×')) : null, sortSel, dirB,
       el('button', { class: 'btn sm' + (nF ? ' primary' : ''), type: 'button', onclick: () => filters.classList.toggle('show') }, 'Filters' + (nF ? ' · ' + nF : '')),
       el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv(LIST.last.map(x => x.t)) }, 'Export'),
@@ -2180,11 +2196,13 @@ function msgCard(m, t, fromNo) {
       htmlBox(m),
       visAtts(m).length ? el('div', { class: 'atts' }, visAtts(m).map(attChip)) : null,
       // post-send check (Outlook PC): who really received it, and an alert if anyone of the Reply All list is missing
-      m.recips ? el('div', { class: 'small muted', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '✔ Outlook sent it to ' + m.recips.length + ': ' + m.recips.map(r => (r.type === 'cc' ? 'Cc: ' : r.type === 'bcc' ? 'Bcc: ' : '') + (r.name && r.name.toLowerCase() !== r.email ? r.name + ' <' + r.email + '>' : r.email || r.name)).join('; ')) : null,
+      m.recips && !recipsReadable(m) ? el('div', { class: 'small muted', style: 'padding:0 14px 8px 54px' }, 'ⓘ Outlook sent it, but its copy in Sent Items was read before the addresses were filled in – the Reply All check could not compare (not a missed reply).') : null,
+      m.recips && recipsReadable(m) ? el('div', { class: 'small muted', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '✔ Outlook sent it to ' + m.recips.length + ': ' + m.recips.map(r => (r.type === 'cc' ? 'Cc: ' : r.type === 'bcc' ? 'Bcc: ' : '') + (r.name && r.name.toLowerCase() !== r.email ? r.name + ' <' + r.email + '>' : r.email || r.name)).join('; ')) : null,
       (() => { const miss = recipMissing(m); if (miss.length && m.missFixed) return el('div', { class: 'small muted', style: 'padding:0 14px 10px 54px' }, '↻ Sent again to the people it missed (' + fmtDate(m.missFixed) + ')');
+        if (miss.length && m.missReviewed) return el('div', { class: 'small muted', style: 'padding:0 14px 10px 54px' }, '☑ Reply All check reviewed by ' + (m.missReviewBy || '') + ' (' + fmtDate(m.missReviewed) + ') – see the note');
         return miss.length ? el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 12px 54px' },
         el('b', {}, '⚠ Reply All check: NOT received by ' + miss.map(recipText).join('; ')), ' – they were on the email but are not on the reply Outlook sent.',
-        el('div', { style: 'margin-top:6px' }, el('button', { class: 'btn sm', type: 'button', onclick: () => sendMissingDialog(t, m, miss) }, 'Send this reply to them only…'))) : null; })(),
+        el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => sendMissingDialog(t, m, miss) }, 'Send this reply to them only…'), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => recipReviewDialog(t, m, miss) }, '☑ Mark as reviewed…'))) : null; })(),
       m.state === 'error' ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async () => { await queueReply(t, { to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact }); toast('Queued again'); } }, 'Try again')) : null);
   }
   const [main, quoted] = splitQuoted(m.text || '');
@@ -5817,14 +5835,19 @@ function replyAllOf(t) {
 }
 // post-send check: who Outlook reported as recipients vs who should have received it (the bridge's own Reply All list of the
 // original email + what the agent typed). Returns the people missing.
+const recipsReadable = m => Array.isArray(m && m.recips) && m.recips.some(r => r && r.email);
 function recipMissing(m) {
   if (!m || m.kind !== 'out' || !Array.isArray(m.recips)) return [];
+  if (!recipsReadable(m)) return [];   // 1 Dec 2026 (CHR-001370 / 001371): one empty entry = Outlook not ready yet, NOT "everyone missing"
   const got = new Set(m.recips.map(r => String(r.email || '').toLowerCase()).filter(Boolean)); const out = new Map();
   for (const x of m.missing || []) if (x.email ? !got.has(x.email) : x.name) out.set(x.email || 'name:' + x.name, x);   // a name with no address found: flagged too
   for (const x of recipTokens([m.to, m.cc].join(';'))) if (x.email && !got.has(x.email) && !isOwnRecip(x)) out.set(x.email, x);
   return [...out.values()];
 }
-const recipMissAt = t => t.msgs.filter(m => recipMissing(m).length && !m.missFixed);
+const recipMissAt = t => t.msgs.filter(m => recipMissing(m).length && !m.missFixed && !m.missReviewed);
+// ONE rule for the banner, the view and the counters (1 Dec 2026): any ticket that is not merged – open, answered or closed –
+// with a reply that missed someone and was neither sent again to them nor marked reviewed
+const recipFlagged = t => !!t && !t.mergedInto && recipMissAt(t).length > 0;
 // attachments of an incoming email that are missing: a file that could not be saved, or one Outlook has that the ticket does not
 // (automatic check after the import, and the daily check by the Outlook PC). Pictures shown inside the email text are not counted.
 function attProblems(m) {
@@ -5863,6 +5886,30 @@ async function retryAtts(btn, t, m) {
   btn.disabled = false; btn.textContent = prev;
 }
 // the same reply, only to the people an earlier reply missed (those who received it do not get it twice). Never automatic.
+// "Mark as reviewed": the team checked (e.g. the person got it another way, or was left out on purpose) – a note is required,
+// the flag clears; nothing is sent
+function recipReviewDialog(t, m, miss) {
+  const note = el('textarea', { rows: 3, dir: 'auto', style: 'width:100%', placeholder: 'What you checked, e.g. “They received it – checked Sent Items” or “Removed on purpose: not part of this case”' });
+  openDialog('☑ Reply All check – mark as reviewed – ' + t.no, [el('div', { class: 'small' }, 'Reply of ' + fmtDate(m.sentAt || m.at) + ' – not received by: ', el('b', {}, miss.map(recipText).join('; '))), el('label', {}, 'Note (required)', note), el('p', { class: 'small muted' }, 'Nothing is sent. The warning clears and your note stays in the ticket.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      if (!note.value.trim()) return note.focus(); e.target.disabled = true;
+      try { await emit('note', t.no, { auto: true, missReviewFor: m.outId, html: '<b>Reply All check reviewed</b> (reply of ' + esc(fmtDate(m.sentAt || m.at)) + ', not received by ' + esc(miss.map(recipText).join('; ')) + '): ' + textToHtml(note.value.trim()) }); closeDialog(); toast('Marked as reviewed'); }
+      catch (x) { e.target.disabled = false; toast(x.message || x); } } }, 'Mark as reviewed')]);
+}
+// the "Reply All check failed" view: every flagged reply – expected, what Outlook sent, who is missing – with the two buttons
+function recipMissPanel() {
+  const rows = []; for (const t of viewTickets('recipmiss')) for (const m of recipMissAt(t)) rows.push([t, m]);
+  if (!rows.length) return null;
+  const who = l => (l || []).map(r => r.email || r.name).filter(Boolean).join('; ') || '—';
+  return el('div', { style: 'margin-top:8px;display:grid;gap:6px' }, rows.map(([t, m]) => { const miss = recipMissing(m);
+    return el('div', { class: 'small', style: 'border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--panel,#fff)' },
+      el('div', {}, el('a', { href: '#/t/' + t.no, style: 'font-weight:600' }, t.no), ' · ' + stName(t.status) + ' · reply of ' + fmtDate(m.sentAt || m.at) + ' by ' + (m.by || '') + ' · ', el('span', { dir: 'auto' }, m.subject || t.subject)),
+      el('div', { class: 'muted' }, 'Should reach: ' + (who(m.expected) !== '—' ? who(m.expected) : [m.to, m.cc].filter(Boolean).join('; '))),
+      el('div', { class: 'muted' }, 'Outlook sent it to: ' + who(m.recips)),
+      el('div', { style: 'color:var(--bad,#b0281c);font-weight:600' }, 'Missing: ' + miss.map(recipText).join('; ')),
+      el('div', { style: 'display:flex;gap:6px;margin-top:4px;flex-wrap:wrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => sendMissingDialog(t, m, miss) }, 'Send this reply to them only…'), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => recipReviewDialog(t, m, miss) }, '☑ Mark as reviewed…')));
+  }));
+}
 function sendMissingDialog(t, m, miss) {
   const list = el('textarea', { rows: 3, style: 'width:100%', dir: 'ltr' }, miss.map(recipText).join('; '));
   openDialog('✉ Send the reply to the people it missed – ' + t.no, [
@@ -6126,17 +6173,18 @@ async function outboxWatch() {
   const { data: mq } = await SB.from('mail_inbox').select('id,path,status,created_at,subject').or('status.eq.new,status.eq.claimed,status.eq.error').lt('created_at', since10).limit(50);
   const { data: recent } = await SB.from('mail_inbox').select('path,subject').eq('status', 'done').gt('created_at', new Date(Date.now() + CLOCK.off - 2 * DAY).toISOString()).lt('created_at', since10).limit(1000);
   const lost = (recent || []).filter(r => !DB.processed.has(r.path));
-  const stuck = data || [], failed = [...DB.tickets.values()].filter(replyFailed), waitIn = mq || [];
-  const missed = [...DB.tickets.values()].filter(t => !t.mergedInto && recipMissAt(t).length);   // Reply All post-send check
-  const attMiss = [...DB.tickets.values()].filter(t => !t.mergedInto && t.status !== 'Closed' && attMissAt(t).length);   // attachment check
+  // the counts of the banner = the lists they open (the views' own rules – 1 Dec 2026)
+  const stuck = data || [], failed = viewTickets('notsent'), waitIn = mq || [];
+  const missed = viewTickets('recipmiss');   // Reply All post-send check
+  const attMiss = viewTickets('attmiss');   // attachment check (open tickets – as the view)
   let box = document.getElementById('outboxAlert');
   if (!stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length) { if (box) box.remove(); return; }
   if (!box) { box = el('div', { id: 'outboxAlert', class: 'banner', role: 'alert', style: 'margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap' }); const v = document.querySelector('.view'); if (v) v.before(box); }
   box.replaceChildren(
     stuck.length ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the Outlook PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
-    failed.length ? el('a', { href: '#/tickets?view=notsent', style: 'font-weight:600' }, '✕ ' + failed.length + ' repl' + (failed.length > 1 ? 'ies' : 'y') + ' not sent – open the ticket › Try again') : null,
-    missed.length ? el('a', { href: '#/tickets?view=recipmiss', style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
-    attMiss.length ? el('a', { href: '#/tickets?view=attmiss', style: 'font-weight:600' }, '⚠ Attachments: ' + attMiss.length + ' open ticket(s) with a file missing or failed to load') : null,
+    failed.length ? el('a', { href: '#/tickets?view=notsent&expect=' + failed.length, style: 'font-weight:600' }, '✕ ' + failed.length + ' repl' + (failed.length > 1 ? 'ies' : 'y') + ' not sent – open the ticket › Try again') : null,
+    missed.length ? el('a', { href: '#/tickets?view=recipmiss&expect=' + missed.length, style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
+    attMiss.length ? el('a', { href: '#/tickets?view=attmiss&expect=' + attMiss.length, style: 'font-weight:600' }, '⚠ Attachments: ' + attMiss.length + ' open ticket(s) with a file missing or failed to load') : null,
     waitIn.length ? el('span', {}, '⚠ ', el('b', {}, waitIn.length + ' email(s) not turned into tickets for 10+ min'), waitIn.some(x => x.status === 'error') ? ' (import error: ' + waitIn.filter(x => x.status === 'error').length + ')' : ' – keep this page open a minute; if it stays, tell the admin') : null,
     lost.length ? el('span', {}, '⚠ ', el('b', {}, lost.length + ' email(s) received but not filed'), ' – tell the admin (', lost.slice(0, 3).map(x => x.subject || '(no subject)').join('; '), ')') : null);
 }
@@ -7372,7 +7420,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-01c';
+const APP_VERSION = '2026-12-01d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
