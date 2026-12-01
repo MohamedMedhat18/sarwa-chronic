@@ -492,3 +492,24 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   missing; "Send this reply to them only…" (a person sends) and "Mark as reviewed…" (note required, nothing sent).
 - The list says when the person's own filters or search hide tickets of the view ("Show all"). A banner number that its list
   does not show is recorded and appears in the daily health report, with the Reply All check of the last 24 h.
+
+## Roles, menu, Team workload, queue auto-assign, policy tasks, member card, pictures (2 Dec 2026)
+
+- **Roles:** Agent · Senior (management views, read only) · Supervisor (+ changes, closing) · Admin. The database now allows
+  Senior and Supervisor (the old check allowed only admin / assessor / agent).
+- **Menu:** My work · Needs fixing · Team queues · SMO (SMO & savings and AML for every role) · Portal · Management (Senior+:
+  Supervisor review, Dashboard, Reports, Contacts, Emails not turned into tickets, Pending, Decisions) · All tickets. Red only for
+  real problems. A typed link to a refused page / view shows "Not available for your role" (audit-logged). The database refuses
+  settings changes (queues: Supervisor / Admin; everything else: Admin) and tickets made from ignored emails (Supervisor / Admin).
+- **Team workload:** Open · Overdue · Waiting · Answered · Closed today · Closed 7 days per agent – each number opens exactly its
+  tickets (view `a:<kind>:<agent>`, the same rule); filter by team; an Agent / Senior sees only his own row.
+- **Auto-assign by team queue** (Edit queue › Auto-assign): people, fewest open or round-robin, max open per person, default
+  owner, fallback person, working hours. Only people with their own Auto-assign On; never reassigns; reason in the history;
+  "Test – who gets the next ticket?".
+- **Chronic Task:** policy-level tasks (renew a whole contract, a contract's chronic report / list / itemized sheet) are suggested
+  (banner + "Policy task?" view) until 9 Dec, then moved automatically when the confidence is high (Edit queue › mode).
+- **Needs member ID:** open tickets only (old review list: Management). Search in every email and note, picture text, PDF / Excel,
+  the form, the Portal, a private sender's confirmed card; i-CARE is asked for the best number; confirmed automatically only when
+  the GlobeMed files and i-CARE agree.
+- **Pictures:** Outlook's own file list decides pasted-in-text vs attachment; the Original view is the team default; pasted
+  pictures the email does not place are added at its end; click = full size; no picture shown twice; Portal pictures as pictures.
