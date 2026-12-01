@@ -1100,7 +1100,8 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const nos = [...new Set([no, ...linked, ...((mg || []) as any[]).map((r) => r.t)])];
   const { data: evs } = await db.from('events').select('id,ts,type,t,actor,d').in('t', nos).in('type', ['msg.in', 'msg.out', 'out.status', 'update', 'portal.status']).order('ts').limit(4000);
   const c = smoCaseFromEvents((evs || []) as any[], banners);
-  if (!c.sent_at && !c.smo_emails) return { no, skip: 'no SMO email' };
+  // a ticket holding only HealPath's automatic "received" reply may JOIN the member's case (below) – it never opens one
+  if (!c.sent_at && !c.smo_emails && !c.acked_at) return { no, skip: 'no SMO email' };
   let { data: cur } = await db.from('smo_cases').select('*').eq('ticket', no).maybeSingle();
   const m = await ticketMember(no);
   if (!cur && (opts.depth || 0) < 2) {   // no case on this ticket yet: the same member's case on another ticket?
@@ -1119,6 +1120,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
       }
     }
   }
+  if (!c.sent_at && !c.smo_emails) return { no, skip: 'only the automatic reply of SMO' };
   // 1 Dec 2026: the same case from the old register (imported row, no ticket, same card, within 60 days) becomes THIS case –
   // one row with the register's own values (doctor, SMO decision, member status, notes…) and the facts from the emails
   let adopt = false;

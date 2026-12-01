@@ -478,4 +478,7 @@ ok(/\.is\('import_key', null\)/.test(srv) && /joinsTicketCase: merged/.test(srv)
 
 ok(/t\.status === 'Closed' && !\(t\.historical && meta\.folder === 'Done'\)/.test(grab(app, 'findThread')), 'history import: our first sent email of an old thread may join its (closed) history ticket – same subject and people; live closed tickets still never take an Outlook email');
 
+const rbB = grab(srv, 'smoRebuild'), iAck = rbB.indexOf("!c.acked_at) return { no, skip"), iLink = rbB.indexOf("eq('member', card).not('ticket', 'is', null)"), iOnly = rbB.indexOf("skip: 'only the automatic reply of SMO'"), iAdopt = rbB.indexOf("is('ticket', null).eq('member', card)");
+ok(iAck > 0 && iAck < iLink && iLink < iOnly && iOnly < iAdopt, 'a ticket with only the SMO automatic reply joins the member case; it never opens a case or takes a register row');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
