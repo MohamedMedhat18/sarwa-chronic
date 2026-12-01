@@ -444,3 +444,31 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   signed-in app – newest first over the last 60 days, CHR-001212 first, 4 per 2 minutes, one device per email (`msg_snap`
   claim), failures kept with the reason and retried up to 3 times. Stored in the ticket's storage folder. Buttons: Snapshot,
   ⬇, Copy as image, Attach to reply. The email itself is never changed. Daily health report line.
+
+## One SMO register for every channel (1 Dec 2026)
+
+- **Send to SMO** fills itself: card, name, mobile and holder from i-CARE / the GlobeMed files; diagnosis and medicines from the
+  validation, else read from the ticket's files by the AI reader (marked "check"). Files: the client's documents and pasted
+  pictures ticked; more can be added (button, drop, paste). The email is the team's usual format. Nothing goes until Send.
+- **New SMO case** (top bar, SMO page, every ticket): for cases that came by WhatsApp, phone, the Portal or a client (NASCO).
+  Paste the text – ID / Diagnosis / Required / mobile fill themselves; the member's details come from i-CARE and the GlobeMed
+  files; an open case of the same member is shown first (no duplicates). Without a ticket a new one (tag SMO) holds the text
+  and the files. The i-CARE reader is asked for the member. Nothing is sent.
+- **Stages** (worked out, nothing stored): New → Sent to second party → Booking confirmed → Seen by doctor → Report received →
+  Decision recorded → Closed. HealPath's appointment email = booking confirmed; the report = seen by doctor. For providers
+  reached by WhatsApp / phone: the short "Booking confirmed…" form (dates, doctor, specialty, their reference).
+- **HealPath's automatic "we received your request" reply** is ignored (its SLA text says "Final Report" – it was being read as
+  the report). The report is also recognised by its file name `<card>_<Name>_SMO_report`.
+- **A separate email about the same case** (another ticket, same card number in the ticket or the subject, within 60 days) joins
+  the existing case (`linked_tickets`) – one case, all its emails and files.
+- **Estimate and saving:** the case estimate (whole case, EGP) is suggested from the requested medicines × the usual monthly cost
+  × months and confirmed by a person. Saving = the estimate when our decision after SMO is Rejected; estimate − the approved part
+  when Partial; 0 when Approved / Pending. The formula is shown on the case. Older rows keep the monthly rule.
+- **Files:** each case shows the SMO report (pinned), the client's files of all its tickets (signature logos left out), the files
+  sent to SMO; "⬇ Case folder (zip)" downloads them in folders (audit-logged). **History:** every change, who, when, from → to.
+- **Needs attention:** not sent yet (WhatsApp / phone case after 3 days), booking not confirmed (3 days after sending), no
+  report (reminder), report without our decision, decision without the client answer. **Folder:** "SMO (HealPath) – open cases".
+- **Register / Excel / monthly report:** the old sheet's 15 columns first ("Request Status" = the stage), then channel, linked
+  tickets, booking / appointment / seen dates, estimate, approved part, saving, net of the SMO fee, client files, SMO files.
+- **Register import:** reasons are written the same way ("Unjustified Protocol" = "Unjustified protocol"); channel "Register".
+- Migration `20261201090000_smo_register_one.sql` (new columns only; `smo_saving()` gives the same saving in SQL).
