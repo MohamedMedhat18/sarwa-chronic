@@ -377,6 +377,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
       <button class="btn" id="installBtn" type="button" hidden>⬇ Install app</button>
       <button class="btn" id="availBtn" type="button" hidden title="Auto-assign: when On, new tickets of your groups come straight to you">⚪ Auto-assign: Off</button>
       <button class="btn" id="newMailBtn" type="button" title="New email (shortcut: C) – starts a new ticket">✉ New email</button>
+      <button class="btn" id="newSmoBtn" type="button" title="Open an SMO case from WhatsApp, a phone call, a Portal request or a client">🩺 New SMO case</button>
       <button class="btn primary" id="newBtn" type="button">+ New ticket</button>
       <div class="sync" id="sync" title="Sync status"><span class="dot"></span><span class="t" id="syncT">Not connected</span></div>
       <a class="sync" id="psync" href="#/admin/portal" hidden title="Portal link: last report from the portal bridge, replies waiting, portal requests without a ticket"><span class="dot"></span><span class="t" id="psyncT">Portal</span></a>
@@ -1697,6 +1698,7 @@ const VIEW_DEFS = {
   needid: { label: 'Needs member ID', desc: 'No usable member card no.: none found, a phone / policy / contract number, or on the card review list of 28 Nov – open the ticket › Patient info › Confirm member ID', f: t => needsMemberId(t) },
   docsug: { label: 'Documents request suggested', desc: 'Email requests with no card number and no medical documents, and nothing related from the sender – open › Preview & send (one request, Reply All)', f: t => !!t.docreq && t.docreq.stage === 'suggest' && !docreqWhyNot(t) },
   docdup: { label: 'Possible duplicate – check', desc: 'An empty-looking request whose sender may have sent the documents in another email or on the Portal – check before replying', f: t => !!t.docreq && t.docreq.stage === 'possible' && openT(t) && !t.mergedInto },
+  smoall: { label: 'SMO (HealPath) – open cases', desc: 'Every SMO case not closed yet (all channels: email, Portal, WhatsApp, phone, client)', f: t => { const c = SMO.byTicket.get(t.no); return !!c && c.ticket === t.no && c.status !== 'Closed' && !t.mergedInto; } },
   smowait: { label: 'SMO – waiting for SMO', desc: 'Cases sent to SMO (HealPath) without the report yet', f: t => { const c = SMO.byTicket.get(t.no); return !!c && ['Sent to SMO', 'Waiting for SMO'].includes(c.status) && !t.mergedInto; } },
   smoattn: { label: 'SMO – needs attention', desc: 'Reminder due (7 days without SMO news, or appointment passed), report received without our decision, decision recorded without the client answer, or SMO asks us for information', f: t => !t.mergedInto && !!smoAttention(SMO.byTicket.get(t.no), Date.now()) },
   smodiff: { label: 'SMO – differs from our decision', desc: 'The SMO outcome and our decision do not agree – a Supervisor / Admin reviews', f: t => { const c = SMO.byTicket.get(t.no); return !!c && !t.mergedInto && !!smoMismatch(c); } },
@@ -1781,7 +1783,7 @@ function folderPane(view) {
     link('mine', 'Mine', cnt(t => VIEW_DEFS.mine.f(t)), { icon: '◔' }),
     link('unassigned', 'Unassigned', cnt(t => VIEW_DEFS.unassigned.f(t) && !t.mergedInto), { icon: '○' }),
     canClose() ? (() => { const n = cnt(t => VIEW_DEFS.review.f(t)); return n ? link('review', 'Supervisor review', n, { icon: '☑', tone: 'warn', title: VIEW_DEFS.review.desc }) : null; })() : null,
-    ...['smoattn', 'smowait', 'smodiff'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'smoattn' ? '🩺' : k === 'smodiff' ? '⚠' : '⏳', tone: k === 'smowait' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
+    ...['smoall', 'smoattn', 'smowait', 'smodiff'].map(k => { const n = cnt(t => VIEW_DEFS[k].f(t)); return n ? link(k, VIEW_DEFS[k].label, n, { icon: k === 'smoall' ? '📁' : k === 'smoattn' ? '🩺' : k === 'smodiff' ? '⚠' : '⏳', tone: k === 'smowait' || k === 'smoall' ? '' : 'warn', title: VIEW_DEFS[k].desc }) : null; }),
     canClose() ? el('a', { href: '#/smo', title: 'SMO cases, outcomes and estimated cost avoided' }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '📊'), 'SMO & savings') : null,
     link('custresp', 'Customer response', cnt(t => VIEW_DEFS.custresp.f(t)), { icon: '✉', tone: 'warn', title: VIEW_DEFS.custresp.desc }),
     (() => { const n = cnt(t => needsMemberId(t)); return n ? link('needid', 'Needs member ID', n, { icon: '🆔', tone: 'warn', title: VIEW_DEFS.needid.desc }) : null; })(),
@@ -2457,11 +2459,11 @@ const SMO_STATUSES = ['Draft', 'Sent to SMO', 'Waiting for SMO', 'SMO replied', 
 const SMO_OUTCOMES = ['', 'Accepted after SMO', 'Rejected after SMO', 'Member refused SMO', 'Issued without SMO'];
 const SMO_REASONS = ['Unjustified protocol', 'Unjustified procedure', 'Suspected abuser', 'Uncovered procedure', 'Reimbursement (advanced protocol)', 'General consultation', 'Other'];
 const SMO_PROVIDERS = ['HealPath', 'MIH', 'Salam Kattameya', 'Cairo Specialized', 'Other'];
-const SMO_FIELDS = 'id,ticket,member,member_name,mobile,holder,contract,condition,reason,request,provider,doctor,specialty,status,outcome,member_status,sent_at,replied_at,amount_requested,amount_approved,months,handler,notes,source,created_at,created_by,updated_at,updated_by,subject,sub_status,appointment_at,last_smo_at,attachments,smo_rec,field_conf,our_decision,our_decision_at,our_decision_by,client_replied_at,fee_amount,reopened_at,reopen_why';
+const SMO_FIELDS = 'id,ticket,member,member_name,mobile,holder,contract,condition,reason,request,provider,doctor,specialty,status,outcome,member_status,sent_at,replied_at,amount_requested,amount_approved,months,handler,notes,source,created_at,created_by,updated_at,updated_by,subject,sub_status,appointment_at,last_smo_at,attachments,smo_rec,field_conf,our_decision,our_decision_at,our_decision_by,client_replied_at,fee_amount,reopened_at,reopen_why,channel,urgent,linked_tickets,booking_confirmed_at,seen_at,estimate_amount,approved_part,provider_ref';
 async function loadSmo(force) {
   if (!SB || !STORE.connected || (!force && Date.now() - SMO.at < 120000)) return; SMO.at = Date.now();
   const { data, error } = await SB.from('smo_cases').select(SMO_FIELDS).order('id', { ascending: false }).limit(3000); if (error) throw error;
-  SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).map(c => [c.ticket, c])); if (force) scheduleRender();
+  SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).flatMap(c => [...(c.linked_tickets || []).map(n => [n, c]), [c.ticket, c]]));   // a linked ticket shows the same case if (force) scheduleRender();
 }
 // a hint from the register (40 of 54 cases "unjustified protocol"; biologics; polypharmacy) – pure, tested
 const SMO_BIOLOGIC = /cosentyx|secukinumab|skyrizi|risankizumab|simponi|golimumab|emgality|galcanezumab|humira|adalimumab|amgevita|hyrimoz|enbrel|etanercept|stelara|ustekinumab|taltz|ixekizumab|dupixent|dupilumab|xolair|omalizumab|nucala|mepolizumab|fasenra|aimovig|erenumab|ajovy|fremanezumab|remicade|infliximab|actemra|tocilizumab|cimzia|certolizumab|tremfya|guselkumab|rinvoq|upadacitinib|xeljanz|tofacitinib|olumiant|baricitinib|kevzara|orencia|abatacept|entyvio|vedolizumab|bimzelx|kesimpta/i;
@@ -2505,11 +2507,13 @@ function smoMismatch(c) {
 }
 // what the case needs now (the "SMO – needs attention" view): '' = nothing
 function smoAttention(c, now) {
-  if (!c || c.status === 'Closed' || c.status === 'Draft') return '';
+  if (!c || c.status === 'Closed') return '';
+  if (c.status === 'Draft') return c.channel && c.channel !== 'Email' && now - (Date.parse(c.created_at || '') || now) > SMO_CONFIRM_DAYS * 864e5 ? 'opened ' + Math.floor((now - Date.parse(c.created_at)) / 864e5) + ' days ago – not sent to the second party yet' : '';
   const r = smoReminderDue(c, now); if (r) return 'reminder due – ' + r;
   if (c.status === 'SMO replied') return 'report received – record our decision';
   if (c.status === 'Decision recorded') return 'decision recorded – answer the client';
   if (c.sub_status === 'needs_info') return 'SMO asks us for information';
+  if (smoStage(c) === 'Sent to second party' && !c.last_smo_at && now - (Date.parse(c.sent_at || '') || now) > SMO_CONFIRM_DAYS * 864e5) return 'booking not confirmed yet – ' + Math.floor((now - Date.parse(c.sent_at)) / 864e5) + ' days since sent';
   return '';
 }
 // the SMO report read by the AI reader (one device at a time, stored as "Needs review" until a person confirms)
@@ -2563,8 +2567,8 @@ function smoRemindDialog(t, c) {
       } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); } } }, 'Send')], 'min(720px,calc(100vw - 16px))');
 }
 // the register row in the SAME shape as the old "SMO Work Sheet" (its 15 columns first, same names), then what the system adds
-const SMO_REG_COLS = [['sent_at', 'Reception Date'], ['subject', 'Subject mail '], ['member', 'ID Number '], ['mobile', 'Tel'], ['condition', 'Condition'], ['reason', 'Reason of SMO'], ['provider', 'Provider referral'], ['doctor', 'Doctor Name'], ['specialty', 'Doctor specialty '], ['status', 'Request Status'], ['member_status', 'Member status '], ['replied_at', 'Report Date'], ['outcome', 'SMO decision '], ['handler', 'Acsseror '], ['notes', 'Notes'],
-  ['ticket', 'Ticket'], ['member_name', 'Member name'], ['holder', 'Policy holder'], ['our_decision', 'Our decision'], ['our_decision_at', 'Our decision date'], ['client_replied_at', 'Client answered'], ['days', 'Days to report'], ['within_sla', 'Report within 7 days'], ['mismatch', 'SMO vs our decision'], ['reminder', 'Reminder due'], ['amount_requested', 'Monthly amount requested'], ['amount_approved', 'Monthly amount approved'], ['months', 'Months'], ['fee_amount', 'SMO fee'], ['avoided', 'Estimated cost avoided'], ['net', 'Net (after SMO fee)'], ['source', 'Source']];
+const SMO_REG_COLS = [['sent_at', 'Reception Date'], ['subject', 'Subject mail '], ['member', 'ID Number '], ['mobile', 'Tel'], ['condition', 'Condition'], ['reason', 'Reason of SMO'], ['provider', 'Provider referral'], ['doctor', 'Doctor Name'], ['specialty', 'Doctor specialty '], ['stage', 'Request Status'], ['member_status', 'Member status '], ['replied_at', 'Report Date'], ['outcome', 'SMO decision '], ['handler', 'Acsseror '], ['notes', 'Notes'],
+  ['ticket', 'Ticket'], ['linked', 'Linked tickets'], ['channel', 'Channel'], ['status', 'System status'], ['urgent', 'Urgent'], ['member_name', 'Member name'], ['holder', 'Policy holder'], ['request', 'Requested medicines / service'], ['booking_confirmed_at', 'Booking confirmed'], ['appointment_at', 'Appointment'], ['seen_at', 'Seen by doctor'], ['our_decision', 'Our decision'], ['our_decision_at', 'Our decision date'], ['client_replied_at', 'Client answered'], ['days', 'Days to report'], ['within_sla', 'Report within 7 days'], ['mismatch', 'SMO vs our decision'], ['reminder', 'Reminder due'], ['estimate_amount', 'Case estimate (EGP)'], ['approved_part', 'Approved part (EGP)'], ['avoided', 'Saving (EGP)'], ['fee_amount', 'SMO fee'], ['net', 'Net saving (after SMO fee)'], ['amount_requested', 'Monthly amount requested'], ['amount_approved', 'Monthly amount approved'], ['months', 'Months'], ['files_client', 'Client files'], ['files_smo', 'SMO files / report'], ['source', 'Source']];
 const smoRegisterRow = x => Object.fromEntries(SMO_REG_COLS.map(([k, h]) => [h, /_at$/.test(k) && x[k] ? String(x[k]).slice(0, 10) : (x[k] ?? '')]));
 /* ---- "Send now" (AML / SMO reports, 30 Nov 2026): the current report to the SAVED internal recipients, at once. Changes
    nothing (recipients, threshold, monthly schedule, members, tickets). One request id per confirmation: a double click or a
@@ -2596,23 +2600,254 @@ function sendNowStatus(kind) {   // the last manual send: Sent / Failed / Waitin
     if (!['sent', 'error', 'failed'].includes(s.status)) setTimeout(() => { if (box.isConnected) load(); }, 20000); } catch { } };
   box.addEventListener('refresh', load); load(); return box;
 }
+/* ---- One SMO register (1 Dec 2026): every channel (Email / Portal / WhatsApp / Phone / Client NASCO), 7 stages, booking, our
+   decision, the case estimate and the saving, the client's files + the SMO report, the full history. The stages are worked out
+   from the status and the dates (the stored statuses do not change). Nothing is ever sent by itself. ---- */
+const SMO_STAGES = ['New', 'Sent to second party', 'Booking confirmed', 'Seen by doctor', 'Report received', 'Decision recorded', 'Closed'];
+const SMO_CHANNELS = ['Email', 'Portal', 'WhatsApp', 'Phone', 'Client (NASCO)'];
+const SMO_CONFIRM_DAYS = 3;   // sent, and no booking confirmation / news after 3 days → "not confirmed yet"
+// pure (tested) – the same as the server
+function smoStage(c) {
+  if (!c) return '';
+  if (c.status === 'Closed') return 'Closed';
+  if (c.status === 'Decision recorded') return 'Decision recorded';
+  if (c.status === 'SMO replied' || c.replied_at) return 'Report received';
+  if (c.seen_at) return 'Seen by doctor';
+  if (c.booking_confirmed_at || c.sub_status === 'appointment' || c.appointment_at) return 'Booking confirmed';
+  if (c.sent_at || ['Sent to SMO', 'Waiting for SMO'].includes(c.status)) return 'Sent to second party';
+  return 'New';
+}
+// pure (tested) – the same as the server (smoAvoided) and SQL smo_saving
+function smoSaving(c) {
+  if (!c) return 0;
+  const est = +c.estimate_amount || 0;
+  if (est > 0) {
+    const dec = c.our_decision || (c.outcome === 'Rejected after SMO' ? 'Rejected' : c.outcome === 'Accepted after SMO' ? 'Approved' : '');
+    if (dec === 'Rejected') return est;
+    if (dec === 'Partially approved' && c.approved_part != null && c.approved_part !== '') return Math.max(0, est - (+c.approved_part || 0));
+    return 0;
+  }
+  const req = +c.amount_requested || 0, ok = +c.amount_approved || 0, mo = Math.max(1, Math.min(12, +c.months || 1));
+  if (c.outcome === 'Rejected after SMO') return req * mo;
+  if (c.outcome === 'Accepted after SMO' && req > ok && ok > 0) return (req - ok) * mo;
+  return 0;
+}
+// the formula shown on the case (pure – tested)
+function smoSavingText(c) {
+  const est = +c.estimate_amount || 0, dec = c.our_decision || (c.outcome === 'Rejected after SMO' ? 'Rejected' : c.outcome === 'Accepted after SMO' ? 'Approved' : '');
+  if (!est) return 'No case estimate yet – the saving is counted once the estimate is entered.';
+  if (!dec) return 'Saving counted after our decision: Rejected = the whole estimate · Partial = estimate − the approved part · Approved / Pending = 0.';
+  if (dec === 'Rejected') return 'Our decision Rejected after SMO → saving = the estimate ' + fmtEgp(est) + ' EGP.';
+  if (dec === 'Partially approved') return c.approved_part == null || c.approved_part === '' ? 'Partially approved → enter the approved part; saving = estimate − approved part.' : 'Partially approved → ' + fmtEgp(est) + ' − ' + fmtEgp(+c.approved_part) + ' = ' + fmtEgp(smoSaving(c)) + ' EGP.';
+  return 'Our decision ' + dec + ' → no saving.';
+}
+// the WhatsApp / phone text the team pastes (pure – tested): "ID: 11223344 · Diagnosis: … · Required: …" in English or Arabic
+function smoParsePaste(text) {
+  const s = String(text || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[*•▪◦·]+\s*/g, '').replace(/\r/g, '');
+  const lab = (re) => { const m = s.match(re); return m ? m[1].replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '') : ''; };
+  const out = {}, conf = {};
+  let id = lab(/(?:\bID\b|card(?:\s*no\.?)?|individual(?:\s*number)?|member(?:ship)?\s*(?:no\.?|number)|رقم\s*الكارني[هة]|الكارني[هة]|كارني[هة])\s*[:#\-–]?\s*(\d{6,10})/i);
+  if (id) conf.member = 'high'; else { const all = s.match(/(?<![\d+])\d{8}(?!\d)/g) || []; id = [...new Set(all)].length === 1 ? all[0] : ''; if (id) conf.member = 'review'; }
+  out.member = id;
+  out.diagnosis = lab(/(?:diagnosis|\bdx\b|condition|التشخيص)\s*[:\-–]\s*([^\n]+)/i); if (out.diagnosis) conf.diagnosis = 'high';
+  out.required = lab(/(?:required|requirement|reason(?:\s*of\s*smo)?|المطلوب|السبب)\s*[:\-–]\s*([^\n]+)/i); if (out.required) conf.required = 'high';
+  out.medicines = lab(/(?:medications?|medicines?|drugs?|protocol|request(?:ed)?\s*(?:medicines?|service)?|الأدوية|العلاج)\s*[:\-–]\s*([^\n]+)/i);
+  out.name = lab(/(?:adherent\s*name|member\s*name|patient(?:\s*name)?|\bname\b|الاسم|اسم\s*المريض)\s*[:\-–]\s*([^\n]+)/i);
+  out.holder = lab(/(?:holder(?:\s*name)?|company|الشركة|جهة\s*العمل)\s*[:\-–]\s*([^\n]+)/i);
+  const mob = (s.replace(/[\s\-]/g, '').match(/(?:\+?20|0020)?(01[0125]\d{8})(?!\d)/) || [])[1] || ''; out.mobile = mob;
+  const r = (out.required + ' ' + s).toLowerCase();
+  out.reason = /reimburs/.test(r) ? 'Reimbursement (advanced protocol)' : /abus|fabricat/.test(r) ? 'Suspected abuser' : /uncovered|not covered/.test(r) ? 'Uncovered procedure' : /protocol/.test(r) ? 'Unjustified protocol' : /procedure|surgery|operation|inpatient|عملية/.test(r) ? 'Unjustified procedure' : /consult/.test(r) ? 'General consultation' : '';
+  out.urgent = /\burgent\b|عاجل|ضروري اليوم/i.test(s);
+  out.conf = conf; return out;
+}
+// the usual cost of the requested medicines (GlobeMed files: median member line × months) – a SUGGESTION a person confirms
+const SMO_EST = new Map();
+async function smoEstimate(t) {
+  if (SMO_EST.has(t.no)) return SMO_EST.get(t.no);
+  const v = t.validation || {}; const items = (v.result && v.result.length ? v.result : (((t.aiRead || {}).data || {}).items || [])).filter(x => x && (x.name || x.code));
+  const codes = [...new Set(items.map(x => String(x.code || '')).filter(Boolean))]; let cost = new Map();
+  if (codes.length) { const { data } = await SB.from('med_cost').select('med_code,monthly_cost').in('med_code', codes); cost = new Map((data || []).map(r => [r.med_code, +r.monthly_cost])); }
+  const mo = x => Math.max(1, Math.min(12, parseInt(x.months || v.months || 1, 10) || 1));
+  const lines = items.map(x => ({ name: x.name || x.code, months: mo(x), monthly: cost.get(String(x.code || '')) || 0 }));
+  const r = { amount: Math.round(lines.reduce((s, x) => s + x.monthly * x.months, 0)), lines, missing: lines.filter(x => !x.monthly).map(x => x.name) };
+  SMO_EST.set(t.no, r); return r;
+}
+// the client's files of the case (its ticket + the linked tickets), the files sent to SMO, and the SMO report (pinned)
+function smoCaseFiles(t, c) {
+  const tickets = [t, ...((c && c.linked_tickets) || []).map(n => DB.tickets.get(n)).filter(Boolean)];
+  const seen = new Set(), client = [];
+  for (const x of tickets) for (const a of smoFilesOf(x)) if (!seen.has(a.path)) { seen.add(a.path); client.push({ ...a, ticket: x.no }); }
+  const att = (c && c.attachments) || [];
+  return { client, report: att.filter(a => a.dir === 'from SMO' && a.kind === 'report'), smoOther: att.filter(a => a.dir === 'from SMO' && a.kind !== 'report'), sent: att.filter(a => a.dir !== 'from SMO') };
+}
+// ⬇ the whole case as one folder (zip): client/ · sent to SMO/ · SMO report/ – audit-logged, built in the browser
+async function smoZip(t, c) {
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+  const F = smoCaseFiles(t, c), zip = new JSZip(); let n = 0, miss = 0;
+  const add = async (dir, list) => { for (const a of list) { if (!a.path) continue; try { const r = await fetch(await fileUrl(a.path)); if (!r.ok) throw 0; zip.folder(dir).file(safeName(a.name), await r.blob()); n++; } catch { miss++; } } };
+  toast('Preparing the case folder…');
+  await add('1 client files', F.client); await add('2 sent to SMO', F.sent); await add('3 SMO report', F.report); await add('4 other SMO files', F.smoOther);
+  zip.file('case.txt', smoRegisterLines(c).join('\r\n'));
+  const blob = await zip.generateAsync({ type: 'blob' }); const a = el('a', { href: URL.createObjectURL(blob), download: 'SMO_' + (c.member || 'case') + '_' + t.no + '.zip' }); document.body.append(a); a.click(); a.remove();
+  await emit('audit', t.no, { what: 'SMO case folder downloaded (' + n + ' file(s))' }).catch(() => { });
+  toast(n + ' file(s) in the folder' + (miss ? ' · ' + miss + ' not available' : ''));
+}
+const smoRegisterLines = c => SMO_REG_COLS.map(([k, h]) => h.trim() + ': ' + (smoRegisterRow({ ...c, stage: smoStage(c), avoided: smoSaving(c) })[h] ?? '')).filter(x => !/:\s*$/.test(x));
+// the case history (every change: who, when, from → to) – loaded when opened
+function smoHistoryBox(c) {
+  const box = el('div', { class: 'small', style: 'max-height:240px;overflow:auto' }, el('span', { class: 'muted' }, 'Loading…'));
+  const NAME = { status: 'status', our_decision: 'our decision', booking_confirmed_at: 'booking confirmed', seen_at: 'seen by doctor', estimate_amount: 'estimate', approved_part: 'approved part', replied_at: 'report', sent_at: 'sent', linked_tickets: 'linked tickets', channel: 'channel' };
+  const val = v => v == null || v === '' ? '—' : Array.isArray(v) ? (v.length + ' item(s)') : typeof v === 'object' ? '…' : String(v).replace(/T\d{2}:\d{2}:\d{2}(\.\d+)?(\+00:00|Z)?$/, '').slice(0, 60);
+  const det = el('details', { class: 'small', style: 'margin-top:4px', ontoggle: async e => {
+    if (!e.target.open || det.dataset.loaded) return; det.dataset.loaded = '1';
+    const { data, error } = await SB.from('smo_cases').select('history').eq('id', c.id).maybeSingle();
+    if (error) { box.textContent = 'Could not load: ' + error.message; return; }
+    const H = ((data && data.history) || []).slice().reverse();
+    box.replaceChildren(...H.map(h => el('div', { style: 'border-bottom:1px solid var(--line);padding:2px 0' }, el('b', {}, fmtDate(h.at)), ' · ' + (h.by || '') + ' · ',
+      h.what ? h.what : Object.entries(h.changed || {}).filter(([k]) => !['field_conf', 'attachments', 'smo_rec', 'last_smo_at', 'sub_status'].includes(k)).map(([k, x]) => (NAME[k] || k) + ': ' + val(x.from) + ' → ' + val(x.to)).join(' · ') || 'files / readings updated')));
+    if (!H.length) box.textContent = 'No changes yet.';
+  } }, el('summary', {}, '🕘 Case history'), box);
+  return det;
+}
+// ✓ Booking confirmed / seen by doctor (the short Stage 2 form – for providers we reach by WhatsApp or phone)
+function smoBookingDialog(t, c) {
+  const F = {}; const today = new Date().toISOString().slice(0, 10);
+  const inp = (k, label, type, v) => el('label', {}, label, F[k] = el('input', { type: type || 'text', dir: 'auto', style: 'width:100%', value: v ?? (c[k] || '') }));
+  openDialog('✓ Booking – ' + t.no, [el('div', { class: 'g2' },
+      inp('booking_confirmed_at', 'Booking confirmed on', 'date', c.booking_confirmed_at || today), inp('appointment_at', 'Appointment date', 'date'),
+      inp('doctor', 'Doctor name'), inp('specialty', 'Doctor specialty'),
+      el('label', {}, 'Second party', F.provider = el('select', { style: 'width:100%' }, [...new Set([c.provider || '', ...SMO_PROVIDERS])].filter(Boolean).map(x => opt(x, x, c.provider || 'HealPath')))), inp('provider_ref', 'Their reference (optional)'),
+      inp('seen_at', 'Seen by doctor on (when known)', 'date')),
+    el('p', { class: 'small muted' }, 'For HealPath emails these dates fill by themselves; use this for providers reached by WhatsApp or phone. Every change is kept in the case history.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      e.target.disabled = true; const ch = {};
+      for (const [k, x] of Object.entries(F)) { const v = x.value.trim() || null; if ((c[k] || null) !== v) ch[k] = v; }
+      if (ch.booking_confirmed_at && !c.sent_at) ch.sent_at = new Date(ch.booking_confirmed_at + 'T09:00:00Z').toISOString();
+      if (ch.booking_confirmed_at && ['Draft', 'Sent to SMO'].includes(c.status)) ch.status = 'Waiting for SMO';
+      try { if (Object.keys(ch).length) await smoSave(t, ch); closeDialog(); toast('Saved'); } catch (x) { e.target.disabled = false; toast('Not saved: ' + (x.message || x)); }
+    } }, 'Save')], 'min(700px,calc(100vw - 16px))');
+}
+// case estimate + approved part (Partial) – with the suggestion from the medicines' usual cost
+async function smoEstimateDialog(t, c) {
+  const est = el('input', { type: 'number', min: 0, style: 'width:100%', value: c.estimate_amount ?? '' }), part = el('input', { type: 'number', min: 0, style: 'width:100%', value: c.approved_part ?? '' });
+  const sug = el('div', { class: 'small muted' }, 'Working out a suggestion from the requested medicines…');
+  const fee = el('input', { type: 'number', min: 0, style: 'width:100%', value: c.fee_amount ?? '' });
+  openDialog('💰 Case estimate – ' + t.no, [el('div', { class: 'g2' }, el('label', {}, 'Case estimate (EGP, the whole case)', est), el('label', {}, 'Approved part (EGP, only for Partial)', part), el('label', {}, 'SMO fee (EGP, optional)', fee)), sug,
+    el('p', { class: 'small muted' }, 'Saving = the estimate when our decision after SMO is Rejected; estimate − the approved part when Partial; 0 when Approved or Pending. It is an estimate of cost avoided, not cash.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      e.target.disabled = true; const num = x => x.value === '' ? null : Math.max(0, +x.value);
+      const ch = {}; if (num(est) !== (c.estimate_amount == null ? null : +c.estimate_amount)) { ch.estimate_amount = num(est); ch.field_conf = { ...(c.field_conf || {}), estimate_amount: 'confirmed by ' + me() + ' ' + new Date().toISOString().slice(0, 10) }; }
+      if (num(part) !== (c.approved_part == null ? null : +c.approved_part)) ch.approved_part = num(part);
+      if (num(fee) !== (c.fee_amount == null ? null : +c.fee_amount)) ch.fee_amount = num(fee);
+      try { if (Object.keys(ch).length) await smoSave(t, ch); closeDialog(); toast('Saved'); } catch (x) { e.target.disabled = false; toast('Not saved: ' + (x.message || x)); }
+    } }, 'Save')]);
+  try { const r = await smoEstimate(t);
+    sug.replaceChildren(r.lines.length ? el('span', {}, 'Suggested from the medicines: ', el('b', {}, fmtEgp(r.amount) + ' EGP'), ' (' + r.lines.filter(x => x.monthly).map(x => x.name + ' ' + fmtEgp(x.monthly) + ' × ' + x.months).join(' · ') + ')' + (r.missing.length ? ' · no usual price for: ' + r.missing.join(', ') : '') + ' ',
+      r.amount ? el('button', { class: 'btn sm', type: 'button', onclick: () => { est.value = r.amount; } }, 'Use') : null) : 'No validated medicines on this ticket – type the estimate (e.g. the procedure cost).');
+  } catch (x) { sug.textContent = 'Suggestion not available: ' + (x.message || x); }
+}
+// 🩺 New SMO case – from WhatsApp, a phone call, a Portal request, a client (NASCO) or any inquiry. Paste the text: the fields fill
+// themselves (ID / Diagnosis / Required, mobile, name), the member's details come from i-CARE and the GlobeMed files. From a
+// ticket: the case opens on that ticket. Without one: a new ticket (tag SMO) holds the text and the files. No duplicates.
+function smoNewDialog(t0) {
+  if (!me()) return askName();
+  if (t0 && SMO.byTicket.get(t0.no)) return smoCaseDialog(t0);
+  const F = {}, conf = {}, dirty = new Set(), extra = [];
+  const P0 = t0 ? smoPrefill(t0, null, {}) : null;
+  const inp = (k, label, area) => { F[k] = el(area ? 'textarea' : 'input', area ? { rows: 2, dir: 'auto', style: 'width:100%' } : { type: 'text', dir: 'auto', style: 'width:100%' }); conf[k] = el('span', { class: 'small', style: 'font-weight:400' });
+    F[k].addEventListener('input', () => { dirty.add(k); conf[k].textContent = ''; if (k === 'member') memberLookup(); }); return el('label', {}, el('span', {}, label, ' ', conf[k]), F[k]); };
+  const paste = el('textarea', { rows: 5, dir: 'auto', style: 'width:100%', placeholder: 'Paste the WhatsApp message / the case text here, e.g.\nID: 11223344\nDiagnosis: IBS and gastritis\nRequired: unjustified protocol (…)' });
+  const channel = el('select', { style: 'width:100%' }, SMO_CHANNELS.map(x => opt(x, x, t0 ? (isPortal(t0) ? 'Portal' : t0.mcc ? 'Phone' : 'Email') : 'WhatsApp')));
+  const provider = el('select', { style: 'width:100%' }, SMO_PROVIDERS.map(x => opt(x, x, 'HealPath')));
+  const reason = el('select', { style: 'width:100%' }, SMO_REASONS.map(x => opt(x, x, 'Unjustified protocol')));
+  const urgent = el('input', { type: 'checkbox', style: 'width:auto' }), sentNow = el('input', { type: 'checkbox', style: 'width:auto' });
+  const dupBox = el('div', { class: 'small' }), info = el('div', { class: 'small muted' });
+  const set = (k, v, how) => { if (!v || dirty.has(k)) return; F[k].value = v; conf[k].textContent = how === 'review' ? '· check' : how ? '· ' + how : ''; conf[k].style.color = how === 'review' ? '#8a5200' : 'var(--muted)'; };
+  const fromPaste = () => { const p = smoParsePaste(paste.value);
+    for (const k of ['member', 'name', 'mobile', 'holder', 'diagnosis', 'medicines', 'required']) set(k, p[k], p.conf[k] === 'review' ? 'review' : 'from the text');
+    if (p.reason) reason.value = p.reason; if (p.urgent) urgent.checked = true; memberLookup(); };
+  paste.addEventListener('input', () => { clearTimeout(paste._t); paste._t = setTimeout(fromPaste, 250); });
+  // the member: i-CARE (any ticket of the member already checked) + the GlobeMed files; and the duplicate check
+  let lookFor = '';
+  async function memberLookup() {
+    const card = normDigits(F.member.value).replace(/\D/g, ''); if (card === lookFor) return; lookFor = card; dupBox.replaceChildren(); info.textContent = '';
+    if (!/^\d{6,10}$/.test(card)) return;
+    const tk = [...DB.tickets.values()].filter(x => x.member === card && x.icare && x.icare.admin).sort((a, b) => a.icare.at < b.icare.at ? 1 : -1)[0];
+    const a = (tk && tk.icare.admin) || {}; set('name', a.name, 'i-CARE'); set('mobile', phoneLocal(a.mobile || ''), 'i-CARE'); set('holder', a.holder, 'i-CARE');
+    try { const h = await loadHistory(card); const x = h && (h.find(r => r.contract) || h[0]); if (x && lookFor === card) { set('name', x.member_name, 'GlobeMed files'); set('holder', x.policy_holder, 'GlobeMed files'); } } catch { }
+    info.textContent = tk ? 'Member found in i-CARE (' + tk.no + ').' : 'Not checked in i-CARE yet – the i-CARE reader is asked when the case is created; mobile and holder fill in by themselves.';
+    const now = Date.now(), dup = SMO.all.filter(c => c.member === card && (c.status !== 'Closed' || now - Date.parse(c.created_at) < 60 * 864e5) && (!t0 || c.ticket !== t0.no));
+    if (dup.length) dupBox.replaceChildren(el('div', { style: 'color:var(--bad,#b0281c);font-weight:600' }, '⚠ This member already has ' + dup.length + ' SMO case(s): '),
+      ...dup.slice(0, 3).map(c => el('div', {}, (c.ticket ? el('a', { href: '#/t/' + c.ticket, onclick: closeDialog }, c.ticket) : 'register row') + ' · ' + smoStage(c) + ' · ' + (c.condition || '') + (c.sent_at ? ' · sent ' + String(c.sent_at).slice(0, 10) : ''))),
+      el('div', { class: 'muted' }, 'Open that case instead, or press Create only if this is really a new case.'));
+  }
+  const fileIn = el('input', { type: 'file', multiple: true, hidden: true, onchange: e => { for (const f of e.target.files) extra.push(f); e.target.value = ''; drawFiles(); } });
+  const fl = el('div', { class: 'small' });
+  const drawFiles = () => fl.replaceChildren(...extra.map((f, i) => el('div', { style: 'display:flex;gap:8px;align-items:center' }, '📎 ' + f.name + ' (' + fmtSize(f.size) + ')', el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 6px', onclick: () => { extra.splice(i, 1); drawFiles(); } }, '✕'))),
+    el('div', { class: 'row', style: 'gap:8px;align-items:center' }, el('button', { class: 'btn sm', type: 'button', onclick: () => fileIn.click() }, '＋ Add files'), el('span', { class: 'muted' }, 'or drop / paste files (WhatsApp pictures, reports) here')), fileIn);
+  const drop = el('div', { style: 'border:1px dashed var(--line);border-radius:8px;padding:6px 8px' }, el('b', { class: 'small' }, 'Files from the client'), fl);
+  drop.addEventListener('dragover', e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); drop.style.background = 'var(--ok-bg)'; } });
+  drop.addEventListener('dragleave', () => { drop.style.background = ''; });
+  drop.addEventListener('drop', e => { const x = [...((e.dataTransfer && e.dataTransfer.files) || [])]; drop.style.background = ''; if (!x.length) return; e.preventDefault(); extra.push(...x); drawFiles(); });
+  const onPaste = e => { if (e.target === paste) return; const x = [...((e.clipboardData && e.clipboardData.items) || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (!x.length) return; e.preventDefault();
+    extra.push(...x.map(f => /^image\.\w+$/.test(f.name) ? new File([f], 'whatsapp-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + '.' + ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')), { type: f.type }) : f)); drawFiles(); };
+  openDialog('🩺 New SMO case' + (t0 ? ' – ' + t0.no : ''), [
+    el('label', {}, 'Paste the case text (WhatsApp / email / notes) – the fields below fill by themselves', paste),
+    el('div', { class: 'g2' }, el('label', {}, 'Came by', channel), el('label', {}, 'Second party', provider)),
+    el('div', { class: 'g2' }, inp('member', 'Card no. (ID) *'), inp('name', 'Adherent name'), inp('mobile', 'Mobile (Tel)'), inp('holder', 'Policy holder')), info, dupBox,
+    inp('diagnosis', 'Diagnosis / condition'), inp('medicines', 'Requested medicines / service', true),
+    el('div', { class: 'g2' }, el('label', {}, 'Reason of SMO', reason), inp('required', 'Required (what we ask the doctor)', true)),
+    el('div', { class: 'row', style: 'gap:16px;flex-wrap:wrap' }, el('label', { style: 'display:flex;gap:6px;align-items:center' }, urgent, 'Urgent'), el('label', { style: 'display:flex;gap:6px;align-items:center' }, sentNow, 'Already sent to the second party (e.g. by WhatsApp)')),
+    drop, el('p', { class: 'small muted' }, t0 ? 'The case opens on this ticket. Nothing is sent – to email SMO use "Send to SMO" afterwards.' : 'A new ticket (tag SMO) holds the text and the files; the case opens on it. Nothing is sent – to email SMO use "Send to SMO" afterwards.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      const v = k => F[k].value.trim(), card = normDigits(v('member')).replace(/\D/g, '');
+      if (!/^\d{6,10}$/.test(card)) { F.member.focus(); return toast('The card number (ID) is needed'); }
+      if (dupBox.childNodes.length && !confirm('This member already has an SMO case. Create a NEW case anyway?')) return;
+      e.target.disabled = true;
+      try {
+        let no = t0 && t0.no;
+        if (!no) {
+          no = await createManual({ subject: 'SMO case – ' + card + (v('diagnosis') ? ' – ' + v('diagnosis').slice(0, 60) : ''), requester: { name: channel.value + (v('name') ? ' – ' + v('name') : ''), email: '' }, member: card, memberName: v('name'), type: DB.settings.general.defaultType, priority: urgent.checked && (DB.settings.priorities || []).includes('Urgent') ? 'Urgent' : DB.settings.general.defaultPriority, group: DB.settings.general.defaultGroup || '', agent: me(), tags: ['SMO'] }, '', me());
+        }
+        const fl2 = []; for (const f of extra) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(f.name)}`; await FS.write(p, f); fl2.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
+        if (paste.value.trim() || fl2.length) await emit('note', no, { html: '<b>SMO case – ' + esc(channel.value) + '</b>' + (paste.value.trim() ? '<br>' + textToHtml(paste.value.trim()) : ''), atts: fl2 });
+        const fc = {}; for (const k of ['member', 'diagnosis', 'required']) if (/check/.test(conf[k].textContent)) fc[k === 'diagnosis' ? 'condition' : k] = 'review';
+        const row = { ticket: no, member: card, member_name: v('name'), mobile: phoneLocal(v('mobile')), holder: v('holder'), condition: v('diagnosis'), request: v('medicines'), reason: reason.value, notes: v('required') ? 'Required: ' + v('required') : '', provider: provider.value, channel: channel.value, urgent: urgent.checked,
+          status: sentNow.checked ? 'Sent to SMO' : 'Draft', sent_at: sentNow.checked ? new Date().toISOString() : null, handler: me(), source: 'helpdesk', created_by: me(), updated_by: me(), field_conf: fc };
+        const { error } = await SB.from('smo_cases').insert(row); if (error) throw new Error(error.message);
+        await emit('note', no, { auto: true, html: '<b>SMO case opened</b> (' + esc(channel.value) + '): ' + esc([card, v('diagnosis'), reason.value].filter(Boolean).join(' · ')) });
+        const tk = DB.tickets.get(no); if (tk && !tk.icare) icareAsk(tk).catch(() => { });
+        await loadSmo(true); closeDialog(); toast('SMO case opened – ' + no); if (!t0) location.hash = '#/t/' + no;
+      } catch (x) { e.target.disabled = false; toast('Not created: ' + (x.message || x)); }
+    } }, 'Create SMO case')], 'min(820px,calc(100vw - 16px))');
+  const dlg = $('#dlg'); dlg.addEventListener('paste', onPaste); dlg.addEventListener('close', () => dlg.removeEventListener('paste', onPaste), { once: true });
+  drawFiles();
+  if (P0) { for (const k of ['member', 'name', 'mobile', 'holder', 'diagnosis', 'medicines']) set(k, P0[k].v, SMO_SRC[P0[k].src] || ''); F.required.value = SMO_REQUIRED['Unjustified protocol']; memberLookup(); }
+  reason.addEventListener('change', () => { if (!dirty.has('required')) F.required.value = SMO_REQUIRED[reason.value] != null ? SMO_REQUIRED[reason.value] : ''; });
+  if (!P0) F.required.value = SMO_REQUIRED['Unjustified protocol'];
+  setTimeout(() => paste.focus(), 50);
+}
 function smoPanel(t) {
   const c = SMO.byTicket.get(t.no), hint = c ? [] : smoHint(t);
-  const past = /^\d{6,10}$/.test(String(t.member || '')) ? SMO.all.filter(x => x.member === t.member && x.ticket !== t.no) : [];   // the member's earlier SMO cases (register / other tickets)
-  const pastLine = past.length ? el('div', { class: 'small muted' }, 'Earlier SMO for this member: ' + past.slice(0, 3).map(x => (x.sent_at ? String(x.sent_at).slice(0, 10) + ' ' : '') + (x.condition || '') + ' – ' + (x.outcome || x.status)).join(' · ') + (past.length > 3 ? ' · +' + (past.length - 3) : '')) : null;
-  if (!c && !hint.length && !past.length && !ticketParties(t).some(a => isSmoAddr(a))) return el('div', { class: 'small', style: 'margin:6px 0' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Open an SMO case for this ticket (prepare the email to SMO)', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'));
+  const past = /^\d{6,10}$/.test(String(t.member || '')) ? SMO.all.filter(x => x.member === t.member && x.ticket !== t.no && !(x.linked_tickets || []).includes(t.no)) : [];   // the member's earlier SMO cases (register / other tickets)
+  const pastLine = past.length ? el('div', { class: 'small muted' }, 'Earlier SMO for this member: ' + past.slice(0, 3).map(x => (x.sent_at ? String(x.sent_at).slice(0, 10) + ' ' : '') + (x.condition || '') + ' – ' + (x.outcome || smoStage(x))).join(' · ') + (past.length > 3 ? ' · +' + (past.length - 3) : '')) : null;
+  if (!c && !hint.length && !past.length && !ticketParties(t).some(a => isSmoAddr(a))) return el('div', { class: 'small row', style: 'margin:6px 0;gap:6px' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Prepare the email to SMO', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'), el('button', { class: 'btn sm ghost', type: 'button', title: 'Open an SMO case for this ticket (WhatsApp / phone / provider)', onclick: () => smoNewDialog(t) }, 'New SMO case'));
   if (!c) return [el('h3', {}, 'SMO (HealPath)'), el('div', { class: 'decbox' },
     el('div', { class: 'small', style: 'color:#8a5200' }, '🩺 Probably needs SMO: ' + (hint.length ? hint.join(' · ') : 'SMO is on the emails – the case appears within 2 minutes') + '. A suggestion only – you decide.'), pastLine,
-    el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'), el('button', { class: 'btn sm', type: 'button', onclick: () => smoCaseDialog(t) }, 'Open case only')))];
+    el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => smoSendDialog(t) }, '🩺 Send to SMO…'), el('button', { class: 'btn sm', type: 'button', onclick: () => smoNewDialog(t) }, 'New SMO case (WhatsApp / phone)…')))];
   const now = Date.now(), days = c.sent_at ? Math.round(((c.replied_at ? Date.parse(c.replied_at) : now) - Date.parse(c.sent_at)) / 864e5) : null;
   const rem = smoReminderDue(c, now), mis = smoMismatch(c), att = smoAttention(c, now), rec = c.smo_rec && c.smo_rec.recommendation ? c.smo_rec : null;
   const review = (field, label, value, onOk) => (c.field_conf || {})[field] === 'review' ? el('span', { class: 'small', style: 'color:#8a5200' }, ' · ' + label + ' needs review ', canEditSmo() ? el('button', { class: 'btn sm', type: 'button', style: 'padding:0 6px', onclick: onOk || (() => smoConfirm(t, c, field)) }, '✓ Confirm') : null) : null;
-  const steps = ['Sent to SMO', 'Waiting for SMO', 'SMO replied', 'Decision recorded', 'Closed'], at = steps.indexOf(c.status);
+  const stage = smoStage(c), at = SMO_STAGES.indexOf(stage);
   const D = c.our_decision && DECISIONS[c.our_decision] ? DECISIONS[c.our_decision] : null;
-  const files = (c.attachments || []);
+  const F = smoCaseFiles(t, c), sav = smoSaving(c);
+  const fileLi = (a, what) => el('li', {}, a.path ? el('a', { href: '#', dir: 'auto', onclick: async e => { e.preventDefault(); try { window.open(await fileUrl(a.path), '_blank', 'noopener'); } catch { toast('File not available'); } } }, a.name) : a.name, ' · ' + fmtSize(+a.size || 0) + ' · ' + fmtDay(a.at) + (what ? ' · ' + what : '') + (a.ticket && a.ticket !== t.no ? ' · ' + a.ticket : ''));
   return [el('h3', {}, 'SMO (HealPath)'), el('div', { class: 'decbox' },
-    el('div', { class: 'small', style: 'display:flex;gap:4px;flex-wrap:wrap' }, steps.map((s, i) => el('span', { class: 'pill', style: 'font-size:11px;padding:1px 6px;' + (i < at ? 'background:var(--ok-bg)' : i === at ? 'background:var(--accent);color:#fff' : 'opacity:.55') }, s))),
-    el('div', { class: 'small', style: 'margin-top:4px' }, c.sub_status && SMO_SUB[c.sub_status] ? SMO_SUB[c.sub_status] : '', c.appointment_at ? ' · appointment ' + c.appointment_at : '', c.sent_at ? ' · sent ' + fmtDate(c.sent_at) : '', c.replied_at ? ' · report ' + fmtDate(c.replied_at) : '', days != null ? ' · ' + days + ' day(s)' + (c.replied_at ? '' : ' waiting') + (days > SMO_REMIND_DAYS && !c.replied_at ? ' (over 7)' : '') : ''),
+    el('div', { class: 'small', style: 'display:flex;gap:4px;flex-wrap:wrap' }, SMO_STAGES.map((s, i) => el('span', { class: 'pill', style: 'font-size:11px;padding:1px 6px;' + (i < at ? 'background:var(--ok-bg)' : i === at ? 'background:var(--accent);color:#fff' : 'opacity:.55') }, s))),
+    el('div', { class: 'small', style: 'margin-top:4px;display:flex;gap:6px;flex-wrap:wrap' }, el('span', { class: 'chip' }, c.channel || 'Email'), c.provider ? el('span', { class: 'chip' }, c.provider) : null, c.urgent ? el('span', { class: 'chip c-bad' }, 'Urgent') : null,
+      (c.linked_tickets || []).length ? el('span', { class: 'chip' }, 'also ', ...c.linked_tickets.map(n => el('a', { href: '#/t/' + n, style: 'margin-left:4px' }, n))) : null),
+    el('div', { class: 'small', style: 'margin-top:4px' }, c.sub_status && SMO_SUB[c.sub_status] ? SMO_SUB[c.sub_status] : '', c.sent_at ? ' · sent ' + fmtDate(c.sent_at) : '', c.booking_confirmed_at ? ' · booking ' + c.booking_confirmed_at : '', c.appointment_at ? ' · appointment ' + c.appointment_at : '', c.seen_at ? ' · seen ' + c.seen_at : '', c.replied_at ? ' · report ' + fmtDate(c.replied_at) : '', days != null ? ' · ' + days + ' day(s)' + (c.replied_at ? '' : ' waiting') + (days > SMO_REMIND_DAYS && !c.replied_at ? ' (over 7)' : '') : '',
+      c.doctor ? ' · ' + c.doctor + (c.specialty ? ' (' + c.specialty + ')' : '') : ''),
     c.reopened_at ? el('div', { class: 'small', style: 'color:#8a5200' }, '↻ Reopened ' + fmtDate(c.reopened_at) + ': ' + (c.reopen_why || '')) : null,
     att ? el('div', { class: 'small', style: 'color:#8a5200;font-weight:600' }, '⚑ ' + att) : null,
     // the SMO outcome next to OUR decision
@@ -2628,16 +2863,27 @@ function smoPanel(t) {
         c.our_decision_at ? el('div', { class: 'muted' }, (c.our_decision_by || '') + ' · ' + fmtDate(c.our_decision_at)) : c.replied_at ? el('div', { class: 'muted' }, 'Use the Decision buttons below (Approved / Partial / Pending / Rejected), then reply to the client') : null,
         c.client_replied_at ? el('div', { class: 'muted' }, 'client answered ' + fmtDate(c.client_replied_at)) : null)),
     mis ? el('div', { class: 'small', style: 'color:var(--bad,#b0281c);font-weight:600;margin-top:4px' }, '⚠ ' + mis + ' – a Supervisor / Admin reviews') : null,
-    c.condition || c.reason ? el('div', { class: 'small muted', style: 'margin-top:4px' }, [c.condition, c.reason, c.provider].filter(Boolean).join(' · '), review('condition', 'diagnosis')) : null,
-    +c.amount_requested || +c.amount_approved || +c.fee_amount ? el('div', { class: 'small muted' }, 'Monthly requested ' + fmtEgp(+c.amount_requested || 0) + ' · approved ' + fmtEgp(+c.amount_approved || 0) + (c.months ? ' · ' + c.months + ' month(s)' : '') + (+c.fee_amount ? ' · SMO fee ' + fmtEgp(+c.fee_amount) : '')) : null,
-    files.length ? el('details', { class: 'small', style: 'margin-top:4px' }, el('summary', {}, '📎 ' + files.length + ' file(s) – ' + files.filter(a => a.dir === 'from SMO').length + ' from SMO, ' + files.filter(a => a.dir !== 'from SMO').length + ' sent'),
-      el('ul', { style: 'margin:4px 0;padding-left:18px' }, files.map(a => el('li', {}, a.path ? el('a', { href: '#', onclick: async e => { e.preventDefault(); try { window.open(await fileUrl(a.path), '_blank', 'noopener'); } catch { toast('File not available'); } } }, a.name) : a.name, ' · ' + fmtSize(+a.size || 0) + ' · ' + (a.dir === 'from SMO' ? (a.kind === 'invoice' ? 'SMO invoice' : 'from SMO') : 'sent to SMO') + ' · ' + fmtDate(a.at))))) : null,
+    c.condition || c.reason ? el('div', { class: 'small muted', style: 'margin-top:4px' }, [c.condition, c.reason].filter(Boolean).join(' · '), review('condition', 'diagnosis')) : null,
+    // estimate and saving
+    el('div', { class: 'small', style: 'margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:6px' },
+      el('div', { class: 'row', style: 'justify-content:space-between;gap:6px' }, el('span', {}, el('span', { class: 'muted' }, 'Case estimate '), el('b', {}, c.estimate_amount != null ? fmtEgp(+c.estimate_amount) + ' EGP' : '—'), c.approved_part != null ? el('span', { class: 'muted' }, ' · approved part ' + fmtEgp(+c.approved_part)) : null,
+        el('span', { class: 'muted' }, ' · saving '), el('b', { style: sav ? 'color:#1b7344' : '' }, fmtEgp(sav) + ' EGP'), +c.fee_amount ? el('span', { class: 'muted' }, ' · SMO fee ' + fmtEgp(+c.fee_amount)) : null),
+        canEditSmo() ? el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 6px', onclick: () => smoEstimateDialog(t, c) }, c.estimate_amount != null ? 'Change' : 'Set estimate…') : null),
+      el('div', { class: 'muted' }, smoSavingText(c))),
+    // files: the SMO report first, then the client's files, then what we sent
+    el('div', { class: 'small', style: 'margin-top:6px' },
+      F.report.length ? el('div', {}, el('b', {}, '📄 SMO report'), el('ul', { style: 'margin:2px 0;padding-left:18px' }, F.report.map(a => fileLi(a, '')))) : null,
+      el('details', { open: F.client.length <= 4 }, el('summary', {}, '📎 Client files (' + F.client.length + ')' + (F.sent.length ? ' · sent to SMO (' + F.sent.length + ')' : '') + (F.smoOther.length ? ' · other SMO files (' + F.smoOther.length + ')' : '')),
+        el('ul', { style: 'margin:2px 0;padding-left:18px' }, F.client.map(a => fileLi(a, '')), F.sent.map(a => fileLi(a, 'sent to SMO')), F.smoOther.map(a => fileLi(a, a.kind === 'invoice' ? 'SMO invoice' : 'from SMO'))),
+        el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 6px', onclick: e => { e.target.disabled = true; smoZip(t, c).catch(x => toast(x.message || x)).finally(() => { e.target.disabled = false; }); } }, '⬇ Case folder (zip)'))),
+    smoHistoryBox(c),
     pastLine,
     el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' },
       rem ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => smoRemindDialog(t, c) }, '⏰ Remind SMO…') : null,
+      ['New', 'Sent to second party', 'Booking confirmed', 'Seen by doctor'].includes(stage) ? el('button', { class: 'btn sm' + (stage === 'Sent to second party' ? ' primary' : ''), type: 'button', onclick: () => smoBookingDialog(t, c) }, stage === 'Booking confirmed' ? '✓ Seen by doctor / booking…' : '✓ Booking confirmed…') : null,
       el('button', { class: 'btn sm', type: 'button', onclick: () => smoSendDialog(t) }, c.sent_at ? '✉ Email SMO…' : '🩺 Send to SMO…'),
       el('button', { class: 'btn sm', type: 'button', onclick: () => smoCaseDialog(t) }, 'Edit case'),
-      canClose() && c.status !== 'Closed' ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { const r = prompt('Close this SMO case by hand – reason:'); if (r === null) return; try { await portalCall({ action: 'smo_case_close', ticket: t.no, reason: r }); await loadSmo(true); toast('SMO case closed'); } catch (x) { toast(x.message || x); } } }, 'Close case') : null))];
+      canClose() && c.status !== 'Closed' ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { const r = prompt('Close this SMO case by hand – reason:'); if (r === null) return; try { await portalCall({ action: 'smo_case_close', ticket: c.ticket, reason: r }); await loadSmo(true); toast('SMO case closed'); } catch (x) { toast(x.message || x); } } }, 'Close case') : null))];
 }
 const canEditSmo = () => !!ME;
 // confirm / correct the SMO recommendation read from the report
@@ -2656,6 +2902,9 @@ function smoCaseDialog(t) {
   const sel2 = (k, label, list) => el('label', {}, label, F[k] = el('select', { style: 'width:100%' }, [...new Set([c[k] || '', ...list])].map(x => opt(x, x || '—', c[k] || ''))));
   openDialog('🩺 SMO case – ' + t.no, [el('div', { class: 'g2' },
       sel2('status', 'Status', SMO_STATUSES), sel2('outcome', 'SMO outcome', SMO_OUTCOMES),
+      sel2('channel', 'Came by', SMO_CHANNELS), inp('booking_confirmed_at', 'Booking confirmed', 'date'),
+      inp('appointment_at', 'Appointment', 'date'), inp('seen_at', 'Seen by doctor', 'date'),
+      inp('estimate_amount', 'Case estimate (EGP)', 'number'), inp('approved_part', 'Approved part (EGP, for Partial)', 'number'),
       inp('condition', 'Diagnosis / condition'), sel2('reason', 'Reason for SMO', SMO_REASONS),
       inp('request', 'Request (medicine / service)'), sel2('provider', 'SMO provider', SMO_PROVIDERS),
       inp('doctor', 'Doctor'), inp('specialty', 'Specialty'),
@@ -2665,7 +2914,7 @@ function smoCaseDialog(t) {
     el('p', { class: 'small muted' }, 'Sent / replied dates fill by themselves from the SMO emails. Every change is kept in the case history. "Estimated cost avoided" = monthly requested − approved, × months (rejected after SMO: all of it).')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       e.target.disabled = true; const ch = {};
-      for (const [k, x] of Object.entries(F)) { let v = x.value.trim(); if (['amount_requested', 'amount_approved', 'months'].includes(k)) v = v === '' ? null : +v; if ((c[k] ?? '') !== (v ?? '') && !(c[k] == null && v === '')) ch[k] = v; }
+      for (const [k, x] of Object.entries(F)) { let v = x.value.trim(); if (['amount_requested', 'amount_approved', 'months', 'estimate_amount', 'approved_part'].includes(k)) v = v === '' ? null : +v; if (/_at$/.test(k) && v === '') v = null; if ((c[k] ?? '') !== (v ?? '') && !(c[k] == null && v === '')) ch[k] = v; }
       if (!c.handler && !ch.handler) ch.handler = me();
       try { if (Object.keys(ch).length || !c.id) await smoSave(t, ch); closeDialog(); toast('SMO case saved'); } catch (x) { e.target.disabled = false; toast('Not saved: ' + (x.message || x)); }
     } }, 'Save')], 'min(760px,calc(100vw - 16px))');
@@ -2722,7 +2971,7 @@ function smoEmailHtml(f) {
 // the ticket's files that go to SMO: every document and content picture the client sent (signatures / logos / tiny icons left out)
 function smoFilesOf(t) {
   const seen = new Set(), out = [];
-  for (const m of t.msgs.filter(m => m.kind === 'in').sort((a, b) => a.at < b.at ? -1 : 1)) for (const a of (m.atts || [])) {
+  for (const m of t.msgs.filter(m => m.kind === 'in' || (m.kind === 'note' && (m.atts || []).length)).sort((a, b) => a.at < b.at ? -1 : 1)) for (const a of (m.atts || [])) {   // notes: files the team added (WhatsApp pictures)
     if (!a.path || seen.has(a.path) || +a.size < 2500) continue; seen.add(a.path);
     if (isPic(a) ? picHidden(a) : a.cls === 'ignore') continue;
     out.push({ ...a, at: m.at });
@@ -2869,19 +3118,30 @@ function smoView() {
         tile('Needs attention', S.filter(x => smoAttention(x, Date.now())).length, S.filter(x => x.reminder).length + ' reminder(s) due · ' + S.filter(x => x.status === 'SMO replied').length + ' without our decision · ' + S.filter(x => x.status === 'Decision recorded').length + ' client not answered'),
         tile('SMO vs our decision', S.filter(x => x.mismatch).length + ' differ', S.filter(x => x.our_decision).length + ' with our decision'),
         tile('SMO outcome', acc + rej ? Math.round(rej / (acc + rej) * 100) + '% rejected' : '—', acc + ' accepted · ' + rej + ' rejected · ' + S.filter(x => x.outcome === 'Member refused SMO').length + ' member refused'),
-        tile('Cost avoided – SMO', fmtEgp(smoAv), 'needs the monthly amounts on each case'),
+        tile('Saving – SMO', fmtEgp(smoAv), S.filter(x => x.estimate_amount != null).length + ' case(s) with an estimate · ' + S.filter(x => x.estimate_amount == null && x.status !== 'Draft').length + ' without'),
+        tile('By stage', S.filter(x => x.stage !== 'Closed').length + ' open', SMO_STAGES.map(s => [s, S.filter(x => x.stage === s).length]).filter(x => x[1]).map(([s, n]) => s + ' ' + n).join(' · ')),
         tile('Cost avoided – our validation', fmtEgp(valAv), CA.length + ' refused item(s)' + (unpriced ? ' · ' + unpriced + ' without a price' : '')),
         tile('Decisions', Object.values(decTot).reduce((a, b) => a + b, 0), Object.entries(decTot).map(([k, v]) => (k === 'Partially approved' ? 'Partial' : k) + ' ' + v).join(' · '))),
       el('div', { class: 'row', style: 'gap:18px;flex-wrap:wrap;align-items:flex-start' },
         bars('SMO cases by month', sumBy(S, x => String(x.sent_at || x.created_at).slice(0, 7), () => 1).map(([k, v]) => [k, v])),
+        bars('By channel', group(S, x => x.channel || 'Email')), bars('By stage', group(S, 'stage')),
+        bars('Saving by month (SMO)', sumBy(S.filter(x => +x.avoided), x => String(x.our_decision_at || x.replied_at || x.sent_at || x.created_at).slice(0, 7), x => x.avoided).map(([k, v]) => [k, v, fmtEgp(v)])),
+        bars('Saving by reason (SMO)', sumBy(S.filter(x => +x.avoided), x => x.reason || '—', x => x.avoided).map(([k, v]) => [k, v, fmtEgp(v)])),
+        bars('Turnaround: sent → report (days)', group(ans, x => { const n = +x.days; return n <= 3 ? '0–3' : n <= 7 ? '4–7' : n <= 14 ? '8–14' : '15+'; })),
         bars('By diagnosis', group(S, 'condition')), bars('By reason', group(S, 'reason')), bars('By SMO provider', group(S, 'provider')),
         bars('By policy holder', group(S, 'holder')), bars('By handler', group(S, x => String(x.handler || '').trim().toLowerCase().replace(/^./, c => c.toUpperCase()))),
         bars('Cost avoided by month (validation)', sumBy(CA, x => String(x.decided_at).slice(0, 7), x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
         bars('Cost avoided by reason (validation)', sumBy(CA, x => FL[x.final] || x.final, x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
         bars('Decisions by month', Object.entries(R.decisions).sort().map(([m, o]) => [m, Object.values(o).reduce((a, b) => a + b, 0), Object.entries(o).map(([k, v]) => (k[0]) + v).join(' ')]))),
-      el('h3', {}, 'SMO cases'),
-      el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ['Ticket', 'Member', 'Diagnosis', 'Reason', 'Status', 'SMO says', 'Our decision', 'Sent', 'Days', 'Attention', 'Avoided', 'Handler'].map(h => el('th', {}, h)))),
-        el('tbody', {}, S.slice(0, 300).map(x => el('tr', {}, el('td', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : '—'), el('td', {}, x.member_name || x.member || ''), el('td', {}, x.condition || ''), el('td', {}, x.reason || ''), el('td', {}, x.status), el('td', {}, x.outcome || (x.smo_rec && x.smo_rec.recommendation ? SMO_REC[x.smo_rec.recommendation] + (x.smo_rec.confirmed ? '' : ' (to confirm)') : '')), el('td', { style: x.mismatch ? 'color:var(--bad,#b0281c);font-weight:600' : '' }, (x.our_decision || '') + (x.mismatch ? ' ⚠' : '')), el('td', {}, x.sent_at ? fmtDate(x.sent_at) : ''), el('td', {}, String(x.days ?? '')), el('td', { class: 'small' }, smoAttention(x, Date.now())), el('td', {}, x.avoided ? fmtEgp(x.avoided) : ''), el('td', {}, x.handler || '')))))),
+      (() => { const A = S.map(x => [x, smoAttention(x, Date.now())]).filter(x => x[1]); if (!A.length) return el('p', { class: 'small muted' }, '✓ No SMO case needs attention.');
+        const kind = s => /^opened|not sent/.test(s) ? 'Not sent yet' : /not confirmed/.test(s) ? 'Not confirmed yet' : /^reminder/.test(s) ? 'Confirmed / sent – no report (reminder due)' : /record our decision/.test(s) ? 'Report received – no decision' : /answer the client/.test(s) ? 'Decision made – client not answered' : 'Other';
+        const G = new Map(); for (const [x, s] of A) { const k = kind(s); if (!G.has(k)) G.set(k, []); G.get(k).push([x, s]); }
+        return el('div', {}, el('h3', {}, '⚑ Needs attention (' + A.length + ')'), ...[...G.entries()].map(([k, L]) => el('details', { open: L.length <= 8 }, el('summary', { class: 'small' }, el('b', {}, k + ' – ' + L.length)),
+          el('ul', { class: 'small', style: 'margin:2px 0;padding-left:18px' }, L.map(([x, s]) => el('li', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : 'register', ' · ' + (x.member_name || x.member || '') + ' · ' + (x.condition || '') + ' · ' + s))))));
+      })(),
+      el('h3', {}, 'SMO register'),
+      el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ['Ticket', 'Member', 'Came by', 'Diagnosis', 'Reason', 'Stage', 'SMO says', 'Our decision', 'Sent', 'Days', 'Attention', 'Estimate', 'Saving', 'Files', 'Handler'].map(h => el('th', {}, h)))),
+        el('tbody', {}, S.slice(0, 300).map(x => el('tr', {}, el('td', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : '—'), el('td', {}, x.member_name || x.member || ''), el('td', {}, (x.channel || 'Email') + (x.urgent ? ' · urgent' : '')), el('td', {}, x.condition || ''), el('td', {}, x.reason || ''), el('td', {}, x.stage || x.status), el('td', {}, x.outcome || (x.smo_rec && x.smo_rec.recommendation ? SMO_REC[x.smo_rec.recommendation] + (x.smo_rec.confirmed ? '' : ' (to confirm)') : '')), el('td', { style: x.mismatch ? 'color:var(--bad,#b0281c);font-weight:600' : '' }, (x.our_decision || '') + (x.mismatch ? ' ⚠' : '')), el('td', {}, x.sent_at ? fmtDate(x.sent_at) : ''), el('td', {}, String(x.days ?? '')), el('td', { class: 'small' }, smoAttention(x, Date.now())), el('td', {}, x.estimate_amount != null ? fmtEgp(+x.estimate_amount) : ''), el('td', {}, x.avoided ? fmtEgp(x.avoided) : ''), el('td', { class: 'small', title: [x.files_client, x.files_smo].filter(Boolean).join(' | ') }, (x.attachments || []).length ? (x.attachments || []).length + (x.files_smo && /report/i.test(x.files_smo) ? ' · report' : '') : ''), el('td', {}, x.handler || '')))))),
       el('p', { class: 'small muted' }, 'Cost avoided is an ESTIMATE, not cash. Validation: each item our team did not approve (not covered, not covered for the diagnosis, not medically justified) × the usual monthly cost of that medicine in the GlobeMed files × the months asked (1–12); the same member and medicine count once a year; alternatives, acute items and pending items count 0. SMO: rejected after SMO = monthly requested × months; accepted for less = the difference × months.'));
   };
   const load = async (exp) => {
@@ -2894,7 +3154,7 @@ function smoView() {
       { name: 'Decisions by month', rows: Object.entries(R.decisions).sort().map(([m, o]) => ({ Month: m, ...o })) }]); };
   const isAdm = ME && ME.role === 'admin';
   const rTo = el('input', { type: 'text', dir: 'ltr', placeholder: 'name@sarwa.life; …', style: 'min-width:260px' });
-  root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel'), el('button', { class: 'btn primary', type: 'button', title: 'Send this report now to the saved recipients – nothing else changes', onclick: () => sendNowDialog('smo', { from: new Date(fromIn.value).toISOString(), to: new Date(toIn.value).toISOString() }) }, '✉ Send now'), sendNowStatus('smo')),
+  root.append(el('h2', {}, '📊 SMO & savings'), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('button', { class: 'btn', type: 'button', onclick: () => smoNewDialog(null) }, '🩺 New SMO case'), 'From ', fromIn, ' to ', toIn, el('button', { class: 'btn primary', type: 'button', onclick: () => load() }, 'Show'), el('button', { class: 'btn', type: 'button', onclick: exportX }, '⬇ Excel'), el('button', { class: 'btn primary', type: 'button', title: 'Send this report now to the saved recipients – nothing else changes', onclick: () => sendNowDialog('smo', { from: new Date(fromIn.value).toISOString(), to: new Date(toIn.value).toISOString() }) }, '✉ Send now'), sendNowStatus('smo')),
     out, isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Monthly email (internal)'), el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'To ', rTo, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { try { await portalCall({ action: 'smo_report_config', to: rTo.value }); toast('Saved – sent on the 1st at 07:00 Cairo'); } catch (x) { toast(x.message || x); } } }, 'Save')), el('p', { class: 'small muted' }, 'Internal @sarwa.life / @sarwa.insurance addresses only. Last month\'s SMO cases and cost avoided, two Excel files.')) : null,
     isAdm ? el('details', { style: 'margin-top:12px' }, el('summary', {}, 'SMO cases from past emails (once, admin)'),
       el('p', { class: 'small muted' }, 'Builds the SMO case of every ticket that already has emails to / from @healpath.care (status, dates, files, our decision) – the same rules as for new emails. You see the list first; nothing is sent, no ticket changes. Running it again changes nothing.'),
@@ -7111,7 +7371,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-01a';
+const APP_VERSION = '2026-12-01b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
@@ -7129,6 +7389,7 @@ setInterval(checkVersion, 5 * 60000); window.addEventListener('focus', checkVers
    ===================================================================== */
 $('#searchForm').addEventListener('submit', e => { e.preventDefault(); const q = $('#q').value.trim(); location.hash = '#/tickets?view=all' + (q ? '&q=' + encodeURIComponent(q) : ''); });
 $('#newBtn').onclick = () => DB ? newTicketDialog() : toast('Sign in first');
+$('#newSmoBtn').onclick = () => DB ? smoNewDialog(null) : toast('Sign in first');
 $('#newMailBtn').onclick = () => DB ? newEmailDialog() : toast('Sign in first');
 $('#meBtn').onclick = () => accountDialog();
 $('#meBtn').onkeydown = e => { if (e.key === 'Enter') accountDialog(); };
