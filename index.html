@@ -2670,32 +2670,180 @@ function smoCaseDialog(t) {
       try { if (Object.keys(ch).length || !c.id) await smoSave(t, ch); closeDialog(); toast('SMO case saved'); } catch (x) { e.target.disabled = false; toast('Not saved: ' + (x.message || x)); }
     } }, 'Save')], 'min(760px,calc(100vw - 16px))');
 }
-// the email to SMO: case details + the ticket's own files; a person checks the text and the recipients, then sends (Outlook queue)
+// ---- the email to SMO (1 Dec 2026): every field fills by itself – i-CARE, the validation, the member's GlobeMed files, the AI
+// reading of the ticket's files (diagnosis, medicines), the text read from pictures – each field shows where it came from. A
+// person checks, can change anything, adds files (button, drag and drop, paste) and presses Send. Nothing goes by itself. ----
+const SMO_SUBJECTS = ['Chronic Validation and optimization', 'Urgent Inpatient SMO', 'SMO Consultation'];
+const SMO_REQUIRED = {
+  'Unjustified protocol': 'unjustified protocol (protocol is not followed up chronically, need validation whether it is a suitable and medically justified protocol or not)',
+  'Unjustified procedure': 'unjustified procedure (need validation of the medical necessity of the requested procedure)',
+  'Suspected abuser': 'suspected misuse (need validation of the diagnosis and of the need for the requested medications)',
+  'Uncovered procedure': 'uncovered procedure (need a medical opinion on the requested procedure and its alternatives)',
+  'Reimbursement (advanced protocol)': 'reimbursement of an advanced protocol (need validation whether it is suitable and medically justified)',
+  'General consultation': 'consultation and medical opinion on the current treatment plan',
+  'Other': ''
+};
+const SMO_SRC = { icare: 'i-CARE', validation: 'validation', ai: 'read from the files – check', ocr: 'picture text – check', history: 'GlobeMed files', ticket: 'ticket', case: 'SMO case', typed: 'typed', default: 'usual text' };
+// pure (tested): every field = the first value found, in this order of trust, with its source
+function smoPrefill(t, h, o) {
+  t = t || {}; o = o || {};
+  const a = (t.icare && t.icare.admin) || {}, v = t.validation || {}, ai = (t.aiRead && t.aiRead.data) || {}, c = o.case || {}, ocr = o.ocr || {}, rd = o.read || {};
+  const names = list => [...new Set((list || []).map(x => String((x && typeof x === 'object' ? x.name || x.item : x) || '').trim()).filter(Boolean))];
+  const pick = (...xs) => { for (const [val, src] of xs) { const s = (Array.isArray(val) ? val.join(', ') : String(val == null ? '' : val)).trim(); if (s) return { v: s, src }; } return { v: '', src: '' }; };
+  const card = s => (String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).match(/\b\d{8}\b/) || [''])[0];
+  const mob = s => { const d = String(s || '').replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/\D/g, '').replace(/^20(?=1\d{9}$)/, '0'); return /^01[0125]\d{8}$/.test(d) ? d : ''; };
+  const reason = String(c.reason || '').trim() || 'Unjustified protocol';
+  return {
+    member: pick([card(t.member), 'ticket'], [card(a.individual), 'icare'], [card(ai.member), 'ai'], [card(rd.member), 'ai'], [card(ocr.card), 'ocr']),
+    name: pick([a.name, 'icare'], [t.memberName, 'ticket'], [h && h.member_name, 'history'], [ai.memberName, 'ai'], [rd.memberName, 'ai']),
+    mobile: pick([mob(t.mobile), 'ticket'], [mob(a.mobile), 'icare'], [mob(c.mobile), 'case'], [mob(rd.mobile), 'ai']),
+    holder: pick([a.holder, 'icare'], [v.holder, 'validation'], [o.holder, 'history'], [h && h.policy_holder, 'history'], [c.holder, 'case']),
+    contract: pick([a.contract, 'icare'], [v.contract, 'validation'], [h && h.contract, 'history'], [c.contract, 'case']),
+    diagnosis: pick([v.diagnosis, 'validation'], [c.condition, 'case'], [ai.diagnosis, 'ai'], [rd.diagnosis, 'ai']),
+    medicines: pick([names(v.result), 'validation'], [c.request, 'case'], [names(ai.items), 'ai'], [names(rd.medicines), 'ai'], [ocr.medicines, 'ocr']),
+    reason: { v: reason, src: c.reason ? 'case' : 'default' },
+    required: { v: SMO_REQUIRED[reason] != null ? SMO_REQUIRED[reason] : reason, src: 'default' }
+  };
+}
+const smoSubject = (type, card, no) => (type || SMO_SUBJECTS[0]) + ' (' + (card || '…') + ')' + (no ? ' [' + no + ']' : '');
+// pure (tested): the email in the team's own format (as sent to HealPath until now), every value escaped
+function smoEmailHtml(f) {
+  const li = (k, v) => String(v || '').trim() ? '<li><b>' + k + ':</b> <span dir="auto">' + esc(String(v).trim()) + '</span></li>' : '';
+  const cell = 'border:1px solid #000;padding:2px 12px;text-align:center;font-weight:bold';
+  const row = (k, v) => '<tr><td style="' + cell + '">' + k + '</td><td style="' + cell + '" dir="auto">' + esc(String(v || '').trim()) + '</td></tr>';
+  return '<div style="font-family:Arial,sans-serif;font-size:11pt"><b>Dear Team,<br>Greetings,</b><br><br>' +
+    (f.urgent ? '<b style="color:#b0281c">URGENT – kindly handle today.</b><br>' : '') +
+    'Kindly arrange the <b>Consultation</b> for the below case:<ul>' + li('ID', f.member) + li('Diagnosis', f.diagnosis) + li('Requested medicines / service', f.medicines) + li('Required', f.required) + '</ul>' +
+    (String(f.note || '').trim() ? '<div dir="auto">' + textToHtml(String(f.note).trim()) + '</div><br>' : '') +
+    '<table style="border-collapse:collapse;margin:8px auto;min-width:60%">' + row('Risk Carrier:', 'Sarwa Life Insurance') + row('Holder Name:', f.holder) + row('Adherent Name:', f.name) + row('Individual Number:', f.member) + row('Insured Mobile Number:', f.mobile) + '</table><br>' +
+    'The prescription and the medical reports are attached.<br><br>Please accept our highest respect and appreciation,<br>' +
+    (f.ref ? '<div style="color:#666;font-size:9pt">Our reference: ' + esc(f.ref) + '</div>' : '') + '</div>';
+}
+// the ticket's files that go to SMO: every document and content picture the client sent (signatures / logos / tiny icons left out)
+function smoFilesOf(t) {
+  const seen = new Set(), out = [];
+  for (const m of t.msgs.filter(m => m.kind === 'in').sort((a, b) => a.at < b.at ? -1 : 1)) for (const a of (m.atts || [])) {
+    if (!a.path || seen.has(a.path) || +a.size < 2500) continue; seen.add(a.path);
+    if (isPic(a) ? picHidden(a) : a.cls === 'ignore') continue;
+    out.push({ ...a, at: m.at });
+  }
+  return out;
+}
+const SMO_FILL_PROMPT = 'These files belong to a medical insurance request (prescription, claim form, medical reports, lab results, scans, WhatsApp screenshots; Arabic and/or English, printed or handwritten). Return ONLY a JSON object: {"member":"8-digit insurance card number or empty","memberName":"patient name or empty","mobile":"Egyptian mobile 01xxxxxxxxx or empty","diagnosis":"the diagnosis / condition, short, in English","medicines":["each requested medicine (trade name + strength) or the requested procedure / service"],"confidence":0.0}. Write only what is in the files, and leave empty what is not written.';
+const SMO_READ = new Map();   // ticket + files -> what the AI read (once per session; the values are saved on the SMO case when sent)
+async function smoReadFiles(t, files) {
+  const list = files.filter(a => /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(attMime(a))).slice(0, 10);
+  if (!list.length) throw new Error('No picture or PDF to read');
+  const key = t.no + '|' + list.map(a => a.path).sort().join('|'); if (SMO_READ.has(key)) return SMO_READ.get(key);
+  const r = await AI.extract(list.map(a => ({ path: a.path, mime: attMime(a) })), SMO_FILL_PROMPT);
+  const out = { member: String(r.member || ''), memberName: String(r.memberName || '').slice(0, 120), mobile: String(r.mobile || ''), diagnosis: String(r.diagnosis || '').slice(0, 200), medicines: (Array.isArray(r.medicines) ? r.medicines : String(r.medicines || '').split(/[,\n]/)).map(x => String(x).trim()).filter(Boolean).slice(0, 25), confidence: +r.confidence || 0 };
+  SMO_READ.set(key, out); return out;
+}
 function smoSendDialog(t) {
   const addr = (DB.settings.smo && DB.settings.smo.address) || 'smo@' + SMO_DOMAIN;
-  const v = t.validation || {}, items = (v.result || []).map(x => x.name).filter(Boolean);
-  const files = filesOf(t); const pick = new Set(files.map(a => a.path));
+  const c0 = SMO.byTicket.get(t.no) || {};
+  const files = smoFilesOf(t); const pick = new Set(files.map(a => a.path)); const extra = [];   // extra: files added here (button / drop / paste)
+  const MAX_TOTAL = 20 * 1048576;
+  const ocrOf = () => { const o = files.map(a => IMGOCR.get(picFp(a))).filter(x => x && x.state === 'done'); return { card: (o.find(x => x.card) || {}).card || '', medicines: o.map(x => x.medicines).filter(Boolean).join(', ') }; };
+  let H = null, RD = null; const dirty = new Set(), F = {}, chip = {};
+  const fieldBox = (k, label, kind) => { chip[k] = el('span', { class: 'small muted', style: 'font-weight:400' });
+    F[k] = kind === 'area' ? el('textarea', { rows: 2, dir: 'auto', style: 'width:100%' }) : el('input', { type: 'text', dir: 'auto', style: 'width:100%' });
+    F[k].addEventListener('input', () => { dirty.add(k); chip[k].textContent = '· ' + SMO_SRC.typed; chip[k].style.color = ''; preview(); });
+    return el('label', {}, el('span', {}, label, ' ', chip[k]), F[k]); };
   const to = el('input', { type: 'text', dir: 'ltr', value: addr, style: 'width:100%' }), cc = el('input', { type: 'text', dir: 'ltr', value: '', placeholder: 'optional', style: 'width:100%' });
-  const subj = el('input', { type: 'text', dir: 'auto', style: 'width:100%', value: 'SMO request – ' + (t.memberName || 'member') + ' – ' + (t.member || '') + ' [' + t.no + ']' });
-  const why = el('input', { type: 'text', dir: 'auto', style: 'width:100%', value: (SMO.byTicket.get(t.no) || {}).reason || 'Unjustified protocol' });
-  const body = el('textarea', { rows: 12, dir: 'auto', style: 'width:100%' }, ['Dear SMO team,', '', 'Kindly review the following case and send us your report:', '',
-    'Member: ' + (t.memberName || '…') + ' – card no. ' + (t.member || '…'), 'Mobile: ' + (t.mobile || '…'), 'Policy holder: ' + (v.holder || '…') + (v.contract ? ' – contract ' + v.contract : ''),
-    'Diagnosis: ' + (v.diagnosis || '…'), 'Requested medicines / service: ' + (items.length ? items.join(', ') : '…'), 'Reason for SMO: {{reason}}', '', 'The prescription and the medical reports are attached.', '', 'Our reference: ' + t.no].join('\n'));
-  const fl = el('div', { class: 'small' }, files.length ? files.map(a => el('label', { class: 'row', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: true, onchange: e => e.target.checked ? pick.add(a.path) : pick.delete(a.path) }), a.name + ' (' + fmtSize(+a.size || 0) + ')')) : 'No files in this ticket');
-  openDialog('🩺 Send to SMO – ' + t.no, [el('label', {}, 'To', to), el('label', {}, 'Cc', cc), el('label', {}, 'Subject', subj), el('label', {}, 'Reason for SMO', why), el('label', {}, 'Text', body), el('div', {}, el('b', { class: 'small' }, 'Attachments'), fl),
-    el('p', { class: 'small muted' }, 'A new email (not a reply to the client). Outlook sends it; the SMO reply joins this ticket by the ticket number in the subject. Nothing goes until you press Send.')],
+  const type = el('select', { style: 'width:100%' }, SMO_SUBJECTS.map(s => opt(s, s, SMO_SUBJECTS[0])));
+  const urgent = el('input', { type: 'checkbox' }); const subj = el('input', { type: 'text', dir: 'auto', style: 'width:100%' }); let subjDirty = false;
+  subj.addEventListener('input', () => { subjDirty = true; });
+  const reasonSel = el('select', { style: 'width:100%' }, [...new Set([c0.reason || '', ...SMO_REASONS])].filter(Boolean).map(x => opt(x, x, c0.reason || 'Unjustified protocol')));
+  reasonSel.addEventListener('change', () => { if (!dirty.has('required')) { F.required.value = SMO_REQUIRED[reasonSel.value] != null ? SMO_REQUIRED[reasonSel.value] : reasonSel.value; } preview(); });
+  type.addEventListener('change', () => { if (type.value === 'Urgent Inpatient SMO') urgent.checked = true; preview(); });
+  urgent.addEventListener('change', preview);
+  const note = el('textarea', { rows: 2, dir: 'auto', style: 'width:100%', placeholder: 'optional – anything else for the doctor' }); note.addEventListener('input', preview);
+  const status = el('div', { class: 'small', style: 'min-height:18px' });
+  const prev = el('div', { style: 'border:1px solid var(--line);border-radius:8px;padding:10px;max-height:300px;overflow:auto;background:#fff;color:#000' });
+  const val = k => (F[k] ? F[k].value.trim() : '');
+  function preview() {
+    if (!subjDirty) subj.value = smoSubject(type.value, val('member'), t.no);
+    prev.innerHTML = smoEmailHtml({ member: val('member'), name: val('name'), mobile: val('mobile'), holder: val('holder'), diagnosis: val('diagnosis'), medicines: val('medicines'), required: val('required'), note: note.value, urgent: urgent.checked, ref: t.no });
+  }
+  function refill() {
+    const P = smoPrefill(t, H, { case: c0, ocr: ocrOf(), read: RD, holder: holderOf(t) });
+    for (const k of ['member', 'name', 'mobile', 'holder', 'diagnosis', 'medicines', 'required']) { if (dirty.has(k)) continue;
+      if (k === 'required' && F.required.value) continue;
+      F[k].value = P[k].v; chip[k].textContent = P[k].v ? '· ' + (SMO_SRC[P[k].src] || P[k].src) : '· not found – type it';
+      chip[k].style.color = !P[k].v ? 'var(--bad,#b0281c)' : /ai|ocr/.test(P[k].src) ? '#8a5200' : ''; }
+    preview();
+  }
+  // files: the ticket's files (tick to send) + files added here
+  const fileRow = (a, on, onChange, onRemove) => el('div', { style: 'display:flex;gap:8px;align-items:center;padding:2px 0' },
+    onChange ? el('input', { type: 'checkbox', checked: on, style: 'width:auto;margin:0', onchange: e => onChange(e.target.checked) }) : el('span', {}, '📎'),
+    a.path ? el('a', { href: '#', dir: 'auto', onclick: async e => { e.preventDefault(); try { window.open(await fileUrl(a.path), '_blank', 'noopener'); } catch { toast('File not available'); } } }, a.name) : el('span', { dir: 'auto' }, a.name),
+    el('span', { class: 'small muted' }, fmtSize(+a.size || 0) + (a.at ? ' · ' + fmtDay(a.at) : '') + (isPic(a) && a.inline ? ' · pasted picture' : '')),
+    onRemove ? el('button', { type: 'button', class: 'btn sm ghost', style: 'padding:0 6px', onclick: onRemove }, '✕') : null);
+  const fileIn = el('input', { type: 'file', multiple: true, hidden: true, onchange: e => { addFiles([...e.target.files]); e.target.value = ''; } });
+  const fl = el('div', { class: 'small' });
+  const total = () => files.filter(a => pick.has(a.path)).reduce((s, a) => s + (+a.size || 0), 0) + extra.reduce((s, f) => s + f.size, 0);
+  function drawFiles() {
+    fl.replaceChildren(
+      ...(files.length ? files.map(a => fileRow(a, pick.has(a.path), on => { on ? pick.add(a.path) : pick.delete(a.path); drawFiles(); })) : [el('div', { class: 'muted' }, 'No files on the ticket.')]),
+      ...extra.map((f, i) => fileRow({ name: f.name, size: f.size }, true, null, () => { extra.splice(i, 1); drawFiles(); })),
+      el('div', { class: 'row', style: 'gap:8px;align-items:center;margin-top:4px' }, el('button', { class: 'btn sm', type: 'button', onclick: () => fileIn.click() }, '＋ Add files'),
+        el('span', { class: 'muted' }, 'or drop / paste files here · ' + fmtSize(total()) + ' of 20 MB')));
+  }
+  function addFiles(list) { for (const f of list) { if (!f || !f.size) continue; if (total() + f.size > MAX_TOTAL) { toast('Too large: the email would be over 20 MB – ' + f.name + ' not added'); continue; } extra.push(f); } drawFiles(); }
+  const drop = el('div', { style: 'border:1px dashed var(--line);border-radius:8px;padding:6px 8px' }, el('b', { class: 'small' }, 'Attachments'), fl, fileIn);
+  drop.addEventListener('dragover', e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); drop.style.background = 'var(--ok-bg)'; } });
+  drop.addEventListener('dragleave', () => { drop.style.background = ''; });
+  drop.addEventListener('drop', e => { const x = [...((e.dataTransfer && e.dataTransfer.files) || [])]; drop.style.background = ''; if (!x.length) return; e.preventDefault(); addFiles(x); });
+  const onPaste = e => { const x = [...((e.clipboardData && e.clipboardData.items) || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (!x.length) return; e.preventDefault(); addFiles(x.map(f => /^image\.\w+$/.test(f.name) ? new File([f], 'screenshot-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + '.' + ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')), { type: f.type }) : f)); };
+  // read the files (AI): only when the diagnosis or the medicines are still missing, or when asked
+  const readBtn = el('button', { class: 'btn sm', type: 'button', onclick: () => readFiles(true) }, '🔎 Read diagnosis & medicines from the files');
+  async function readFiles(manual) {
+    if (!AI.on()) { if (manual) toast('AI reading is switched off (Admin › AI reading)'); return; }
+    const sel = files.filter(a => pick.has(a.path)); if (!sel.length) { if (manual) toast('Tick the files to read'); return; }
+    if (manual) { for (const k of ['diagnosis', 'medicines']) dirty.delete(k); }
+    readBtn.disabled = true; status.style.color = ''; status.textContent = '🔎 Reading ' + Math.min(10, sel.length) + ' file(s) for the diagnosis and the medicines… (up to a minute)';
+    try { RD = await smoReadFiles(t, sel); refill(); status.style.color = '#8a5200'; status.textContent = '✓ Read from the files' + (RD.confidence ? ' (' + Math.round(RD.confidence * 100) + '% sure)' : '') + ' – check the fields marked "read from the files" before sending.'; }
+    catch (x) { status.style.color = 'var(--bad,#b0281c)'; status.textContent = 'Could not read the files: ' + (x.message || x) + ' – type the missing fields.'; }
+    readBtn.disabled = false;
+  }
+  const icareLine = t.icare ? null : el('div', { class: 'small', style: 'color:#8a5200' }, 'i-CARE not checked yet for this member – mobile / holder come from the GlobeMed files. ',
+    /^\d{6,10}$/.test(String(t.member || '')) ? el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 6px', onclick: async e => { e.target.disabled = true; try { await icareAsk(t); toast('Asked the i-CARE reader – the details fill in within about 10 minutes'); } catch (x) { toast(x.message || x); e.target.disabled = false; } } }, 'Check i-CARE now') : null);
+  openDialog('🩺 Send to SMO – ' + t.no, [
+    el('div', { class: 'g2' }, el('label', {}, 'To', to), el('label', {}, 'Cc', cc)),
+    el('div', { class: 'g2' }, el('label', {}, 'Email type', type), el('label', { style: 'display:flex;gap:6px;align-items:center;align-self:end' }, urgent, 'Urgent')),
+    el('label', {}, 'Subject', subj), icareLine,
+    el('div', { class: 'g2' }, fieldBox('member', 'Card no. (ID)'), fieldBox('name', 'Adherent name'), fieldBox('mobile', 'Mobile'), fieldBox('holder', 'Policy holder')),
+    fieldBox('diagnosis', 'Diagnosis'), fieldBox('medicines', 'Requested medicines / service', 'area'),
+    el('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, readBtn), status,
+    el('div', { class: 'g2' }, el('label', {}, 'Reason for SMO', reasonSel), fieldBox('required', 'Required (what we ask the doctor)', 'area')),
+    el('label', {}, 'Note (optional)', note), drop,
+    el('details', { open: true }, el('summary', { class: 'small' }, 'Preview of the email'), prev),
+    el('p', { class: 'small muted' }, 'A new email to SMO (not a reply to the client), in your usual format; your signature is added. Outlook sends it; the SMO reply joins this ticket by the ticket number in the subject. Nothing goes until you press Send.')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       const T = to.value.trim(); if (!/@/.test(T)) return to.focus();
+      const miss = [['member', 'card no.'], ['diagnosis', 'diagnosis'], ['medicines', 'medicines / service']].filter(([k]) => !val(k)).map(([, l]) => l);
+      if (miss.length && !confirm('Missing: ' + miss.join(', ') + '.\nSend anyway?')) return;
       if (!confirm('Send this case to ' + T + '?')) return;
       e.target.disabled = true;
       try {
-        const html = '<div dir="auto" style="font-family:Arial,sans-serif;font-size:11pt">' + textToHtml(body.value.replace('{{reason}}', why.value.trim())) + '<br><br>' + fillPlaceholders(DB.settings.signature.EN || '', t) + '</div>';
-        const outId = await queueReply(t, { to: T, cc: cc.value.trim(), subject: subj.value.trim(), html, files: [], reuseAtts: files.filter(a => pick.has(a.path)), exact: true, newEmail: true, fixedId: 'out_smo_' + t.no.replace(/\W/g, '') + '_' + (((SMO.byTicket.get(t.no) || {}).sent_at ? 'r' + Date.now().toString(36) : '1')) });
-        const c = SMO.byTicket.get(t.no);
-        await smoSave(t, { status: c && SMO_STATUSES.indexOf(c.status) > 1 ? c.status : 'Sent to SMO', reason: why.value.trim() || null, ...(c && c.sent_at ? {} : { sent_at: new Date().toISOString() }), ...(c && c.handler ? {} : { handler: me() }) });
+        const html = smoEmailHtml({ member: val('member'), name: val('name'), mobile: val('mobile'), holder: val('holder'), diagnosis: val('diagnosis'), medicines: val('medicines'), required: val('required'), note: note.value, urgent: urgent.checked, ref: t.no }).replace(/<\/div>$/, '') + fillPlaceholders(DB.settings.signature.EN || '', t) + '</div>';
+        const outId = await queueReply(t, { to: T, cc: cc.value.trim(), subject: subj.value.trim(), html, files: extra, reuseAtts: files.filter(a => pick.has(a.path)), exact: true, newEmail: true, fixedId: 'out_smo_' + t.no.replace(/\W/g, '') + '_' + ((SMO.byTicket.get(t.no) || {}).sent_at ? 'r' + Date.now().toString(36) : '1') });
+        const c = SMO.byTicket.get(t.no), conf = { ...((c && c.field_conf) || {}) };
+        for (const k of ['diagnosis', 'medicines']) if (!dirty.has(k) && /^· (read from|picture)/.test(chip[k].textContent)) conf[k === 'diagnosis' ? 'condition' : 'request'] = 'review';
+        const ch = { status: c && SMO_STATUSES.indexOf(c.status) > 1 ? c.status : 'Sent to SMO', reason: reasonSel.value || null, subject: subj.value.trim(), field_conf: conf, ...(c && c.sent_at ? {} : { sent_at: new Date().toISOString() }), ...(c && c.handler ? {} : { handler: me() }) };
+        for (const [k, col] of [['member', 'member'], ['name', 'member_name'], ['mobile', 'mobile'], ['holder', 'holder'], ['diagnosis', 'condition'], ['medicines', 'request']]) if (val(k) && !(c && c[col])) ch[col] = val(k);
+        if (!(c && c.provider)) ch.provider = /healpath/i.test(T) ? 'HealPath' : 'Other';
+        await smoSave(t, ch);
         closeDialog(); toast('Queued for Outlook (' + outId + ')');
       } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); }
-    } }, 'Send')], 'min(820px,calc(100vw - 16px))');
+    } }, 'Send')], 'min(860px,calc(100vw - 16px))');
+  const dlg = $('#dlg'); dlg.addEventListener('paste', onPaste); dlg.addEventListener('close', () => dlg.removeEventListener('paste', onPaste), { once: true });
+  drawFiles(); refill();
+  // the member's GlobeMed files (holder, contract, name) – then the AI reading if the diagnosis or the medicines are still missing
+  const m = val('member');
+  (/^\d{6,10}$/.test(m) ? loadHistory(m).catch(() => null) : Promise.resolve(null)).then(h => { if (h && h.length) { H = h.find(x => x.contract) || h[0]; if ($('#dlg').open) refill(); } })
+    .then(() => { if ($('#dlg').open && (!val('diagnosis') || !val('medicines'))) readFiles(false); });
 }
 /* ---- SMO & savings dashboard (Supervisor / Admin): one server call, the same numbers as the monthly report ---- */
 function smoView() {
@@ -6963,7 +7111,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-11-30e';
+const APP_VERSION = '2026-12-01a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
