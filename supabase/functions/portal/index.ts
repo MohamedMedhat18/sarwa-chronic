@@ -1022,6 +1022,7 @@ const smoReportFile = (a: any) => /smo[ _-]*report|medical[ _-]*report|final[ _-
 // an attachment that is SMO's signature banner / a logo (never a document)
 function smoBanner(a: any, banners: Set<number>) {
   if (!a || a.hidden || a.cls === 'ignore') return true;
+  if (smoReportFile(a)) return false;   // "<card>_<Name>_SMO_report" is never a banner, whatever its size
   const img = /^image\//.test(String(a.mime || '')) || /\.(png|jpe?g|gif)$/i.test(String(a.name || ''));
   return img && (banners.has(+a.size) || (/^(\d{1,2}|image\d{3})\.png$/i.test(String(a.name || '')) && +a.size < 300000) || +a.size < 15000);
 }

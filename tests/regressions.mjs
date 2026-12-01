@@ -466,4 +466,6 @@ const cardRe = (rbS.match(/const card = (\/\^\\d\{6,10\}\$\/)/) || [])[1], subjR
 ok(!!cardRe && !!subjRe && new RegExp(cardRe.slice(1, -1)).test('22334455') && ('RE: Chronic Validation and optimization ( 22334455)'.match(new RegExp(subjRe.slice(1, -1))) || [])[0] === '22334455', 'SMO linking: the card number regexes are intact and match');
 ok(!/[\x01-\x08\x0b\x0c\x0e-\x1f]/.test(srv) && !/[\x01-\x08\x0b\x0c\x0e-\x1f]/.test(app), 'no control characters in the app or the server (no broken regex)');
 
+ok(!SM.smoBanner({ name: '33445566_Test_SMO_report.jpeg', mime: 'image/jpeg', size: 70000 }, new Set([70000])) && SM.smoBanner({ name: 'x.jpeg', mime: 'image/jpeg', size: 70000 }, new Set([70000])), 'a file named "..._SMO_report" is never taken for the banner, even when its size repeats');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
