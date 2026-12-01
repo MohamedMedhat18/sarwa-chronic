@@ -472,3 +472,10 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   tickets, booking / appointment / seen dates, estimate, approved part, saving, net of the SMO fee, client files, SMO files.
 - **Register import:** reasons are written the same way ("Unjustified Protocol" = "Unjustified protocol"); channel "Register".
 - Migration `20261201090000_smo_register_one.sql` (new columns only; `smo_saving()` gives the same saving in SQL).
+- **One row per case:** an email case takes over the imported register row of the same card (within 60 days) – the register's
+  values stay, the emails add dates, files and the report; the register import fills only the EMPTY fields of a case already on a
+  ticket. A ticket holding only HealPath's automatic reply joins the member's case and never opens one.
+- **Past SMO emails (history import, 1 Dec 2026, approved):** `tools/mail-bridge/Import-SmoHistory.ps1 -CardsFile <local list>
+  -Phase in` then `-Phase out` – read-only in Outlook, through the bridge's own settings. The emails arrive as history (folder
+  "Done"): Closed tickets tagged "Historical Import", no acknowledgement, rules, SLA or reopening; cases built from them are
+  Closed (or the register's status) and never "need attention". Our first sent email of an old thread joins its history ticket.
