@@ -476,4 +476,6 @@ ok(/is\('ticket', null\)\.eq\('member', card\)/.test(rbA) && /cur = near\[0\]\[0
 ok(/await ticketHistorical\(no\) && c\.status !== 'Closed'/.test(rbA) && /d\.historical/.test(grab(srv, 'ticketHistorical')), 'history-import cases (handled in Outlook) are never "needs attention": the register status, else Closed');
 ok(/\.is\('import_key', null\)/.test(srv) && /joinsTicketCase: merged/.test(srv) && /\(hit\[k\] == null \|\| hit\[k\] === ''\)/.test(srv), 'register import: a case already on a ticket gets the register values in its EMPTY fields only – no second row');
 
+ok(/t\.status === 'Closed' && !\(t\.historical && meta\.folder === 'Done'\)/.test(grab(app, 'findThread')), 'history import: our first sent email of an old thread may join its (closed) history ticket – same subject and people; live closed tickets still never take an Outlook email');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -1464,7 +1464,8 @@ function findThread(email, meta, text, dir) {
     const people = new Set(dir === 'out' ? emailsIn([meta.to, meta.cc, email.to, email.cc].join(' ')) : [String(email.fromEmail || '').toLowerCase()]);
     const when = Date.parse(email.date) || Date.now(); let best = null;
     for (const t of DB.tickets.values()) {
-      if (t.mergedInto || t.status === 'Closed' || normSubj(t.subject) !== ns) continue;
+      // a closed ticket only for the history import (1 Dec 2026): our first sent email of an old thread joins its history ticket
+      if (t.mergedInto || (t.status === 'Closed' && !(t.historical && meta.folder === 'Done')) || normSubj(t.subject) !== ns) continue;
       const age = when - Date.parse(t.created); if (age < -86400000 || age > 45 * DAY) continue;
       const theirs = new Set([String(t.requester.email || '').toLowerCase(), ...t.msgs.filter(x => x.kind === 'in').map(x => String(x.fromEmail || '').toLowerCase())]);
       if (![...people].some(p => theirs.has(p))) continue;
@@ -7371,7 +7372,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-01b';
+const APP_VERSION = '2026-12-01c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
