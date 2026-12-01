@@ -461,4 +461,9 @@ const nd = grab(app, 'smoNewDialog');
 ok(/dupBox\.childNodes\.length && !confirm\(/.test(nd) && /source: 'helpdesk'/.test(nd) && /icareAsk\(tk\)/.test(nd) && !/queueReply/.test(nd), 'New SMO case: warns about an open case of the same member, asks i-CARE, sends nothing');
 ok(/'1 client files'/.test(grab(app, 'smoZip')) && /emit\('audit'/.test(grab(app, 'smoZip')), 'case folder (zip): client files / sent / SMO report, audit-logged');
 
+// the card used to join a separate email to its case must really match 8 digits (a shell-escaping slip once made it /^d{6,10}$/)
+const cardRe = (rbS.match(/const card = (\/\^\\d\{6,10\}\$\/)/) || [])[1], subjRe = (rbS.match(/match\((\/\(\?<!\\d\)\\d\{8\}\(\?!\\d\)\/)\)/) || [])[1];
+ok(!!cardRe && !!subjRe && new RegExp(cardRe.slice(1, -1)).test('22334455') && ('RE: Chronic Validation and optimization ( 22334455)'.match(new RegExp(subjRe.slice(1, -1))) || [])[0] === '22334455', 'SMO linking: the card number regexes are intact and match');
+ok(!/[\x01-\x08\x0b\x0c\x0e-\x1f]/.test(srv) && !/[\x01-\x08\x0b\x0c\x0e-\x1f]/.test(app), 'no control characters in the app or the server (no broken regex)');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

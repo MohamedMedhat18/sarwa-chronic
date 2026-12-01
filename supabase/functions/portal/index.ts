@@ -1098,7 +1098,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const { data: cur } = await db.from('smo_cases').select('*').eq('ticket', no).maybeSingle();
   const m = await ticketMember(no);
   if (!cur && (opts.depth || 0) < 2) {   // no case on this ticket yet: the same member's case on another ticket?
-    const card = /^d{6,10}$/.test(String(m.member || '')) ? String(m.member) : (String(c.subject || '').match(/d{8}/) || [''])[0];
+    const card = /^\d{6,10}$/.test(String(m.member || '')) ? String(m.member) : (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0];
     if (card) {
       const since = new Date((Date.parse(c.sent_at || c.last_smo_at || '') || Date.now()) - SMO_SAME_CASE_DAYS * DAY).toISOString();
       const { data: same } = await db.from('smo_cases').select('id,ticket,linked_tickets').eq('member', card).not('ticket', 'is', null).neq('ticket', no).gte('created_at', since).order('created_at', { ascending: false }).limit(1);
@@ -1120,7 +1120,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const keepIfSet = (k: string, v: unknown) => { if (v != null && v !== '' && (!cur || cur[k] == null || cur[k] === '')) auto[k] = v; };
   keepIfSet('subject', c.subject); keepIfSet('handler', c.handler); keepIfSet('provider', 'HealPath');
   for (const k of ['member', 'member_name', 'mobile', 'holder', 'contract', 'condition', 'request']) keepIfSet(k, (m as any)[k]);
-  if (!(m as any).member) keepIfSet('member', (String(c.subject || '').match(/d{8}/) || [''])[0]);   // the card in the subject: "( 11223344)"
+  if (!(m as any).member) keepIfSet('member', (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0]);   // the card in the subject: "( 11223344)"
   keepIfSet('booking_confirmed_at', c.booking_confirmed_at); keepIfSet('seen_at', c.seen_at);   // a date typed by a person is kept
   const conf = { ...((cur && cur.field_conf) || {}) } as Record<string, string>;
   for (const k of ['sent_at', 'replied_at', 'subject', 'member', 'member_name', 'holder', 'contract', 'appointment_at']) if (auto[k] != null && !conf[k]) conf[k] = 'high';
@@ -1132,7 +1132,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const same = cur && Object.entries(auto).every(([k, v]) => k === 'updated_by' || JSON.stringify(norm(cur[k])) === JSON.stringify(norm(v)));
   if (same) return { no, same: true };
   if (cur) { const { error } = await db.from('smo_cases').update(auto).eq('id', cur.id); if (error) throw new Error('smo update ' + no + ': ' + error.message); }
-  else { const { error } = await db.from('smo_cases').insert({ ticket: no, source: 'email', channel: /WGA-|nasco/i.test(String(c.subject || '')) ? 'Client (NASCO)' : 'Email', ...auto }); if (error && !/duplicate key/i.test(error.message)) throw new Error('smo insert ' + no + ': ' + error.message);
+  else { const { error } = await db.from('smo_cases').insert({ ticket: no, source: 'email', channel: /\bWGA-|nasco/i.test(String(c.subject || '')) ? 'Client (NASCO)' : 'Email', ...auto }); if (error && !/duplicate key/i.test(error.message)) throw new Error('smo insert ' + no + ': ' + error.message);
     if (!error) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case opened</b> from the SMO emails in this ticket (${String(c.status).replace(/</g, '&lt;')}). The SMO panel on the right shows the case.` }); }
   if (cur && cur.status !== c.status) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case: ${String(cur.status)} → ${String(c.status)}</b>${c.reopened_at && c.reopened_at !== cur.reopened_at ? ' (reopened: ' + String(c.reopen_why || '') + ')' : ''}` });
   return { no, status: c.status, isNew: !cur };
