@@ -5044,6 +5044,7 @@ async function amlReportDialog() {
 // [kind, text] lines for the ticket: AML and chronic & pre-existing status (exhausted / 90% / 80%), "up to AML" when no combined line
 function limitStatus(c) {
   const out = [], L = (c && c.limits) || []; if (!L.length) return out;
+  if (c.at && limitsStale(c)) out.push(['warn', 'Limits read from i-CARE ' + fmtDate(c.at) + ' (' + ageText(icareAgeMs(c)) + ') – may have changed; being read again']);
   const CL = chronicLimit(L), a = CL.aml;
   if (a) { const lv = limitLevel(a.limit, a.balance);
     if (lv === 'exhausted') out.push(['bad', 'Annual limit (AML) exhausted – المخصص المالي السنوي تم استنفاذه (limit ' + fmtEgp(a.limit) + ', used ' + fmtEgp(a.used) + ')']);
@@ -5315,11 +5316,11 @@ async function icareAsk(t, by) {
 let icareAskAt = 0;
 async function icareAutoAsk() {
   if (!DB || !STORE.connected || Date.now() - icareAskAt < 120000) return; icareAskAt = Date.now();
-  const list = [...DB.tickets.values()].filter(t => openT(t) && !t.mergedInto && /^\d{6,10}$/.test(String(t.member || '')) && !icareFresh(t)).slice(0, 60);
+  const list = [...DB.tickets.values()].filter(t => openT(t) && !t.mergedInto && /^\d{6,10}$/.test(String(t.member || '')) && (!icareFresh(t) || limitsStale(t.icare))).slice(0, 60);
   if (!list.length) return;
   // asked in the last 24 h (waiting, read, not found or failed) = not asked again automatically
-  const { data } = await SB.from('icare_queue').select('ticket,member').in('ticket', list.map(t => t.no)).gte('requested_at', new Date(Date.now() - ICARE_FRESH_MS).toISOString());
-  const asked = new Set((data || []).map(r => r.ticket + '|' + r.member));
+  const { data } = await SB.from('icare_queue').select('ticket,member,requested_at').in('ticket', list.map(t => t.no)).gte('requested_at', new Date(Date.now() - ICARE_FRESH_MS).toISOString());
+  const asked = new Set((data || []).filter(r => { const t = DB.tickets.get(r.ticket); const win = t && t.icare && limitsExhausted(t.icare) ? LIMIT_EXHAUSTED_FRESH_MS : ICARE_FRESH_MS; return Date.now() - Date.parse(r.requested_at) < win; }).map(r => r.ticket + '|' + r.member));
   let n = 0;
   for (const t of list) {
     if (asked.has(t.no + '|' + t.member)) continue;
@@ -5359,6 +5360,24 @@ function icareVsFiles(t, c) {
   return out;
 }
 // the box at the top of Limits: the chronic & pre-existing limit to decide with, its level, and the matching reply when exhausted
+/* ---- i-CARE limits can change after we read them (a claim added, cancelled or reversed): CHR-001290 was read on 30 Nov
+   (Chronic & Pre-existing 10,000 used, 0 left); i-CARE gave back 6,481.60 afterwards, but the closed ticket kept the old reading,
+   shown without a date. Now: the date and age are shown; an old reading is said to be old; a ticket opened with a reading older
+   than 24 h (any status) is read again automatically; "exhausted" replies are offered only on a reading of the last 24 h; open
+   tickets with an exhausted limit are read again every 6 h. ---- */
+const LIMIT_FRESH_MS = 24 * 3600000, LIMIT_EXHAUSTED_FRESH_MS = 6 * 3600000;
+const icareAgeMs = (c, now = Date.now()) => c && c.at ? now - Date.parse(c.at) : Infinity;
+function limitsExhausted(c) {   // pure: the AML or the chronic & pre-existing line is used up in this reading
+  const L = (c && c.limits) || []; if (!L.length) return false; const CL = chronicLimit(L), a = CL.aml;
+  return !!(a && a.balance != null && +a.balance <= 0) || (CL.effective != null && CL.effective <= 0);
+}
+const limitsStale = (c, now = Date.now()) => icareAgeMs(c, now) > (limitsExhausted(c) ? LIMIT_EXHAUSTED_FRESH_MS : LIMIT_FRESH_MS);
+const ageText = ms => ms < 3600000 ? Math.max(1, Math.round(ms / 60000)) + ' min ago' : ms < 48 * 3600000 ? Math.round(ms / 3600000) + ' h ago' : Math.round(ms / 864e5) + ' days ago';
+const ICARE_REREAD = new Set();
+function icareRereadIfOld(t) {   // a person opened the ticket: an old reading is read again (once per ticket and session)
+  if (!t || !t.icare || !limitsStale(t.icare) || ICARE_REREAD.has(t.no) || !/^\d{6,10}$/.test(String(t.member || ''))) return false;
+  ICARE_REREAD.add(t.no); icareAsk(t, 'opened – reading older than ' + (limitsExhausted(t.icare) ? '6' : '24') + ' h').catch(e => console.warn('i-CARE re-read', e.message)); return true;
+}
 function chronicSummary(t, c) {
   const CL = chronicLimit(c.limits || []), a = CL.aml, aLv = a ? limitLevel(a.limit, a.balance) : '', cLv = CL.kind === 'combined' ? limitLevel(CL.limit, CL.balance) : aLv;
   const color = lv => lv === 'exhausted' || lv === 'red' ? 'var(--bad)' : lv === 'amber' ? '#9a6a00' : '#2f8a4f';
@@ -5368,10 +5387,12 @@ function chronicSummary(t, c) {
       : CL.kind === 'aml' ? el('div', { style: 'color:' + color(aLv) }, el('b', {}, 'Chronic & Pre-existing: '), 'no separate limit – covered up to AML, balance = AML balance ' + fmtEgp(CL.effective))
       : el('div', { style: 'color:#8a5200' }, el('b', {}, 'Chronic & Pre-existing: '), 'Not available – no AML or chronic line in the report'),
     amlEx ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⛔ المخصص المالي السنوي تم استنفاذه – Annual limit exhausted') : null,
-    chEx ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⛔ المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد تم استنفاذه') : null,
-    amlEx || chEx ? el('div', { class: 'row', style: 'gap:6px' }, ['AR', 'EN'].map(lg => el('button', { class: 'btn sm', type: 'button', title: 'Put this reply in the reply box – you check it and press Send', onclick: () => useLimitReply(t, amlEx ? 'aml' : 'chronic', lg) }, '✉ Reply (' + (lg === 'AR' ? 'عربي' : 'English') + ')'))) : null);
+    chEx ? el('div', { style: 'color:var(--bad);font-weight:600' }, (limitsStale(c) ? 'As read on ' + fmtDate(c.at) + ': ' : '') + '⛔ المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد تم استنفاذه') : null,
+    c.at ? el('div', { class: 'muted', style: limitsStale(c) ? 'color:#8a5200;font-weight:600' : '' }, (limitsStale(c) ? '⚠ Old reading: ' : 'Read from i-CARE ') + fmtDate(c.at) + ' (' + ageText(icareAgeMs(c)) + ')' + (limitsStale(c) ? ' – i-CARE may have changed since (claims added or reversed). ' + (ICARE_REREAD.has(t.no) ? 'Reading it again now (about 10 min)…' : 'Press "Read from i-CARE".') : '')) : null,
+    (amlEx || chEx) && !limitsStale(c) ? el('div', { class: 'row', style: 'gap:6px' }, ['AR', 'EN'].map(lg => el('button', { class: 'btn sm', type: 'button', title: 'Put this reply in the reply box – you check it and press Send', onclick: () => useLimitReply(t, amlEx ? 'aml' : 'chronic', lg) }, '✉ Reply (' + (lg === 'AR' ? 'عربي' : 'English') + ')'))) : null);
 }
 function icarePanel(t) {
+  icareRereadIfOld(t);
   const c = t.icare; const formName = t.aiRead && t.aiRead.data && t.aiRead.data.memberName;
   const nameWarn = formName && t.memberName && sameName(formName, t.memberName) === false;
   const readNow = el('button', { class: 'btn sm', type: 'button', title: 'The i-CARE reader on the Chronic PC reads this member (read-only): Administrative Info, contract dates and every limit', onclick: async e => { e.target.disabled = true; try { await icareAsk(t, me()); toast('Asked the i-CARE reader – the details arrive on this ticket in about a minute'); } catch (x) { toast(x.message); e.target.disabled = false; } } }, '⚡ Read from i-CARE');
@@ -7186,7 +7207,8 @@ function validationDialog(no) {
     const codes = appr.map(x => x.code).filter(Boolean);
     if (codes.some(c => !MEDCOST.has(c))) loadMedCosts(codes).then(() => { if ($('#dlg').open && box.isConnected) draw(); }).catch(() => { });
     const cost = treatmentCost(R, hist), monthsAsked = Math.max(1, ...appr.map(x => +x.months || 0));
-    const cov = limitCoverage(CL, cost.total, monthsAsked), a = CL.aml, amlEx = !!(a && a.balance != null && +a.balance <= 0);
+    const cov = limitCoverage(CL, cost.total, monthsAsked), a = CL.aml, amlEx = !!(a && a.balance != null && +a.balance <= 0), stale = limitsStale(ic);
+    if (stale) icareRereadIfOld(DB.tickets.get(no) || t);
     const tk = DB.tickets.get(no) || t, lg = tk.lang === 'EN' ? 'EN' : 'AR';
     const reply = (kind, o, label) => el('button', { class: 'btn sm', type: 'button', title: 'Put this reply in the reply box (behind this window) – you check it and press Send', onclick: () => useLimitReply(tk, kind, lg, o) }, '✉ ' + label);
     const partTo = cov.level === 'partial' ? addMonths(V.start, cov.months) : '';
@@ -7194,8 +7216,9 @@ function validationDialog(no) {
       el('div', {}, '💳 ', el('b', {}, CL.kind === 'combined' ? 'Chronic & Pre-existing: ' + fmtEgp(CL.effective) + ' usable' : CL.kind === 'aml' ? 'Chronic & Pre-existing: covered up to AML – ' + fmtEgp(CL.effective) + ' left' : 'Chronic & Pre-existing: not available'),
         el('span', { class: 'muted' }, CL.kind === 'combined' ? ' (combined limit ' + fmtEgp(CL.limit) + ', used ' + fmtEgp(CL.used) + (CL.cappedByAml ? ', capped by the AML balance' : '') + ')' : '') , el('span', { class: 'muted' }, ' · i-CARE ' + fmtDate(ic.fetchedAt || ic.at))),
       appr.length && cost.total > 0 ? el('div', { class: 'muted' }, 'Approved items ≈ ' + fmtEgp(Math.round(cost.total)) + ' EGP / month (estimate, GlobeMed prices, co-payment not deducted)' + (cost.unknown.length ? ' – no price for ' + cost.unknown.join(', ') : '') + (cov.months != null ? ' → the balance covers about ' + cov.months + ' month(s)' : '')) : null,
-      amlEx ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⛔ المخصص المالي السنوي تم استنفاذه – the annual limit (AML) is exhausted ', reply('aml', null, 'AML exhausted reply')) : null,
-      !amlEx && cov.level === 'exhausted' ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⛔ المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد تم استنفاذه ', reply('chronic', null, 'Chronic limit exhausted reply')) : null,
+      stale ? el('div', { style: 'color:#8a5200;font-weight:600' }, '⚠ The limits were read from i-CARE ' + fmtDate(ic.at) + ' (' + ageText(icareAgeMs(ic)) + ') – they are being read again; wait for the new reading before telling the member a limit is used up') : null,
+      amlEx && !stale ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⛔ المخصص المالي السنوي تم استنفاذه – the annual limit (AML) is exhausted ', reply('aml', null, 'AML exhausted reply')) : null,
+      !stale && !amlEx && cov.level === 'exhausted' ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⛔ المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد تم استنفاذه ', reply('chronic', null, 'Chronic limit exhausted reply')) : null,
       cov.level === 'short' ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⚠ The balance (' + fmtEgp(CL.effective) + ') is less than one month of the approved items – decide: partial approval or reject') : null,
       cov.level === 'partial' ? el('div', { style: 'color:#8a5200;font-weight:600' }, '⚠ The balance covers about ' + cov.months + ' of ' + monthsAsked + ' month(s): until about ' + dmy(partTo) + ' ', reply('partial', { from: dmy(V.start), to: dmy(partTo), amount: CL.effective }, 'Partial (balance) reply')) : null);
   }
@@ -7712,7 +7735,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-03a';
+const APP_VERSION = '2026-12-03b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

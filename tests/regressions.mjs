@@ -565,4 +565,15 @@ ok(/the same text went out 2026-12-02 10:05/.test(NR.replyCovered(tMail, f2)), '
 ok(NR.hasMailAddr('A <a@b.co>') && !NR.hasMailAddr('Hala Ahmed') && !NR.hasMailAddr(''), 'an email address vs a name only');
 ok(/if \(!forward && !hasMailAddr\(\[to, cc, bcc\]\.join\(' '\)\) && !ticketHasEmail\(t\)\) throw/.test(grab(app, 'queueReply')) && /if \(!canMail\) opts = \{ \.\.\.opts, noMail: true \}/.test(grab(app, 'pendingDialog')) && /chMail = !overlap && ticketHasEmail\(t\)/.test(app) && /!t\.mergedInto && !replyCovered\(t, m\)/.test(app), 'prevented: no email is queued to a request without an email address (reply box, Pending dialog, queue); "Replies not sent" ignores covered failures');
 
+// ---- 3 Dec 2026: CHR-001290 – limits read on 30 Nov (10,000 used) shown as current; i-CARE gave back 6,481.60 afterwards ----
+const LS = load(app, ['limitKind', 'chronicLimit', 'LIMIT_FRESH_MS', 'icareAgeMs', 'limitsExhausted', 'limitsStale', 'ageText'], '');
+const drcX = d => ({ level: 'Disease Related Condition', desc: 'Combined DRC Limitation for: • Chronic related conditions - Egypt • Pre-existing conditions - Egypt', curr: 'EGP', ...d });
+const old30X = { at: '2026-11-30T12:50:11Z', limits: [{ level: 'AML', desc: 'Annual Maximum Limit', curr: 'EGP', limit: 100000, used: 10312, balance: 89688 }, drcX({ limit: 10000, used: 10000, balance: 0 })] };
+const now3X = Date.parse('2026-12-03T15:30:00Z');
+ok(LS.limitsExhausted(old30X) && LS.limitsStale(old30X, now3X) && LS.ageText(LS.icareAgeMs(old30X, now3X)) === '3 days ago', 'the 30 Nov reading of CHR-001290 (exhausted) is OLD on 3 Dec – said so, read again, no "exhausted" reply offered');
+const freshX = { at: '2026-12-03T15:00:00Z', limits: [{ level: 'AML', desc: 'Annual Maximum Limit', curr: 'EGP', limit: 100000, used: 3830.4, balance: 96169.6 }, drcX({ limit: 10000, used: 3518.4, balance: 6481.6 })] };
+ok(!LS.limitsExhausted(freshX) && !LS.limitsStale(freshX, now3X) && LS.chronicLimit(freshX.limits).effective === 6481.6, 'the new reading: 6,481.60 usable, not exhausted, freshX');
+ok(LS.limitsStale({ at: '2026-12-03T08:00:00Z', limits: old30X.limits }, now3X) && !LS.limitsStale({ at: '2026-12-03T08:00:00Z', limits: freshX.limits }, now3X), 'an exhausted reading is old after 6 h, a normal one after 24 h');
+ok(/icareRereadIfOld\(t\);/.test(grab(app, 'icarePanel')) && /\(amlEx \|\| chEx\) && !limitsStale\(c\)/.test(grab(app, 'chronicSummary')) && /amlEx && !stale \?/.test(app) && /!stale && !amlEx && cov\.level === 'exhausted'/.test(app) && /limitsStale\(t\.icare\)/.test(grab(app, 'icareAutoAsk')), 'opening a ticket with an old reading reads i-CARE again (any status); exhausted replies need a reading of the last 24 h (6 h when exhausted)');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
