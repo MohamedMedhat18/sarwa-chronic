@@ -2374,7 +2374,8 @@ function msgCard(m, t, fromNo) {
         el('button', { class: 'btn sm', type: 'button', title: 'You checked it (portal / Outlook / phone): it leaves Sync failed, your note is kept', onclick: e => portalResolve(e.target, m.jobId) }, 'Mark as resolved'), el('button', { class: 'btn sm', type: 'button', onclick: e => portalJobAction(e.target, 'cancel', m.jobId) }, 'Cancel')) : m.state === 'resolved' && m.note ? el('div', { class: 'small muted', style: 'padding:0 14px 10px 54px' }, '✓ ' + m.note) : null);
   }
   if (m.kind === 'out') {
-    const state = m.state === 'sent' ? el('span', { class: 'pill p-ok' }, 'Sent ' + (m.sentAt ? fmtDate(m.sentAt) : '')) : m.state === 'error' ? el('span', { class: 'pill p-over', title: m.error }, 'Not sent: ' + (m.error || 'error')) : m.state === 'draft' ? el('span', { class: 'pill p-due' }, 'Saved as draft in Outlook') : m.state === 'cancelled' ? el('span', { class: 'pill', title: 'Cancelled before it was sent – nothing went out' }, 'Cancelled – not sent')
+    const covered = m.state === 'error' ? replyCovered(t, m) : '';
+    const state = m.state === 'sent' ? el('span', { class: 'pill p-ok' }, 'Sent ' + (m.sentAt ? fmtDate(m.sentAt) : '')) : covered ? el('span', { class: 'pill', title: 'Outlook: ' + (m.error || '') }, 'Not emailed – ' + covered) : m.state === 'error' ? el('span', { class: 'pill p-over', title: m.error }, 'Not sent: ' + (m.error || 'error')) : m.state === 'draft' ? el('span', { class: 'pill p-due' }, 'Saved as draft in Outlook') : m.state === 'cancelled' ? el('span', { class: 'pill', title: 'Cancelled before it was sent – nothing went out' }, 'Cancelled – not sent')
       : m.sendAt && Date.parse(m.sendAt) > Date.now() ? el('span', { class: 'row', style: 'gap:6px;display:inline-flex' }, el('span', { class: 'pill p-due' }, '🕒 Scheduled for ' + fmtDate(m.sendAt)), el('button', { class: 'btn sm', type: 'button', onclick: e => cancelScheduled(e.target, m) }, 'Cancel sending'))
       : el('span', { class: 'pill p-due' }, 'Waiting for the Outlook PC to send');
     return el('div', { class: 'msg out' },
@@ -2389,7 +2390,7 @@ function msgCard(m, t, fromNo) {
         return miss.length ? el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 12px 54px' },
         el('b', {}, '⚠ Reply All check: NOT received by ' + miss.map(recipText).join('; ')), ' – they were on the email but are not on the reply Outlook sent.',
         el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => sendMissingDialog(t, m, miss) }, 'Send this reply to them only…'), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => recipReviewDialog(t, m, miss) }, '☑ Mark as reviewed…'))) : null; })(),
-      m.state === 'error' ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async () => { await queueReply(t, { to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact }); toast('Queued again'); } }, 'Try again')) : null);
+      m.state === 'error' && !replyCovered(t, m) ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async () => { await queueReply(t, { to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact }); toast('Queued again'); } }, 'Try again')) : null);
   }
   const [main, quoted] = splitQuoted(m.text || '');
   const qBox = quoted ? el('details', { class: 'quoted' }, el('summary', { class: 'small' }, 'Show quoted text'), el('div', { dir: 'auto' }, quoted)) : null;
@@ -3483,6 +3484,7 @@ function dupSendsOf(t) {
   return res;
 }
 async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq }) {
+  if (!forward && !hasMailAddr([to, cc, bcc].join(' ')) && !ticketHasEmail(t)) throw new Error('This request has no email address (' + (t.mcc ? 'Call Center / Info Desk' : 'Portal') + ' request) – answer it through the ' + (t.mcc ? 'Call Center' : 'Portal') + ', nothing was emailed');
   if (!forward) { const dup = recentSameReply(t, to, html); if (dup) throw new Error('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); }
   // Reply All: the Outlook PC keeps Outlook's own Reply All list and adds what is typed here. Only people an agent REMOVED in the
   // reply box are left out (job.removed) – "Try again", reminders and the acknowledgement never remove anyone.
@@ -3695,10 +3697,10 @@ function ticketView(r) {
   function channelBox(t) {
     const p = t.portal; const fin = PORTAL_FINAL.includes(+p.statusCode);
     const overlap = portalMailOverlap(t, toIn.value, ccIn.value);
-    if (chMail === null) chMail = !overlap;   // the portal already emails the broker: our email would be a 2nd copy - off by default
+    if (chMail === null) chMail = !overlap && ticketHasEmail(t);   // the portal already emails the broker / no email address at all (Call Center request): off by default
     const cb = (on, label, set) => el('label', { class: 'row', style: 'gap:6px;align-items:center;font-weight:600;cursor:pointer' }, el('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); drawEditor(); } }), label);
     return [el('div', { class: 'row', style: 'gap:16px;padding:8px 12px 0;flex-wrap:wrap;align-items:center' }, el('span', { class: 'small muted' }, 'Send to:'),
-        cb(chMail, '✉ Email (Reply All)', v => { chMail = v; }),
+        ticketHasEmail(t) ? cb(chMail, '✉ Email (Reply All)', v => { chMail = v; }) : el('span', { class: 'small muted', title: 'This request came without an email address' }, '✉ Email – no email address on this request'),
         cb(chPortal, '⇄ Portal #' + p.requestId + (p.brokerMail ? ' → broker email' : ' → WhatsApp'), v => { chPortal = v; })),
       // email: the same To / Cc boxes and recipients line as any email reply (everyone who receives it, before sending)
       chMail ? [el('div', { class: 'fld' }, el('label', { class: 'small muted' }, 'To'), toIn), el('div', { class: 'fld' }, el('label', { class: 'small muted' }, 'Cc'), ccIn), recipLine, el('div', { class: 'small muted', style: 'padding:4px 12px 0' }, 'Subject: ' + replySubject(t))] : null,
@@ -6238,7 +6240,7 @@ async function sendPendingMail(t, kind, list, opts = {}) {
     return await queuePortal(t, { decision: 'Message', text: txt, missing: String(list || '').split('\n').map(x => x.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), ticketUpdate });
   }
   const lang = t.lang === 'EN' ? 'EN' : 'AR'; const R = replyAllOf(t);
-  if (!R.to) throw new Error('No customer email on this ticket');
+  if (!R.to || (!hasMailAddr(R.to + ' ' + R.cc) && !ticketHasEmail(t))) throw new Error('No customer email on this ticket – ' + (t.mcc ? 'write the request in the reply to the Call Center' : 'no request emailed'));
   const body = textToHtml(PR_TEMPLATES[kind][lang].replace('{{list}}', list || (lang === 'AR' ? '- ' + (PR_AR[pendingReasonOf(t)] || '') : '- ' + pendingReasonOf(t))));
   const sig = fillPlaceholders(DB.settings.signature[lang] || '', t);
   const html = `<div dir="${lang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${body}<br><br>${sig}</div>`;
@@ -6250,6 +6252,8 @@ function pendingDialog(t, preset, opts = {}) {
   const reason = el('select', { style: 'width:100%' }, opt('', '— choose the reason (required) —', ''), PENDING_REASONS.map(r => opt(r, 'Pending – ' + r, PR_LEGACY[preset] || preset || '')));
   const note = el('textarea', { rows: 2, dir: 'auto', style: 'width:100%', placeholder: 'What exactly we wait for (shown in the ticket)' }, opts.note || '');
   const list = el('textarea', { rows: 4, dir: 'auto', style: 'width:100%', placeholder: '- HbA1c (≤ 6 months) ← Galvus Met\n- Lipid profile ← Crestor' }, missingFromValidation(t));
+  const canMail = ticketHasEmail(t) || hasMailAddr((() => { const r = replyAllOf(t); return r.to + ' ' + r.cc; })());
+  if (!canMail) opts = { ...opts, noMail: true };   // no email address (Call Center / Info Desk request): no request email
   const send = el('input', { type: 'checkbox', checked: !opts.noMail });
   const R = replyAllOf(t);
   const mailBox = el('div', { style: 'display:grid;gap:6px' },
@@ -6434,7 +6438,24 @@ const pendingStageOk = t => pendingStage(t);
 // Safeguard for the send cycle: a banner for everyone when replies wait for the Outlook PC longer than 15 minutes (Outlook closed,
 // disconnected, PC off) or when a reply could not be sent (open the ticket › Try again). Checked every poll, at most every 2 minutes.
 const lastOutOf = t => t.msgs.filter(m => m.kind === 'out' && !m.outlook && !m.auto).sort((a, b) => a.at < b.at ? -1 : 1).pop();
-const replyFailed = t => { const m = lastOutOf(t); return !!m && m.state === 'error' && !t.mergedInto; };
+// 3 Dec 2026 (CHR-001585 / CHR-001581): a Call Center / Info Desk request often has NO email address – an email to a name only can
+// never go ("Reply has no recipient"); its answer goes through the Call Center / Portal. Pure (tested).
+const hasMailAddr = s => /[^\s<>;,@"']+@[^\s<>;,@"']+\.[a-z]{2,}/i.test(String(s || ''));
+const ticketHasEmail = t => !!t && (hasMailAddr((t.requester || {}).email) || (t.msgs || []).some(m => m.kind === 'in' && !m.mcc && !m.portal && hasMailAddr(m.fromEmail)));
+// a failed email that is NOT a problem: it could never go (no address on a request without email – answered on the Call Center /
+// Portal), or the same text went out afterwards (by email or on the portal). '' = a real "not sent".
+function replyCovered(t, m) {
+  if (!t || !m || m.kind !== 'out' || m.state !== 'error' || m.portal) return '';
+  const via = t.mcc ? 'Call Center' : 'Portal';
+  if (!hasMailAddr([m.to, m.cc].join(' ')) && !ticketHasEmail(t)) {
+    const p = (t.msgs || []).filter(x => x.kind === 'out' && x.portal && x.state === 'sent').sort((a, b) => a.at < b.at ? -1 : 1).pop();
+    return 'no email address on this request – ' + (p ? 'the answer went through the ' + via + ' (' + String(p.sentAt || p.at).replace('T', ' ').slice(0, 16) + ')' : 'answer it through the ' + via);
+  }
+  const plain = x => String(x.text || x.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const later = (t.msgs || []).find(x => x !== m && x.kind === 'out' && !x.auto && x.state === 'sent' && String(x.sentAt || x.at) >= String(m.at) && plain(x) === plain(m));
+  return later ? 'the same text went out ' + String(later.sentAt || later.at).replace('T', ' ').slice(0, 16) + (later.portal ? ' (' + via + ')' : '') : '';
+}
+const replyFailed = t => { const m = lastOutOf(t); return !!m && m.state === 'error' && !t.mergedInto && !replyCovered(t, m); };
 async function outboxWatch() {
   if (!SB || !STORE.connected || Date.now() - (outboxWatch.at || 0) < 120000) return; outboxWatch.at = Date.now();
   const since = new Date(Date.now() + CLOCK.off - 5 * 60000).toISOString(), since10 = new Date(Date.now() + CLOCK.off - 10 * 60000).toISOString();
@@ -7691,7 +7712,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-02a';
+const APP_VERSION = '2026-12-03a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

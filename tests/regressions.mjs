@@ -550,4 +550,19 @@ OI.outlookInline(at3, [{ name: 'IMAGE004.png', type: 1, inline: true }, { name: 
 ok(at3[0].inline === true && at3[1].inline === false && at3[2].inline === false && OI.outlookInline([{ name: 'a.png', inline: true }], null)[0].inline === true, 'pictures: Outlook\'s own list decides pasted-in-text vs attachment (same names matched in order); no list = unchanged');
 ok(/outlookInline\(flat\.atts, \(opts\.meta \|\| \{\}\)\.atts\)/.test(app) && /const origDefault = \(\) => lsGet\('hd-origview2', '1'\) === '1'/.test(app) && /!placed\.has\(a\.path\)/.test(grab(app, 'origDoc')) && /pics\.length && !origOn\(m\)/.test(app), 'import uses Outlook\'s list; Original view is the team default; pasted pictures the email does not place are added; no picture shown twice');
 
+// ---- 3 Dec 2026: CHR-001585 – an email to a Call Center request with no email address ("Reply has no recipient") ----
+const NR = load(app, ['hasMailAddr', 'ticketHasEmail', 'replyCovered'], '');
+const tInfo = { mcc: { id: 'MCC-1' }, requester: { name: 'Test Member', email: '' }, msgs: [{ kind: 'in', mcc: true, fromEmail: '' }, { kind: 'out', portal: true, state: 'sent', at: '2026-12-02T21:24:58Z', sentAt: '2026-12-02T21:25:24Z', text: 'pharmacy please' }] };
+const failed = { kind: 'out', state: 'error', error: 'Reply has no recipient.', to: 'Test Member', cc: '', at: '2026-12-03T07:41:39Z', html: '<p>request documents</p>' };
+tInfo.msgs.push(failed);
+ok(/no email address on this request – the answer went through the Call Center \(2026-12-02 21:25\)/.test(NR.replyCovered(tInfo, failed)) && !NR.ticketHasEmail(tInfo), 'Info Desk request without email: a failed email is "not emailed – answered through the Call Center", not "not sent"');
+const tMail = { requester: { email: 'client@example.test' }, msgs: [{ kind: 'in', fromEmail: 'client@example.test' }] };
+const f2 = { kind: 'out', state: 'error', error: 'The operation failed.', to: 'client@example.test', at: '2026-12-02T10:00:00Z', html: '<p>Hello  there</p>' };
+tMail.msgs.push(f2);
+ok(NR.replyCovered(tMail, f2) === '', 'a real failure (an email address that did not go) stays "not sent"');
+tMail.msgs.push({ kind: 'out', state: 'sent', at: '2026-12-02T10:05:00Z', sentAt: '2026-12-02T10:05:10Z', html: '<p>Hello there</p>', to: 'client@example.test' });
+ok(/the same text went out 2026-12-02 10:05/.test(NR.replyCovered(tMail, f2)), 'a failed email whose same text went out afterwards is covered (the folder clears)');
+ok(NR.hasMailAddr('A <a@b.co>') && !NR.hasMailAddr('Hala Ahmed') && !NR.hasMailAddr(''), 'an email address vs a name only');
+ok(/if \(!forward && !hasMailAddr\(\[to, cc, bcc\]\.join\(' '\)\) && !ticketHasEmail\(t\)\) throw/.test(grab(app, 'queueReply')) && /if \(!canMail\) opts = \{ \.\.\.opts, noMail: true \}/.test(grab(app, 'pendingDialog')) && /chMail = !overlap && ticketHasEmail\(t\)/.test(app) && /!t\.mergedInto && !replyCovered\(t, m\)/.test(app), 'prevented: no email is queued to a request without an email address (reply box, Pending dialog, queue); "Replies not sent" ignores covered failures');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
