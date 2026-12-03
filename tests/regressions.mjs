@@ -576,4 +576,12 @@ ok(!LS.limitsExhausted(freshX) && !LS.limitsStale(freshX, now3X) && LS.chronicLi
 ok(LS.limitsStale({ at: '2026-12-03T08:00:00Z', limits: old30X.limits }, now3X) && !LS.limitsStale({ at: '2026-12-03T08:00:00Z', limits: freshX.limits }, now3X), 'an exhausted reading is old after 6 h, a normal one after 24 h');
 ok(/icareRereadIfOld\(t\);/.test(grab(app, 'icarePanel')) && /\(amlEx \|\| chEx\) && !limitsStale\(c\)/.test(grab(app, 'chronicSummary')) && /amlEx && !stale \?/.test(app) && /!stale && !amlEx && cov\.level === 'exhausted'/.test(app) && /limitsStale\(t\.icare\)/.test(grab(app, 'icareAutoAsk')), 'opening a ticket with an old reading reads i-CARE again (any status); exhausted replies need a reading of the last 24 h (6 h when exhausted)');
 
+// ---- 3 Dec 2026: i-CARE asks for a one-time code (OTP) – the reader stops, a person signs in once (never got around) ----
+const ib = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
+const OT = new Function(grab(ib, 'OTP_RE') + '\n' + grab(ib, 'isOtpPage') + '\nreturn { isOtpPage };')();
+ok(OT.isOtpPage('OTP Verification Enter OTP: Resend OTP Cancel Secure your account now', '') && OT.isOtpPage('', 'https://x/otpVerification.cfm') && !OT.isOtpPage('User Name : TEST [Log Out] Patient Information', 'https://x/index.cfm'), 'the i-CARE one-time-code page is recognised (text or address)');
+ok(/if \(HEADLESS\) throw new NeedsOtp/.test(grab(ib, 'login')) && (grab(ib, 'login').match(/isOtpPage\(/g) || []).length >= 2 && /process\.exit\(12\)/.test(ib) && !/fill\([^)]*otp/i.test(ib), 'reader: on the code page it stops (exit 12) – before and after the password – and never fills a code itself');
+const sib = fs.readFileSync(path.join(root, 'tools/portal-bridge/Start-IcareBridge.ps1'), 'utf8'), sii = fs.readFileSync(path.join(root, 'tools/portal-bridge/Sign-In-Icare.ps1'), 'utf8');
+ok(/\$code -eq 12\) \{[^\n]*Start-Sleep -Seconds 3600/.test(sib) && /-Visible -Login/.test(sii) && /Stop-ScheduledTask/.test(sii) && /Start-ScheduledTask/.test(sii) && /\[switch\] \$Login/.test(sib), 'one try an hour while a code is needed (no new code every 5 min); Sign-In-Icare.ps1: reader paused, visible window, the person types the code, reader restarted');
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -50,6 +50,12 @@ async function health(state, detail = '') {
 }
 
 class SlowLogin extends Error {}   // the sign-in did not finish in time (i-CARE slow, PC just woke up) – tried again in a few minutes
+// 3 Dec 2026: i-CARE asks for a one-time code (OTP) after the password ("OTP Verification – Enter OTP – Secure your account now").
+// The reader never tries to get past it: it stops (one try an hour, so no new code is sent every 5 minutes) and a PERSON signs in
+// once with Sign-In-Icare.ps1 (the reader's window opens, the person types the code; the session is kept in the reader's profile).
+class NeedsOtp extends Error {}
+const OTP_RE = /OTP\s*Verification|Enter\s*OTP|Resend\s*OTP|one[-\s]?time\s*(pass(word|code)?|code)|رمز\s*التحقق/i;
+const isOtpPage = (text, url) => OTP_RE.test(String(text || '')) || /otpVerification/i.test(String(url || ''));
 // Signed in = the i-CARE home page: "User Name : …", "[Log Out]", the menu – in ANY frame – and no password box. 28 Nov 2026 20:48:
 // the old check (an <a> "Log Out" in the main frame, 25 s) missed a home page that arrived at second 22 after the PC woke up, and
 // called a good sign-in "not accepted" (stopped for an hour). Pure function on the page text (tested in tests/regressions.mjs).
@@ -77,12 +83,14 @@ async function login(page) {
   await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => { throw new SlowLogin('i-CARE did not open (' + safe(e.message) + ')'); });
   // the session saved in the reader's own profile is reused – a new sign-in only when it has really expired
   for (let i = 0; i < 5; i++) { if (await signedIn(page)) { if (await searchReady(page)) return; break; } await sleep(1000); }
+  { const s1 = await pageState(page); if (isOtpPage(s1.text, page.url())) { if (HEADLESS) throw new NeedsOtp('i-CARE asks for a one-time code (OTP) – a person must sign in once on the Chronic PC (Sign-In-Icare.ps1)'); await waitForPerson(page); return; } }
   const pw = page.locator('input[type=password]').first();
-  try { await pw.waitFor({ timeout: 30000 }); } catch { if (await signedIn(page) && await searchReady(page)) return; throw new SlowLogin('the i-CARE sign-in page did not show its form'); }
+  try { await pw.waitFor({ timeout: 30000 }); } catch { if (await signedIn(page) && await searchReady(page)) return; const s0 = await pageState(page); throw new SlowLogin('the i-CARE sign-in page did not show its form' + (s0.text.trim() ? ' – the page shows: ' + safe(norm(s0.text).slice(0, 160)) : ' – the page is empty') + ' [' + safe(page.url()).slice(0, 80) + ']'); }
   await page.locator('input[type=text], input:not([type])').first().fill(USER);
   await pw.fill(PASS); await pw.press('Enter');
   for (let i = 0; i < 90; i++) {   // up to 90 s: i-CARE can be slow, especially right after the PC wakes up
     await sleep(1000);
+    if (i % 3 === 2) { const so = await pageState(page); if (isOtpPage(so.text, page.url())) { if (HEADLESS) throw new NeedsOtp('i-CARE asks for a one-time code (OTP) after the password – a person must sign in once on the Chronic PC (Sign-In-Icare.ps1)'); await waitForPerson(page); return; } }
     if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE' + (i > 25 ? ' (slow: ' + i + ' s)' : '')); return; } throw new SlowLogin('signed in, but Patient Information did not open'); }
   }
   const s = await pageState(page);
@@ -90,6 +98,12 @@ async function login(page) {
   // refused only when the sign-in form is still there AND i-CARE shows an error; anything else is "not finished yet"
   if (s.pw && REFUSED_RE.test(s.text)) throw new Blocked('i-CARE did not accept the sign-in – the page says: ' + safe(norm(s.text).slice(0, 160)));
   throw new SlowLogin('the i-CARE sign-in did not finish in 90 s' + (s.text.trim() ? ' – the page shows: ' + safe(norm(s.text).slice(0, 120)) : ''));
+}
+// the visible sign-in (Sign-In-Icare.ps1): the PERSON types the one-time code in the window; up to 5 minutes
+async function waitForPerson(page) {
+  log('i-CARE asks for a one-time code – waiting for a person to type it in the window (up to 5 min)');
+  for (let i = 0; i < 300; i++) { await sleep(1000); beat = Date.now(); if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE (one-time code entered by a person)'); return; } } }
+  throw new NeedsOtp('the one-time code was not entered within 5 minutes');
 }
 // rows of a page inside the signed-in i-CARE (same origin, the page's own session); null = signed out
 const rowsOf = (page, url) => page.evaluate(async (u) => {
@@ -162,6 +176,7 @@ async function main() {
   const page = ctx.pages()[0] || await ctx.newPage();
   try {
     await login(page);
+    if (process.argv.includes('--login')) { log('sign-in finished – the session is saved for the reader'); await ctx.close(); return; }
     if (test) {   // read-only test of one card number: prints what was found (field names, counts, limits) – nothing is sent
       const r = await readMember(page, String(test).replace(/\D/g, ''));
       const a = r.admin || {};
@@ -198,6 +213,7 @@ async function main() {
   } catch (e) {
     const msg = safe(e.message || e);
     if (e instanceof Blocked) { await health(/no i-CARE account/.test(msg) ? 'no_account' : 'login_failed', msg); log('stopped: needs a person –', msg); await ctx.close().catch(() => { }); process.exit(10); }
+    if (e instanceof NeedsOtp) { await health('login_failed', msg); log('stopped: needs a person –', msg); await ctx.close().catch(() => { }); process.exit(12); }
     if (e instanceof SlowLogin) { await health('unreachable', msg); log('sign-in not finished – trying again in 5 min:', msg); await ctx.close().catch(() => { }); process.exit(11); }
     if (e instanceof Layout) { await health('layout_changed', msg); log('stopped:', msg); await ctx.close().catch(() => { }); process.exit(10); }
     await health('unreachable', msg); log('failed:', msg); await ctx.close().catch(() => { }); process.exit(4);
