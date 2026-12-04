@@ -513,3 +513,48 @@ Email tickets only – never Portal or Info Desk (the Call Center talks to the m
   the GlobeMed files and i-CARE agree.
 - **Pictures:** Outlook's own file list decides pasted-in-text vs attachment; the Original view is the team default; pasted
   pictures the email does not place are added at its end; click = full size; no picture shown twice; Portal pictures as pictures.
+
+## Requests without an email address, old i-CARE limits (2–3 Dec 2026, CHR-001585 / CHR-001290)
+
+- A request with no email address (Call Center / Info Desk / Portal) is never sent an email: the reply goes through its own
+  channel. A failed email that could never go, or whose same text went out later, is not "not sent", so the folder clears by itself.
+- Every i-CARE reading shows its date and age. A reading older than 24 h (6 h when it said "exhausted") is "old": it is read again
+  when the ticket is opened, and the "exhausted" replies are hidden until a fresh reading arrives.
+
+## i-CARE verification code (OTP) typed in Sarwa Chronic (4 Dec 2026)
+
+i-CARE asks for a one-time code when a session ends: about 10 minutes without activity, the internet or the PC off for 10+
+minutes, the browser closed, or the same account signed in elsewhere. A person still types every code; it is never read from
+email, SMS or a phone, and nothing gets around it.
+
+**What happens**
+1. The reader stays on i-CARE's code page; i-CARE checks wait in the queue (nothing fails). It makes a key pair for this request
+   only (RSA-OAEP 2048; the private key exists only in the reader's memory) and opens a code request on the server.
+2. One email per request goes to the two people set in Admin › i-CARE reader (all admins if none). No second email within 20
+   minutes, and none when a person just pressed "Send a new code".
+3. Everyone sees a red banner "i-CARE needs a verification code" with the time left. A Supervisor / Admin presses **Enter OTP**
+   and types the code. The browser encrypts it with the reader's public key, so the server only carries ciphertext it cannot
+   read. The reader takes it once (the ciphertext is deleted in the same step), types it into i-CARE, and reports accepted,
+   refused or expired. The box is cleared at once. The code is never in a log, ticket, event, email or the repository; the audit
+   says who entered a code and when.
+4. Up to 10–15 minutes (setting) to enter it. A wrong code can be retried without a restart, up to 1–5 attempts (setting, default
+   3); then it stops to protect the account.
+5. After the time runs out or too many wrong codes, the reader asks for **nothing** by itself: it waits until a Supervisor /
+   Admin presses **Send a new code**. So i-CARE never sends codes in a loop. Before this, the hourly retry sent a new code every hour.
+
+**Fewer codes**
+- Keep-alive: while idle, a read-only visit to the i-CARE home page and Patient Information every 3–5 minutes (setting).
+- The session cookies are saved encrypted (AES-256-GCM; the key is protected by Windows DPAPI, made by Start-IcareBridge.ps1)
+  after every read, and restored when the reader or the PC restarts (at most 12 h old).
+- Every session end gets a reason: idle, internet, PC asleep / off, PC restarted, reader restarted, or "i-CARE ended a session in
+  use" (same account signed in elsewhere). The reason shows in the banner, the email, Admin › i-CARE reader and the daily health report.
+- Run the reader on an always-on PC: never sleep, no automatic restart in working hours, wired network. Locking the screen is fine.
+  Best: its own read-only i-CARE account.
+
+**Where to see it:** Admin › i-CARE reader (state, signed in since, last keep-alive, last read, queued checks, last session end,
+the code requests, settings). The daily health report has an "i-CARE verification codes" line.
+
+**Tests:** `node tests/regressions.mjs` (encryption round trip, session-end reasons, never logging the code).
+`node tests/icare-otp-e2e.mjs <TEST url> <test token file> <folder with node_modules>` runs the real reader against a simulated
+i-CARE on 127.0.0.1 (tests/icare-mock.mjs) and the TEST project. It covers: code asked, wrong code, right code, queued reads in
+order, keep-alive, PC restart, session ended by i-CARE, three wrong codes, Send a new code, expired code, and nobody entering it.

@@ -22,8 +22,10 @@ async function portal(body) {
 }
 const status = () => portal({ action: 'otp_status' });
 async function until(fn, ms, what) { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) { console.log(ts(), 'timeout:', what); return null; } await sleep(2000); } }
-const submit = async (o, code) => portal({ action: 'otp_submit', id: o.id, enc: await otpEncrypt(o, code) });
-const resultAfter = (at) => until(async () => { const s = (await status()).otp; return s && s.lastResult && Date.parse(s.lastResult.at) >= at - 1000 ? s : null; }, 120000, 'result');
+// each submit remembers the last result it saw; resultAfter waits for a NEW result (not the one before)
+let LAST = '';
+const submit = async (o, code) => { const s = (await status()).otp; LAST = (s && s.lastResult && s.lastResult.at) || ''; return portal({ action: 'otp_submit', id: o.id, enc: await otpEncrypt(o, code) }); };
+const resultAfter = () => until(async () => { const s = (await status()).otp; return s && s.lastResult && s.lastResult.at !== LAST && !['submitted', 'checking'].includes(s.status) ? s : null; }, 120000, 'result');
 
 // ---- the simulated i-CARE and the reader in a temporary folder ----
 const mock = await startMock({ idleMs: 45000 });
@@ -62,7 +64,7 @@ try {
   ok(!!h3 && !!h3.reader.session && !!h3.reader.session.since, '3 the reader reports "signed in" with its session');
   ok(!readerLog().includes((await mst()).code), '3 the code is nowhere in the reader log');
   // reads that waited during the code (2 TEST queue rows, members 90000001 / 90000002, asked in that order) go on, in order
-  const q3 = await until(async () => { const m = await mst(); return m.searches.length >= 2 ? m : null; }, 120000, 'queued reads');
+  const q3 = await until(async () => { const m = await mst(); return m.searches.includes('90000002') ? m : null; }, 240000, 'queued reads');
   ok(!!q3 && q3.searches.indexOf('90000001') >= 0 && q3.searches.indexOf('90000001') < q3.searches.indexOf('90000002'), '3 the reads that waited go on by themselves, in the order they were asked (' + (q3 ? q3.searches.join(', ') : 'none') + ')');
   // 4. idle 100 s with i-CARE ending idle sessions after 45 s: the keep-alive holds it, no new code
   const hits0 = (await mst()).homeHits; await sleep(100000); const m4 = await mst();

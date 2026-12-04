@@ -748,7 +748,8 @@ async function otpOpen(b: any) {
   const cfg = await otpCfg(); const prev = await otpRead(); const now = Date.now();
   const id = 'otp_' + now.toString(36) + rand(6);
   const personAsked = !!(prev.renew && now - Date.parse(prev.renew.at) < 20 * 60000);
-  const reason = cleanStr(b.reason, 40) || (personAsked ? 'renew' : '');
+  const reason = personAsked ? 'renew' : cleanStr(b.reason, 40);
+  if (personAsked) b.reasonText = 'a new code was asked for in Sarwa Chronic by ' + prev.renew.by + (b.reasonText ? ' (the session had ended: ' + cleanStr(b.reasonText, 120) + ')' : '');
   const s: any = { id, status: 'waiting', openedAt: new Date(now).toISOString(), expiresAt: new Date(now + Math.max(10, Math.min(15, +cfg.waitMin || 15)) * 60000).toISOString(),
     pub: { kty: 'RSA', n: pub.n, e: pub.e, alg: 'RSA-OAEP-256' }, tries: 0, maxTries: Math.max(1, Math.min(5, +cfg.maxTries || 3)), reason, reasonText: cleanStr(b.reasonText, 200), pc: cleanStr(b.pc, 60),
     renewOf: personAsked ? prev.renew.by : '', notified: '', notifiedTo: 0, form: cleanStr(b.form, 300) };

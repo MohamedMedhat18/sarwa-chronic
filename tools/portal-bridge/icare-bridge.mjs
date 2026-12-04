@@ -153,7 +153,13 @@ async function login(page) {
   await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => { throw new SlowLogin('i-CARE did not open (' + safe(e.message) + ')'); });
   // the session saved in the reader's own profile is reused – a new sign-in only when it has really expired
   for (let i = 0; i < 5; i++) { if (await signedIn(page)) { if (await searchReady(page)) { await onSignedIn(false); return; } break; } await sleep(1000); }
-  { const s1 = await pageState(page); if (isOtpPage(s1.text, page.url())) { if (!SESS.ended) sessionEnded(); await otpStep(page); await onSignedIn(true); return; } }
+  { const s1 = await pageState(page); if (isOtpPage(s1.text, page.url())) {
+    if (!SESS.ended) sessionEnded();
+    // the code on this page expired / was refused and a person asked for a new one: i-CARE's own "Resend OTP" (what a person
+    // presses); without that button, a fresh sign-in from the start
+    if (SESS.wantNewCode && HEADLESS) { SESS.wantNewCode = false; if (!(await resendOtp(page))) { await CTX.clearCookies(); return login(page); } }
+    await otpStep(page); await onSignedIn(true); return;
+  } }
   const pw = page.locator('input[type=password]').first();
   try { await pw.waitFor({ timeout: 30000 }); } catch { if (await signedIn(page) && await searchReady(page)) { await onSignedIn(false); return; } const s0 = await pageState(page); throw new SlowLogin('the i-CARE sign-in page did not show its form' + (s0.text.trim() ? ' – the page shows: ' + safe(norm(s0.text).slice(0, 160)) : ' – the page is empty') + ' [' + safe(page.url()).slice(0, 80) + ']'); }
   sessionEnded();
@@ -234,6 +240,11 @@ async function typeOtp(page, code) {
   }
   return { result: 'rejected', detail: 'i-CARE stayed on the code page (no message)' };
 }
+async function resendOtp(page) {
+  const f = await otpFrame(page); const b = f.locator('a, button, input[type=button], input[type=submit]').filter({ hasText: /resend|re-send|إعادة\s*الإرسال|اعادة\s*ارسال/i }).first();
+  if (!(await b.count()) || !(await b.isVisible().catch(() => false))) { log('no "Resend OTP" on the code page – signing in again from the start'); return false; }
+  await b.click().catch(() => { }); await sleep(3000); log('asked i-CARE to send a new code ("Resend OTP")'); return true;
+}
 async function otpFlow(page) {
   const kp = await webcrypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['encrypt', 'decrypt']);
   const pub = await webcrypto.subtle.exportKey('jwk', kp.publicKey);
@@ -281,14 +292,14 @@ async function signIn(page) {
   for (;;) {
     try { await login(page); return; }
     catch (e) {
-      if (e instanceof OtpRenew) { log('a new code was asked for in Sarwa Chronic – signing in again'); continue; }
+      if (e instanceof OtpRenew) { log('a new code was asked for in Sarwa Chronic – signing in again'); SESS.wantNewCode = true; continue; }
       if (!(e instanceof NeedsOtp) || !HEADLESS) throw e;
       log('waiting for a person –', safe(e.message));
       await health('otp_needed', e.message);
       for (;;) {
         beat = Date.now(); await sleep(30000);
         const g = await call('icare_otp_gate', {}).catch(() => null);
-        if (g && g.signIn) break;
+        if (g && g.signIn) { SESS.wantNewCode = true; break; }
         await health('otp_needed', (g && g.why) || e.message);
       }
     }
