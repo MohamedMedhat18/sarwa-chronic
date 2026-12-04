@@ -16,7 +16,7 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.Co
 Start-Sleep -Seconds 3
 Write-Host ''
 Write-Host 'The i-CARE window opens now. When it asks for the one-time code (OTP), type the code you received.' -ForegroundColor Cyan
-Write-Host 'You have 5 minutes. Do not close the window - it closes by itself when the sign-in is finished.' -ForegroundColor Cyan
+Write-Host 'You have 15 minutes. Do not close the window - it closes by itself when the sign-in is finished.' -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'Start-IcareBridge.ps1') -SupabaseUrl $SupabaseUrl -Visible -Login
 Write-Host ''
 Write-Host 'Starting the i-CARE reader again...'

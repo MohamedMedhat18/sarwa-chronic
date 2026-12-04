@@ -15,6 +15,10 @@ $env:SUPABASE_URL = $SupabaseUrl
 $env:PORTAL_TOKEN = & $plain ((Import-Clixml (Join-Path $dir 'bridge.token.xml')).token)
 if (Test-Path $credFile) { $cred = Import-Clixml $credFile; $env:ICARE_USER = $cred.UserName; $env:ICARE_PASS = & $plain $cred.Password } else { $env:ICARE_USER = ''; $env:ICARE_PASS = '' }
 $env:BRIDGE_DIR = $dir
+# the key that encrypts the reader's saved i-CARE session (icare-session.bin), itself protected by Windows DPAPI (this user, this PC)
+$keyFile = Join-Path $dir 'icare-session.key'
+if (-not (Test-Path $keyFile)) { $kb = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($kb); (ConvertTo-SecureString (($kb | ForEach-Object { $_.ToString('x2') }) -join '') -AsPlainText -Force) | ConvertFrom-SecureString | Set-Content -Path $keyFile -Encoding ascii }
+try { $env:ICARE_SESSION_KEY = & $plain ((Get-Content $keyFile -Raw).Trim() | ConvertTo-SecureString) } catch { $env:ICARE_SESSION_KEY = '' }
 $env:NODE_USE_SYSTEM_CA = '1'
 $env:HEADLESS = $(if ($Visible) { '0' } else { '1' })
 try {
@@ -28,7 +32,7 @@ try {
     # 10 = i-CARE REALLY refused the account (form + error message) or a page changed: a person is needed - one try per hour, so a
     #      wrong password can never lock the account. 11 = the sign-in did not finish (i-CARE slow, PC just woke up): again in 5 min.
     if ($code -eq 10) { "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE reader needs a person (sign-in refused / account / page layout) - next try in 1 hour" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 3600; continue }
-    # 12 = i-CARE asks for a one-time code (OTP): a person signs in once (Sign-In-Icare.ps1) - one try an hour, never a new code every 5 min
+    # 12 = only in a visible window now: the background reader WAITS for the code typed in Sarwa Chronic (it never exits for it)
     if ($code -eq 12) { "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE asks for a one-time code (OTP) - a person must sign in once: Sign-In-Icare.ps1 - next try in 1 hour" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 3600; continue }
     if ($code -eq 11) { "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE sign-in not finished - next try in 5 minutes" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 300; continue }
     "$((Get-Date).ToUniversalTime().ToString('o')) i-CARE reader stopped (exit $code) - starting it again in 30 s" | Out-File -FilePath $logFile -Append -Encoding utf8
@@ -36,5 +40,5 @@ try {
   }
 } finally {
   Pop-Location
-  Remove-Item Env:ICARE_PASS, Env:PORTAL_TOKEN -ErrorAction SilentlyContinue
+  Remove-Item Env:ICARE_PASS, Env:PORTAL_TOKEN, Env:ICARE_SESSION_KEY -ErrorAction SilentlyContinue
 }

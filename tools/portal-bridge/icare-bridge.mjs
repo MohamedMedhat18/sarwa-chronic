@@ -11,6 +11,9 @@
 import { chromium } from 'playwright';
 import { join } from 'node:path';
 import { parseAdmin, parseClasses, pdfItems, parseCoverage } from './icare-parse.mjs';
+import { webcrypto, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { uptime } from 'node:os';
 
 const env = process.env;
 const SB = (env.SUPABASE_URL || '').replace(/\/$/, '');
@@ -18,7 +21,9 @@ const TOKEN = env.PORTAL_TOKEN || '';
 const USER = env.ICARE_USER || '', PASS = env.ICARE_PASS || '';
 const DATA = env.BRIDGE_DIR || join(env.LOCALAPPDATA || '.', 'ChronicPortalBridge');
 const HEADLESS = env.HEADLESS !== '0';
-const ICARE = 'https://i-care.globemedegypt.com:8034';
+// tests only: a SIMULATED i-CARE on this PC (http://127.0.0.1:<port>, tests/icare-mock.mjs) – never any other address
+const ICARE = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(env.ICARE_TEST_URL || '') ? env.ICARE_TEST_URL : 'https://i-care.globemedegypt.com:8034';
+const ICARE_HOST = new URL(ICARE).hostname;
 const REPORTS = /^https:\/\/i-gemereports\.globemedegypt\.com(:443)?\/reports\/rwservlet\?/;
 const GAP_MS = 10000, POLL_MS = 20000, PC = env.COMPUTERNAME || '';
 const DUMP = process.argv.includes('--test') && process.argv.includes('--dump') ? process.argv[process.argv.indexOf('--dump') + 1] : '';
@@ -42,11 +47,75 @@ async function call(action, body = {}) {
     return j;
   }
 }
-let hState = '', hAt = 0, done = 0;
+// ---- the i-CARE session (4 Dec 2026): kept alive, saved encrypted, and when it ends anyway the REAL reason is found ----
+// i-CARE ends a session after ~10 min without activity, when the internet or the PC is off for 10+ min, or when the browser is
+// closed – and the next sign-in costs a verification code. So: a keep-alive every 3–5 min while idle, the session cookies saved
+// encrypted (AES-256-GCM, key protected by Windows DPAPI via Start-IcareBridge.ps1) after every read and restored after a
+// restart, and the reason of every end reported (idle / internet / PC off or restarted / reader restarted / i-CARE itself).
+const SESS = { okAt: 0, prevOk: 0, signedInAt: 0, netFailFrom: 0, gaps: [], restored: false, procStart: Date.now(), ended: null };
+const STATE_FILE = join(DATA, 'icare-reader-state.json');   // times only – no member data, no code, no cookie
+const hm = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit' });
+const iso = (t) => (t ? new Date(t).toISOString() : '');
+function loadLocalState() {
+  try {
+    const p = JSON.parse(readFileSync(STATE_FILE, 'utf8')); const now = Date.now(), boot = now - uptime() * 1000;
+    if (p.aliveAt && now - p.aliveAt > 2 * 60000) SESS.gaps.push({ from: p.aliveAt, to: now, kind: boot > p.aliveAt ? 'restart' : 'off' });
+    SESS.okAt = SESS.prevOk = +p.okAt || 0;
+  } catch { }
+}
+function saveLocalState() { try { writeFileSync(STATE_FILE, JSON.stringify({ aliveAt: Date.now(), okAt: SESS.okAt })); } catch { } }
+let lastTick = Date.now();
+setInterval(() => { const now = Date.now(); if (now - lastTick > 2 * 60000) SESS.gaps.push({ from: lastTick, to: now, kind: 'sleep' }); lastTick = now; saveLocalState(); }, 30000);
+const markOk = () => { SESS.okAt = Date.now(); SESS.netFailFrom = 0; SESS.gaps = SESS.gaps.filter((g) => Date.now() - g.to < 86400000); saveLocalState(); };
+// why the session ended – pure function of the times above (tested in tests/regressions.mjs)
+function endReason(S = SESS, now = Date.now()) {
+  const ok = S.okAt;
+  if (!ok) return { code: 'first', text: 'first sign-in of the reader on this PC' };
+  const gap = S.gaps.filter((g) => g.to > ok && g.to - g.from >= 5 * 60000).sort((a, b) => (b.to - b.from) - (a.to - a.from))[0];
+  if (gap) return { code: gap.kind === 'restart' ? 'pc_restart' : 'pc_off', text: (gap.kind === 'restart' ? 'the Chronic PC restarted' : 'the Chronic PC was asleep / off, or the reader was stopped') + ' from ' + hm(gap.from) + ' to ' + hm(gap.to) + ' (' + Math.round((gap.to - gap.from) / 60000) + ' min)' };
+  if (S.netFailFrom && now - S.netFailFrom >= 5 * 60000) return { code: 'internet', text: 'the internet / i-CARE was not reachable from ' + hm(S.netFailFrom) + ' (' + Math.round((now - S.netFailFrom) / 60000) + ' min)' };
+  if (now - ok >= 10 * 60000) return { code: 'idle', text: 'no activity on i-CARE for ' + Math.round((now - ok) / 60000) + ' min (last at ' + hm(ok) + ')' };
+  if (S.procStart > ok) return { code: 'reader_restart', text: 'the reader restarted at ' + hm(S.procStart) + ' and the saved session was not accepted' };
+  return { code: 'icare_policy', text: 'i-CARE ended the session ' + Math.max(1, Math.round((now - ok) / 60000)) + ' min after the last activity (' + hm(ok) + ') – the same account signed in somewhere else, or i-CARE’s own rule' };
+}
+// the saved session: only the i-CARE cookies, encrypted; never in the log
+const SKEY = /^[0-9a-f]{64}$/i.test(env.ICARE_SESSION_KEY || '') ? Buffer.from(env.ICARE_SESSION_KEY, 'hex') : null;
+const SFILE = join(DATA, 'icare-session.bin');
+let CTX = null, savedAt = 0;
+async function saveSession(force = false) {
+  if (!SKEY || !CTX || (!force && Date.now() - savedAt < 60000)) return; savedAt = Date.now();
+  try {
+    const cookies = await CTX.cookies([ICARE + '/']);
+    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', SKEY, iv);
+    const body = Buffer.concat([c.update(JSON.stringify({ at: Date.now(), host: ICARE_HOST, cookies }), 'utf8'), c.final()]);
+    writeFileSync(SFILE + '.tmp', Buffer.concat([Buffer.from('ICS1'), iv, c.getAuthTag(), body])); renameSync(SFILE + '.tmp', SFILE);
+  } catch (e) { log('session not saved:', safe(e.message)); }
+}
+async function restoreSession() {
+  if (!SKEY || !CTX || !existsSync(SFILE)) return 0;
+  try {
+    const b = readFileSync(SFILE); if (b.subarray(0, 4).toString() !== 'ICS1') return 0;
+    const d = createDecipheriv('aes-256-gcm', SKEY, b.subarray(4, 16)); d.setAuthTag(b.subarray(16, 32));
+    const o = JSON.parse(Buffer.concat([d.update(b.subarray(32)), d.final()]).toString('utf8'));
+    if (o.host !== ICARE_HOST || Date.now() - o.at > 12 * 3600000) return 0;
+    const ck = (o.cookies || []).filter((c) => !(c.expires > 0) || c.expires * 1000 > Date.now());
+    if (ck.length) await CTX.addCookies(ck);
+    return ck.length;
+  } catch { log('the saved session could not be opened – a normal sign-in follows'); return 0; }
+}
+let hState = '', hAt = 0, done = 0, pendingEnded = null;
 async function health(state, detail = '') {
-  if (state === hState && Date.now() - hAt < 60000) return;
+  if (state === hState && !pendingEnded && Date.now() - hAt < 60000) return;
   hState = state; hAt = Date.now();
-  await call('icare_health', { state, detail: safe(detail), done }).catch((e) => log('health not sent:', safe(e.message)));
+  const session = { since: iso(SESS.signedInAt), keepAlive: iso(SESS.okAt), restored: SESS.restored };
+  await call('icare_health', { state, detail: safe(detail), done, session, ...(pendingEnded ? { ended: pendingEnded } : {}) }).then(() => { pendingEnded = null; }, (e) => log('health not sent:', safe(e.message)));
+}
+// the session is gone: remember why (sent with the next health report and with the code request)
+function sessionEnded() {
+  if (SESS.ended) return;   // already known (a long wait for a person must not turn it into "idle")
+  if (!SESS.okAt && !SESS.prevOk) { SESS.ended = { ...endReason(), at: iso(Date.now()) }; return; }
+  SESS.ended = { ...endReason(), at: iso(Date.now()) }; pendingEnded = SESS.ended;
+  log('the i-CARE session ended –', SESS.ended.text);
 }
 
 class SlowLogin extends Error {}   // the sign-in did not finish in time (i-CARE slow, PC just woke up) – tried again in a few minutes
@@ -54,6 +123,7 @@ class SlowLogin extends Error {}   // the sign-in did not finish in time (i-CARE
 // The reader never tries to get past it: it stops (one try an hour, so no new code is sent every 5 minutes) and a PERSON signs in
 // once with Sign-In-Icare.ps1 (the reader's window opens, the person types the code; the session is kept in the reader's profile).
 class NeedsOtp extends Error {}
+class OtpRenew extends Error {}   // a Supervisor / Admin pressed "Send a new code": sign in again from the start
 const OTP_RE = /OTP\s*Verification|Enter\s*OTP|Resend\s*OTP|one[-\s]?time\s*(pass(word|code)?|code)|رمز\s*التحقق/i;
 const isOtpPage = (text, url) => OTP_RE.test(String(text || '')) || /otpVerification/i.test(String(url || ''));
 // Signed in = the i-CARE home page: "User Name : …", "[Log Out]", the menu – in ANY frame – and no password box. 28 Nov 2026 20:48:
@@ -82,28 +152,164 @@ async function login(page) {
   if (!USER || !PASS) throw new Blocked('no i-CARE account on this PC – run Set-IcareCredential.ps1');
   await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => { throw new SlowLogin('i-CARE did not open (' + safe(e.message) + ')'); });
   // the session saved in the reader's own profile is reused – a new sign-in only when it has really expired
-  for (let i = 0; i < 5; i++) { if (await signedIn(page)) { if (await searchReady(page)) return; break; } await sleep(1000); }
-  { const s1 = await pageState(page); if (isOtpPage(s1.text, page.url())) { if (HEADLESS) throw new NeedsOtp('i-CARE asks for a one-time code (OTP) – a person must sign in once on the Chronic PC (Sign-In-Icare.ps1)'); await waitForPerson(page); return; } }
+  for (let i = 0; i < 5; i++) { if (await signedIn(page)) { if (await searchReady(page)) { await onSignedIn(false); return; } break; } await sleep(1000); }
+  { const s1 = await pageState(page); if (isOtpPage(s1.text, page.url())) { if (!SESS.ended) sessionEnded(); await otpStep(page); await onSignedIn(true); return; } }
   const pw = page.locator('input[type=password]').first();
-  try { await pw.waitFor({ timeout: 30000 }); } catch { if (await signedIn(page) && await searchReady(page)) return; const s0 = await pageState(page); throw new SlowLogin('the i-CARE sign-in page did not show its form' + (s0.text.trim() ? ' – the page shows: ' + safe(norm(s0.text).slice(0, 160)) : ' – the page is empty') + ' [' + safe(page.url()).slice(0, 80) + ']'); }
+  try { await pw.waitFor({ timeout: 30000 }); } catch { if (await signedIn(page) && await searchReady(page)) { await onSignedIn(false); return; } const s0 = await pageState(page); throw new SlowLogin('the i-CARE sign-in page did not show its form' + (s0.text.trim() ? ' – the page shows: ' + safe(norm(s0.text).slice(0, 160)) : ' – the page is empty') + ' [' + safe(page.url()).slice(0, 80) + ']'); }
+  sessionEnded();
+  // the password makes i-CARE send a NEW code: not while the last code expired / was refused and nobody asked for a new one
+  if (HEADLESS) {
+    let g; try { g = await call('icare_otp_gate', {}); } catch (e) { throw new SlowLogin('Sarwa Chronic not reachable before the sign-in (' + safe(e.message) + ')'); }
+    if (!g.signIn) throw new NeedsOtp(g.why || 'waiting for "Send a new code" in Sarwa Chronic');
+  }
   await page.locator('input[type=text], input:not([type])').first().fill(USER);
   await pw.fill(PASS); await pw.press('Enter');
   for (let i = 0; i < 90; i++) {   // up to 90 s: i-CARE can be slow, especially right after the PC wakes up
     await sleep(1000);
-    if (i % 3 === 2) { const so = await pageState(page); if (isOtpPage(so.text, page.url())) { if (HEADLESS) throw new NeedsOtp('i-CARE asks for a one-time code (OTP) after the password – a person must sign in once on the Chronic PC (Sign-In-Icare.ps1)'); await waitForPerson(page); return; } }
-    if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE' + (i > 25 ? ' (slow: ' + i + ' s)' : '')); return; } throw new SlowLogin('signed in, but Patient Information did not open'); }
+    if (i % 3 === 2) { const so = await pageState(page); if (isOtpPage(so.text, page.url())) { await otpStep(page); await onSignedIn(true); return; } }
+    if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE' + (i > 25 ? ' (slow: ' + i + ' s)' : '')); await onSignedIn(true); return; } throw new SlowLogin('signed in, but Patient Information did not open'); }
   }
   const s = await pageState(page);
-  if (signedInText(s.text, s.pw) && await searchReady(page)) { log('signed in to i-CARE (very slow)'); return; }
+  if (signedInText(s.text, s.pw) && await searchReady(page)) { log('signed in to i-CARE (very slow)'); await onSignedIn(true); return; }
   // refused only when the sign-in form is still there AND i-CARE shows an error; anything else is "not finished yet"
   if (s.pw && REFUSED_RE.test(s.text)) throw new Blocked('i-CARE did not accept the sign-in – the page says: ' + safe(norm(s.text).slice(0, 160)));
   throw new SlowLogin('the i-CARE sign-in did not finish in 90 s' + (s.text.trim() ? ' – the page shows: ' + safe(norm(s.text).slice(0, 120)) : ''));
 }
-// the visible sign-in (Sign-In-Icare.ps1): the PERSON types the one-time code in the window; up to 5 minutes
+async function onSignedIn(fresh) {
+  if (fresh || !SESS.signedInAt) SESS.signedInAt = Date.now();
+  if (!fresh && !SESS.okAt) SESS.restored = true;
+  SESS.ended = null; markOk(); await saveSession(true);
+}
+const otpStep = (page) => (HEADLESS ? otpFlow(page) : waitForPerson(page));
+// the visible sign-in (Sign-In-Icare.ps1): the PERSON types the one-time code in the window; up to 15 minutes
 async function waitForPerson(page) {
-  log('i-CARE asks for a one-time code – waiting for a person to type it in the window (up to 5 min)');
-  for (let i = 0; i < 300; i++) { await sleep(1000); beat = Date.now(); if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE (one-time code entered by a person)'); return; } } }
-  throw new NeedsOtp('the one-time code was not entered within 5 minutes');
+  log('i-CARE asks for a one-time code – waiting for a person to type it in the window (up to 15 min)');
+  for (let i = 0; i < 900; i++) { await sleep(1000); beat = Date.now(); if (await signedIn(page)) { if (await searchReady(page)) { log('signed in to i-CARE (one-time code entered by a person)'); return; } } }
+  throw new NeedsOtp('the one-time code was not entered within 15 minutes');
+}
+// ---- the verification code typed in Sarwa Chronic (4 Dec 2026) ----
+// A key pair is made for THIS code request only (RSA-OAEP 2048); the private key exists only in this process's memory. The
+// app encrypts the code with the public key; the server holds only ciphertext, hands it over once, and deletes it. The code is
+// typed into i-CARE and forgotten – never logged, saved or sent anywhere else. Nothing reads a code from email / SMS / phone.
+const OTP_INPUTS = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]):not([type=image]):not([disabled]):not([readonly])';
+const OTP_GO = /verify|submit|confirm|continue|validate|log\s*-?\s*in|sign\s*in|^ok$|^send$|تأكيد|تحقق|دخول|متابعة/i, OTP_NOT = /resend|re-send|cancel|back|إلغاء|الغاء|إعادة|اعادة/i;
+const OTP_BAD = /invalid|incorrect|wrong|not\s*valid|mismatch|does\s*not\s*match|غير\s*صحيح|خطأ|خاطئ/i, OTP_OLD = /expired|انته[تى]/i;
+async function otpFrame(page) { for (const f of page.frames()) { try { const t = await f.evaluate(() => (document.body ? document.body.innerText : '')); if (isOtpPage(t, f.url())) return f; } catch { } } return page.mainFrame(); }
+// the code page's form for the log / server: field kinds and button labels – never a value
+async function otpFormInfo(page) {
+  const f = await otpFrame(page);
+  return f.evaluate((sel) => {
+    const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+    const ins = [...document.querySelectorAll(sel)].filter(vis).map((i) => (i.type || 'text') + (i.maxLength > 0 && i.maxLength < 20 ? '/' + i.maxLength : ''));
+    const bs = [...document.querySelectorAll('button, input[type=submit], input[type=button], a')].filter(vis).map((b) => (b.innerText || b.value || '').trim().slice(0, 20)).filter(Boolean).slice(0, 8);
+    return 'inputs: ' + (ins.join(',') || 'none') + ' · buttons: ' + (bs.join(' | ') || 'none');
+  }, OTP_INPUTS).then((x) => safe(x), () => 'not readable');
+}
+async function typeOtp(page, code) {
+  const f = await otpFrame(page); const before = norm((await pageState(page)).text);
+  const all = f.locator(OTP_INPUTS); const n = await all.count(); const vis = [];
+  for (let i = 0; i < n && vis.length < 12; i++) { const b = all.nth(i); if (await b.isVisible().catch(() => false)) vis.push(b); }
+  if (!vis.length) return { result: 'page_gone', detail: 'no box for the code on the i-CARE page' };
+  const ml = await Promise.all(vis.map((b) => b.getAttribute('maxlength').catch(() => null)));
+  const perDigit = vis.length >= code.length && ml.slice(0, code.length).every((m) => m === '1');
+  if (perDigit) { for (let i = 0; i < code.length; i++) await vis[i].fill(code[i]); } else await vis[0].fill(code);
+  // the button that sends the code – never "Resend" / "Cancel"; otherwise Enter in the box
+  const btns = f.locator('button, input[type=submit], input[type=button], a'); const m = Math.min(await btns.count(), 40); let clicked = false;
+  for (let i = 0; i < m && !clicked; i++) {
+    const b = btns.nth(i); if (!(await b.isVisible().catch(() => false))) continue;
+    const t = norm((await b.innerText().catch(() => '')) || (await b.getAttribute('value').catch(() => '')) || '');
+    if (t && OTP_GO.test(t) && !OTP_NOT.test(t)) { await b.click().catch(() => { }); clicked = true; }
+  }
+  if (!clicked) await vis[perDigit ? code.length - 1 : 0].press('Enter').catch(() => { });
+  for (let i = 0; i < 60; i++) {
+    await sleep(1000); beat = Date.now();
+    const s = await pageState(page); const t = norm(s.text);
+    if (!isOtpPage(t, page.url())) {
+      if (signedInText(t, s.pw)) return { result: 'accepted', detail: (await searchReady(page)) ? '' : 'signed in (Patient Information slow)' };
+      if (s.pw) return { result: 'page_gone', detail: 'i-CARE went back to its sign-in page' + (OTP_OLD.test(t) ? ' (code expired)' : '') };
+      continue;
+    }
+    if (i >= 2 && OTP_OLD.test(t) && (!OTP_OLD.test(before) || i >= 10)) return { result: 'expired', detail: 'i-CARE says the code has expired' };
+    if (i >= 2 && OTP_BAD.test(t) && (!OTP_BAD.test(before) || i >= 10)) return { result: 'rejected', detail: 'i-CARE says the code is not correct' };
+  }
+  return { result: 'rejected', detail: 'i-CARE stayed on the code page (no message)' };
+}
+async function otpFlow(page) {
+  const kp = await webcrypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['encrypt', 'decrypt']);
+  const pub = await webcrypto.subtle.exportKey('jwk', kp.publicKey);
+  const form = await otpFormInfo(page); const why = SESS.ended || { ...endReason(), at: iso(Date.now()) };
+  log('i-CARE asks for a verification code – the code page has', form);
+  let ev; try { ev = await call('icare_otp_open', { pub: { kty: pub.kty, n: pub.n, e: pub.e }, reason: why.code, reasonText: why.text, form }); }
+  catch (e) { throw new SlowLogin('the code request could not reach Sarwa Chronic (' + safe(e.message) + ')'); }
+  const until = Date.parse(ev.expiresAt);
+  log('waiting for the code from Sarwa Chronic until', hm(until), 'Cairo');
+  await health('otp_needed', 'i-CARE needs a verification code – a Supervisor / Admin enters it in Sarwa Chronic (until ' + hm(until) + ' Cairo)');
+  let look = Date.now();
+  for (;;) {
+    beat = Date.now(); await sleep(3000);
+    if (Date.now() > until + 60000) { await call('icare_otp_result', { id: ev.id, result: 'expired', detail: 'no code before ' + hm(until) }).catch(() => { }); throw new NeedsOtp('the verification code was not entered in time'); }
+    let r; try { r = await call('icare_otp_take', { id: ev.id }); } catch (e) { log('code channel not reachable:', safe(e.message)); await sleep(10000); continue; }
+    if (r.renew) throw new OtpRenew('a new code was asked for in Sarwa Chronic');
+    if (r.gone || r.closed) throw new NeedsOtp(r.closed === 'failed' ? 'the code was refused too many times' : 'the code request was closed (' + (r.closed || 'replaced') + ')');
+    if (!r.enc) {
+      if (Date.now() - look > 20000) {   // a person may have typed it at the PC, or i-CARE left the code page
+        look = Date.now(); const s = await pageState(page);
+        if (!isOtpPage(s.text, page.url())) {
+          if (signedInText(s.text, s.pw) && await searchReady(page)) { await call('icare_otp_result', { id: ev.id, result: 'person', detail: 'signed in at the Chronic PC' }).catch(() => { }); log('signed in to i-CARE (code typed at the Chronic PC)'); return; }
+          if (s.pw) { await call('icare_otp_result', { id: ev.id, result: 'page_gone', detail: 'i-CARE went back to its sign-in page' }).catch(() => { }); throw new NeedsOtp('i-CARE left the code page'); }
+        }
+      }
+      continue;
+    }
+    let code = '';
+    try {
+      const pt = await webcrypto.subtle.decrypt({ name: 'RSA-OAEP' }, kp.privateKey, Buffer.from(r.enc, 'base64'));
+      const o = JSON.parse(Buffer.from(pt).toString('utf8'));
+      if (o.e === ev.id && Math.abs(Date.now() - (+o.t || 0)) < 10 * 60000) code = String(o.c || '').replace(/\s+/g, '');
+    } catch { }
+    if (!/^[0-9A-Za-z]{4,10}$/.test(code)) { await call('icare_otp_result', { id: ev.id, result: 'error', detail: 'the code could not be opened on the Chronic PC – enter it again' }).catch(() => { }); continue; }
+    const res = await typeOtp(page, code); code = '';
+    log('verification code entered (by ' + safe(r.by || 'a Supervisor / Admin') + ') – i-CARE:', res.result + (res.detail ? ' – ' + safe(res.detail) : ''));
+    const st = await call('icare_otp_result', { id: ev.id, result: res.result, detail: res.detail }).catch(() => ({}));
+    if (res.result === 'accepted') return;
+    if (res.result === 'rejected' && st.status !== 'failed') continue;
+    throw new NeedsOtp(res.result === 'rejected' ? 'the code was refused too many times' : 'the code page closed (' + res.result + ')');
+  }
+}
+// sign in, and while a person is needed WAIT here (reads stay queued, nothing fails, no new code is asked for by itself)
+async function signIn(page) {
+  for (;;) {
+    try { await login(page); return; }
+    catch (e) {
+      if (e instanceof OtpRenew) { log('a new code was asked for in Sarwa Chronic – signing in again'); continue; }
+      if (!(e instanceof NeedsOtp) || !HEADLESS) throw e;
+      log('waiting for a person –', safe(e.message));
+      await health('otp_needed', e.message);
+      for (;;) {
+        beat = Date.now(); await sleep(30000);
+        const g = await call('icare_otp_gate', {}).catch(() => null);
+        if (g && g.signIn) break;
+        await health('otp_needed', (g && g.why) || e.message);
+      }
+    }
+  }
+}
+// while idle: one light visit every few minutes (the home page + Patient Information, read-only) so i-CARE does not end the session
+const ICARE_TEST = ICARE !== 'https://i-care.globemedegypt.com:8034';   // the simulated i-CARE: a short keep-alive may be set for the test
+let KEEP_MS = ICARE_TEST && +env.ICARE_TEST_KEEP_MS > 0 ? +env.ICARE_TEST_KEEP_MS : 4 * 60000;
+async function keepAlive(page) {
+  if (Date.now() - SESS.okAt < KEEP_MS) return;
+  if (!ICARE_TEST) call('icare_otp_gate', {}).then((g) => { if (g && g.keepAliveMin) KEEP_MS = Math.max(3, Math.min(5, +g.keepAliveMin)) * 60000; }, () => { });
+  let s;
+  try { await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 }); s = await pageState(page); }
+  catch (e) {
+    if (!SESS.netFailFrom) SESS.netFailFrom = Date.now();
+    log('keep-alive: i-CARE not reachable –', safe(e.message));
+    await health('unreachable', 'i-CARE not reachable since ' + hm(SESS.netFailFrom) + ' Cairo (internet or i-CARE down) – the session ends after 10 min of this');
+    return;
+  }
+  if (signedInText(s.text, s.pw) && await searchReady(page)) { markOk(); await saveSession(); return; }
+  await signIn(page);
 }
 // rows of a page inside the signed-in i-CARE (same origin, the page's own session); null = signed out
 const rowsOf = (page, url) => page.evaluate(async (u) => {
@@ -171,11 +377,13 @@ setInterval(() => { if (Date.now() - beat > 8 * 60000) { log('watchdog: no progr
 async function main() {
   if (!SB || !TOKEN.startsWith('chp_')) { console.error('SUPABASE_URL and PORTAL_TOKEN are required (Start-IcareBridge.ps1 sets them)'); process.exit(2); }
   const test = process.argv.includes('--test') ? process.argv[process.argv.indexOf('--test') + 1] : '';
+  loadLocalState();
   const ctx = await chromium.launchPersistentContext(join(DATA, 'icare-profile'), { channel: 'chrome', headless: HEADLESS, viewport: { width: 1300, height: 900 } });
+  CTX = ctx; const restored = await restoreSession(); if (restored) log('saved i-CARE session restored (' + restored + ' cookie(s))');
   if (HEADLESS) await ctx.route('**/*', (route) => (['image', 'font', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue()));
   const page = ctx.pages()[0] || await ctx.newPage();
   try {
-    await login(page);
+    await signIn(page);
     if (process.argv.includes('--login')) { log('sign-in finished – the session is saved for the reader'); await ctx.close(); return; }
     if (test) {   // read-only test of one card number: prints what was found (field names, counts, limits) – nothing is sent
       const r = await readMember(page, String(test).replace(/\D/g, ''));
@@ -189,13 +397,13 @@ async function main() {
       let jobs = [];
       try { const j = await call('icare_next', { limit: 1 }); jobs = j.jobs || []; if (j.off) { await health('ok', 'switched off in Sarwa Chronic'); await sleep(60000); continue; } }
       catch (e) { log('queue not reachable:', safe(e.message)); await sleep(60000); continue; }
-      if (!jobs.length) { await health('ok', 'idle'); await sleep(POLL_MS); continue; }
+      if (!jobs.length) { await keepAlive(page); await health('ok', 'idle'); await sleep(POLL_MS); continue; }
       for (const job of jobs) {
         beat = Date.now(); let r;
         for (let k = 0; ; k++) {
           try { r = await withTimeout(readMember(page, job.member), MEMBER_MS); break; }
           catch (e) {
-            if (e instanceof SignedOut && k === 0) { log(job.ticket, 'signed out – signing in again'); await login(page); continue; }
+            if (e instanceof SignedOut && k === 0) { log(job.ticket, 'signed out – signing in again'); await signIn(page); continue; }
             if (e instanceof Layout) { await health('layout_changed', e.message); r = { status: 'error', error: e.message }; break; }
             if (e instanceof TooSlow) {   // one slow member never freezes the run: reported, the page is reset, the next member goes on
               r = { status: 'error', error: 'i-CARE did not answer within ' + MEMBER_MS / 60000 + ' minutes for this member (tried again later)' };
@@ -204,6 +412,7 @@ async function main() {
             throw e;
           }
         }
+        if (r.status !== 'error') { markOk(); await saveSession(); }
         await call('icare_result', { id: job.id, ticket: job.ticket, member: job.member, ...r, error: r.error ? safe(r.error) : '' });
         done++; log(job.ticket, r.status, r.status === 'done' ? (r.limits.length + ' limit(s)' + (r.limitsNote ? ' – ' + r.limitsNote : '')) : safe(r.error));
         if (r.status !== 'error' || hState !== 'layout_changed') await health('ok', 'working');

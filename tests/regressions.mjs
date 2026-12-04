@@ -174,7 +174,7 @@ ok(!adm.missing.length && adm.admin.name === 'TEST MEMBER ONE' && adm.admin.indi
 ok(adm.dependants.length === 1 && adm.dependants[0]['Adherent Eligibility Date'] === '01/04/2026 - Active' && adm.exclusions.length === 1 && adm.exclusions[0]['Max per Year'] === '5000' && adm.notes === '', 'Administrative Info: dependants, exclusions, no notes');
 ok(P.parseAdmin([['Something else', 'x']]).missing.includes('name'), 'a page without the usual labels → "layout changed", nothing guessed');
 const rd = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
-ok(/SignedOut && k === 0\) \{ log\(job\.ticket, 'signed out – signing in again'\); await login\(page\)/.test(rd), 'signed out → signs in again once per job');
+ok(/SignedOut && k === 0\) \{ log\(job\.ticket, 'signed out – signing in again'\); await signIn\(page\)/.test(rd), 'signed out → signs in again once per job');
 ok(rd.includes("throw new Blocked('i-CARE did not accept the sign-in") && /s\.pw && REFUSED_RE\.test/.test(rd) && /process\.exit\(10\)/.test(rd), 'sign-in really refused (form + error message) → stop + health alert (one try per hour, no lockout)');
 ok(/AbortSignal\.timeout\(90000\)/.test(rd) && /health\('unreachable'/.test(rd), 'a timeout → "unreachable" health, the job is given out again later');
 ok(/const safe = \(s\) => norm\(s\)\.replace\(\/\\d\{6,\}\/g, '#'\)/.test(rd) && !/console\.log\([^)]*admin\.name/.test(rd), 'no member numbers or names in the reader log');
@@ -580,8 +580,44 @@ ok(/icareRereadIfOld\(t\);/.test(grab(app, 'icarePanel')) && /\(amlEx \|\| chEx\
 const ib = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
 const OT = new Function(grab(ib, 'OTP_RE') + '\n' + grab(ib, 'isOtpPage') + '\nreturn { isOtpPage };')();
 ok(OT.isOtpPage('OTP Verification Enter OTP: Resend OTP Cancel Secure your account now', '') && OT.isOtpPage('', 'https://x/otpVerification.cfm') && !OT.isOtpPage('User Name : TEST [Log Out] Patient Information', 'https://x/index.cfm'), 'the i-CARE one-time-code page is recognised (text or address)');
-ok(/if \(HEADLESS\) throw new NeedsOtp/.test(grab(ib, 'login')) && (grab(ib, 'login').match(/isOtpPage\(/g) || []).length >= 2 && /process\.exit\(12\)/.test(ib) && !/fill\([^)]*otp/i.test(ib), 'reader: on the code page it stops (exit 12) – before and after the password – and never fills a code itself');
+ok(/if \(!g\.signIn\) throw new NeedsOtp/.test(grab(ib, 'login')) && (grab(ib, 'login').match(/isOtpPage\(/g) || []).length >= 2 && /process\.exit\(12\)/.test(ib) && !/fill\([^)]*otp/i.test(ib), 'reader: on the code page it stops (exit 12) – before and after the password – and never fills a code itself');
 const sib = fs.readFileSync(path.join(root, 'tools/portal-bridge/Start-IcareBridge.ps1'), 'utf8'), sii = fs.readFileSync(path.join(root, 'tools/portal-bridge/Sign-In-Icare.ps1'), 'utf8');
 ok(/\$code -eq 12\) \{[^\n]*Start-Sleep -Seconds 3600/.test(sib) && /-Visible -Login/.test(sii) && /Stop-ScheduledTask/.test(sii) && /Start-ScheduledTask/.test(sii) && /\[switch\] \$Login/.test(sib), 'one try an hour while a code is needed (no new code every 5 min); Sign-In-Icare.ps1: reader paused, visible window, the person types the code, reader restarted');
+
+// ---- 4 Dec 2026: the verification code typed in Sarwa Chronic (encrypted for the reader only), the session kept alive ----
+// why the session ended (shown in the app, the email and the health report)
+const ER = new Function('const hm = (t) => new Date(t).toISOString().slice(11, 16);\n' + grab(ib, 'endReason') + '\nreturn { endReason };')();
+const OT0 = Date.parse('2026-12-04T08:00:00Z'), OM = 60000, OS0 = (x) => ({ okAt: OT0, gaps: [], netFailFrom: 0, procStart: OT0 - 3600000, ...x });
+ok(ER.endReason({ okAt: 0, gaps: [] }, OT0).code === 'first', 'session end: first sign-in');
+ok(ER.endReason(OS0({ gaps: [{ from: OT0 + OM, to: OT0 + 40 * OM, kind: 'off' }] }), OT0 + 41 * OM).code === 'pc_off' && ER.endReason(OS0({ gaps: [{ from: OT0 + OM, to: OT0 + 40 * OM, kind: 'restart' }] }), OT0 + 41 * OM).code === 'pc_restart', 'session end: PC asleep / off, PC restarted (with from–to)');
+ok(ER.endReason(OS0({ netFailFrom: OT0 + 2 * OM }), OT0 + 14 * OM).code === 'internet', 'session end: internet down 12 min');
+ok(ER.endReason(OS0({}), OT0 + 12 * OM).code === 'idle' && ER.endReason(OS0({ gaps: [{ from: OT0 + OM, to: OT0 + 3 * OM, kind: 'sleep' }] }), OT0 + 12 * OM).code === 'idle', 'session end: idle 12 min (a 2-minute nap is not "PC off")');
+ok(ER.endReason(OS0({ procStart: OT0 + 2 * OM }), OT0 + 3 * OM).code === 'reader_restart' && ER.endReason(OS0({}), OT0 + 3 * OM).code === 'icare_policy', 'session end: reader restarted / i-CARE ended a session in use (signed in elsewhere)');
+// the app encrypts with the reader's public key; only the reader's private key opens it; the code is not in the ciphertext
+const AE = new Function(grab(app, 'otpEncrypt') + '\nreturn { otpEncrypt };')();
+const RSA = { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
+const kpA = await crypto.webcrypto.subtle.generateKey(RSA, false, ['encrypt', 'decrypt']), kpB = await crypto.webcrypto.subtle.generateKey(RSA, false, ['encrypt', 'decrypt']);
+const pjA = await crypto.webcrypto.subtle.exportKey('jwk', kpA.publicKey);
+const encA = await AE.otpEncrypt({ id: 'otp_test1', pub: { kty: 'RSA', n: pjA.n, e: pjA.e } }, '482913');
+const ptA = JSON.parse(Buffer.from(await crypto.webcrypto.subtle.decrypt({ name: 'RSA-OAEP' }, kpA.privateKey, Buffer.from(encA, 'base64'))).toString('utf8'));
+let openedB = true; try { await crypto.webcrypto.subtle.decrypt({ name: 'RSA-OAEP' }, kpB.privateKey, Buffer.from(encA, 'base64')); } catch { openedB = false; }
+ok(ptA.c === '482913' && ptA.e === 'otp_test1' && Math.abs(Date.now() - ptA.t) < 10000 && /^[A-Za-z0-9+/=]{300,700}$/.test(encA) && !encA.includes('482913') && !openedB, 'OTP: encrypted in the app for this request only (another key cannot open it); the server’s size check fits');
+ok(new RegExp(RSA.name).test(grab(ib, 'otpFlow')) && /modulusLength: 2048/.test(grab(ib, 'otpFlow')) && /\}, false, \['encrypt', 'decrypt'\]\);/.test(grab(ib, 'otpFlow')) && /o\.e === ev\.id && Math\.abs\(Date\.now\(\) - \(\+o\.t \|\| 0\)\) < 10 \* 60000/.test(grab(ib, 'otpFlow')), 'OTP: the reader makes a NEW non-exportable key per request and accepts only a code for THIS request, made in the last 10 minutes');
+// the code never reaches a log: in the reader, "code" is only decrypted, checked, typed and wiped
+const noStr = (s) => s.replace(/'(?:[^'\\\n]|\\.)*'/g, "''");
+const flowCode = (noStr(grab(ib, 'otpFlow')).replace(/\/\/[^\n]*/g, '').match(/(?<![.\w])code\b/g) || []).length;
+ok(flowCode === 5 && /const res = await typeOtp\(page, code\); code = '';/.test(grab(ib, 'otpFlow')) && !/log\(/.test(grab(ib, 'typeOtp')) && !/\bcode\b/.test(noStr(grab(ib, 'otpFormInfo'))), 'OTP: the reader never logs or sends the code (only decrypt → check → type → wipe; ' + flowCode + ' uses)');
+ok(/action: 'icare_otp_entered', ok: true, actor: by, detail: \{ event: s\.id, attempt: \(s\.tries \|\| 0\) \+ 1 \} \}/.test(srv) && /const \{ enc: _e, \.\.\.rest \} = s; return \{ \.\.\.rest, hasCode: !!s\.enc \}/.test(srv) && /const n = \{ \.\.\.s, status: 'checking', checkingAt: nowIso\(\) \}; delete n\.enc;/.test(grab(srv, 'otpTake')), 'OTP: the server audits WHO entered a code (never the code), never shows the ciphertext, and deletes it when the reader takes it (single use)');
+ok(/if \(!isSupervisor\(who\)\) throw/.test(grab(srv, 'otpSubmit')) && /if \(!isSupervisor\(who\)\) throw/.test(grab(srv, 'otpRenew')) && /if \(!isAdmin\(who\)\) throw/.test(grab(srv, 'otpConfigSet')) && /const canOtp = \(\) => !!ME && \['admin', 'supervisor'\]\.includes\(ME\.role\)/.test(app), 'OTP: entering a code / asking for a new one = Supervisor or Admin; settings = Admin');
+ok(/otpSwap\(s, n\)/.test(grab(srv, 'otpSubmit')) && /eq\('value->>status'/.test(grab(srv, 'otpSwap')), 'OTP: two people typing at once – one wins (compare-and-set), the other is told to wait');
+ok(/n\.status = n\.tries >= \(s\.maxTries \|\| 3\) \? 'failed' : 'waiting'/.test(grab(srv, 'otpResult')) && /const blocked = \(s\.status === 'expired' \|\| s\.status === 'failed'\) && !renewed/.test(grab(srv, 'otpGate')), 'OTP: a wrong code can be retried without a restart, up to the limit; after the limit or the time, NO new code until a person asks');
+const lg = grab(ib, 'login');
+ok(lg.indexOf("call('icare_otp_gate'") > 0 && lg.indexOf("call('icare_otp_gate'") < lg.indexOf('pw.fill(PASS)') && /if \(!g\.signIn\) throw new NeedsOtp/.test(lg), 'OTP: the reader asks the server BEFORE typing the password (which makes i-CARE send a code) – no hourly code loop');
+ok(/const outId = 'out_icareotp_' \+ String\(s\.id\)/.test(grab(srv, 'otpNotify')) && /!personAsked && now - lastMail > 20 \* 60000/.test(grab(srv, 'otpOpen')) && /\.slice\(0, 2\)/.test(grab(srv, 'otpNotify')), 'OTP: one email per code request (fixed outbox id), to the two named people (admins if none), none when a person just asked for it');
+ok(/if \(h\.state === 'otp_needed' && now - Date\.parse\(h\.at\) < 20 \* 60000\) return;/.test(grab(srv, 'icareWatch')), 'OTP: the 6-hourly "reader not working" email stays quiet while a code is wanted (one alert only)');
+ok(/await keepAlive\(page\); await health\('ok', 'idle'\)/.test(ib) && /if \(Date\.now\(\) - SESS\.okAt < KEEP_MS\) return;/.test(grab(ib, 'keepAlive')) && /if \(r\.status !== 'error'\) \{ markOk\(\); await saveSession\(\); \}/.test(ib), 'keep-alive every 3–5 min while idle; the session saved after every read');
+ok(/aes-256-gcm/.test(grab(ib, 'saveSession')) && /setAuthTag/.test(grab(ib, 'restoreSession')) && /12 \* 3600000/.test(grab(ib, 'restoreSession')) && /ConvertFrom-SecureString/.test(sib) && /Env:ICARE_SESSION_KEY/.test(sib), 'the saved session is encrypted (AES-256-GCM, key under Windows DPAPI), at most 12 h old, never in the log');
+ok(!/one-time-code/.test(app) && /let code = inp\.value\.replace\(\/\\s\+\/g, ''\); inp\.value = '';/.test(app) && /code = ''; sentAt = Date\.now\(\)/.test(app), 'OTP: the app box is never auto-filled from SMS, is cleared before encrypting, and the code is wiped after');
+ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\):\\d\+\$/.test(ib), 'tests point the reader at a simulated i-CARE on this PC only (127.0.0.1 / localhost)');
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

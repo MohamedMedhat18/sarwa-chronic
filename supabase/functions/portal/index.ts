@@ -536,6 +536,7 @@ async function healthHtml(now: number) {
   const html = `<h3 style="margin:12px 0 4px">Health (last 24 h)</h3>`
     + (mh ? `<p>Outlook PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}</p>` : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
+    + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const ar = await getState('aml_report'); const { count: mi } = await db.from('member_icare').select('member', { count: 'exact', head: true }); return `<p>AML report: ${ar.to ? 'monthly to ' + esc2(String(ar.to).split(';').length) + ' internal address(es), threshold ' + (+ar.threshold || 10) + '%' + (ar.lastMonth ? ', last sent for ' + esc2(ar.lastMonth) + ' (' + (ar.lastRows ?? '?') + ' members)' : '') : '<b>no address set yet</b> (Needs attention › AML report › Settings)'} · ${mi || 0} member(s) with an i-CARE read${ar.lastError ? ' · last error: ' + esc2(ar.lastError) : ''}</p>`; })()
     + await (async () => { const dc = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) }; const { data: dr } = await db.from('events').select('d').eq('type', 'docreq').gte('ts', new Date(now - DAY).toISOString()).limit(500);
       const n = (s: string) => ((dr || []) as any[]).filter((x) => x.d?.stage === s).length;
@@ -653,12 +654,13 @@ function icareProblem(h: any, now: number) {
   if (!h || !h.at) return 'the i-CARE reader has never reported';
   if (now - Date.parse(h.at) > 20 * 60000) return 'the Chronic PC / i-CARE reader is not reporting since ' + cairo(new Date(h.at)) + ' (PC off, asleep, or no internet)';
   if (h.state === 'ok') return '';
-  return ({ login_failed: 'i-CARE refused the sign-in', no_account: 'no i-CARE account on the Chronic PC', layout_changed: 'an i-CARE page changed its layout', unreachable: 'i-CARE is not reachable or too slow', error: 'reader error' } as Record<string, string>)[h.state] + (h.detail ? ' – ' + h.detail : '');
+  return ({ otp_needed: 'i-CARE needs a verification code (OTP) – a Supervisor / Admin enters it in Sarwa Chronic', login_failed: 'i-CARE refused the sign-in', no_account: 'no i-CARE account on the Chronic PC', layout_changed: 'an i-CARE page changed its layout', unreachable: 'i-CARE is not reachable or too slow', error: 'reader error' } as Record<string, string>)[h.state] + (h.detail ? ' – ' + h.detail : '');
 }
 async function icareWatch(c: Cfg, now: number) {
   const h = await getState('icare_health'); const why = icareProblem(h, now);
   const lastGood = Date.parse(h.lastOk || '') || 0;
   if (!why || now - lastGood < 20 * 60000) return;
+  if (h.state === 'otp_needed' && now - Date.parse(h.at) < 20 * 60000) return;   // already told once for this code (otpNotify)
   const { count: waiting } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
   if (!waiting) return;
   const kind = why.split(' – ')[0].replace(/ since .*$/, '');
@@ -669,9 +671,12 @@ async function icareWatch(c: Cfg, now: number) {
   await log({ direction: 'system', action: 'icare_alert', ok: false, error: why, detail: { waiting } });
 }
 async function icareHealth(b: any) {
-  const state = ['ok', 'login_failed', 'layout_changed', 'unreachable', 'error', 'no_account'].includes(b.state) ? b.state : 'error';
+  const state = ['ok', 'login_failed', 'layout_changed', 'unreachable', 'error', 'no_account', 'otp_needed'].includes(b.state) ? b.state : 'error';
   const prev = await getState('icare_health'); const now = nowIso();
-  const v: any = { at: now, state, detail: cleanStr(b.detail, 300), pc: cleanStr(b.pc, 60), since: prev.state === state ? (prev.since || now) : now, done: +b.done || 0, lastOk: state === 'ok' ? now : (prev.lastOk || ''), lastProblem: state === 'ok' ? (prev.lastProblem || '') : state + ': ' + cleanStr(b.detail, 200) };
+  const v: any = { at: now, state, detail: cleanStr(b.detail, 300), pc: cleanStr(b.pc, 60), since: prev.state === state ? (prev.since || now) : now, done: +b.done || 0, lastOk: state === 'ok' ? now : (prev.lastOk || ''), lastProblem: state === 'ok' ? (prev.lastProblem || '') : state + ': ' + cleanStr(b.detail, 200),
+    session: b.session && typeof b.session === 'object' ? { since: cleanStr(b.session.since, 40), keepAlive: cleanStr(b.session.keepAlive, 40), restored: !!b.session.restored } : (prev.session || null),
+    ended: b.ended && typeof b.ended === 'object' ? { code: cleanStr(b.ended.code, 30), text: cleanStr(b.ended.text, 200), at: cleanStr(b.ended.at, 40) } : (prev.ended || null) };
+  if (b.ended && typeof b.ended === 'object') await log({ direction: 'system', action: 'icare_session_ended', ok: false, error: cleanStr(b.ended.text, 200), detail: { reason: cleanStr(b.ended.code, 30) } });
   if (state === 'ok' && prev.state && prev.state !== 'ok') await log({ direction: 'system', action: 'icare_recovered', ok: true, detail: { from: prev.state } });
   await setState('icare_health', v);
   if (prev.state !== state) await log({ direction: 'system', action: 'icare_health', ok: state === 'ok', error: state === 'ok' ? null : state + ': ' + v.detail });
@@ -685,6 +690,164 @@ async function icareHealth(b: any) {
     }
   }
   return { ok: true };
+}
+
+// ---------- i-CARE verification code (OTP) typed in the app (4 Dec 2026) ----------
+// When i-CARE asks the reader for a one-time code, the reader stays on that page and opens an "OTP event" here with a NEW public
+// key (RSA-OAEP 2048, made for this event only; the private key never leaves the reader's memory). A Supervisor / Admin types the
+// code in Sarwa Chronic; the APP encrypts it with that public key, so the server only ever holds ciphertext it cannot read, and
+// only until the reader takes it (single use: the ciphertext is deleted in the same step). The reader types it into i-CARE and
+// reports accepted / rejected / expired. The code is never written to a log, ticket, event, email or the repository; the audit
+// says who entered A code and when. Nothing here reads a code from email / SMS / phone: a person always types it.
+// State: portal_state 'icare_otp' (server only, no RLS policy), settings: 'icare_otp_config', history: 'icare_otp_log'.
+const OTP_DEF = { notify: '', waitMin: 15, maxTries: 3, keepAliveMin: 4 };
+async function otpCfg() { return { ...OTP_DEF, ...(await getState('icare_otp_config')) } as typeof OTP_DEF & Record<string, any>; }
+const OTP_OPEN = ['waiting', 'submitted', 'checking'];
+const otpExpired = (s: any, now = Date.now()) => OTP_OPEN.includes(s.status) && Date.parse(s.expiresAt || '') < now;
+// what the app may see: never the ciphertext
+function otpPublic(s: any) {
+  if (!s || !s.id) return null;
+  const { enc: _e, ...rest } = s; return { ...rest, hasCode: !!s.enc };
+}
+// compare-and-set on the event (one writer wins: two people typing at once, or the reader and a person)
+async function otpSwap(prev: any, next: any) {
+  const { data } = await db.from('portal_state').update({ value: next, updated_at: nowIso() }).eq('key', 'icare_otp').eq('value->>id', String(prev.id || '')).eq('value->>status', String(prev.status || '')).select('key');
+  return !!(data && data.length);
+}
+async function otpLogAdd(s: any) {   // the last 60 events, for the health report and the Admin screen (no code, no ciphertext)
+  const L = await getState('icare_otp_log'); const rows = ((L.rows || []) as any[]).filter((r) => r.id !== s.id);
+  rows.unshift({ id: s.id, openedAt: s.openedAt, closedAt: s.closedAt || nowIso(), status: s.status, tries: s.tries || 0, reason: s.reason || '', by: s.acceptedBy || '', renewBy: s.renewOf || '', detail: s.lastResult?.detail || '' });
+  await setState('icare_otp_log', { rows: rows.slice(0, 60) });
+}
+// the time on the server ran out: the event is closed as expired (the reader then waits for "Send a new code")
+async function otpRead() {
+  const s = await getState('icare_otp');
+  if (otpExpired(s)) { const n = { ...s, status: 'expired', enc: undefined, closedAt: nowIso(), lastResult: { result: 'expired', at: nowIso(), detail: 'nobody entered the code within ' + Math.round((Date.parse(s.expiresAt) - Date.parse(s.openedAt)) / 60000) + ' minutes' } }; delete n.enc;
+    if (await otpSwap(s, n)) { await otpLogAdd(n); await log({ direction: 'system', action: 'icare_otp_expired', ok: false, error: 'i-CARE verification code not entered in time', detail: { event: s.id } }); return n; }
+    return await getState('icare_otp'); }
+  return s;
+}
+const OTP_REASON: Record<string, string> = { idle: 'no activity on i-CARE for 10+ minutes', internet: 'the internet / i-CARE was not reachable for 10+ minutes', pc_off: 'the Chronic PC was off, asleep or the reader was stopped', pc_restart: 'the Chronic PC restarted', reader_restart: 'the reader restarted and its saved session was not accepted', icare_policy: 'i-CARE ended the session although it was in use (the same account signed in elsewhere, or i-CARE’s own rule)', first: 'first sign-in', renew: 'a new code was asked for in Sarwa Chronic' };
+async function otpNotify(s: any, cfg: any) {
+  const c = await config();
+  const to = String(cfg.notify || '').split(/[;,\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x)).slice(0, 2).join('; ') || await adminsTo(c);
+  if (!to) return '';
+  const until = cairo(new Date(s.expiresAt)).slice(-5);
+  const html = `<p>i-CARE asks the reader on the Chronic PC for a <b>verification code (OTP)</b>. Reading members from i-CARE is paused; the waiting checks stay in the queue (nothing fails).</p>`
+    + `<p><b>What to do:</b> open Sarwa Chronic → the red banner "i-CARE needs a verification code" → <b>Enter OTP</b>, and type the code i-CARE sent. It can be entered until <b>${until}</b> (Cairo).</p>`
+    + `<p>Why the session ended: ${String(s.reasonText || OTP_REASON[s.reason] || s.reason || 'unknown').replace(/</g, '&lt;')}.</p>`
+    + `<p style="color:#666">Never send the code by email or chat – type it only in Sarwa Chronic (Supervisor / Admin). This email is sent once for this request.</p>`;
+  const outId = 'out_icareotp_' + String(s.id).replace(/[^a-z0-9_]/gi, '');   // fixed id: one email per OTP event, even after a retry
+  const { error } = await db.from('outbox').insert({ id: outId, ticket: '', status: 'queued', job: { outId, ticket: '', to, cc: '', replyAll: false, subject: '[i-CARE reader] verification code needed', html, replyToMid: '', attachments: [], attachmentNames: [], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: 'i-CARE reader', queuedAt: nowIso(), internal: true } });
+  if (error && !/duplicate key|already exists/i.test(error.message)) throw new Error('outbox: ' + error.message);
+  return to;
+}
+// reader: i-CARE shows the code page → a new event (replaces an open one: the reader restarted, or a person asked for a new code)
+async function otpOpen(b: any) {
+  const pub = b.pub; if (!pub || pub.kty !== 'RSA' || typeof pub.n !== 'string' || pub.n.length < 300 || pub.e !== 'AQAB') throw new Error('a public key is required');
+  const cfg = await otpCfg(); const prev = await otpRead(); const now = Date.now();
+  const id = 'otp_' + now.toString(36) + rand(6);
+  const personAsked = !!(prev.renew && now - Date.parse(prev.renew.at) < 20 * 60000);
+  const reason = cleanStr(b.reason, 40) || (personAsked ? 'renew' : '');
+  const s: any = { id, status: 'waiting', openedAt: new Date(now).toISOString(), expiresAt: new Date(now + Math.max(10, Math.min(15, +cfg.waitMin || 15)) * 60000).toISOString(),
+    pub: { kty: 'RSA', n: pub.n, e: pub.e, alg: 'RSA-OAEP-256' }, tries: 0, maxTries: Math.max(1, Math.min(5, +cfg.maxTries || 3)), reason, reasonText: cleanStr(b.reasonText, 200), pc: cleanStr(b.pc, 60),
+    renewOf: personAsked ? prev.renew.by : '', notified: '', notifiedTo: 0, form: cleanStr(b.form, 300) };
+  if (prev.id && OTP_OPEN.includes(prev.status)) { const old = { ...prev, status: 'replaced', closedAt: nowIso() }; delete old.enc; await otpLogAdd(old); }
+  // one email per OTP event; none when a person just pressed "Send a new code" (they are looking at it), and none twice within
+  // 20 minutes (a reader restart while waiting opens a new event for the same sign-in)
+  const lastMail = Date.parse(prev.notified || '') || 0;
+  await setState('icare_otp', s);
+  if (!personAsked && now - lastMail > 20 * 60000) { try { const to = await otpNotify(s, cfg); s.notified = nowIso(); s.notifiedTo = to ? to.split(';').length : 0; } catch (e) { s.notifyError = errMsg(e); } }
+  else s.notified = prev.notified || '';
+  await setState('icare_otp', s);
+  await log({ direction: 'system', action: 'icare_otp_requested', ok: false, error: 'i-CARE asks for a verification code', detail: { event: id, reason, notified: !!s.notifiedTo, renewBy: s.renewOf || null } });
+  return { ok: true, id, expiresAt: s.expiresAt, maxTries: s.maxTries };
+}
+// reader: is there a code? The ciphertext is handed over ONCE and deleted in the same step
+async function otpTake(b: any) {
+  const s = await otpRead();
+  if (!s.id || s.id !== String(b.id || '')) return { ok: true, gone: true };
+  if (s.renew && Date.parse(s.renew.at) > Date.parse(s.openedAt)) return { ok: true, renew: true };
+  if (s.status === 'expired' || s.status === 'failed' || s.status === 'replaced') return { ok: true, closed: s.status };
+  if (s.status !== 'submitted' || !s.enc) return { ok: true, wait: true, expiresAt: s.expiresAt };
+  const n = { ...s, status: 'checking', checkingAt: nowIso() }; delete n.enc;
+  if (!(await otpSwap(s, n))) return { ok: true, wait: true, expiresAt: s.expiresAt };
+  return { ok: true, enc: s.enc, by: s.by };
+}
+// reader: what i-CARE said after the code was typed
+async function otpResult(b: any) {
+  const s = await getState('icare_otp'); if (!s.id || s.id !== String(b.id || '')) return { ok: true, gone: true };
+  const result = ['accepted', 'rejected', 'expired', 'page_gone', 'error', 'person'].includes(b.result) ? b.result : 'error';
+  const detail = cleanStr(b.detail, 200), at = nowIso();
+  const n: any = { ...s, lastResult: { result, at, detail, by: s.by || '' } }; delete n.enc;
+  if (result === 'accepted' || result === 'person') { n.status = 'accepted'; n.closedAt = at; n.acceptedBy = result === 'person' ? 'a person at the Chronic PC' : (s.by || ''); }
+  else if (result === 'rejected' || result === 'error') { n.tries = (s.tries || 0) + (result === 'rejected' ? 1 : 0); n.status = n.tries >= (s.maxTries || 3) ? 'failed' : 'waiting'; if (n.status === 'failed') n.closedAt = at; }
+  else { n.status = 'expired'; n.closedAt = at; }
+  await setState('icare_otp', n);
+  if (n.closedAt) await otpLogAdd(n);
+  await log({ direction: 'system', action: 'icare_otp_' + (n.status === 'accepted' ? 'accepted' : n.status === 'failed' ? 'failed' : result === 'rejected' ? 'rejected' : n.status === 'expired' ? 'expired' : 'error'), ok: n.status === 'accepted', error: n.status === 'accepted' ? null : (detail || result), detail: { event: s.id, tries: n.tries || 0, by: s.by || null } });
+  return { ok: true, status: n.status, tries: n.tries || 0, maxTries: s.maxTries || 3 };
+}
+// reader, before it types the password: may it start a sign-in (which makes i-CARE send a NEW code)? Not while the last code
+// expired / was refused and nobody asked for a new one – so codes are never sent in a loop while nobody is there.
+async function otpGate() {
+  const s = await otpRead(); const cfg = await otpCfg();
+  const renewed = !!(s.renew && Date.parse(s.renew.at) > Date.parse(s.closedAt || s.openedAt || 0));
+  const blocked = (s.status === 'expired' || s.status === 'failed') && !renewed;
+  return { ok: true, signIn: !blocked, why: blocked ? (s.status === 'failed' ? 'the code was refused ' + (s.tries || 0) + ' times' : 'the verification code was not entered in time') + ' – a Supervisor / Admin presses "Send a new code" in Sarwa Chronic' : '', keepAliveMin: Math.max(3, Math.min(5, +cfg.keepAliveMin || 4)) };
+}
+// app: a Supervisor / Admin sends the ENCRYPTED code (the server cannot read it)
+async function otpSubmit(who: Who, b: any) {
+  if (!isSupervisor(who)) throw new Error('Only a Supervisor or an Admin can enter the i-CARE code');
+  const enc = String(b.enc || ''); if (!/^[A-Za-z0-9+/=]{300,700}$/.test(enc)) throw new Error('The code was not encrypted – reload the page and try again');
+  const s = await otpRead(); const by = who.kind === 'user' ? who.name : 'bridge token';
+  if (!s.id || s.id !== String(b.id || '')) throw new Error('This code request is no longer open – reload');
+  if (s.status === 'submitted' || s.status === 'checking') throw new Error('A code was just entered – wait for i-CARE’s answer');
+  if (s.status !== 'waiting') throw new Error(s.status === 'accepted' ? 'i-CARE is already signed in' : 'This code request has ' + (s.status === 'expired' ? 'expired' : 'ended') + ' – press "Send a new code"');
+  const n = { ...s, status: 'submitted', enc, encAt: nowIso(), by, byId: who.kind === 'user' ? who.id : '' };
+  if (!(await otpSwap(s, n))) throw new Error('Someone else entered a code at the same moment – wait for the result');
+  await log({ direction: 'system', action: 'icare_otp_entered', ok: true, actor: by, detail: { event: s.id, attempt: (s.tries || 0) + 1 } });   // who and when – never the code
+  return { ok: true };
+}
+// app: "Send a new code" – the reader signs in again from the start (i-CARE sends a new code)
+async function otpRenew(who: Who) {
+  if (!isSupervisor(who)) throw new Error('Only a Supervisor or an Admin can ask for a new code');
+  const s = await otpRead(); const by = who.kind === 'user' ? who.name : 'bridge token';
+  if (s.status === 'submitted' || s.status === 'checking') throw new Error('A code is being checked – wait for the result');
+  if (s.renew && Date.now() - Date.parse(s.renew.at) < 60000) throw new Error('A new code was asked for less than a minute ago');
+  const n = { ...s, renew: { by, at: nowIso() } }; delete n.enc;
+  await setState('icare_otp', n);
+  await log({ direction: 'system', action: 'icare_otp_renew', ok: true, actor: by, detail: { event: s.id || null, was: s.status || null } });
+  return { ok: true };
+}
+// what the banner and the Admin screen show: the event (no ciphertext), the reader's state, the queue, the settings
+async function otpStatus() {
+  const s = await otpRead(); const h = await getState('icare_health'); const cfg = await otpCfg();
+  const { count: queued } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
+  const { data: last } = await db.from('icare_queue').select('done_at').eq('status', 'done').order('done_at', { ascending: false }).limit(1);
+  return { ok: true, otp: otpPublic(s), reader: { state: h.state || '', detail: h.detail || '', at: h.at || '', lastOk: h.lastOk || '', session: h.session || null, ended: h.ended || null, problem: icareProblem(h, Date.now()) }, queued: queued || 0, lastRead: (last || [])[0]?.done_at || '', config: { notify: cfg.notify, waitMin: cfg.waitMin, maxTries: cfg.maxTries, keepAliveMin: cfg.keepAliveMin, setBy: cfg.setBy || '', setAt: cfg.setAt || '' }, history: ((await getState('icare_otp_log')).rows || []).slice(0, 15) };
+}
+async function otpConfigSet(who: Who, b: any) {
+  if (!isAdmin(who)) throw new Error('Only an admin can change the i-CARE code settings');
+  const mails = String(b.notify || '').split(/[;,\s]+/).map((x) => x.trim()).filter(Boolean);
+  if (mails.length > 2) throw new Error('At most two people');
+  if (mails.some((x) => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x))) throw new Error('Not an email address: ' + mails.find((x) => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x)));
+  const prev = await otpCfg(); const by = who.kind === 'user' ? who.name : 'bridge token';
+  const v = { notify: mails.join('; '), waitMin: Math.max(10, Math.min(15, Math.round(+b.waitMin || 15))), maxTries: Math.max(1, Math.min(5, Math.round(+b.maxTries || 3))), keepAliveMin: Math.max(3, Math.min(5, Math.round(+b.keepAliveMin || 4))), setBy: by, setAt: nowIso() };
+  await setState('icare_otp_config', v);
+  const changed = (['notify', 'waitMin', 'maxTries', 'keepAliveMin'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k] ?? '') + ' → ' + String((v as any)[k]));
+  await log({ direction: 'system', action: 'icare_otp_config', ok: true, actor: by, detail: { changed } });
+  return { ok: true, config: v };
+}
+// daily health report: the codes of the last 24 h and why the sessions ended
+async function otpHealthLine(now: number) {
+  const esc3 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
+  const rows = (((await getState('icare_otp_log')).rows || []) as any[]).filter((r) => now - Date.parse(r.openedAt) < DAY);
+  const s = await otpRead(); const h = await getState('icare_health'); const cfg = await otpCfg();
+  const ok = rows.filter((r) => r.status === 'accepted'), mins = ok.map((r) => (Date.parse(r.closedAt) - Date.parse(r.openedAt)) / 60000);
+  const why = new Map<string, number>(); for (const r of rows) why.set(r.reason || 'unknown', (why.get(r.reason || 'unknown') || 0) + 1);
+  const open = s.id && OTP_OPEN.includes(s.status) ? ' · <b>waiting for a code now</b> (until ' + cairo(new Date(s.expiresAt)).slice(-5) + ')' : (s.status === 'expired' || s.status === 'failed') ? ' · <b>stopped: the last code ' + (s.status === 'failed' ? 'was refused' : 'expired') + ' – press "Send a new code"</b>' : '';
+  return `<p>i-CARE verification codes (OTP): ${rows.length} asked in 24 h · ${ok.length} entered and accepted${mins.length ? ' (median ' + Math.round(mins.sort((a, b) => a - b)[Math.floor(mins.length / 2)]) + ' min)' : ''} · ${rows.filter((r) => r.status === 'expired').length} expired · ${rows.filter((r) => r.status === 'failed').length} refused${rows.reduce((a, r) => a + (r.tries || 0), 0) ? ' · ' + rows.reduce((a, r) => a + (r.tries || 0), 0) + ' wrong code(s)' : ''}${why.size ? ' · why sessions ended: ' + [...why].map(([k, n]) => esc3(OTP_REASON[k] || k) + ' ×' + n).join(', ') : ''}${open} · notify: ${cfg.notify ? esc3(cfg.notify.split(';').length) + ' named person(s)' : 'all admins (no names set – Admin › i-CARE reader)'} · keep-alive every ${+cfg.keepAliveMin || 4} min${h.session && h.session.since ? ' · signed in since ' + cairo(new Date(h.session.since)) : ''}</p>`;
 }
 
 // ---------- limits: the chronic & pre-existing limit (same rules as the app: limitKind / chronicLimit in index.html) ----------
@@ -2088,7 +2251,7 @@ Deno.serve(async (req) => {
           const h = await getState('health'); const rc = await getState('reconcile');
           const { count: waiting } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending']);
           const mr = await getState('mcc_reconcile');
-          const sync = { at: h.at || null, problem: bridgeProblem(c, h, Date.now()), waiting: waiting || 0, missing: (rc.missing || []).length + (mr.missing || []).length, checkedAt: rc.at || null, infoDesk: mr.at ? { open: mr.portal_open, missing: (mr.missing || []).length, watching: mr.watching || 0, at: mr.at } : null, mail: await mailHealth(), icare: { ...(await getState('icare_health')), auto: await getState('icare_auto'), problem: icareProblem(await getState('icare_health'), Date.now()) } };
+          const sync = { at: h.at || null, problem: bridgeProblem(c, h, Date.now()), waiting: waiting || 0, missing: (rc.missing || []).length + (mr.missing || []).length, checkedAt: rc.at || null, infoDesk: mr.at ? { open: mr.portal_open, missing: (mr.missing || []).length, watching: mr.watching || 0, at: mr.at } : null, mail: await mailHealth(), icare: { ...(await getState('icare_health')), auto: await getState('icare_auto'), problem: icareProblem(await getState('icare_health'), Date.now()), otp: otpPublic(await otpRead()) } };
           return json({ ok: true, browser: true, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], sync });
         }
         const out = c.dryRun !== false ? { dryRun: true } : await pushOut(c);   // dry run pauses OUT only; requests still come IN
@@ -2137,6 +2300,11 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
+    if (body.action === 'otp_status') return json(await otpStatus());
+    if (body.action === 'otp_submit') return json(await otpSubmit(who, body));
+    if (body.action === 'otp_renew') return json(await otpRenew(who));
+    if (body.action === 'otp_config') return json(await otpConfigSet(who, body));
     // ---- i-CARE reader (icare-bridge.mjs on the Chronic PC, read-only on i-CARE); portal token only ----
     if (typeof body.action === 'string' && body.action.startsWith('icare_')) {
       if (who.kind !== 'token') return json({ error: 'Bridge token required' }, 403);
@@ -2161,6 +2329,10 @@ Deno.serve(async (req) => {
         }
         case 'icare_result': return json(await icareResult(body));
         case 'icare_health': return json(await icareHealth(body));
+        case 'icare_otp_open': return json(await otpOpen(body));
+        case 'icare_otp_take': return json(await otpTake(body));
+        case 'icare_otp_result': return json(await otpResult(body));
+        case 'icare_otp_gate': return json(await otpGate());
       }
       return json({ error: 'Unknown i-CARE action' }, 400);
     }

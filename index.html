@@ -4355,12 +4355,13 @@ function pspReport(from, to) {
 /* ---------------- Admin ---------------- */
 function adminView(r) {
   const sec = r.arg || 'general'; const S = DB.settings;
-  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
+  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
   const panel = el('div', { class: 'panel' });
   const save = async (section, value) => { if (!ME || ME.role !== 'admin') return toast('Only an admin can change team settings'); await emit('settings', null, { section, value }); toast('Saved for the whole team'); };
   const lines = arr => arr.join('\n'); const unlines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
   const b = {
     portal() { return portalAdmin(); },
+    icare() { return [el('h2', {}, 'i-CARE reader'), el('p', { class: 'small' }, 'The reader on the Chronic PC reads members from i-CARE (read-only). When i-CARE asks for a verification code (OTP), a red banner appears for everyone and a Supervisor / Admin enters the code there – encrypted for the reader only, used once, never saved.'), icareAdmin()]; },
     docreq() {   // requests without a card number / documents: Off / Suggest only / Automatic (kept on the server, admin only)
       const host = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
       (async () => {
@@ -5345,6 +5346,147 @@ function icareReaderLine(t) {
   }).catch(() => { });
   return box;
 }
+/* ---- i-CARE verification code (OTP) typed here (4 Dec 2026). When i-CARE asks the reader on the Chronic PC for a one-time
+   code, the reader waits on that page (checks stay in the queue) and a red banner shows here. A Supervisor / Admin types the
+   code: it is encrypted IN THIS BROWSER with the public key the reader made for this request only (RSA-OAEP 2048), so the server
+   only carries ciphertext it cannot read, hands it to the reader once and deletes it. The box is cleared at once; the code is
+   never saved, logged or put on a ticket. Nothing reads a code from email / SMS / phone – a person types it. ---- */
+const canOtp = () => !!ME && ['admin', 'supervisor'].includes(ME.role);
+const OTP_LIVE = ['waiting', 'submitted', 'checking'];
+const OTP_WHY = { idle: 'no activity on i-CARE for 10+ minutes', internet: 'the internet / i-CARE was not reachable for 10+ minutes', pc_off: 'the Chronic PC was off, asleep or the reader was stopped', pc_restart: 'the Chronic PC restarted', reader_restart: 'the reader restarted and its saved session was not accepted', icare_policy: 'i-CARE ended the session although it was in use (same account signed in elsewhere, or i-CARE’s own rule)', first: 'first sign-in', renew: 'a new code was asked for here' };
+let OTP_STATE = null, OTP_Q = null, OTP_TIMER = 0, OTP_POLL = 0, OTP_DRAW = null;
+const otpLeft = o => Math.max(0, Date.parse((o && o.expiresAt) || 0) - Date.now());
+const mmss = ms => { const s = Math.ceil(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const otpRenewPending = o => !!(o && o.renew && Date.parse(o.renew.at) > Date.parse(o.closedAt || o.openedAt || 0) && !OTP_LIVE.includes(o.status));
+const otpStopped = o => !!(o && (o.status === 'expired' || o.status === 'failed') && !otpRenewPending(o));
+const otpIsLive = o => !!(o && OTP_LIVE.includes(o.status) && otpLeft(o) > 0);
+const otpWhy = o => (o && (o.reasonText || OTP_WHY[o.reason] || o.reason)) || '';
+// the code → ciphertext for the reader only (pure WebCrypto; tested in tests/regressions.mjs with the reader's own decryption)
+async function otpEncrypt(o, code) {
+  const key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: o.pub.n, e: o.pub.e, alg: 'RSA-OAEP-256', ext: true }, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, new TextEncoder().encode(JSON.stringify({ c: code, e: o.id, t: Date.now() }))));
+  let s = ''; for (const b of ct) s += String.fromCharCode(b); return btoa(s);
+}
+async function otpRefresh() {
+  try { const r = await portalCall({ action: 'otp_status' }); OTP_Q = r; otpBanner(r.otp); if (OTP_DRAW) OTP_DRAW(); return r; } catch (e) { console.warn('otp status', e.message); return null; }
+}
+// while a code is wanted (or a new one is on its way) the app asks every 10 s; otherwise the 2-minute tick is enough
+function otpPoll(on) {
+  if (on && !OTP_POLL) OTP_POLL = setInterval(otpRefresh, 10000);
+  if (!on && OTP_POLL) { clearInterval(OTP_POLL); OTP_POLL = 0; }
+}
+function otpBanner(o) {
+  OTP_STATE = o || null; const host = document.getElementById('banner'); if (!host) return;
+  const live = otpIsLive(o), stopped = otpStopped(o), renewing = otpRenewPending(o);
+  otpPoll(live || renewing);
+  if (OTP_TIMER) { clearInterval(OTP_TIMER); OTP_TIMER = 0; }
+  if (!live && !stopped && !renewing) { host.replaceChildren(); return; }
+  const q = OTP_Q && OTP_Q.queued != null ? OTP_Q.queued : (ICARE_HEALTH && ICARE_HEALTH.auto && ICARE_HEALTH.auto.waiting);
+  const waitTxt = q != null ? ' · ' + q + ' i-CARE check(s) waiting in the queue (nothing fails)' : ' · i-CARE checks wait in the queue (nothing fails)';
+  const btn = (txt, fn, primary) => el('button', { class: 'btn sm' + (primary ? ' primary' : ''), type: 'button', style: 'margin-left:8px', onclick: fn }, txt);
+  const clock = el('b', {});
+  const tick = () => { clock.textContent = mmss(otpLeft(o)); if (!otpLeft(o)) { clearInterval(OTP_TIMER); OTP_TIMER = 0; otpRefresh(); } };
+  let body;
+  if (live) {
+    const busy = o.status !== 'waiting';
+    body = [el('b', {}, '🔐 i-CARE needs a verification code'), busy ? ' – a code was entered' + (o.by ? ' by ' + o.by : '') + ', i-CARE is checking it…' : ' – time left ', busy ? null : clock, waitTxt,
+      o.lastResult && o.lastResult.result === 'rejected' && o.status === 'waiting' ? el('span', { style: 'margin-left:6px' }, '· last code refused (' + (o.tries || 0) + ' of ' + (o.maxTries || 3) + ')') : null,
+      canOtp() ? btn('Enter OTP', otpDialog, true) : el('span', { class: 'small', style: 'margin-left:8px' }, '(a Supervisor or Admin enters it)')];
+    if (!busy) { tick(); OTP_TIMER = setInterval(tick, 1000); }
+  } else if (stopped) {
+    body = [el('b', {}, '⛔ i-CARE reader paused'), ' – the verification code ' + (o.status === 'failed' ? 'was refused ' + (o.tries || 0) + ' times (stopped to protect the account)' : 'was not entered in time') + waitTxt + '. No new code is asked for by itself.',
+      canOtp() ? btn('Send a new code', () => otpRenew()) : el('span', { class: 'small', style: 'margin-left:8px' }, '(a Supervisor or Admin presses "Send a new code")')];
+  } else {
+    body = [el('b', {}, '⏳ A new i-CARE code was asked for'), ' by ' + (o.renew.by || '—') + ' at ' + fmtDate(o.renew.at).slice(-5) + ' – the reader signs in again; this banner asks for the code in a moment.'];
+  }
+  host.replaceChildren(el('div', { class: 'banner', role: 'alert', style: 'border-radius:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px' }, ...body.filter(x => x != null)));
+}
+async function otpRenew(btn) {
+  if (!canOtp()) return toast('Only a Supervisor or an Admin can ask for a new code');
+  if (!confirm('Ask i-CARE for a NEW verification code? The reader signs in again and i-CARE sends a new code to the phone of the i-CARE account.')) return;
+  if (btn) btn.disabled = true;
+  try { await portalCall({ action: 'otp_renew' }); toast('A new code was asked for – the banner asks for it in a moment'); await otpRefresh(); } catch (x) { toast(x.message); if (btn) btn.disabled = false; }
+}
+function otpDialog() {
+  if (!canOtp()) return toast('Only a Supervisor or an Admin can enter the i-CARE code');
+  let d = document.getElementById('dlgOtp');
+  if (!d) { d = el('dialog', { id: 'dlgOtp', style: 'width:min(460px,calc(100vw - 24px))' }); document.body.append(d); d.addEventListener('close', () => { OTP_DRAW = null; }); }
+  const inp = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: 10, spellcheck: 'false', dir: 'ltr', placeholder: '••••••', 'aria-label': 'Verification code', style: 'font-size:24px;letter-spacing:8px;text-align:center;width:100%;padding:8px' });
+  const head = el('div', {}), res = el('div', { role: 'status', style: 'min-height:20px' }), go = el('button', { class: 'btn primary', type: 'submit' }, 'Send to the i-CARE reader');
+  let sentAt = 0, closeAt = 0;
+  const draw = () => {
+    const o = OTP_STATE; const live = otpIsLive(o);
+    head.replaceChildren(
+      el('div', { style: 'font-weight:600;font-size:15px' }, live ? '⏱ ' + mmss(otpLeft(o)) + ' left to enter the code' : otpStopped(o) ? '⛔ This code request has ended' : o && o.status === 'accepted' ? '✓ i-CARE is signed in' : 'No code is being asked for now'),
+      o && o.id ? el('div', { class: 'small muted' }, 'Asked ' + fmtDate(o.openedAt) + (o.pc ? ' on ' + o.pc : '') + (otpWhy(o) ? ' · why: ' + otpWhy(o) : '') + ' · attempt ' + Math.min((o.tries || 0) + 1, o.maxTries || 3) + ' of ' + (o.maxTries || 3)) : null);
+    inp.disabled = go.disabled = !live || o.status !== 'waiting';
+    if (!o) return;
+    const lr = o.lastResult || {};
+    if (o.status === 'submitted' || o.status === 'checking') res.replaceChildren(el('span', {}, '⏳ Sent encrypted – the reader is typing it into i-CARE…'));
+    else if (o.status === 'accepted' && sentAt) { res.replaceChildren(el('b', { style: 'color:var(--ok)' }, '✓ i-CARE accepted the code. The reader goes on with the waiting checks.')); if (!closeAt) { closeAt = Date.now(); setTimeout(() => { if (d.open) d.close(); }, 3000); } }
+    else if (o.status === 'waiting' && lr.result === 'rejected' && sentAt && Date.parse(lr.at) >= sentAt - 2000) { res.replaceChildren(el('b', { style: 'color:var(--bad)' }, '✗ ' + (lr.detail || 'i-CARE did not accept the code') + ' – check it and try again (' + (o.tries || 0) + ' of ' + (o.maxTries || 3) + ' used).')); }
+    else if (o.status === 'waiting' && lr.result === 'error' && sentAt && Date.parse(lr.at) >= sentAt - 2000) res.replaceChildren(el('b', { style: 'color:var(--bad)' }, '⚠ ' + (lr.detail || 'the reader could not use it') + '.'));
+    else if (o.status === 'failed') res.replaceChildren(el('b', { style: 'color:var(--bad)' }, '⛔ Refused ' + (o.tries || 0) + ' times – stopped to protect the i-CARE account. Press "Send a new code".'));
+    else if (o.status === 'expired') res.replaceChildren(el('b', { style: 'color:var(--bad)' }, '⛔ The time ran out (' + (lr.detail || 'expired') + '). Press "Send a new code".'));
+  };
+  const form = el('form', { style: 'display:grid;gap:10px', onsubmit: async ev => {
+    ev.preventDefault(); const o = OTP_STATE; let code = inp.value.replace(/\s+/g, ''); inp.value = '';
+    if (!/^[0-9A-Za-z]{4,10}$/.test(code)) { res.textContent = 'Type the code exactly as i-CARE sent it (4–10 letters / digits).'; return; }
+    if (!otpIsLive(o) || o.status !== 'waiting') { res.textContent = 'This code request is not open any more.'; return; }
+    go.disabled = true; res.textContent = '🔒 Encrypting…';
+    try { const enc = await otpEncrypt(o, code); code = ''; sentAt = Date.now(); await portalCall({ action: 'otp_submit', id: o.id, enc }); res.textContent = '⏳ Sent encrypted – the reader is typing it into i-CARE…';
+      for (let i = 0; i < 45 && d.open; i++) { await new Promise(r => setTimeout(r, 2000)); await otpRefresh(); const s = OTP_STATE; if (!s || !OTP_LIVE.includes(s.status) || (s.status === 'waiting' && s.lastResult && Date.parse(s.lastResult.at) >= sentAt - 2000)) break; }
+    } catch (x) { code = ''; res.textContent = '⚠ ' + (x.message || x); }
+    draw();
+  } }, inp, el('div', { class: 'row', style: 'gap:8px;justify-content:space-between;flex-wrap:wrap' }, go,
+    el('button', { class: 'btn ghost', type: 'button', onclick: e => otpRenew(e.target) }, 'Send a new code'),
+    el('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Close')));
+  d.replaceChildren(el('div', { class: 'dh' }, el('span', {}, '🔐 i-CARE verification code'), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Close', onclick: () => d.close() }, '×')),
+    el('div', { class: 'db', style: 'display:grid;gap:10px' }, head, form, res,
+      el('p', { class: 'small muted', style: 'margin:0' }, 'Type the code i-CARE sent to the phone of the i-CARE account. It is encrypted in this browser for the reader on the Chronic PC only, used once and never saved. The audit keeps who entered a code and when – not the code. Never send the code by email or chat.')));
+  OTP_DRAW = draw; draw(); if (!d.open) d.showModal(); setTimeout(() => inp.focus(), 50);
+  const t = setInterval(() => { if (!d.open) { clearInterval(t); return; } if (OTP_STATE && OTP_LIVE.includes(OTP_STATE.status)) draw(); }, 1000);
+  otpRefresh();
+}
+// Admin › i-CARE reader: the reader's state, the code requests, the settings (admin) and where the reader should run
+function icareAdmin() {
+  const box = el('div', { style: 'display:grid;gap:12px' }, el('p', { class: 'muted' }, 'Loading…'));
+  const isAdm = ME && ME.role === 'admin';
+  const draw = r => {
+    if (!r) { box.replaceChildren(el('p', { class: 'small' }, 'Could not load the i-CARE reader status.')); return; }
+    const o = r.otp, R = r.reader || {}, c = r.config || {};
+    const state = otpIsLive(o) ? ['p-bad', 'Waiting for a verification code'] : otpStopped(o) ? ['p-bad', 'Paused – the code ' + (o.status === 'failed' ? 'was refused' : 'expired') + ': press "Send a new code"'] : otpRenewPending(o) ? ['p-due', 'Signing in again (new code asked for)']
+      : R.problem ? ['p-due', R.problem] : R.state === 'ok' ? ['p-ok', 'Signed in and working'] : ['p-muted', 'No report yet'];
+    const inp = (v, attrs = {}) => el('input', { value: v ?? '', disabled: !isAdm, ...attrs });
+    const notify = inp(c.notify, { type: 'text', placeholder: 'two internal emails, separated by ;', style: 'width:100%', dir: 'ltr' });
+    const wait = inp(c.waitMin, { type: 'number', min: 10, max: 15, style: 'width:80px' }), tries = inp(c.maxTries, { type: 'number', min: 1, max: 5, style: 'width:80px' }), keep = inp(c.keepAliveMin, { type: 'number', min: 3, max: 5, style: 'width:80px' });
+    const H = r.history || [];
+    box.replaceChildren(
+      el('div', { class: 'slabox', style: 'display:grid;gap:4px' },
+        el('div', {}, el('b', {}, 'Reader: '), el('span', { class: 'pill ' + state[0] }, state[1])),
+        el('div', { class: 'small' }, 'Signed in since: ' + (R.session && R.session.since ? fmtDate(R.session.since) : '—') + (R.session && R.session.restored ? ' (saved session restored after a restart)' : '') + ' · last keep-alive / read on i-CARE: ' + (R.session && R.session.keepAlive ? rel(R.session.keepAlive) : '—') + ' · last report: ' + (R.at ? rel(R.at) : 'never')),
+        el('div', { class: 'small' }, 'Last successful read: ' + (r.lastRead ? fmtDate(r.lastRead) + ' (' + rel(r.lastRead) + ')' : '—') + ' · checks waiting in the queue: ' + (r.queued || 0)),
+        el('div', { class: 'small' }, 'Last time the session ended: ' + (R.ended && R.ended.at ? fmtDate(R.ended.at) + ' – ' + R.ended.text : '—')),
+        o && o.id ? el('div', { class: 'small' }, 'Code request: ' + o.status + ' · asked ' + fmtDate(o.openedAt) + (otpIsLive(o) ? ' · ' + mmss(otpLeft(o)) + ' left' : '') + ' · ' + (o.tries || 0) + ' wrong of ' + (o.maxTries || 3) + (o.notified ? ' · email sent ' + fmtDate(o.notified).slice(-5) : '') + (o.acceptedBy ? ' · entered by ' + o.acceptedBy : '')) : null,
+        canOtp() ? el('div', { class: 'row', style: 'gap:8px;margin-top:4px' }, otpIsLive(o) ? el('button', { class: 'btn sm primary', type: 'button', onclick: otpDialog }, 'Enter OTP') : null, el('button', { class: 'btn sm', type: 'button', onclick: e => otpRenew(e.target) }, 'Send a new code')) : null),
+      el('h3', { style: 'margin:4px 0 0' }, 'Settings'),
+      el('label', { class: 'blk' }, 'Email these two people once per code request (empty = all admins) ', notify),
+      el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, el('label', {}, 'Wait for the code (10–15 min) ', wait), el('label', {}, 'Wrong codes before it stops (1–5) ', tries), el('label', {}, 'Keep-alive every (3–5 min) ', keep)),
+      isAdm ? el('div', {}, el('button', { class: 'btn primary sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await portalCall({ action: 'otp_config', notify: notify.value, waitMin: +wait.value, maxTries: +tries.value, keepAliveMin: +keep.value }); toast('Saved – in the audit log'); draw(await otpRefresh()); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save')) : el('p', { class: 'small muted' }, 'An admin changes these.'),
+      el('p', { class: 'small muted', style: 'margin:0' }, c.setBy ? 'Last change by ' + c.setBy + ' ' + fmtDate(c.setAt) + '.' : 'Default settings (never changed).'),
+      el('h3', { style: 'margin:4px 0 0' }, 'Code requests (last ' + Math.min(H.length, 15) + ')'),
+      H.length ? el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ...['Asked', 'Result', 'Took', 'Wrong', 'Why the session ended', 'Entered by'].map(h => el('th', {}, h)))),
+        el('tbody', {}, ...H.map(x => el('tr', {}, el('td', {}, fmtDate(x.openedAt)), el('td', {}, x.status), el('td', {}, x.closedAt ? Math.max(0, Math.round((Date.parse(x.closedAt) - Date.parse(x.openedAt)) / 60000)) + ' min' : '—'), el('td', {}, String(x.tries || 0)), el('td', {}, OTP_WHY[x.reason] || x.reason || '—'), el('td', {}, x.by || (x.renewBy ? 'new code by ' + x.renewBy : '—')))))) : el('p', { class: 'small muted' }, 'None yet.'),
+      el('h3', { style: 'margin:4px 0 0' }, 'Where the reader should run'),
+      el('ul', { class: 'small', style: 'margin:0;padding-left:18px' },
+        el('li', {}, 'An always-on PC: power plan "never sleep", no automatic restart in working hours (Windows Update active hours), wired network. Every sleep / restart / network cut of 10+ minutes ends the i-CARE session and costs a new code.'),
+        el('li', {}, 'Locking the screen is fine (the reader keeps working); sleeping or shutting down is not.'),
+        el('li', {}, 'Best: its own read-only i-CARE account. When a person signs in to i-CARE with the reader’s account somewhere else, i-CARE ends the reader’s session ("i-CARE ended the session although it was in use").'),
+        el('li', {}, 'The reader keeps the session alive by itself (a read-only visit every few minutes) and saves it encrypted after every read, so a reader restart does not need a new code.')));
+  };
+  otpRefresh().then(draw);
+  return box;
+}
 // i-CARE vs the GlobeMed chronic files: name, holder, contract number, contract dates
 function icareVsFiles(t, c) {
   const a = c.admin || {}, out = [], k = CARDS.known.get(String(a.individual || '')) || null;
@@ -5483,7 +5625,7 @@ function mailReason() {
 function portalSyncLight(s) {
   if (s && s.infoDesk) MCC_WATCH_N = s.infoDesk.watching || 0;
   if (s && 'mail' in s) MAIL_HEALTH = s.mail;
-  if (s && 'icare' in s) ICARE_HEALTH = s.icare;
+  if (s && 'icare' in s) { ICARE_HEALTH = s.icare; otpBanner(s.icare && s.icare.otp); }   // the i-CARE code banner (4 Dec 2026)
   const a = document.getElementById('psync'), tx = document.getElementById('psyncT'); if (!a || !tx) return;
   if (!s) { a.hidden = true; return; }
   const age = s.at ? (Date.now() - Date.parse(s.at)) / 60000 : null;
@@ -7735,7 +7877,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-03b';
+const APP_VERSION = '2026-12-04a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
