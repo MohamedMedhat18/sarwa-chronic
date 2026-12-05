@@ -839,7 +839,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/r\.kind === 'ticket' && !waTicketChatOk/.test(wa), 'the PC is given a ticket message only for a member mobile');
   const im = grab(srv, 'pspImport');
   ok(/isAdmin\(who\)/.test(im) && /body\.dry !== false/.test(im) && /tracked: false/.test(im) && !/\.update\(|\.delete\(|\.upsert\(/.test(im) && /log\(/.test(im), 'working sheet import on the server: admin only, a dry run unless asked, history (tracked = false), never updates or deletes, audit log');
-  ok(/haveNo\.has\(i\.approval_no\)/.test(im) && /open\(key\)/.test(im) && /r\.status = 'ended'/.test(im), 'the import skips approvals already in the register and plans already open; an old plan is Ended');
+  ok(/haveNo\.has\(i\.approval_no\)/.test(im) && /open\(key\)/.test(im) && /r\.status = 'ended'/.test(im), 'the import skips approvals already in the register and plans already in the register; an old plan is Ended');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261206120000_wa_ticket_messages.sql'), 'utf8');
   ok(/'ticket'\)\)/.test(mig) && /add column if not exists ref/.test(mig) && /wa_outbox_ref on public\.wa_outbox \(ref\)/.test(mig) && !/drop table|delete from|drop column/i.test(mig), 'database: the ticket kind, ticket + ref columns, one message per ref; nothing removed');
   const md = grab(app, 'msgDialog');

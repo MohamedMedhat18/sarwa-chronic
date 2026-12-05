@@ -1027,7 +1027,7 @@ async function pspImport(who: any, body: any) {
   const members = [...new Set(plans.map((p: any) => p.member))]; const have = new Map<string, any>();
   for (let k = 0; k < members.length; k += 200) { const { data, error } = await db.from('psp_plan').select('id,member,medicine,status,days_per_issue,qty,provider').in('member', members.slice(k, k + 200)); if (error) return { error: error.message, status: 500 };
     for (const p of (data || []) as any[]) { const key = p.member + '|' + pspKeySrv(p.medicine); const o = have.get(key); if (['active', 'paused', 'ended'].includes(p.status) && (!o || ['active', 'paused'].includes(p.status))) have.set(key, p); } }
-  const open = (key: string) => { const p = have.get(key); return p && ['active', 'paused'].includes(p.status); };
+  const open = (key: string) => have.has(key);   // a plan already in the register (active, paused or ended) is never added again
   const nos = [...new Set(issues.map((i: any) => i.approval_no))]; const haveNo = new Set<string>();
   for (let k = 0; k < nos.length; k += 300) { const { data } = await db.from('psp_issue').select('approval_no').in('approval_no', nos.slice(k, k + 300)); for (const x of (data || []) as any[]) haveNo.add(String(x.approval_no)); }
   const seen = new Set<string>(); const newPlans = plans.filter((p: any) => { const key = p.member + '|' + pspKeySrv(p.medicine); if (open(key) || seen.has(key)) return false; seen.add(key); return true; });
