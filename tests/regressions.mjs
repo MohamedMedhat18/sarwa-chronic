@@ -752,4 +752,19 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/\('E14\.9'[^)]*'Diabetes'/.test(mig2) || /'E14\.9',\s*'Diabetes/.test(mig2), 'the ICD list has E14.9 = Diabetes');
 }
 
+// ---- 5 Dec 2026 (3): New PSP plan – the medicine is searched in the GlobeMed list (or Drug Eye) and its item code is filled ----
+{
+  const M = load(app, ['normDigits', 'medNorm', 'MEDCAT', 'tri', 'jac', 'medSearch', 'medCode', 'pspItemCode']);
+  M.MEDCAT.list = [{ med_code: 70011, med_desc: 'XOLAIR 150 MG VIAL', members: 12, daily: 1 }, { med_code: '70022', med_desc: 'TESTMED 10 MG 30 TAB', members: 900 }, { med_code: '', med_desc: 'NOCODE 5 MG' }]
+    .map((m) => ({ ...m, key: M.medNorm(m.med_desc), tri: M.tri(M.medNorm(m.med_desc).split(' ').slice(0, 2).join(' ')) }));
+  const a = M.pspItemCode('xolair 150 mg vial'), b = M.pspItemCode('anything', M.MEDCAT.list[1]), c = M.pspItemCode('XOLAIR 150 MG VIALS'), d = M.pspItemCode('PANADOL EXTRA');
+  ok(a && a.exact && a.code === '70011' && /12 members/.test(a.info) && b.exact && b.code === '70022', 'item code: the exact GlobeMed name, or the row picked from the list');
+  ok(c && !c.exact && c.code === '70011' && d === null && M.pspItemCode('NOCODE 5 MG') === null, 'a near name only suggests (no code filled); a name not on the list (Drug Eye) has no code');
+  const pd = grab(app, 'pspPlanDialog');
+  ok(/k === 'medicine'\) \{ const w = medField\(/.test(pd) && /setCode\(m\)/.test(pd) && /f\.item_code\.dataset\.auto/.test(pd) && /Drug Eye/.test(pd), 'New PSP plan: the medicine field searches the GlobeMed list (🔎 Drug Eye) and fills the item code; a code the person typed is kept');
+  ok(/\['item_code', 'Item code \(GlobeMed\)', 'text'\]/.test(app) && /item_code/.test(grab(app, 'pspFromValidation')) && /'Item code': p\.item_code/.test(grab(app, 'pspDispensedRows')), 'the item code is saved on the plan, from the validation too, and exported');
+  const mig3 = fs.readFileSync(path.join(root, 'supabase/migrations/20261205170000_psp_item_code.sql'), 'utf8');
+  ok(/add column if not exists item_code text/.test(mig3) && !/drop |delete /i.test(mig3), 'database: one new column, nothing removed');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

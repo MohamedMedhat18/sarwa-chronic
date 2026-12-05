@@ -7073,16 +7073,33 @@ function pspPasteRepliesDialog() {
 
 // ---- plan (monthly treatment) ----
 const PSP_PLAN_FIELDS = [['member', 'Card no. (Individual NBR)', 'text'], ['member_name', 'Member name', 'text'], ['holder', 'Policy holder', 'text'], ['mobile', 'Member mobile', 'tel'],
-  ['disease', 'Disease (ICD-10)', 'text'], ['medicine', 'Medicine description', 'text'], ['qty', 'Quantity per approval', 'number'], ['qty_type', 'Quantity type', 'sel'],
+  ['disease', 'Disease (ICD-10)', 'text'], ['medicine', 'Medicine description', 'text'], ['item_code', 'Item code (GlobeMed)', 'text'], ['qty', 'Quantity per approval', 'number'], ['qty_type', 'Quantity type', 'sel'],
   ['days_per_issue', 'Days one approval lasts', 'number'], ['approval_mode', 'Approvals', 'mode'], ['months_per_approval', 'Months per approval', 'number'],
   ['start_date', 'Start date', 'date'], ['end_date', 'Approved until', 'date'], ['rx_until', 'Prescription valid until', 'date'], ['provider', 'Provider (pharmacy)', 'text'], ['wa_group', 'Provider WhatsApp group', 'text'],
   ['ticket', 'Request ticket', 'text'], ['status', 'Status', 'status'], ['note', 'Note', 'text']];
 function pspPlanDialog(plan, preset, then) {
   const p = { qty: 1, qty_type: 'Box', days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, status: 'active', ...(preset || {}), ...(plan || {}) }; const f = {};
   let icd = null; const auto = el('div', { class: 'small' }); const touched = new Set(); let lastCard = '';
+  // the medicine: searched in the GlobeMed list (🔎 = Drug Eye); the item code comes with it
+  const medHint = el('div', { class: 'small', dir: 'auto' });
+  const setCode = async m => {
+    const name = f.medicine.value.trim(); if (!name) { medHint.replaceChildren(); return; }
+    try { await loadMedCat(); } catch { medHint.replaceChildren(el('span', { class: 'muted' }, 'GlobeMed list not available – type the item code')); return; }
+    if (f.medicine.value.trim() !== name) return;
+    const c = pspItemCode(name, m); const free = !f.item_code.value.trim() || f.item_code.dataset.auto;
+    if (c && c.exact) {
+      if (free) { f.item_code.value = c.code; f.item_code.dataset.auto = '1'; }
+      medHint.replaceChildren(el('span', { style: 'color:#2f8a4f' }, '✓ GlobeMed item ' + c.code), c.info ? el('span', { class: 'muted' }, ' · ' + c.info) : null, pspIsMed(name) ? el('span', { class: 'pill p-ok', style: 'font-size:11px;margin-left:6px' }, '💊 PSP') : null);
+    } else {
+      if (free) { f.item_code.value = ''; delete f.item_code.dataset.auto; }
+      medHint.replaceChildren(c ? el('span', {}, el('span', { style: 'color:#8a5200' }, 'Not exactly on the GlobeMed list – closest: '), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.medicine.value = c.name; touched.add('medicine'); setCode(null); } }, c.name + ' (' + c.code + ')'))
+        : el('span', { style: 'color:#8a5200' }, 'Not on the GlobeMed list – no item code. Check the name in Drug Eye (🔎) and type the code if you have one.'));
+    }
+  };
   const inp = ([k, label, type]) => {
     let e;
     if (k === 'disease') { icd = icdField(p[k]); f[k] = icd.input; icd.input.addEventListener('input', () => touched.add(k)); return el('label', {}, label, icd.wrap); }
+    if (k === 'medicine') { const w = medField({ name: p[k] || '' }, m => { touched.add(k); setCode(m); }); f[k] = w.querySelector('input'); f[k].placeholder = 'Type to search the GlobeMed list – 🔎 Drug Eye'; f[k].addEventListener('input', () => touched.add(k)); return el('label', {}, label, w, medHint); }
     if (type === 'sel') e = el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, p[k])));
     else if (type === 'mode') e = el('select', {}, opt('monthly', 'A new approval every cycle (month by month)', p[k]), opt('period', 'One approval covers several months', p[k]));
     else if (type === 'status') e = el('select', {}, ['active', 'paused', 'stopped', 'ended'].map(x => opt(x, x[0].toUpperCase() + x.slice(1), p[k])));
@@ -7091,9 +7108,10 @@ function pspPlanDialog(plan, preset, then) {
     f[k] = e; return el('label', {}, label, e);
   };
   const grid = el('div', { class: 'g2' }, PSP_PLAN_FIELDS.map(inp));
+  f.item_code.addEventListener('input', () => { delete f.item_code.dataset.auto; });   // a code the person typed is theirs – never replaced
   // the card number fills the rest (only empty fields, or fields filled by an earlier card – never what the person typed)
   const setF = (k, v) => { if (v == null || v === '' || !f[k]) return; if (touched.has(k) && String(f[k].value).trim()) return; if (String(f[k].value).trim() && !f[k].dataset.auto) return; f[k].value = v; f[k].dataset.auto = '1'; if (k === 'disease' && icd) icd.refresh(); };
-  const useMed = m => { for (const [k, v] of [['medicine', m.medicine], ['qty', m.qty], ['qty_type', m.qty_type], ['provider', m.provider], ['disease', m.disease]]) if (v) { f[k].value = v; f[k].dataset.auto = '1'; } if (icd) icd.refresh();
+  const useMed = m => { for (const [k, v] of [['medicine', m.medicine], ['qty', m.qty], ['qty_type', m.qty_type], ['provider', m.provider], ['disease', m.disease]]) if (v) { f[k].value = v; f[k].dataset.auto = '1'; } if (icd) icd.refresh(); setCode(null);
     const dup = PSP.plans.find(x => x.member === f.member.value.replace(/\D/g, '') && ['active', 'paused'].includes(x.status) && pspKey(x.medicine) === pspKey(m.medicine) && (!plan || x.id !== plan.id)); if (dup) toast('This member already has an open PSP plan for ' + m.medicine); };
   const fill = async () => {
     const card = f.member.value.replace(/\D/g, ''); if (!/^\d{6,12}$/.test(card) || card === lastCard) return; lastCard = card;
@@ -7111,6 +7129,7 @@ function pspPlanDialog(plan, preset, then) {
   };
   f.member.addEventListener('input', () => { if (/^\d{8,12}$/.test(f.member.value.replace(/\D/g, ''))) fill(); }); f.member.addEventListener('change', fill);
   if (!plan && p.member) setTimeout(fill, 0);
+  if (p.medicine) setTimeout(() => setCode(null), 0);
   openDialog(plan ? 'PSP plan – ' + (p.member_name || p.member) : 'New PSP plan (monthly treatment)', [
     el('div', { class: 'small muted' }, 'Type the card number – the member, policy holder, mobile, diagnosis and medicines are filled from i-CARE, the GlobeMed files, the tickets and earlier plans. One plan per member and medicine. “Days one approval lasts” decides the next due date (e.g. 28 caps once a day = 28; a box every 2 months = 60).'),
     auto, grid],
@@ -7519,6 +7538,12 @@ function pspBrandSet() {
   const set = new Set([...PSP_BRANDS_SEED, ...(S.brands || []).map(x => String(x).toUpperCase().trim()), ...PSP.plans.map(p => pspBrand(p.medicine)), ...PSP.prices.map(p => pspBrand(p.medicine))].filter(Boolean));
   for (const x of off) set.delete(x); return set;
 }
+// the GlobeMed item code of a medicine (pure; tested): the row picked from the list, the exact name, else only the closest name (no code filled)
+function pspItemCode(name, m) {
+  const row = m || medCode(name); if (!row || row.med_code == null || String(row.med_code).trim() === '') return null;
+  const info = [row.members ? Number(row.members).toLocaleString('en') + ' members' : '', row.daily ? 'usual ' + row.daily + '/day' : ''].filter(Boolean).join(' · ');
+  return { code: String(row.med_code).trim(), name: row.med_desc, exact: !!m || !!row.exact, info };
+}
 const pspIsMed = name => !!name && (/\bPSP\b/i.test(String(name)) || pspBrandSet().has(pspBrand(name)));
 const pspMonths = (from, to) => { const a = pspD(from), b = pspD(to); return a && b && b >= a ? Math.max(1, Math.round((b - a) / (864e5 * 30.44))) : 1; };
 // the PSP part of the decision email (pure; tested)
@@ -7554,7 +7579,7 @@ async function pspFromValidation(t, R, CY, diagnosis) {
     try {
       if (open) { if (x.to && (!open.end_date || x.to > open.end_date)) { await pspUpdate('psp_plan', open.id, { end_date: x.to, ticket: t.no }); extended++; } continue; }
       const { error } = await SB.from('psp_plan').insert({ member, member_name: t.memberName || '', holder: CY.holder || '', mobile: phoneLocal(t.mobile || '') || null, disease: dx || null, medicine: x.name, qty: +x.finalQty > 0 && +x.finalQty <= 20 ? +x.finalQty : 1, qty_type: 'Box',
-        days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, start_date: x.from || null, end_date: x.to || null, ticket: t.no, status: 'active', note: 'From the validation of ' + t.no });
+        days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, start_date: x.from || null, end_date: x.to || null, ticket: t.no, status: 'active', note: 'From the validation of ' + t.no, item_code: (c => c && c.exact ? c.code : null)(MEDCAT.list ? pspItemCode(x.name) : null) });
       if (error) errs.push(x.name + ': ' + error.message); else added++;
     } catch (e) { errs.push(x.name + ': ' + e.message); }
   }
@@ -7588,7 +7613,7 @@ function pspDispensedRows(month, mgr) {
     const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id) || {};
     return { 'Issue Data': pspD(i.issue_date), 'Policy Holder Name': p.holder || '', 'Individual NBR': p.member || '', 'Individual Name': p.member_name || '', 'Medicine Description': p.medicine || '', 'Disease': p.disease || '',
       'Quantity': i.qty ?? p.qty, 'Quantity Type': i.qty_type || p.qty_type || '', ...(mgr ? { 'original price ': m.original_price ?? '', 'Total Claimed': m.total_claimed ?? '', 'NET': m.net ?? '' } : {}), 'PSP Approved': i.approval_no, 'Provider': i.provider || p.provider || '',
-      'dispensed': p.note || '', 'Disease name': icdTitle(icdOf(p.disease)), ...(mgr ? { 'Saving': m.saving ?? '' } : {}), 'Code': i.wa_code, 'Sent to group': i.wa_sent_at ? fmtDate(i.wa_sent_at) : '', 'Provider confirmed': i.communicated_at ? fmtDate(i.communicated_at) : '', 'Ticket': i.ticket || '' };
+      'dispensed': p.note || '', 'Disease name': icdTitle(icdOf(p.disease)), 'Item code': p.item_code || '', ...(mgr ? { 'Saving': m.saving ?? '' } : {}), 'Code': i.wa_code, 'Sent to group': i.wa_sent_at ? fmtDate(i.wa_sent_at) : '', 'Provider confirmed': i.communicated_at ? fmtDate(i.communicated_at) : '', 'Ticket': i.ticket || '' };
   });
 }
 // the whole register as the "Log PSP" sheet: one line per approval, and the plans without an approval yet
@@ -7597,8 +7622,8 @@ function pspLogRows(mgr) {
   for (const p of PSP.plans.slice().sort((a, b) => String(a.member_name).localeCompare(String(b.member_name)))) {
     const base = { 'Policy Holder Name': p.holder || '', 'Individual NBR': p.member, 'Individual Name': p.member_name || '', 'Medicine Description': p.medicine, 'Disease': p.disease || '' };
     const iss = pspIssuesOf(p).slice().reverse();
-    if (!iss.length) rows.push({ ...base, 'Start Date': pspD(p.start_date), 'End Date': pspD(p.end_date), 'Quantity': p.qty, 'Quantity Type': p.qty_type, ...(mgr ? { 'original price ': '', 'Total Claimed': '', 'NET': '' } : {}), 'PSP Approved': '', 'Provider': p.provider || '', 'dispensed': p.note || '', 'TEL': p.mobile || '', 'Next due': pspNext(p).due, 'Status': p.status });
-    for (const i of iss) { const m = PSP.money.get(i.id) || {}; rows.push({ ...base, 'Start Date': pspD(i.issue_date), 'End Date': pspD(p.end_date), 'Quantity': i.qty ?? p.qty, 'Quantity Type': i.qty_type || p.qty_type, ...(mgr ? { 'original price ': m.original_price ?? '', 'Total Claimed': m.total_claimed ?? '', 'NET': m.net ?? '' } : {}), 'PSP Approved': i.approval_no, 'Provider': i.provider || p.provider || '', 'dispensed': p.note || '', 'TEL': p.mobile || '', 'Next due': i.next_due || '', 'Status': p.status }); }
+    if (!iss.length) rows.push({ ...base, 'Start Date': pspD(p.start_date), 'End Date': pspD(p.end_date), 'Quantity': p.qty, 'Quantity Type': p.qty_type, ...(mgr ? { 'original price ': '', 'Total Claimed': '', 'NET': '' } : {}), 'PSP Approved': '', 'Provider': p.provider || '', 'dispensed': p.note || '', 'TEL': p.mobile || '', 'Next due': pspNext(p).due, 'Status': p.status, 'Item code': p.item_code || '' });
+    for (const i of iss) { const m = PSP.money.get(i.id) || {}; rows.push({ ...base, 'Start Date': pspD(i.issue_date), 'End Date': pspD(p.end_date), 'Quantity': i.qty ?? p.qty, 'Quantity Type': i.qty_type || p.qty_type, ...(mgr ? { 'original price ': m.original_price ?? '', 'Total Claimed': m.total_claimed ?? '', 'NET': m.net ?? '' } : {}), 'PSP Approved': i.approval_no, 'Provider': i.provider || p.provider || '', 'dispensed': p.note || '', 'TEL': p.mobile || '', 'Next due': i.next_due || '', 'Status': p.status, 'Item code': p.item_code || '' }); }
   }
   return rows;
 }
@@ -8659,7 +8684,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-05b';
+const APP_VERSION = '2026-12-05c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
