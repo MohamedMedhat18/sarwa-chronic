@@ -632,7 +632,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/code: 'not_eligible'/.test(grab(ib, 'readMember')), 'reader: the result says not_eligible (status stays "notfound" – no table change)');
   const ir = grab(srv, 'icareResult');
   ok(/b\.code === 'not_eligible' && ticket/.test(ir) && /'icare\.noteligible'/.test(ir) && /prevMember !== member/.test(ir), 'server: written on the ticket once per card (no repeat at every re-read)');
-  const NA = load(app, ['esc', 'GM_APPROVALS', 'notEligible', 'notEligibleReplyHtml']);
+  const NA = load(app, ['esc', 'GM_APPROVALS', 'CO_AR', 'notEligible', 'notEligibleReplyHtml']);
   const tk = { no: 'CHR-000001', member: '99999999', memberName: 'TEST MEMBER', icareNot: { member: '99999999', msg: 'Adherent not eligible', at: '2026-12-05T10:00:00Z' } };
   ok(NA.notEligible(tk) && !NA.notEligible({ ...tk, member: '88888888' }) && !NA.notEligible({ ...tk, icare: { admin: { individual: '99999999' }, at: '2026-12-05T11:00:00Z' } }), 'app: shown only for the same card, and gone after a newer good i-CARE read');
   const ar = NA.notEligibleReplyHtml(tk, 'AR'), en = NA.notEligibleReplyHtml(tk, 'EN');
@@ -643,7 +643,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
 
 // ---- PSP register (5 Dec 2026): due dates, working days, offers, import, WhatsApp tracking; money only for Senior+ ----
 {
-  const P = load(app, ['PSP', 'PSP_QTY_TYPES', 'pspKey', 'pspD', 'pspIso', 'pspToday', 'pspAddDays', 'pspWorkday', 'pspMinusWorkdays', 'pspWorkdaysBetween', 'pspCfg', 'pspIssuesOf', 'pspPlanOf', 'pspNext', 'pspPriceOf', 'pspOffer', 'pspOfferText', 'pspWaText', 'pspMatchReplies', 'pspCellDate', 'pspReadSheet'],
+  const P = load(app, ['PSP', 'PSP_QTY_TYPES', 'pspKey', 'pspD', 'pspIso', 'pspToday', 'pspAddDays', 'pspWorkday', 'pspMinusWorkdays', 'pspWorkdaysBetween', 'pspCfg', 'pspIssuesOf', 'pspPlanOf', 'pspNext', 'pspPriceOf', 'pspOffer', 'pspOfferText', 'CO_AR', 'pspWaText', 'pspMatchReplies', 'pspCellDate', 'pspReadSheet'],
     "const pad = (n, l = 2) => String(n).padStart(l, '0'); const isoOf = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`; const dmy = iso => iso ? iso.split('-').reverse().join('/') : ''; let DB = { settings: { psp: { leadDays: 7, holidays: ['2026-12-10'] } } };\n");
   ok(P.pspMinusWorkdays('2026-12-17', 7) === '2026-12-08', 'ask by = 7 working days before (Sunday–Thursday): due Thu 17/12 → ask Tue 8/12 (Friday / Saturday skipped)');
   ok(P.pspMinusWorkdays('2026-12-17', 7, new Set(['2026-12-10'])) === '2026-12-07', 'a public holiday set in Admin is not a working day');
@@ -682,6 +682,73 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/role in \('admin', 'supervisor', 'senior'\)/.test(mig) && /"mgr read psp money" +on public\.psp_issue_money for select using \(public\.is_psp_mgr\(\)\)/.test(mig) && /"mgr read psp_price" +on public\.psp_price for select using \(public\.is_psp_mgr\(\)\)/.test(mig) && !/for delete/.test(mig), 'database: prices, offers, amounts and saving readable only by Senior / Supervisor / Admin; nothing can be deleted');
   ok(/saving +numeric generated always as \(original_price - net\) stored/.test(mig) && /psp_audit_fn/.test(mig) && /after insert or update on public\.psp_issue_money/.test(mig), 'saving = original − net (computed by the database); every change audited');
   ok(/if \(pspMoneyOk\(\)\) \{ const \[m, p\]/.test(grab(app, 'pspLoad')) && !/psp_issue_money|psp_price/.test(grab(app, 'pspWaText')), 'the app asks for money only as Senior+; the WhatsApp text never has it');
+}
+
+// ---- 5 Dec 2026: the company's Arabic name is "ثروة لايف للتأمين" – a transliteration of "Sarwa" (ساروا …) went out in a reply once ----
+{
+  const bad = /ساروا|سروا|صاروا|ساروة|سارو ا/;
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.name === 'node_modules' || e.name === '.git' ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : /\.(html|mjs|js|cjs|ts|md|sql|json|txt)$/i.test(e.name) ? [path.join(d, e.name)] : []);
+  const hits = walk(root).filter((f) => !/regressions\.mjs$/.test(f) && bad.test(fs.readFileSync(f, 'utf8')));
+  ok(!hits.length, 'no file writes the company name as a transliteration of "Sarwa" (use CO_AR = ثروة لايف للتأمين): ' + hits.map((f) => path.relative(root, f)).join(', '));
+  ok(/const CO_AR = 'ثروة لايف للتأمين', CO_EN = 'Sarwa Life Insurance';/.test(app) && /CO_AR/.test(grab(app, 'notEligibleReplyHtml')), 'the not-eligible reply takes the company name from CO_AR / CO_EN');
+  ok(/CO_AR/.test(grab(app, 'pspWaText')) && /CO_AR|ثروة لايف للتأمين/.test(grab(app, 'waLinkBox')), 'the WhatsApp approval and the test message use the company name constant');
+}
+
+// ---- 5 Dec 2026: ICD-10 → disease name, New PSP plan from the card, PSP items in a validation, monthly cycle, WhatsApp ----
+{
+  const pre = "const pad = (n, l = 2) => String(n).padStart(l, '0'); const isoOf = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`; const dmy = iso => iso ? iso.split('-').reverse().join('/') : ''; let DB = { settings: { psp: { leadDays: 7, brands: ['TESTBRANDX'], notBrands: ['HULIO'] } }, tickets: new Map() }; const isMgr = () => true;\n";
+  const Q = load(app, ['normDigits', 'esc', 'fmtDate', 'fmtDay', 'phoneLocal', 'medNorm', 'PSP', 'PSP_QTY_TYPES', 'pspKey', 'pspD', 'pspIso', 'pspToday', 'pspAddDays', 'pspWorkday', 'pspMinusWorkdays', 'pspWorkdaysBetween', 'pspCfg', 'pspIssuesOf', 'pspPlanOf', 'pspNext',
+    'ICD', 'icdNorm', 'icdOf', 'icdTitle', 'icdText', 'icdSearch', 'pspMergeInfo', 'PSP_BRANDS_SEED', 'pspBrand', 'pspBrandSet', 'pspIsMed', 'pspMonths', 'pspReplySection', 'pspCycles', 'pspDispensedRows'], pre);
+  const map = new Map([['E14', { code: 'E14', list_name: 'Diabetes', ar: 'مرض السكري', who: 'Unspecified diabetes mellitus', chronic: true }], ['E14.9', { code: 'E14.9', list_name: 'Diabetes', ar: 'مرض السكري', who: 'Unspecified diabetes mellitus without complications', chronic: true }],
+    ['G58.7', { code: 'G58.7', list_name: 'MS', who: 'Mononeuritis multiplex', chronic: true, note: 'ICD-10 code for MS is G35' }], ['G35', { code: 'G35', who: 'Multiple sclerosis', ar: 'التصلب المتعدد', chronic: false, members: 3 }], ['I10', { code: 'I10', list_name: 'Hypertension', ar: 'ضغط الدم', chronic: true }]]);
+  Q.ICD.map = map;
+  ok(Q.icdNorm(' e14.9 ') === 'E14.9' && Q.icdNorm('E149') === 'E14.9' && Q.icdNorm('i10') === 'I10' && Q.icdNorm('E١٤.٩') === 'E14.9' && Q.icdNorm('diabetes') === '', 'ICD codes: case, missing dot, Arabic digits; a word is not a code');
+  ok(Q.icdText('E14.9') === 'Diabetes – مرض السكري' && Q.icdOf('E14.99').exact === false && Q.icdOf('E14.99').code === 'E14' && Q.icdOf('Z99') === null, 'E14.9 → "Diabetes – مرض السكري"; an unknown sub-code falls back to its category; an unknown code gives nothing');
+  ok(Q.icdOf('G58.7').note && Q.icdSearch('sclerosis').some(r => r.code === 'G35') && Q.icdSearch('سكر')[0].code.startsWith('E14') && Q.icdSearch('e1')[0].code.startsWith('E1'), 'search by code start, English or Arabic name; the GlobeMed/ICD-10 mismatch carries a note');
+  const meds = [{ member_name: 'TEST MEMBER', policy_holder: 'TEST HOLDER', diseases: [{ code: 'g35' }], med_desc: 'TESTMED A 10 mg', qty: 1, qty_type: 'box', provider: 'Pharmacy A', last_dist: '2026-10-01', status: 'Active' },
+    { member_name: 'TEST MEMBER', policy_holder: 'TEST HOLDER', diseases: [{ code: 'E14.9' }], med_desc: 'XOLAIR 150 mg vial', qty: 2, qty_type: 'Vial', provider: 'Pharmacy B', last_dist: '2026-11-01', status: 'Active' },
+    { member_name: 'TEST MEMBER', policy_holder: 'TEST HOLDER', diseases: [{ code: 'E14.9' }], med_desc: 'XOLAIR 150 mg vial', qty: 2, qty_type: 'Vial', provider: 'Pharmacy B', last_dist: '2026-09-01', status: 'Active' }];
+  const info = Q.pspMergeInfo('99000001', meds, null, { read_at: '2026-12-01T08:00:00Z', d: { admin: { name: 'TEST MEMBER ICARE', holder: 'TEST HOLDER IC', expiry: '2027-06-30' } } }, [{ no: 'CHR-000001', mobile: '+201001234567', updated: '2026-12-01' }], []);
+  ok(info.member_name === 'TEST MEMBER ICARE' && info.holder === 'TEST HOLDER IC' && info.mobile === '01001234567' && info.end_date === '2027-06-30' && info.ticket === 'CHR-000001', 'New PSP plan from the card: i-CARE name / holder / cover end first, mobile from the ticket');
+  ok(info.disease === 'E14.9' && info.diseases.join() === 'E14.9,G35' && info.medicines.length === 2 && info.medicines[0].psp && info.medicines[0].provider === 'Pharmacy B' && info.provider === 'Pharmacy B' && info.sources.length === 3, 'diagnosis = the chronic-list code; medicines once each, PSP first; provider from the PSP medicine; sources listed');
+  ok(Q.pspMergeInfo('99000002', meds.slice(0, 1), { policy_holder: 'H2' }, null, [], [{ id: 3, member_name: 'PLAN NAME', mobile: '01011111111', provider: 'P3', wa_group: 'G3' }]).member_name === 'TEST MEMBER' && Q.pspMergeInfo('99000002', [], null, null, [], [{ id: 3, member_name: 'PLAN NAME', mobile: '01011111111', provider: 'P3', wa_group: 'G3' }]).wa_group === 'G3', 'without i-CARE: the claim files, then an earlier plan');
+  ok(Q.pspIsMed('XOLAIR 150 MG') && Q.pspIsMed('TESTBRANDX 5 mg') && Q.pspIsMed('ANYTHING PSP 40 mg') && !Q.pspIsMed('HULIO 40 mg') && !Q.pspIsMed('PANADOL 500 mg') && !Q.pspIsMed(''), 'PSP medicines: the seed list, brands added in Admin, "PSP" in the name; "Not PSP" in Admin wins');
+  ok(Q.pspMonths('2026-12-01', '2027-05-31') === 6 && Q.pspMonths('2026-12-01', '2026-12-31') === 1 && Q.pspMonths('', '') === 1, 'months between from and to');
+  const items = [{ name: 'XOLAIR 150 mg <vial>', finalQty: 2, from: '2026-12-01', to: '2027-05-31' }];
+  const ar = Q.pspReplySection(items, true), en = Q.pspReplySection(items, false);
+  ok(/برنامج رعاية المرضى/.test(ar) && /شهراً بشهر/.test(ar) && /مقدم الخدمة/.test(ar) && /من شهر 12\/2026 حتى شهر 05\/2027 \(6 شهور\)/.test(ar) && /&lt;vial&gt;/.test(ar), 'the PSP reply (Arabic): programme, month by month, the provider will contact, from – to month and how many months; names escaped');
+  ok(/Patient Support Program/.test(en) && /month by month/.test(en) && /from 12\/2026 to 05\/2027 \(6 months\)/.test(en) && Q.pspReplySection([], true) === '', 'the PSP reply (English); nothing when there is no PSP item');
+  ok(!/EGP|price|سعر/i.test(ar + en), 'the PSP reply never shows prices');
+  const plan = { id: 1, status: 'active', days_per_issue: 30, start_date: '2026-11-01', end_date: '2027-04-30', medicine: 'XOLAIR 150 mg', member: '99000001', member_name: 'TEST MEMBER', holder: 'TEST HOLDER', disease: 'E14.9', qty: 1, qty_type: 'Box', provider: 'Pharmacy B', note: 'monthly' };
+  Q.PSP.plans = [plan]; Q.PSP.issues = [{ id: 9, plan_id: 1, approval_no: '990000009', issue_date: '2026-11-03', qty: 1, qty_type: 'Box', provider: 'Pharmacy B', wa_code: 'PSP-000009' }]; Q.PSP.money = new Map([[9, { original_price: 1000, total_claimed: 900, net: 700, saving: 300 }]]);
+  const nov = Q.pspCycles('2026-11', '2026-12-05'), dec = Q.pspCycles('2026-12', '2026-12-05'), feb = Q.pspCycles('2027-02', '2026-12-05');
+  ok(nov.length === 1 && nov[0].kind === 'closed' && nov[0].issue.approval_no === '990000009', 'monthly cycle: November is closed by its approval number');
+  ok(dec.length === 1 && dec[0].kind === 'open' && dec[0].date === '2026-12-03', 'December is open (due 3/12 = 3/11 + 30 days) until its approval is entered');
+  ok(feb.length === 1 && feb[0].kind === 'planned' && feb[0].date === '2027-02-01' && Q.pspCycles('2027-06', '2026-12-05').length === 0, 'later months show the planned cycle; nothing after the plan ends');
+  const rows = Q.pspDispensedRows('2026-11', true), rowsAgent = Q.pspDispensedRows('2026-11', false);
+  const cols = ['Issue Data', 'Policy Holder Name', 'Individual NBR', 'Individual Name', 'Medicine Description', 'Disease', 'Quantity', 'Quantity Type', 'original price ', 'Total Claimed', 'NET', 'PSP Approved', 'Provider', 'dispensed'];
+  ok(rows.length === 1 && cols.every((c, i) => Object.keys(rows[0])[i] === c) && rows[0]['PSP Approved'] === '990000009' && rows[0].NET === 700 && rows[0]['Disease name'] === 'Diabetes', '"PSP Dispensed" of a month: the sheet\'s own columns in order, the approval number, the amounts, the disease name');
+  ok(!('NET' in rowsAgent[0]) && !('original price ' in rowsAgent[0]) && !('Saving' in rowsAgent[0]), 'an agent\'s "PSP Dispensed" has no money columns');
+  // validation → PSP items: reply section + register
+  const de = grab(app, 'decisionEmail'), vd = grab(app, 'validationDialog');
+  ok(/x\.final === 'APPROVED' && !x\.psp/.test(de) && /pspReplySection\(pspAppr, AR\)/.test(de), 'decision email: approved PSP items get the PSP section, not the normal approved list');
+  ok(/pspValBanner\(V, draw\)/.test(vd) && /x\.psp = !!\(it && it\.psp !== false && pspIsMed\(x\.name\)\)/.test(vd) && /pspFromValidation\(/.test(vd), 'validation: PSP banner, the psp flag per item, the plan is added to the register on save');
+  const fv = grab(app, 'pspFromValidation');
+  ok(/p\.member === member && \['active', 'paused'\]\.includes\(p\.status\) && pspKey\(p\.medicine\) === pspKey\(x\.name\)/.test(fv) && !/\.delete\(/.test(fv), 'from the validation: an open plan for the same medicine is extended, never doubled; nothing is deleted');
+  // WhatsApp: the server decides; the app and the PC only ask
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  const waCodes = new Function(grab(srv, 'waCodes').replace('(text: string)', '(text)') + '\nreturn waCodes;')();
+  const c1 = waCodes('تم التواصل PSP-000123 و PSP 45 موافقة 990000123 تليفون 01001234567');
+  ok(c1.ids.join() === '123,45' && c1.nos.includes('990000123'), 'provider replies: PSP codes and approval numbers are read');
+  const wa = srv.slice(srv.indexOf('async function waAction'), srv.indexOf('function waHealthLine'));
+  ok(/wa_send/.test(wa) && /groupMap/.test(wa) && /testNumbers/.test(wa) && /perHour/.test(wa) && /perDay/.test(wa) && /again/.test(wa) && /wa_code/.test(wa) && /approval_no/.test(wa), 'wa_send checks: allowed groups, test numbers, hourly / daily limits, one open send, the code and the approval number in the text');
+  ok(/wa_sent_at: /.test(wa.slice(wa.indexOf("'wa_result'"))) && !/wa_sent_at: /.test(wa.slice(wa.indexOf("'wa_send'"), wa.indexOf("'wa_cancel'"))), 'an approval is marked sent only after WhatsApp accepted it (wa_result), never when it is queued');
+  ok(/isAdmin\(/.test(wa.slice(wa.indexOf("'wa_config'"), wa.indexOf("'wa_send'"))) && /isSupervisor\(/.test(wa), 'only an admin changes the WhatsApp settings; a test needs a supervisor');
+  ok(/if \(!S\.on\)|r\.off|off:/.test(wa + wb) && /gap\(\)/.test(wb) && !/setInterval\([^)]*sendMessage/.test(wb) && /msg\.fromMe\) return/.test(wb) && /q && q\.fromMe/.test(wb), 'the PC sends only queued jobs, 8–20 s apart, honours the switch; reads only provider messages (a quote counts only if it quotes us)');
+  ok(/\\d\{6,\}\/g, '#'/.test(wb), 'the WhatsApp log hides numbers');
+  const mig2 = fs.readFileSync(path.join(root, 'supabase/migrations/20261205150000_icd_ref_wa_outbox.sql'), 'utf8');
+  ok(/wa_outbox enable row level security/.test(mig2) && /"members read wa_outbox" on public\.wa_outbox for select using \(public\.is_member\(\)\)/.test(mig2) && !/on public\.wa_outbox for (insert|update|delete|all)/.test(mig2) && /wa_outbox_issue_open on public\.wa_outbox \(issue_id\) where status in \('queued', 'sending'\)/.test(mig2), 'database: the WhatsApp queue is read-only for the team (only the server writes it) and one open send per approval');
+  ok(/\('E14\.9'[^)]*'Diabetes'/.test(mig2) || /'E14\.9',\s*'Diabetes/.test(mig2), 'the ICD list has E14.9 = Diabetes');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
