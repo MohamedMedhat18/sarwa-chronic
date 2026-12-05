@@ -2,19 +2,22 @@
 // in its OWN Chrome profile and process. The team number (Admin › WhatsApp & SMS) is linked ONCE by scanning a QR code with that phone
 // (WhatsApp › Linked devices › Link a device) – the QR is shown in this PC's window and in Sarwa Chronic (Admin › WhatsApp & SMS).
 // What it does:
-//   - SENDS only what Sarwa Chronic queued after its checks (an agent pressed "Send to the group" on a PSP approval, or an admin
-//     sent a test to a listed test number) – one message at a time, at least 8–20 s apart, hourly / daily limits on the server
-//   - READS provider-group messages only to find "تم التواصل PSP-000123" (or a quote-reply to our message with "تم"): only such
-//     messages leave this PC; everything else in the groups is ignored and never stored
+//   - SENDS only what Sarwa Chronic queued after its checks (an agent pressed "Send to the group" on a PSP approval – the message,
+//     the approval PDF and a poll with the provider's choices; the server's follow-up after 24 h without an answer; the member
+//     messages an admin switched on; a test to a listed test number) – one message at a time, at least 8–20 s apart, hourly /
+//     daily limits on the server
+//   - READS only: votes on OUR polls (the provider's choice / the member's rating), and provider-group messages that name a PSP code
+//     or quote our message with a status word ("تم التواصل" / "تم التوصيل" / "لا يرد" …): only those leave this PC; everything
+//     else in the groups and chats is ignored and never stored
 //   - reports its state every minute (ready / QR needed / error) and the list of groups (names only) so an admin can link
 //     each provider to its group
-// It never sends to a member, never sends on its own, and stops sending when the admin switches WhatsApp off.
+// It sends nothing of its own: every message comes from the server's queue, and it stops sending when the admin switches WhatsApp off.
 // The session (WhatsApp's own login of this linked device) stays in %LOCALAPPDATA%\ChronicPortalBridge\wa-session on this PC.
 import pkg from 'whatsapp-web.js';
 import { join, dirname } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 
-const { Client, LocalAuth } = pkg;
+const { Client, LocalAuth, MessageMedia, Poll } = pkg;
 const env = process.env;
 const SB = (env.SUPABASE_URL || '').replace(/\/$/, '');
 const TOKEN = env.PORTAL_TOKEN || '';
@@ -27,7 +30,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const safe = (s) => String(s || '').replace(/\d{6,}/g, '#').slice(0, 200);   // no numbers in the log
 const gap = () => 8000 + Math.floor(Math.random() * 12000);                    // 8–20 s between two messages
-const CONFIRM = /تم|تمام|done|contacted|✅|✔/i, CODE = /PSP-?\s?\d{1,7}|\b\d{7,12}\b/i;
+const CONFIRM = /تم|تمام|done|contacted|delivered|✅|✔|وصل|استلم|اتسلم|يرد|متوفر|رفض|تأجيل|تاجيل|مقفول|مغلق|نتمكن/i, CODE = /PSP-?\s?\d{1,7}|\b\d{7,12}\b/i;
 
 async function call(action, body = {}) {
   for (let i = 0; ; i++) {
@@ -87,8 +90,21 @@ client.on('message', async (msg) => {
     if (!CODE.test(text) && !CODE.test(quoted)) return;
     let from = ''; try { const c = await msg.getContact(); from = c.pushname || c.name || ''; } catch { }
     const r = await call('wa_inbound', { chat_id: msg.from, text: text.slice(0, 1000), quoted: quoted.slice(0, 2000), from, at: new Date((msg.timestamp || Date.now() / 1000) * 1000).toISOString() });
-    if (r.matched) log('provider confirmation read in a group:', r.matched, 'approval(s)');
+    if (r.matched) log('provider answer read in a group:', r.status || '', r.matched, 'approval(s)');
   } catch (e) { log('reading a group message failed:', safe(e.message)); }
+});
+// a vote on one of OUR polls (the server ignores any other poll): the provider's choice in its group, or the member's rating
+client.on('vote_update', async (vote) => {
+  try {
+    const pm = vote.parentMessage; const pollId = (pm && pm.id && pm.id._serialized) || (vote.parentMsgKey && vote.parentMsgKey._serialized) || '';
+    if (!pollId || !(pm && pm.fromMe !== false)) return;
+    const opt = (vote.selectedOptions || [])[0]; let option = (opt && opt.name) || '';
+    if (opt && !option && pm && Array.isArray(pm.pollOptions)) option = (pm.pollOptions.find((o) => o.localId === opt.localId) || {}).name || '';
+    const inGroup = /@g\.us/.test(pollId); let from = '';
+    if (inGroup) { try { const c = await client.getContactById(vote.voter); from = c.pushname || c.name || ''; } catch { } }
+    const r = await call('wa_vote', { poll_id: pollId, option, from, at: new Date(vote.interractedAtTs || Date.now()).toISOString() });
+    if (r.matched) log('poll answer recorded:', inGroup ? 'provider ' + (r.status || '') : 'member rating');
+  } catch (e) { log('reading a poll vote failed:', safe(e.message)); }
 });
 
 async function sendOne(job) {
@@ -97,8 +113,17 @@ async function sendOne(job) {
     if (chatId.endsWith('@c.us')) { const n = await client.getNumberId(chatId.replace('@c.us', '')); if (!n) return call('wa_result', { id: job.id, ok: false, retry: false, error: 'this number is not on WhatsApp' }); chatId = n._serialized; }
     else { try { await client.getChatById(chatId); } catch { return call('wa_result', { id: job.id, ok: false, retry: false, error: 'the team number is not in this group (or the group was removed)' }); } }
     const wait = S.lastSend + gap() - Date.now(); if (wait > 0) await sleep(wait);
+    // the content: a poll (the provider's choices / the member's rating), the approval PDF with the message as its caption, or text
+    let content = job.text, opts = {};
+    if (job.poll && Array.isArray(job.poll.options) && job.poll.options.length >= 2) content = new Poll(String(job.poll.q).slice(0, 250), job.poll.options.slice(0, 12).map((o) => String(o).slice(0, 100)), { allowMultipleAnswers: false });
+    else if (job.media && job.media.url) {
+      const r = await fetch(job.media.url, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error('the approval PDF could not be downloaded (' + r.status + ')');
+      const buf = Buffer.from(await r.arrayBuffer()); if (!buf.length || buf.length > 15e6) throw new Error('the approval PDF is empty or too large');
+      content = new MessageMedia(job.media.mime || 'application/pdf', buf.toString('base64'), String(job.media.name || 'approval.pdf').replace(/[^\w.\- ]+/g, '_'));
+      opts = { caption: job.text, sendMediaAsDocument: true };
+    }
     try { const chat = await client.getChatById(chatId); await chat.sendStateTyping(); await sleep(1500 + Math.floor(Math.random() * 2500)); } catch { }
-    const m = await client.sendMessage(chatId, job.text);
+    const m = await client.sendMessage(chatId, content, opts);
     S.lastSend = Date.now();
     await call('wa_result', { id: job.id, ok: true, msg_id: m && m.id ? m.id._serialized : '' });
     log('sent message', job.id);

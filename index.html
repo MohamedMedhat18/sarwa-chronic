@@ -357,6 +357,66 @@ dialog::backdrop{background:rgba(10,15,20,.5)}
 .kbd{font-family:Consolas,monospace;font-size:11.5px;border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 4px}
 iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:8px;background:#fff}
 @media (max-width:640px){#availBtn .t{display:none}.top h1{display:none}.sync span.t{display:none}.app{grid-template-columns:52px minmax(0,1fr)}.rail a{width:40px;height:40px}}
+﻿/* ---- PSP register (6 Dec 2026): dashboard, KPI cards, charts, tracking ---- */
+.pspx{--viz-1:#257de0;--viz-2:#f47230;--o1:#0f4a96;--o2:#1b64be;--o3:#257de0;--o4:#338ced;--o5:#6aabf1;--o6:#84b9f3;--grid:#e6eaf0}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .pspx{--viz-1:#338ced;--viz-2:#e76624;--o1:#9dc8f7;--o2:#84b9f3;--o3:#6aabf1;--o4:#519ced;--o5:#338ced;--o6:#2370cd;--grid:#2a3440}}
+:root[data-theme="dark"] .pspx{--viz-1:#338ced;--viz-2:#e76624;--o1:#9dc8f7;--o2:#84b9f3;--o3:#6aabf1;--o4:#519ced;--o5:#338ced;--o6:#2370cd;--grid:#2a3440}
+.pspx-hero{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-end;padding:18px 20px;margin:-4px -4px 14px;border-radius:14px;background:linear-gradient(120deg,var(--accent-soft),var(--surface) 70%);border:1px solid var(--border)}
+.pspx-hero h2{margin:2px 0 6px;font-size:24px;letter-spacing:-.01em}
+.pspx-hero p{margin:0;max-width:760px;color:var(--muted);font-size:13px;line-height:1.5}
+.pspx-eyebrow{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.pspx-tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pspx-tools input[type=search]{min-width:260px}
+.pspx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px;margin:4px 0 14px}
+.pspx-kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.pspx-kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--border)}
+.pspx-kpi.good::before{background:var(--ok)} .pspx-kpi.warn::before{background:var(--high)} .pspx-kpi.bad::before{background:var(--bad)}
+.pspx-kl{font-size:12px;color:var(--muted);font-weight:600}
+.pspx-kv{font-size:26px;font-weight:750;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
+.pspx-ks{font-size:11.5px;color:var(--muted);margin-top:2px}
+.pspx-tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin:0 0 12px}
+.pspx-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:9px 12px;font:inherit;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;margin-bottom:-1px}
+.pspx-tabs button:hover{color:var(--text)} .pspx-tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+.pspx-seg{display:inline-flex;flex-wrap:wrap;gap:2px;background:var(--surface-2);border-radius:10px;padding:3px}
+.pspx-seg button{border:0;background:none;font:inherit;font-size:12.5px;font-weight:600;color:var(--muted);padding:5px 10px;border-radius:8px;cursor:pointer}
+.pspx-seg button.on{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+.pspx-n{display:inline-block;margin-left:6px;font-size:11px;background:var(--surface-3);border-radius:999px;padding:0 6px}
+.pspx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px;margin-top:10px}
+.pspx-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow);min-width:0}
+.pspx-card.wide{grid-column:1/-1}
+.pspx-ch{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.pspx-ch h4{margin:0;font-size:14px}
+.pspx-svg{width:100%;height:auto;display:block;overflow:visible}
+.pspx-svg .pspx-gl{stroke:var(--grid);stroke-width:1}
+.pspx-svg .pspx-gl.base{stroke:var(--muted);stroke-opacity:.45}
+.pspx-ax{fill:var(--muted);font-size:10.5px}
+.pspx-hit{fill:transparent}
+.pspx-col:hover .pspx-hit,.pspx-col:focus .pspx-hit{fill:var(--surface-2)}
+.pspx-col:focus{outline:none}
+.pspx-bar.s1{fill:var(--viz-1)} .pspx-bar.s2{fill:var(--viz-2)}
+.pspx-key{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px}
+.pspx-key.s1{background:var(--viz-1)} .pspx-key.s2{background:var(--viz-2)}
+.pspx-legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:4px} .pspx-legend .pspx-key{margin-right:5px}
+.pspx-table summary{font-size:11.5px;color:var(--muted);cursor:pointer;margin-top:6px}
+.pspx-hbars{display:grid;gap:7px}
+.pspx-hrow{display:grid;grid-template-columns:minmax(120px,38%) 1fr 64px;gap:10px;align-items:center;font-size:12.5px;border-radius:6px;padding:1px 2px}
+.pspx-hrow:hover,.pspx-hrow:focus{background:var(--surface-2);outline:none}
+.pspx-hl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pspx-htrack{height:12px;display:flex;align-items:center}
+.pspx-hbar{height:12px;border-radius:0 4px 4px 0;min-width:2px}
+.pspx-hbar.s1{background:var(--viz-1)} .pspx-hbar.o1{background:var(--o1)} .pspx-hbar.o2{background:var(--o2)} .pspx-hbar.o3{background:var(--o3)} .pspx-hbar.o4{background:var(--o4)} .pspx-hbar.o5{background:var(--o5)} .pspx-hbar.o6{background:var(--o6)}
+.pspx-hv{text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.pspx-mini{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)} .pspx-mini b{color:var(--text)}
+.pspx-tip{position:fixed;z-index:3000;background:var(--text);color:var(--surface);font-size:12px;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);pointer-events:none;max-width:240px;line-height:1.45}
+.pspx-tip .pspx-key{border:1px solid rgba(255,255,255,.6)}
+.pspx-track{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.pspx-step{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--surface-2);font-size:12px;filter:grayscale(1);opacity:.45}
+.pspx-step.on{background:var(--ok-bg);filter:none;opacity:1;box-shadow:inset 0 0 0 1px var(--ok)}
+.pspx-act{white-space:nowrap} .pspx-act .btn{margin:1px 2px 1px 0}
+.pspx-opts{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);font-size:13px}
+.pspx-sendstate{display:grid;gap:3px;font-size:12.5px;margin-top:6px}
+.pspx-perf td,.pspx-perf th{white-space:nowrap}
+@media (max-width:700px){.pspx-grid{grid-template-columns:1fr}.pspx-hrow{grid-template-columns:110px 1fr 50px}.pspx-tools input[type=search]{min-width:0;width:100%}}
 </style>
 </head>
 <body>
@@ -1784,9 +1844,9 @@ const needsReply = t => { const r = lastReplyAt(t); return !r || (!!t.lastIn && 
 const VIEW_DEFS = {
   unresolved: { label: 'Unresolved', desc: 'New or not replied yet – not in a team queue', f: t => openT(t) && !t.mergedInto && !queueOf(t) && needsReply(t) },
   awaiting: { label: 'Replied – awaiting', desc: 'We replied – waiting for the provider / member (not in a team queue)', f: t => openT(t) && !t.mergedInto && !queueOf(t) && !needsReply(t) },
-  open: { label: 'All open', desc: 'Every open ticket, in any queue', f: t => openT(t) && !t.mergedInto },
+  open: { label: 'All open', desc: 'Every open ticket in any queue – without Pending / Waiting (those are under On hold and Pending – all)', f: t => openT(t) && !t.mergedInto && !DB.settings.paused.includes(t.status) },
   mine: { label: 'My unresolved tickets', f: t => t.agent === me() && t.status !== 'Resolved' && t.status !== 'Closed' },
-  unassigned: { label: 'Unassigned tickets', f: t => !t.agent && t.status !== 'Resolved' && t.status !== 'Closed' },
+  unassigned: { label: 'Unassigned tickets', desc: 'Open requests nobody has taken yet (not Pending / Waiting, not answered)', f: t => !t.agent && t.status === 'Open' && !t.mergedInto },
   overdue: { label: 'Overdue tickets', f: (t, s) => s.overdue },
   today: { label: 'Due today', f: (t, s) => s.dueToday },
   responded: { label: 'Provider responded', f: t => openT(t) && t.lastIn && (!t.lastOut || t.lastIn > t.lastOut) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
@@ -3872,6 +3932,7 @@ function ticketView(r) {
       } }, 'Update'), !t.agent && me() ? el('button', { class: 'btn', type: 'button', onclick: () => emit('update', no, { agent: me() }) }, 'Assign to me') : null,
         isPSP(t) ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'Mark as PSP (needs an EOB approval before closing)', onclick: () => emit('update', no, { tags: [...new Set([...t.tags, 'PSP'])] }) }, '+ PSP')),
       isPSP(t) || (t.eobs || []).length ? pspPanel(t) : null,
+      t.validation || t.aiRead || (t.eobs || []).length ? pspItemsPanel(t) : null,
       t.validation ? [el('h3', {}, 'Validation'), el('div', { class: 'slabox' },
         (t.validation.result || []).map(x => el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'pill ' + (DEC[x.final] || {}).c }, (DEC[x.final] || {}).en || x.final), el('span', { dir: 'auto' }, x.name), x.final === 'APPROVED' ? el('span', { class: 'small muted' }, x.finalQty + '/month · ' + dmy(x.to) + (x.tillRenewal ? ' (till renewal)' : '')) : null)),
         el('div', { class: 'small muted' }, 'by ' + t.validation.by + ' · ' + fmtDate(t.validation.at) + (t.exportedAt ? ' · exported to GlobeMed ' + fmtDate(t.exportedAt) : '')))] : null,
@@ -6957,7 +7018,7 @@ function pspPanel(t) {
    sent by a person – nothing is sent automatically) and the provider's "تم التواصل" is recorded here with who / when.
    Money – the Drug Eye price, the offer, total claimed, net (risk net) and the saving (original − net) – is for Senior /
    Supervisor / Admin only: the database refuses it to agents (psp_* tables, row-level security), the screen only follows. */
-const PSP = { plans: [], issues: [], cancelled: [], money: new Map(), prices: [], audit: [], at: 0, loading: null };
+const PSP = { plans: [], removedPlans: [], issues: [], cancelled: [], money: new Map(), prices: [], audit: [], at: 0, loading: null };
 const PSP_QTY_TYPES = ['Box', 'Vial', 'Syringe', 'Pen', 'Ampoule', 'Pack', 'Unit'];
 const pspKey = s => String(s || '').toLowerCase().replace(/["“”'`]/g, '').replace(/\s+/g, ' ').trim();
 const pspD = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
@@ -6977,7 +7038,8 @@ async function pspLoad(force) {
   PSP.loading = (async () => {
     const all = async (tbl, order) => { const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await SB.from(tbl).select('*').order(order || 'id').range(from, from + 999); if (error) throw new Error(tbl + ': ' + error.message); out.push(...(data || [])); if (!data || data.length < 1000) break; } return out; };
     const [plans, issues] = await Promise.all([all('psp_plan'), all('psp_issue')]);
-    PSP.plans = plans; PSP.issues = issues.filter(i => i.status !== 'cancelled'); PSP.cancelled = issues.filter(i => i.status === 'cancelled');
+    PSP.removedPlans = plans.filter(p => p.status === 'removed'); PSP.plans = plans.filter(p => p.status !== 'removed'); const live = new Set(PSP.plans.map(p => p.id));
+    PSP.issues = issues.filter(i => i.status !== 'cancelled' && live.has(i.plan_id)); PSP.cancelled = issues.filter(i => !(i.status !== 'cancelled' && live.has(i.plan_id)));
     if (pspMoneyOk()) { const [m, p] = await Promise.all([all('psp_issue_money', 'issue_id'), all('psp_price')]); PSP.money = new Map(m.map(x => [x.issue_id, x])); PSP.prices = p; }
     else { PSP.money = new Map(); PSP.prices = []; }
     PSP.at = Date.now(); return PSP;
@@ -7014,8 +7076,8 @@ function pspWaText(i, p) {
   return ['✅ موافقة PSP – ' + CO_AR, 'كود المتابعة: ' + i.wa_code, 'رقم الموافقة: ' + i.approval_no, 'التاريخ: ' + fmt(i.issue_date),
     'العضو: ' + (p.member_name || '') + ' – كارت ' + p.member, p.holder ? 'جهة العمل: ' + p.holder : null,
     'الدواء: ' + p.medicine + ' × ' + (i.qty ?? p.qty) + ' ' + (i.qty_type || p.qty_type) + ((+i.months || 1) > 1 ? ' – لمدة ' + i.months + ' شهور' : ''),
-    p.mobile ? 'موبايل العضو: ' + p.mobile : null, 'مقدم الخدمة: ' + (i.provider || p.provider || ''), '',
-    'برجاء التواصل مع العميل لتوصيل الدواء، والرد على هذه الرسالة بـ: تم التواصل ' + i.wa_code].filter(x => x != null).join('\n');
+    p.mobile ? 'موبايل العضو: ' + p.mobile : null, 'مقدم الخدمة: ' + (i.provider || p.provider || ''), i.eob_path ? 'مرفق صورة الموافقة.' : null, '',
+    'برجاء التواصل مع العميل لتوصيل الدواء، ثم اختيار حالة الطلب من الاستطلاع التالي 👇 (أو الرد على هذه الرسالة: تم التواصل / تم التوصيل ' + i.wa_code + ')'].filter(x => x != null).join('\n');
 }
 // provider replies pasted from WhatsApp: the codes (PSP-000123) and approval numbers found in them
 function pspMatchReplies(text) {
@@ -7029,30 +7091,56 @@ async function pspUpdate(tbl, id, ch, key = 'id') { const { error } = await SB.f
 const pspWho = () => me() || (ME && ME.email) || '';
 function pspWaDialog(i) {
   const p = pspPlanOf(i); if (!p) return toast('Plan not found');
-  const txt = el('textarea', { rows: 13, dir: 'rtl', style: 'width:100%;font-family:inherit' }, pspWaText(i, p));
+  const txt = el('textarea', { rows: 12, dir: 'rtl', style: 'width:100%;font-family:inherit' }, pspWaText(i, p));
   const st = el('div', { class: 'small muted' }, i.wa_sent_at ? '✓ Sent to the group ' + fmtDate(i.wa_sent_at) + ' by ' + (i.wa_sent_by || '') : 'Not sent to the group yet.');
-  // direct sending from the team number (linked device on the Chronic PC) – when it is on and the provider's group is linked
+  const pdf = el('input', { type: 'checkbox', checked: !!i.eob_path, disabled: !i.eob_path }), poll = el('input', { type: 'checkbox', checked: true }), mem = el('input', { type: 'checkbox', checked: true });
+  const memNote = el('span', { class: 'small muted' });
+  const opts = el('div', { class: 'pspx-opts' },
+    el('label', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, pdf, '📎 Attach the approval PDF', i.eob_path ? el('span', { class: 'small muted' }, '(' + (i.eob_file || 'approval.pdf') + ')') : el('button', { class: 'btn sm', type: 'button', onclick: () => { closeDialog(); pspAttachPdf(i); } }, '⬆ Attach the PDF first')),
+    el('label', { class: 'row', style: 'gap:6px' }, poll, '📊 Add the status poll – the provider chooses: تم التواصل · تم التوصيل · لم نتمكن من الوصول …'),
+    el('label', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, mem, '👤 Tell the member too (the approval' + (i.eob_path ? ' + PDF' : '') + ')', memNote));
   const direct = el('div', { class: 'small muted' }, 'Checking the team WhatsApp…');
-  waStatus().then(S => {
-    const L = S.link || {}, on = S.config && S.config.on; const allowed = (S.groups || []).filter(g => g.allowed); const g0 = waGroupFor(S, i.provider || p.provider, p.wa_group);
-    if (!on) return direct.replaceChildren('Direct sending is switched off (Admin › WhatsApp & SMS) – copy the message or open WhatsApp.');
-    if (!allowed.length) return direct.replaceChildren('No provider group is linked yet (Admin › WhatsApp & SMS) – copy the message or open WhatsApp.');
+  waStatus(true).then(S => {
+    const L = S.link || {}, C = S.config || {}; const allowed = (S.groups || []).filter(g => g.allowed); const prov = String(i.provider || p.provider || '').trim(); const g0 = waGroupFor(S, prov, p.wa_group);
+    memNote.textContent = C.memberOn ? (C.memberTestOnly ? '– member messages: test numbers only for now' : '– to ' + (p.mobile || 'no mobile on the plan')) : '– member messages are off (Admin › WhatsApp & SMS)';
+    if (!C.memberOn) { mem.checked = false; mem.disabled = true; }
+    if (!C.on) return direct.replaceChildren(el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, 'Direct sending is switched off (Admin › WhatsApp & SMS) – copy the message or open WhatsApp.'));
+    // the provider's group is not linked yet: an admin links it here once (saved in Admin › WhatsApp & SMS, audit log)
+    const unlinked = (S.groups || []).filter(g => !g.allowed); const low = s => String(s || '').trim().toLowerCase();
+    const hit = unlinked.find(g => p.wa_group && low(g.name) === low(p.wa_group)) || unlinked.find(g => prov && low(g.name) === low(prov));
+    let linkBox = null;
+    if (!g0 && prov && unlinked.length) {
+      if (ME && ME.role === 'admin') { const ls = el('select', { style: 'max-width:280px' }, unlinked.map(g => opt(g.id, g.name, hit ? hit.id : '')));
+        linkBox = el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, el('b', {}, 'The WhatsApp group of “' + prov + '” is not linked yet. '), 'Link it once – then every approval of this provider goes there: ', ls, ' ',
+          el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => { ev.target.disabled = true; const g = unlinked.find(x => x.id === ls.value);
+            try { await portalCall({ action: 'wa_config', groupMap: { ...(C.groupMap || {}), [prov]: { id: g.id, name: g.name } } }); WA.at = 0; toast('“' + g.name + '” linked to ' + prov + ' (audit log)'); closeDialog(); pspWaDialog(i); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, '🔗 Link'));
+      } else linkBox = el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, 'The WhatsApp group of “' + prov + '” is not linked yet – ask an admin to link it (Admin › WhatsApp & SMS, or from this window).');
+    }
+    if (!allowed.length) return direct.replaceChildren(linkBox || el('div', {}, 'No provider group is linked yet (Admin › WhatsApp & SMS) – copy the message or open WhatsApp.'));
     const sel = el('select', { style: 'max-width:100%' }, opt('', '— choose the provider\'s group —', g0 ? g0.id : ''), allowed.map(g => opt(g.id, g.name, g0 ? g0.id : '')));
-    const state = el('span', { class: 'small' }); const again = !!i.wa_sent_at;
-    const btn = el('button', { class: 'btn primary sm', type: 'button', style: 'background:#25d366;border-color:#25d366', onclick: async () => {
+    const state = el('div', { class: 'pspx-sendstate' }); const again = !!i.wa_sent_at;
+    const stTxt = x => x.status === 'sent' ? '✓ sent – WhatsApp accepted it' : x.status === 'failed' ? '✗ ' + (x.error || 'failed') : x.status === 'cancelled' ? 'cancelled' : x.status === 'sending' ? 'sending from the team number…' : 'waiting for the Chronic PC…';
+    const btn = el('button', { class: 'btn primary', type: 'button', style: 'background:#1f9d55;border-color:#1f9d55', onclick: async () => {
       if (!sel.value) return toast('Choose the provider\'s group'); if (again && !confirm('This approval was already sent to the group. Send it again?')) return;
-      btn.disabled = true; state.textContent = 'Queuing…';
-      try { const r = await waSendIssue(i, sel.value, txt.value, again); state.textContent = r.note || 'Queued';
-        const d = await waWaitSent(r.id, x => { state.textContent = x.status === 'sent' ? '✓ Sent to the group' : x.status === 'failed' ? '✗ ' + (x.error || 'failed') : x.status === 'sending' ? 'Sending from the team number…' : 'Waiting for the Chronic PC…'; });
-        if (d && d.status === 'sent') { await pspLoad(true); pspRedraw(); st.textContent = '✓ Sent to the group ' + fmtDate(d.sent_at) + ' (WhatsApp accepted it)'; toast(i.wa_code + ': sent to the group'); } else btn.disabled = false; }
-      catch (x) { state.textContent = '✗ ' + x.message; btn.disabled = false; } } }, again ? '📤 Send again' : '📤 Send to the group now');
-    direct.replaceChildren(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Team number ' + (L.phone || '') + ': '), el('span', { class: 'pill ' + ((WA_STATE[L.state] || [])[1] || 'p-muted') }, (WA_STATE[L.state] || [L.state])[0]), sel, btn, state));
+      btn.disabled = true; state.replaceChildren('Queuing…');
+      try {
+        const r = await portalCall({ action: 'wa_send', kind: 'psp', issue_id: i.id, chat_id: sel.value, text: txt.value, again, pdf: pdf.checked, poll: poll.checked, member: mem.checked }); WA.at = 0;
+        const row = (icon, label, v) => el('div', {}, icon + ' ' + label + ': ', el('b', {}, v));
+        const rMain = row('📤', 'Message' + (pdf.checked && i.eob_path ? ' + approval PDF' : ''), r.note || 'queued'), rPoll = r.poll_id ? row('📊', 'Status poll', 'queued') : null, rMem = row('👤', 'Member', r.member || '—');
+        state.replaceChildren(...[rMain, rPoll, rMem].filter(Boolean));
+        if (r.poll_id) waWaitSent(r.poll_id, x => { rPoll.lastChild.textContent = stTxt(x); });
+        const d = await waWaitSent(r.id, x => { rMain.lastChild.textContent = stTxt(x); });
+        if (d && d.status === 'sent') { await pspLoad(true); pspRedraw(); st.textContent = '✓ Sent to the group ' + fmtDate(d.sent_at) + ' (WhatsApp accepted it)'; toast(i.wa_code + ': sent to the group'); } else btn.disabled = false;
+      } catch (x) { state.replaceChildren('✗ ' + x.message); btn.disabled = false; } } }, again ? '📤 Send again' : '📤 Send to the group now');
+    direct.replaceChildren(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Team number ' + (L.phone || '') + ':'), el('span', { class: 'pill ' + ((WA_STATE[L.state] || [])[1] || 'p-muted') }, (WA_STATE[L.state] || [L.state])[0]), sel, btn), linkBox, state);
   }).catch(x => direct.replaceChildren('Team WhatsApp not available: ' + x.message));
   openDialog('WhatsApp – ' + i.wa_code + ' · ' + (p.provider || i.provider || ''), [
-    el('div', { class: 'small muted' }, 'Send it from the team number ' + ((DB.settings.messaging || {}).sender || '') + ' to the provider\'s WhatsApp group' + (p.wa_group ? ' (“' + p.wa_group + '”)' : '') + ' – directly below, or copy it. The provider answers “تم التواصل ' + i.wa_code + '” – read automatically from linked groups, or record it with “Provider confirmed”.'), txt, direct, st],
-    [el('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(txt.value); toast('Copied – paste it in the group'); } catch { txt.select(); } } }, '📋 Copy'),
+    el('div', { class: 'small muted' }, 'Sent from the team number ' + ((DB.settings.messaging || {}).sender || '') + ' to the provider\'s WhatsApp group' + (p.wa_group ? ' (“' + p.wa_group + '”)' : '') + '. The provider answers by choosing in the poll (or replying “تم التواصل / تم التوصيل ' + i.wa_code + '”) – the register is updated at once; no answer in ' + 24 + ' h → an automatic follow-up in the group.'),
+    txt, opts, direct, st],
+    [el('button', { class: 'btn ghost', type: 'button', title: 'Only when you sent it yourself from the phone', style: 'margin-right:auto', onclick: async ev => { if (!confirm('Did you send it yourself from the team phone? It is only recorded – nothing is sent.')) return; ev.target.disabled = true; try { await pspUpdate('psp_issue', i.id, { wa_sent_at: new Date().toISOString(), wa_sent_by: pspWho() + ' (sent by hand)' }); await pspLoad(true); closeDialog(); toast(i.wa_code + ': recorded as sent by hand'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'I sent it by hand'),
+     el('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(txt.value); toast('Copied – paste it in the group'); } catch { txt.select(); } } }, '📋 Copy'),
      el('button', { class: 'btn', type: 'button', title: 'Opens WhatsApp with the message – choose the provider\'s group', onclick: () => window.open('https://wa.me/?text=' + encodeURIComponent(txt.value), '_blank') }, '🟢 Open WhatsApp'),
-     el('button', { class: 'btn primary', type: 'button', onclick: async ev => { ev.target.disabled = true; try { await pspUpdate('psp_issue', i.id, { wa_sent_at: new Date().toISOString(), wa_sent_by: pspWho() }); await pspLoad(true); closeDialog(); toast(i.wa_code + ': marked as sent to the group'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, i.wa_sent_at ? 'Sent again' : '✓ Mark as sent to the group')], 'min(640px,calc(100vw - 24px))');
+     el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(700px,calc(100vw - 24px))');
 }
 function pspConfirmDialog(list) {
   list = [].concat(list); const note = el('textarea', { rows: 3, dir: 'auto', style: 'width:100%', placeholder: 'The provider\'s reply (e.g. تم التواصل – delivered tomorrow)' });
@@ -7076,7 +7164,7 @@ const PSP_PLAN_FIELDS = [['member', 'Card no. (Individual NBR)', 'text'], ['memb
   ['disease', 'Disease (ICD-10)', 'text'], ['medicine', 'Medicine description', 'text'], ['item_code', 'Item code (GlobeMed)', 'text'], ['qty', 'Quantity per approval', 'number'], ['qty_type', 'Quantity type', 'sel'],
   ['days_per_issue', 'Days one approval lasts', 'number'], ['approval_mode', 'Approvals', 'mode'], ['months_per_approval', 'Months per approval', 'number'],
   ['start_date', 'Start date', 'date'], ['end_date', 'Approved until', 'date'], ['rx_until', 'Prescription valid until', 'date'], ['provider', 'Provider (pharmacy)', 'text'], ['wa_group', 'Provider WhatsApp group', 'text'],
-  ['ticket', 'Request ticket', 'text'], ['status', 'Status', 'status'], ['note', 'Note', 'text']];
+  ['ticket', 'Request ticket (a request with a PSP item)', 'ticket'], ['status', 'Status', 'status'], ['note', 'Note', 'text']];
 function pspPlanDialog(plan, preset, then) {
   const p = { qty: 1, qty_type: 'Box', days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, status: 'active', ...(preset || {}), ...(plan || {}) }; const f = {};
   let icd = null; const auto = el('div', { class: 'small' }); const touched = new Set(); let lastCard = '';
@@ -7096,8 +7184,23 @@ function pspPlanDialog(plan, preset, then) {
         : el('span', { style: 'color:#8a5200' }, 'Not on the GlobeMed list – no item code. Check the name in Drug Eye (🔎) and type the code if you have one.'));
     }
   };
+  // the request ticket: only a request of this card that has a PSP item (a PSP medicine, or above the Admin cost a month)
+  const tkSel = el('select', {}, p.ticket ? opt(p.ticket, p.ticket, p.ticket) : opt('', '— type the card number first —', '')); const tkHint = el('div', { class: 'small muted' }); let tkList = [];
+  const tkFill = async card => {
+    const T = [...DB.tickets.values()].filter(t => !t.mergedInto && String(t.member || '').replace(/\D/g, '') === card);
+    await pspLoadCosts(T.flatMap(t => ((t.validation || {}).result || []).map(x => x.code))).catch(() => null);
+    tkList = T.map(t => ({ t, items: pspTicketItems(t) })).filter(x => x.items.length).sort((a, b) => String(b.t.created || '').localeCompare(String(a.t.created || '')));
+    const cur = tkSel.value || p.ticket || '';
+    tkSel.replaceChildren(opt('', tkList.length ? '— none / choose the request —' : '— no request of this card has a PSP item —', cur), ...tkList.map(x => opt(x.t.no, x.t.no + ' · ' + x.items.map(y => y.name).join(', ').slice(0, 80), cur)), ...(cur && !tkList.some(x => x.t.no === cur) ? [opt(cur, cur + ' – no PSP item found', cur)] : []));
+    tkHint.textContent = T.length ? tkList.length + ' of ' + T.length + ' request(s) of this card have a PSP item (a PSP medicine, or above ' + fmtEgp(pspCostMin()) + ' EGP a month)' : 'No request of this card in the helpdesk';
+  };
+  const tkPick = () => { const x = tkList.find(y => y.t.no === tkSel.value); if (!x) return; const it = x.items.find(y => pspKey(y.name) === pspKey(f.medicine.value)) || x.items[0];
+    if (!f.medicine.value.trim() || f.medicine.dataset.auto) { f.medicine.value = it.name; f.medicine.dataset.auto = '1'; setCode(null); }
+    if (it.qty && !touched.has('qty')) f.qty.value = it.qty; if (it.from && !f.start_date.value) f.start_date.value = it.from; if (it.to && !f.end_date.value) f.end_date.value = it.to;
+    tkHint.textContent = '✓ ' + x.t.no + ': ' + x.items.map(y => y.name + ' (' + pspWhyText(y) + ')').join(' · '); };
   const inp = ([k, label, type]) => {
     let e;
+    if (type === 'ticket') { f[k] = tkSel; tkSel.addEventListener('change', () => { touched.add(k); tkPick(); }); return el('label', {}, label, tkSel, tkHint); }
     if (k === 'disease') { icd = icdField(p[k]); f[k] = icd.input; icd.input.addEventListener('input', () => touched.add(k)); return el('label', {}, label, icd.wrap); }
     if (k === 'medicine') { const w = medField({ name: p[k] || '' }, m => { touched.add(k); setCode(m); }); f[k] = w.querySelector('input'); f[k].placeholder = 'Type to search the GlobeMed list – 🔎 Drug Eye'; f[k].addEventListener('input', () => touched.add(k)); return el('label', {}, label, w, medHint); }
     if (type === 'sel') e = el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, p[k])));
@@ -7117,7 +7220,7 @@ function pspPlanDialog(plan, preset, then) {
     const card = f.member.value.replace(/\D/g, ''); if (!/^\d{6,12}$/.test(card) || card === lastCard) return; lastCard = card;
     auto.replaceChildren(el('span', { class: 'muted' }, 'Looking up card ' + card + '…'));
     try {
-      await Promise.all([pspLoad(), icdLoad().catch(() => null)]); const I = await pspMemberInfo(card); if (!I || f.member.value.replace(/\D/g, '') !== card) return;
+      await Promise.all([pspLoad(), icdLoad().catch(() => null), tkFill(card).catch(() => null)]); const I = await pspMemberInfo(card); if (!I || f.member.value.replace(/\D/g, '') !== card) return;
       for (const k of ['member_name', 'holder', 'mobile', 'provider', 'wa_group', 'ticket', 'end_date']) setF(k, I[k]); if (!plan) setF('disease', I.disease);
       const open = PSP.plans.filter(x => x.member === card && ['active', 'paused'].includes(x.status) && (!plan || x.id !== plan.id));
       auto.replaceChildren(el('div', { class: 'slabox', style: 'display:grid;gap:6px;border-left:4px solid #2f8a4f' },
@@ -7130,14 +7233,20 @@ function pspPlanDialog(plan, preset, then) {
   f.member.addEventListener('input', () => { if (/^\d{8,12}$/.test(f.member.value.replace(/\D/g, ''))) fill(); }); f.member.addEventListener('change', fill);
   if (!plan && p.member) setTimeout(fill, 0);
   if (p.medicine) setTimeout(() => setCode(null), 0);
+  if (plan && p.member) setTimeout(() => tkFill(String(p.member)).catch(() => null), 0);
   openDialog(plan ? 'PSP plan – ' + (p.member_name || p.member) : 'New PSP plan (monthly treatment)', [
     el('div', { class: 'small muted' }, 'Type the card number – the member, policy holder, mobile, diagnosis and medicines are filled from i-CARE, the GlobeMed files, the tickets and earlier plans. One plan per member and medicine. “Days one approval lasts” decides the next due date (e.g. 28 caps once a day = 28; a box every 2 months = 60).'),
     auto, grid],
-    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+    [plan ? el('button', { class: 'btn ghost', type: 'button', style: 'margin-right:auto;color:var(--bad)', title: 'Remove this plan from the register (with the reason – kept in the audit log)', onclick: () => { closeDialog(); pspRemoveDialog('plan', plan); } }, '🗑 Remove') : null,
+     el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
       const v = {}; for (const [k, , type] of PSP_PLAN_FIELDS) { const x = f[k].value.trim(); v[k] = type === 'number' ? (x === '' ? null : +x) : type === 'date' ? (x || null) : x; }
       v.member = String(v.member || '').replace(/\D/g, ''); v.mobile = phoneLocal(v.mobile || '');
       if (!/^\d{6,12}$/.test(v.member)) return toast('Card number: 6–12 digits'); if (!v.medicine) return toast('Medicine is required');
       if (!(v.qty > 0) || !(v.days_per_issue >= 1)) return toast('Quantity and days must be above 0');
+      if (v.ticket) { const tk = DB.tickets.get(v.ticket); if (!tk) return toast('Ticket ' + v.ticket + ' not found');
+        const tm = String(tk.member || '').replace(/\D/g, ''); if (tm && tm !== v.member) return toast('Ticket ' + v.ticket + ' is for card ' + tm + ', not ' + v.member);
+        await pspLoadCosts(((tk.validation || {}).result || []).map(x => x.code)).catch(() => null);
+        if (!pspTicketItems(tk).length) return toast('Ticket ' + v.ticket + ' has no PSP item (no PSP medicine, nothing above ' + fmtEgp(pspCostMin()) + ' EGP a month) – choose the request with the PSP item, or leave it empty'); }
       ev.target.disabled = true;
       try {
         let id = plan && plan.id;
@@ -7151,7 +7260,7 @@ function pspPlanDialog(plan, preset, then) {
 // ---- approval issued (from the EOB or by hand) ----
 function pspIssueDialog(plan, preset) {
   preset = preset || {}; const t = preset.ticket ? DB.tickets.get(preset.ticket) : null; const N = pspNext(plan); const mgr = pspMoneyOk();
-  const e = preset.eob || {}; const item = (e.items || [])[0] || {};
+  let e = preset.eob || {}; const item = (e.items || [])[0] || {}; let pdfFile = e.path ? { path: e.path, name: e.fileName || 'approval.pdf' } : null;
   const f = {
     approval_no: el('input', { type: 'text', value: e.approval || '', dir: 'ltr' }),
     issue_date: el('input', { type: 'date', value: (e.date && dmyDate(e.date) ? pspIso(dmyDate(e.date)) : '') || pspToday() }),
@@ -7167,9 +7276,26 @@ function pspIssueDialog(plan, preset) {
   const pr = mgr ? pspPriceOf(plan.medicine, f.issue_date.value) : null; const of = pr ? pspOffer(pr, f.qty.value) : null;
   const m = { original_price: el('input', { type: 'number', step: 'any', value: of ? of.original : '' }), total_claimed: el('input', { type: 'number', step: 'any', value: e.totalApproved ?? e.totalClaimed ?? (of ? of.afterOffer : '') }),
     net: el('input', { type: 'number', step: 'any', value: e.netAmount ?? '' }), offer: el('input', { type: 'text', value: of ? of.text : '' }) };
+  const upInfo = el('div', { class: 'small' });
+  const upBtn = el('button', { class: 'btn primary', type: 'button', onclick: () => { const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', onchange: async ev => {
+    const file = ev.target.files[0]; if (!file) return; upInfo.replaceChildren('Reading ' + file.name + '…');
+    try {
+      const R = await pspReadApproval(file, plan); pdfFile = { path: R.path, name: R.name };
+      if (!R.e) { upInfo.replaceChildren(el('span', { style: 'color:#8a5200' }, '📎 ' + file.name + ' is kept with the approval – it is not a GlobeMed EOB, type the details.')); return; }
+      e = R.e; const it = (e.items || [])[0] || {};
+      if (e.approval) f.approval_no.value = e.approval; if (e.date && dmyDate(e.date)) f.issue_date.value = pspIso(dmyDate(e.date)); if (it.qtyApproved) f.qty.value = it.qtyApproved; if (e.provider) f.provider.value = e.provider; calcDue();
+      if (mgr) { if (e.totalClaimed != null && !m.original_price.value) m.original_price.value = e.totalClaimed; if (e.totalApproved != null) m.total_claimed.value = e.totalApproved; if (e.netAmount != null) m.net.value = e.netAmount; }
+      const good = R.checks.every(c => c.ok);
+      upInfo.replaceChildren(el('div', { class: 'slabox', style: 'display:grid;gap:3px;border-left:4px solid ' + (good ? '#2f8a4f' : '#c98a00') }, el('b', {}, '📄 ' + file.name + ' – approval ' + (e.approval || '?') + (e.date ? ' · ' + e.date : '') + (e.provider ? ' · ' + e.provider : '')),
+        R.checks.map(c => el('div', { style: 'color:' + (c.ok ? '#2f8a4f' : '#8a5200') }, (c.ok ? '✓ ' : '⚠ ') + c.text)),
+        e.totalApproved != null ? el('div', { class: 'muted' }, 'Amounts on the approval: approved ' + fmtEgp(e.totalApproved) + ' · net ' + fmtEgp(e.netAmount) + ' EGP' + (mgr ? '' : ' (saved for the managers)')) : null,
+        el('div', { class: 'muted' }, 'The PDF is kept with the approval and sent with the WhatsApp message.')));
+    } catch (x) { upInfo.replaceChildren(el('span', { style: 'color:var(--bad)' }, 'Could not read the PDF: ' + x.message)); }
+  } }); inp.click(); } }, '⬆ Upload the approval PDF – fills everything');
   const files = []; if (t) for (const msg of t.msgs) for (const a of (msg.atts || [])) if (a.path && !files.some(x => x.path === a.path)) files.push({ path: a.path, name: a.name });
   const fileBoxes = files.map(a => ({ a, c: el('input', { type: 'checkbox', checked: true }) }));
   openDialog('PSP approval – ' + (plan.member_name || plan.member) + ' · ' + plan.medicine, [
+    el('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, upBtn, e.approval ? el('span', { class: 'small muted' }, 'Read from the ticket\'s EOB ' + e.approval + (e.path ? ' (PDF kept)' : '')) : el('span', { class: 'small muted' }, 'GlobeMed EOB: approval no., date, quantity, provider and amounts are read; member and medicine are checked against the plan.')), upInfo,
     el('div', { class: 'small muted' }, 'Due ' + (N.due ? dmy(N.due) : '—') + (N.last ? ' · last approval ' + N.last.approval_no + ' on ' + dmy(N.last.issue_date) : ' · first approval') + '. The next due date is filled from the plan – correct it if the provider dispenses differently.'),
     el('div', { class: 'g2' }, el('label', {}, 'Approval no. (PSP Approved / SSNBR)', f.approval_no), el('label', {}, 'Approval date', f.issue_date), el('label', {}, 'Quantity', f.qty), el('label', {}, 'Quantity type', f.qty_type),
       el('label', {}, 'Months this approval covers', f.months), el('label', {}, 'Provider', f.provider), el('label', {}, 'Next approval due', f.next_due)),
@@ -7180,10 +7306,11 @@ function pspIssueDialog(plan, preset) {
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
       const no = f.approval_no.value.replace(/\D/g, ''); if (!/^\d{5,14}$/.test(no)) return toast('Approval number: digits only (5–14)');
       if (PSP.issues.some(x => String(x.approval_no) === no)) return toast('Approval ' + no + ' is already in the register');
+      if (e.member && String(e.member).replace(/\D/g, '') !== String(plan.member) && !confirm('The approval PDF is for card ' + e.member + ', this plan is card ' + plan.member + '. Save it on this plan anyway?')) return;
       ev.target.disabled = true;
       try {
         const row = { plan_id: plan.id, ticket: preset.ticket || plan.ticket || null, approval_no: no, issue_date: f.issue_date.value, qty: +f.qty.value || plan.qty, qty_type: f.qty_type.value, months: +f.months.value || 1,
-          next_due: f.next_due.value || null, provider: f.provider.value.trim() || plan.provider, eob_path: e.path || null, eob_file: e.fileName || null, files: fileBoxes.filter(x => x.c.checked).map(x => x.a) };
+          next_due: f.next_due.value || null, provider: f.provider.value.trim() || plan.provider, eob_path: pdfFile ? pdfFile.path : null, eob_file: pdfFile ? pdfFile.name : null, files: fileBoxes.filter(x => x.c.checked).map(x => x.a) };
         const { data, error } = await SB.from('psp_issue').insert(row).select('*').single(); if (error) throw new Error(/psp_issue_approval/.test(error.message) ? 'Approval ' + no + ' is already in the register' : error.message);
         const num = x => x.value === '' ? null : +x.value;
         const money = mgr ? { issue_id: data.id, original_price: num(m.original_price), total_claimed: num(m.total_claimed), net: num(m.net), offer: m.offer.value.trim() || null }
@@ -7248,13 +7375,10 @@ function pspMoneyDialog(i) {
       const { error } = PSP.money.has(i.id) ? await SB.from('psp_issue_money').update(v).eq('issue_id', i.id) : await SB.from('psp_issue_money').insert({ issue_id: i.id, ...v });
       if (error) { ev.target.disabled = false; return toast(error.message); } await pspLoad(true); closeDialog(); toast('Amounts saved'); pspRedraw(); } }, 'Save')]);
 }
-function pspCancelIssue(i) {
-  const why = prompt('Cancel approval ' + i.approval_no + ' (' + i.wa_code + ') in the register – why? (it stays in the audit log)'); if (!why || !why.trim()) return;
-  pspUpdate('psp_issue', i.id, { status: 'cancelled', cancel_reason: why.trim().slice(0, 300) }).then(() => pspLoad(true)).then(() => { toast('Approval cancelled in the register'); pspRedraw(); }, x => toast(x.message));
-}
 
 // ---- import from the PSP working sheet (Excel) – Senior / Supervisor / Admin; nothing is overwritten ----
-function pspCellDate(v) {
+function pspCellDate(v) { const s = pspCellDate0(v); const y = +s.slice(0, 4); return s && y >= 2015 && y <= new Date().getFullYear() + 3 ? s : ''; }
+function pspCellDate0(v) {
   if (v instanceof Date && !isNaN(v)) return pspIso(v);
   if (typeof v === 'number' && v > 30000 && v < 60000) { const d = new Date(Math.round((v - 25569) * 864e5)); return isoOf(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
   const m = String(v ?? '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (m) { const d = +m[1], mo = +m[2]; if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return isoOf(+m[3], mo - 1, d); }
@@ -7314,7 +7438,7 @@ function pspImportDialog() {
       await pspLoad(true); const byKey = new Map(PSP.plans.filter(p => ['active', 'paused', 'ended'].includes(p.status)).map(p => [p.member + '|' + pspKey(p.medicine), p]));
       for (const i of R.newIssues.sort((a, b) => a.issue_date.localeCompare(b.issue_date))) {
         const p = byKey.get(i.key); if (!p) { errs.push('approval ' + i.approval_no + ': plan not found'); continue; }
-        const { data, error } = await SB.from('psp_issue').insert({ plan_id: p.id, approval_no: i.approval_no, issue_date: i.issue_date, qty: i.qty ?? p.qty, qty_type: i.qty_type, months: 1, next_due: pspAddDays(i.issue_date, +p.days_per_issue || 30), provider: i.provider || p.provider, communicated_note: 'imported from the PSP working sheet' }).select('id').single();
+        const { data, error } = await SB.from('psp_issue').insert({ plan_id: p.id, approval_no: i.approval_no, issue_date: i.issue_date, qty: i.qty ?? p.qty, qty_type: i.qty_type, months: 1, next_due: pspAddDays(i.issue_date, +p.days_per_issue || 30), provider: i.provider || p.provider, communicated_note: 'imported from the PSP working sheet', tracked: false }).select('id').single();
         if (error) { errs.push('approval ' + i.approval_no + ': ' + error.message); continue; } ni++;
         if (i.money && (i.money.original_price != null || i.money.net != null)) { const { error: e2 } = await SB.from('psp_issue_money').insert({ issue_id: data.id, ...i.money, offer: null }); if (!e2) nm++; }
       }
@@ -7331,15 +7455,16 @@ function pspExport() {
     'Next due': N.due, 'Ask by': N.askBy, 'State': (PSP_TIMING[N.timing] || [N.timing])[0], 'Flag': N.flag ? PSP_FLAG[N.flag] : '', 'Ticket': p.ticket, 'Note': p.note }; });
   const issues = PSP.issues.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id) || {}; return { 'Code': i.wa_code, 'Approval no.': i.approval_no, 'Date': i.issue_date, 'Card': p.member, 'Member': p.member_name, 'Policy holder': p.holder, 'Disease': p.disease, 'Medicine': p.medicine, 'Quantity': i.qty, 'Quantity type': i.qty_type, 'Months': i.months,
     'Provider': i.provider, ...(mgr ? { 'Original price (Drug Eye)': m.original_price, 'Total claimed (after offer)': m.total_claimed, 'Net (risk net)': m.net, 'Saving': m.saving, 'Offer': m.offer } : {}),
-    'Sent to group': i.wa_sent_at ? fmtDate(i.wa_sent_at) : '', 'Provider confirmed': i.communicated_at ? fmtDate(i.communicated_at) : '', 'Confirmed by': i.communicated_by || '', 'Provider reply': i.communicated_note || '', 'Next due': i.next_due, 'Ticket': i.ticket, 'Files': (i.files || []).map(f => f.name).join('; ') }; });
+    'Sent to group': i.wa_sent_at ? fmtDate(i.wa_sent_at) : '', 'Provider confirmed': i.communicated_at ? fmtDate(i.communicated_at) : '', 'Confirmed by': i.communicated_by || '', 'Provider reply': i.communicated_note || '',
+    'Provider answer': (PSP_PSTATUS[i.provider_status] || [''])[0], 'Delivered': i.delivered_at ? fmtDate(i.delivered_at) : '', 'Follow-ups': i.followups || 0, 'Member told': Object.keys(i.member_msgs || {}).join(', '), 'Member rating': i.feedback_score || '', 'Approval PDF': i.eob_file || '', 'Next due': i.next_due, 'Ticket': i.ticket, 'Files': (i.files || []).map(f => f.name).join('; ') }; });
   return xlsxDownload('PSP-register', [{ name: 'Due & plans', rows: plans }, { name: 'Approvals', rows: issues }]);
 }
 
 let PSP_VIEW = null; const pspRedraw = () => { if (PSP_VIEW) PSP_VIEW(); };
 function pspView(r) {
-  const root = el('div', { class: 'panel', style: 'max-width:1400px' }); const mgr = pspMoneyOk();
-  const tabs = [['month', 'Monthly cycle (Log PSP)'], ['due', 'Due & refills'], ['approvals', 'Approvals & provider'], ['plans', 'Plans'], ...(mgr ? [['prices', 'Prices & offers'], ['saving', 'Saving & providers'], ['audit', 'Audit log']] : [])];
-  let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'month'; let q = r.params.get('q') || ''; let only = true;
+  const root = el('div', { class: 'panel pspx', style: 'max-width:1440px' }); const mgr = pspMoneyOk();
+  const tabs = [['dash', '📊 Dashboard'], ['month', '🗓 Monthly cycle'], ['due', '⏰ Due & refills'], ['approvals', '📲 Approvals & tracking'], ['plans', '📋 Plans'], ...(mgr ? [['prices', '💲 Prices & offers'], ['saving', '💰 Saving'], ['audit', '🧾 Audit log']] : [])];
+  let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'dash'; let q = r.params.get('q') || ''; let only = true; let days = 90, afilter = r.params.get('f') || 'all', showRemoved = false;
   let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : pspToday().slice(0, 7);
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider, approval…', value: q, style: 'min-width:280px', oninput: () => { q = search.value; draw(); } });
@@ -7353,12 +7478,21 @@ function pspView(r) {
     const rows = PSP.plans.map(p => ({ p, N: pspNext(p, today) }));
     const act = rows.filter(x => x.p.status === 'active'); const overdue = act.filter(x => x.N.timing === 'overdue'), dueNow = act.filter(x => x.N.timing === 'due');
     const waiting = PSP.issues.filter(i => !i.communicated_at && i.issue_date >= pspAddDays(today, -60)); const late = waiting.filter(i => (pspWorkdaysBetween(i.wa_sent_at ? String(i.wa_sent_at).slice(0, 10) : i.issue_date, today, C.holidays) || 0) >= C.confirmDays);
-    const head = el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:8px 0' },
-      tile('Overdue', overdue.length, 'the approval date has passed', overdue.length ? 'var(--bad)' : ''), tile('Issue now', dueNow.length, 'due within ' + C.leadDays + ' working days', dueNow.length ? '#c98a00' : ''),
-      tile('Active plans', act.length, rows.length + ' in the register'), tile('Waiting for the provider', waiting.length, late.length + ' over ' + C.confirmDays + ' working days', late.length ? '#c98a00' : ''),
-      tile('Not sent to the group', PSP.issues.filter(i => !i.wa_sent_at && !i.communicated_at && i.issue_date >= pspAddDays(today, -30)).length, 'last 30 days'));
+    const mon = today.slice(0, 7), monIss = PSP.issues.filter(i => String(i.issue_date).slice(0, 7) === mon), yr = today.slice(0, 4);
+    const S30 = pspTrackStats(PSP.issues.filter(i => i.issue_date >= pspAddDays(today, -30))); const pc = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+    const msum = (L, k) => L.reduce((s, i) => s + (+(PSP.money.get(i.id) || {})[k] || 0), 0);
+    const head = el('div', { class: 'pspx-kpis' },
+      pspxKpi('Active plans', act.length, new Set(act.map(x => x.p.member)).size + ' member(s)', '', '📋'),
+      pspxKpi('Need an approval now', overdue.length + dueNow.length, overdue.length ? overdue.length + ' overdue · ' + dueNow.length + ' within ' + C.leadDays + ' working days' : 'within ' + C.leadDays + ' working days', overdue.length ? 'bad' : dueNow.length ? 'warn' : 'good', '⏰'),
+      pspxKpi('Approvals this month', monIss.length, new Set(monIss.map(i => (pspPlanOf(i) || {}).member)).size + ' member(s)', '', '✅'),
+      pspxKpi('Sent to the provider', pc(S30.sent, S30.n), S30.sent + ' of ' + S30.n + ' · last 30 days', S30.n && S30.sent < S30.n ? 'warn' : '', '📲'),
+      pspxKpi('Delivered', pc(S30.delivered, S30.sent), S30.delivered + ' delivered · ' + S30.contacted + ' contacted', '', '📦'),
+      pspxKpi('Waiting for the provider', waiting.length, late.length + ' over ' + C.confirmDays + ' working days', late.length ? 'warn' : '', '⏳'),
+      pspxKpi('Member rating', S30.ratingAvg != null ? S30.ratingAvg.toFixed(1) + ' ★' : '—', S30.rated + ' rating(s) · last 30 days', '', '⭐'),
+      ...(mgr ? [pspxKpi('Net this month', fmtEgp(Math.round(msum(monIss, 'net'))), 'EGP · risk net', '', '💳'), pspxKpi('Saving ' + yr, fmtEgp(Math.round(msum(PSP.issues.filter(i => String(i.issue_date).slice(0, 4) === yr), 'saving'))), 'EGP · Drug Eye − net', 'good', '💰')] : []));
     let content;
-    if (tab === 'month') content = pspMonthView(month, m => { month = m; draw(); }, tbl, tile, pill, tLink, match);
+    if (tab === 'dash') content = pspDashboard(days, d => { days = d; draw(); });
+    else if (tab === 'month') content = pspMonthView(month, m => { month = m; draw(); }, tbl, tile, pill, tLink, match);
     else if (tab === 'due') {
       const list = rows.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder) && (only ? x.p.status === 'active' && ['overdue', 'due', 'nodate'].includes(x.N.timing) || x.p.status === 'active' && x.N.flag && x.N.timing !== 'upcoming' : x.p.status === 'active'))
         .sort((a, b) => String(a.N.due || '0').localeCompare(String(b.N.due || '0')));
@@ -7370,25 +7504,37 @@ function pspView(r) {
           el('td', {}, (p.qty || '') + ' ' + (p.qty_type || '')), el('td', { dir: 'auto' }, p.provider || ''), el('td', {}, N.last ? N.last.approval_no + ' · ' + dmy(N.last.issue_date) : '—'), el('td', {}, tLink(p.ticket)),
           el('td', {}, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval'), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPlanDialog(p) }, 'Edit')))))];
     } else if (tab === 'approvals') {
-      const list = PSP.issues.filter(i => { const p = pspPlanOf(i) || {}; return match(i.approval_no, i.wa_code, i.provider, p.member, p.member_name, p.medicine) && (!only || !i.communicated_at); }).sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)) || b.id - a.id).slice(0, 500);
-      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0;flex-wrap:wrap' }, el('label', { class: 'row small', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: only, onchange: e => { only = e.target.checked; draw(); } }), 'Only approvals the provider has not confirmed'),
+      const F = { all: ['All', () => true], notsent: ['📤 Not sent yet', i => !i.wa_sent_at && i.tracked !== false], waiting: ['⏳ Waiting for the provider', i => { const t = pspTrack(i); return i.tracked !== false && t.stage >= 1 && t.stage < 3 && !t.problem; }],
+        contacted: ['✅ Contacted', i => pspTrack(i).stage === 3], delivered: ['📦 Delivered', i => pspTrack(i).stage === 4], problems: ['⚠ Problems', i => pspTrack(i).problem] };
+      const base = PSP.issues.filter(i => { const p = pspPlanOf(i) || {}; return match(i.approval_no, i.wa_code, i.provider, p.member, p.member_name, p.medicine); });
+      const list = base.filter(F[afilter] ? F[afilter][1] : () => true).sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)) || b.id - a.id).slice(0, 500);
+      content = [el('div', { class: 'row', style: 'gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Filter' }, Object.entries(F).map(([k, [l, f]]) => el('button', { type: 'button', class: k === afilter ? 'on' : '', onclick: () => { afilter = k; draw(); } }, l, el('span', { class: 'pspx-n' }, base.filter(f).length)))),
         el('button', { class: 'btn sm', type: 'button', onclick: pspPasteRepliesDialog }, '📋 Paste provider replies')),
-        tbl(['Code', 'Approval', 'Date', 'Member', 'Medicine', 'Qty', 'Provider', 'Group', 'Provider confirmed', ...(mgr ? ['Net', 'Saving'] : []), 'Files', ''], list.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id); const age = pspWorkdaysBetween(i.wa_sent_at ? String(i.wa_sent_at).slice(0, 10) : i.issue_date, today, C.holidays) || 0;
-          return el('tr', {}, el('td', {}, el('b', {}, i.wa_code)), el('td', {}, i.approval_no), el('td', {}, dmy(i.issue_date)), el('td', { dir: 'auto' }, p.member_name || '', el('div', { class: 'small muted' }, p.member || '')), el('td', { dir: 'auto' }, p.medicine || ''),
+        tbl(['Code', 'Approval', 'Date', 'Member', 'Medicine', 'Qty', 'Provider', 'WhatsApp tracking', ...(mgr ? ['Net', 'Saving'] : []), 'Files', ''], list.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id);
+          return el('tr', {}, el('td', {}, el('b', {}, i.wa_code)), el('td', {}, i.approval_no), el('td', {}, dmy(i.issue_date)), el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, (p.member || '') + (p.mobile ? ' · ' + p.mobile : ''))), el('td', { dir: 'auto' }, p.medicine || ''),
             el('td', {}, (i.qty ?? '') + ' ' + (i.qty_type || '') + ((+i.months || 1) > 1 ? ' · ' + i.months + ' mo' : '')), el('td', { dir: 'auto' }, i.provider || ''),
-            el('td', {}, i.wa_sent_at ? el('span', { title: 'by ' + (i.wa_sent_by || '') }, '✓ ' + fmtDay(i.wa_sent_at)) : el('span', { style: 'color:#8a5200' }, 'not sent')),
-            el('td', {}, i.communicated_at ? el('span', { style: 'color:#2f8a4f', title: (i.communicated_note || '') + ' – ' + (i.communicated_by || '') }, '✓ ' + fmtDay(i.communicated_at)) : el('span', { style: 'color:' + (age >= C.confirmDays ? 'var(--bad)' : '#8a5200') }, '⏳ ' + age + ' working day(s)')),
+            el('td', {}, pspTrackChips(i)),
             ...(mgr ? [el('td', { class: 'n' }, m ? fmtEgp(m.net) : '—'), el('td', { class: 'n' }, m && m.saving != null ? fmtEgp(m.saving) : '—')] : []),
-            el('td', {}, i.eob_path ? el('button', { class: 'btn sm ghost', type: 'button', title: i.eob_file || 'EOB', onclick: async () => window.open(await fileUrl(i.eob_path), '_blank') }, 'EOB') : null, (i.files || []).length ? el('button', { class: 'btn sm ghost', type: 'button', title: (i.files || []).map(f => f.name).join('\n'), onclick: () => pspFilesDialog(i) }, '📎 ' + i.files.length) : null, i.ticket ? el('div', {}, tLink(i.ticket)) : null),
-            el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => pspWaDialog(i) }, 'WhatsApp'), ' ', i.communicated_at ? null : el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspConfirmDialog(i) }, '✓ Confirmed'),
-              mgr ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspMoneyDialog(i) }, 'Amounts') : null, el('button', { class: 'btn sm ghost', type: 'button', title: 'Cancel this approval in the register (kept in the audit log)', onclick: () => pspCancelIssue(i) }, 'Cancel'))); }))];
+            el('td', {}, i.eob_path ? el('button', { class: 'btn sm ghost', type: 'button', title: i.eob_file || 'approval PDF', onclick: async () => window.open(await fileUrl(i.eob_path), '_blank') }, '📄 PDF') : el('button', { class: 'btn sm ghost', type: 'button', title: 'Attach the approval PDF (it is sent with the WhatsApp message)', onclick: () => pspAttachPdf(i) }, '⬆ PDF'),
+              (i.files || []).length ? el('button', { class: 'btn sm ghost', type: 'button', title: (i.files || []).map(f => f.name).join('\n'), onclick: () => pspFilesDialog(i) }, '📎 ' + i.files.length) : null, i.ticket ? el('div', {}, tLink(i.ticket)) : null),
+            el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm' + (i.wa_sent_at || i.tracked === false ? '' : ' primary'), type: 'button', onclick: () => pspWaDialog(i) }, '📲 WhatsApp'), el('button', { class: 'btn sm ghost', type: 'button', title: 'Set the provider\'s answer by hand', onclick: () => pspStatusDialog(i) }, 'Status'),
+              mgr ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspMoneyDialog(i) }, 'Amounts') : null, el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove from the register (with the reason – kept in the audit log)', onclick: () => pspRemoveDialog('issue', i) }, '🗑'))); }))];
     } else if (tab === 'plans') {
       const list = rows.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder, x.p.disease)).sort((a, b) => String(a.p.member_name).localeCompare(String(b.p.member_name)));
-      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPlanDialog(null) }, '+ New plan')),
-        tbl(['Member', 'Policy holder', 'Disease', 'Medicine', 'Qty', 'Every', 'Start', 'Approved until', 'Rx until', 'Provider', 'Approvals', 'Status', ''], list.map(({ p, N }) => el('tr', {},
-          el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, p.member + (p.mobile ? ' · ' + p.mobile : ''))), el('td', { dir: 'auto' }, p.holder || ''), el('td', {}, p.disease || '', p.disease ? el('div', { class: 'small muted', dir: 'auto' }, icdTitle(icdOf(p.disease))) : null), el('td', { dir: 'auto' }, p.medicine),
-          el('td', {}, (p.qty || '') + ' ' + (p.qty_type || '')), el('td', {}, p.days_per_issue + ' days' + (p.approval_mode === 'period' ? ' · ' + p.months_per_approval + ' mo/approval' : '')), el('td', {}, dmy(p.start_date || '')), el('td', {}, dmy(p.end_date || '')), el('td', {}, dmy(p.rx_until || '')),
-          el('td', { dir: 'auto' }, p.provider || ''), el('td', {}, N.count), el('td', {}, pill(p.status, p.status === 'active' ? 'p-ok' : 'p-muted')), el('td', {}, el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPlanDialog(p) }, 'Edit'), ' ', el('button', { class: 'btn sm', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval')))))];
+      const removed = [...PSP.removedPlans.map(p => ({ kind: 'plan', row: p, p, at: p.removed_at, by: p.removed_by, why: p.removed_reason })), ...PSP.cancelled.filter(i => !/^plan removed:/.test(i.cancel_reason || '')).map(i => ({ kind: 'issue', row: i, p: PSP.plans.find(x => x.id === i.plan_id) || PSP.removedPlans.find(x => x.id === i.plan_id) || {}, at: i.cancelled_at, by: i.cancelled_by, why: i.cancel_reason }))]
+        .filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.why)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+      content = [el('div', { class: 'row', style: 'gap:8px;margin:8px 0;align-items:center;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPlanDialog(null) }, '+ New plan'),
+          el('label', { class: 'row small', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: showRemoved, onchange: e => { showRemoved = e.target.checked; draw(); } }), 'Show removed entries (' + removed.length + ')')),
+        tbl(['Member', 'Policy holder', 'Disease', 'Medicine', 'Item code', 'Qty', 'Every', 'Start', 'Approved until', 'Provider', 'Approvals', 'Status', ''], list.map(({ p, N }) => el('tr', {},
+          el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, p.member + (p.mobile ? ' · ' + p.mobile : ''))), el('td', { dir: 'auto' }, p.holder || ''), el('td', {}, p.disease || '', p.disease ? el('div', { class: 'small muted', dir: 'auto' }, icdTitle(icdOf(p.disease))) : null), el('td', { dir: 'auto' }, p.medicine, p.ticket ? el('div', { class: 'small' }, tLink(p.ticket)) : null),
+          el('td', { class: 'small' }, p.item_code || '—'), el('td', {}, (p.qty || '') + ' ' + (p.qty_type || '')), el('td', {}, p.days_per_issue + ' days' + (p.approval_mode === 'period' ? ' · ' + p.months_per_approval + ' mo/approval' : '')), el('td', {}, dmy(p.start_date || '')), el('td', {}, dmy(p.end_date || '')),
+          el('td', { dir: 'auto' }, p.provider || ''), el('td', { class: 'n' }, N.count), el('td', {}, pill(p.status, p.status === 'active' ? 'p-ok' : 'p-muted')),
+          el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPlanDialog(p) }, 'Edit'), el('button', { class: 'btn sm', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval'), el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove from the register (with the reason – kept in the audit log)', onclick: () => pspRemoveDialog('plan', p) }, '🗑'))))),
+        showRemoved ? el('div', { style: 'margin-top:14px' }, el('h3', {}, '🗑 Removed entries'), el('p', { class: 'small muted' }, 'Removed from the register with the reason – nothing is deleted (audit log). ' + (isMgr() ? 'Restore puts it back.' : 'A Senior / Supervisor / Admin can restore it.')),
+          tbl(['Removed', 'By', 'What', 'Member', 'Medicine', 'Reason', ''], removed.map(x => el('tr', {}, el('td', {}, x.at ? fmtDate(x.at) : '—'), el('td', {}, x.by || ''), el('td', {}, x.kind === 'plan' ? 'Plan #' + x.row.id : 'Approval ' + x.row.approval_no),
+            el('td', { dir: 'auto' }, x.p.member_name || '', el('div', { class: 'small muted' }, x.p.member || '')), el('td', { dir: 'auto' }, x.p.medicine || ''), el('td', { dir: 'auto', class: 'small' }, x.why || ''),
+            el('td', {}, isMgr() && (x.kind === 'plan' || PSP.plans.some(p => p.id === x.row.plan_id)) ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspRestore(x.kind, x.row) }, '↩ Restore') : null))))) : null];
+    } else if (tab === 'prices') {
     } else if (tab === 'prices') {
       const meds = [...new Set([...PSP.prices.map(x => x.medicine), ...PSP.plans.filter(p => p.status === 'active').map(p => p.medicine)])].filter(m => match(m)).sort();
       content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPriceDialog('') }, '+ New price / offer'), el('span', { class: 'small muted' }, 'Prices and offers change monthly: a change is a new line from its date; the old one stays for past approvals.')),
@@ -7415,12 +7561,12 @@ function pspView(r) {
           b.replaceChildren(tbl(['When', 'Who', 'Table', 'Row', 'Action', 'Change'], (data || []).filter(a => match(a.actor_name, a.tbl, a.row_id, JSON.stringify(a.changes))).map(a => el('tr', {}, el('td', {}, fmtDate(a.at)), el('td', {}, a.actor_name || ''), el('td', {}, String(a.tbl).replace('psp_', '')), el('td', {}, a.row_id), el('td', {}, a.action),
             el('td', { class: 'small', dir: 'auto', style: 'max-width:520px' }, a.action === 'update' ? Object.entries(a.changes || {}).map(([k, v]) => k + ': ' + JSON.stringify(v[0]) + ' → ' + JSON.stringify(v[1])).join(' · ') : Object.entries(a.changes || {}).filter(([k, v]) => v != null && v !== '' && !/^(created_|updated_|id$)/.test(k)).map(([k, v]) => k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' · ').slice(0, 400)))))); }); return b; })()];
     }
-    body.replaceChildren(head, el('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:8px 0' }, tabs.map(([k, l]) => el('button', { class: 'btn sm ' + (k === tab ? 'primary' : 'ghost'), type: 'button', onclick: () => { tab = k; only = true; draw(); } }, l))), ...[].concat(content));
+    body.replaceChildren(head, el('nav', { class: 'pspx-tabs', role: 'tablist' }, tabs.map(([k, l]) => el('button', { class: k === tab ? 'on' : '', role: 'tab', 'aria-selected': String(k === tab), type: 'button', onclick: () => { tab = k; only = true; draw(); } }, l))), el('div', { class: 'pspx-body' }, ...[].concat(content)));
   }
-  root.append(el('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' }, el('h2', { style: 'margin:0' }, '💊 PSP register'),
-    el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, search, el('button', { class: 'btn sm', type: 'button', onclick: () => pspLoad(true).then(draw, x => toast(x.message)) }, '↻'), el('button', { class: 'btn sm', type: 'button', onclick: () => pspExport().catch(x => toast(x.message)) }, '⬇ Excel'),
-      mgr ? el('button', { class: 'btn sm', type: 'button', onclick: pspImportDialog }, '⬆ Import working sheet') : null)),
-    el('p', { class: 'small muted', style: 'margin:4px 0' }, 'Monthly PSP treatments: every dispensing date is a cycle, asked for ' + pspCfg().leadDays + ' working days before it is due (Sunday–Thursday) and closed by the approval number. After an approval, send it to the provider\'s WhatsApp group; the provider\'s “تم التواصل” is recorded.' + (mgr ? '' : ' Prices, offers and saving are visible to Senior / Supervisor / Admin.')), body);
+  root.append(el('header', { class: 'pspx-hero' }, el('div', {}, el('div', { class: 'pspx-eyebrow' }, 'Patient Support Program'), el('h2', {}, '💊 PSP register'),
+      el('p', {}, 'Monthly PSP treatments: each dispensing date is a cycle, asked for ' + pspCfg().leadDays + ' working days before it is due and closed by the approval number. The approval goes to the provider\'s WhatsApp group with its PDF; the provider\'s answer (contacted / delivered) comes back here by itself.' + (mgr ? '' : ' Prices, offers and saving: Senior / Supervisor / Admin.'))),
+    el('div', { class: 'pspx-tools' }, search, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPlanDialog(null) }, '+ New plan'), el('button', { class: 'btn sm', type: 'button', title: 'Reload', onclick: () => pspLoad(true).then(draw, x => toast(x.message)) }, '↻'), el('button', { class: 'btn sm', type: 'button', onclick: () => pspExport().catch(x => toast(x.message)) }, '⬇ Excel'),
+      mgr ? el('button', { class: 'btn sm', type: 'button', onclick: pspImportDialog }, '⬆ Import working sheet') : null)), body);
   PSP_VIEW = () => { if (root.isConnected) draw(); };
   pspLoad(true).then(draw, x => body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the PSP register: ' + x.message)));
   icdLoad().then(() => { if (PSP.at && root.isConnected) draw(); }, () => null);   // disease names under the ICD-10 codes
@@ -7436,17 +7582,257 @@ function pspAdmin(save) {
   const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
   const lead = el('input', { type: 'number', min: 1, max: 20, value: S.leadDays || 7, disabled: !isAdm, style: 'width:80px' }), conf = el('input', { type: 'number', min: 1, max: 10, value: S.confirmDays || 2, disabled: !isAdm, style: 'width:80px' });
   const days = el('input', { type: 'number', min: 7, max: 120, value: S.defaultDays || 30, disabled: !isAdm, style: 'width:80px' });
+  const cmin = el('input', { type: 'number', min: 500, max: 100000, step: 500, value: S.costMin || 5000, disabled: !isAdm, style: 'width:110px' });
   const hol = el('textarea', { rows: 6, disabled: !isAdm, style: 'width:100%', placeholder: 'One date per line: 2026-12-25' }, (S.holidays || []).join('\n'));
   const brands = el('textarea', { rows: 3, disabled: !isAdm, style: 'width:100%', placeholder: 'e.g. OCREVUS, DUPIXENT' }, (S.brands || []).join(', ')), notBrands = el('textarea', { rows: 2, disabled: !isAdm, style: 'width:100%', placeholder: 'a brand that is NOT PSP any more' }, (S.notBrands || []).join(', '));
   const list = s => [...new Set(s.split(/[,\n]+/).map(x => x.trim().toUpperCase()).filter(x => /^[A-Z][A-Z0-9 -]{2,30}$/.test(x)))].sort();
   return [el('h2', {}, 'PSP register'), el('p', { class: 'small' }, 'Monthly PSP treatments (#/psp). Changes are saved for the whole team and kept in the history (who / when).'),
-    el('div', { class: 'g2' }, el('label', {}, 'Ask for the next approval – working days before it is due', lead), el('label', {}, 'Provider should confirm within (working days)', conf), el('label', {}, 'Default days one approval lasts', days)),
+    el('div', { class: 'g2' }, el('label', {}, 'Ask for the next approval – working days before it is due', lead), el('label', {}, 'Provider should confirm within (working days)', conf), el('label', {}, 'Default days one approval lasts', days), el('label', {}, 'An item above this a month is PSP (EGP) – about 95% are', cmin)),
     el('label', {}, 'Public holidays (not working days; Friday and Saturday are always off)', hol),
     el('label', {}, 'More PSP medicines (brand names) – a request with one of them is answered as PSP and added to the register', brands),
     el('div', { class: 'small muted' }, 'Already PSP: any name with “PSP”, every medicine in the register and the price list, and ' + PSP_BRANDS_SEED.join(', ') + '.'),
     el('label', {}, 'Not PSP (overrides the lists above)', notBrands),
     isAdm ? el('button', { class: 'btn primary', type: 'button', onclick: () => { const H = hol.value.split(/\s+/).map(x => x.trim()).filter(Boolean); const bad = H.filter(x => !/^\d{4}-\d{2}-\d{2}$/.test(x)); if (bad.length) return toast('Dates as YYYY-MM-DD: ' + bad.slice(0, 3).join(', '));
-      save('psp', { leadDays: Math.max(1, Math.min(20, +lead.value || 7)), confirmDays: Math.max(1, Math.min(10, +conf.value || 2)), defaultDays: Math.max(7, Math.min(120, +days.value || 30)), holidays: [...new Set(H)].sort(), brands: list(brands.value), notBrands: list(notBrands.value) }); } }, 'Save') : el('p', { class: 'small muted' }, 'Only an admin can change these.')];
+      save('psp', { leadDays: Math.max(1, Math.min(20, +lead.value || 7)), confirmDays: Math.max(1, Math.min(10, +conf.value || 2)), defaultDays: Math.max(7, Math.min(120, +days.value || 30)), costMin: Math.max(500, Math.min(100000, +cmin.value || 5000)), holidays: [...new Set(H)].sort(), brands: list(brands.value), notBrands: list(notBrands.value) }); } }, 'Save') : el('p', { class: 'small muted' }, 'Only an admin can change these.')];
+}
+﻿/* ---------------- PSP – which request has a PSP item (6 Dec 2026) ----------------
+   An item of a request is PSP when its name is a PSP medicine (Admin › PSP, the register, the price list) or when it costs more
+   than the Admin threshold a month (5,000 EGP by default – about 95% of such items are PSP). Only such a request can be the
+   "Request ticket" of a PSP plan, and the ticket shows its PSP items with "📒 Register in PSP". */
+const pspCostMin = () => Math.max(500, +(((DB && DB.settings && DB.settings.psp) || {}).costMin) || 5000);
+const pspItemMonthly = x => { const c = x && x.code ? MEDCOST.get(String(x.code)) : null; return c > 0 ? c : null; };
+const PSP_REFUSED = ['NOT_COVERED', 'NOT_COVERED_DX', 'NOT_JUSTIFIED', 'ACUTE', 'ALTERNATIVE'];
+// is this requested item a PSP item? (pure; tested)
+function pspLikely(x) {
+  if (!x || !x.name) return null; if (pspIsMed(x.name)) return { why: 'name' };
+  const c = pspItemMonthly(x); return c != null && c > pspCostMin() ? { why: 'cost', cost: c } : null;
+}
+// the PSP items of a ticket: its validation (not refused), else what the AI read, and its EOB items (pure; tested)
+function pspTicketItems(t) {
+  if (!t) return []; const out = []; const seen = new Set(); const val = !!(t.validation && (t.validation.result || []).length);
+  const src = val ? t.validation.result : (((t.aiRead || {}).data || {}).items || []);
+  for (const x of src) {
+    if (!x || !x.name || (val && PSP_REFUSED.includes(x.final))) continue;
+    const L = x.psp ? { why: 'marked' } : pspLikely(x); if (!L) continue; const k = pspKey(x.name); if (seen.has(k)) continue; seen.add(k);
+    out.push({ name: String(x.name).trim(), code: x.code || '', qty: +x.finalQty || +x.qty || null, from: x.from || '', to: x.to || '', cost: pspItemMonthly(x), why: L.why, src: val ? 'validation' : 'AI reading' });
+  }
+  for (const e of t.eobs || []) for (const it of e.items || []) {
+    const name = String(it.item || '').replace(/\s*\/?\s*click here to fill posology\s*/i, '').trim(); const k = pspKey(name); if (!name || seen.has(k)) continue;
+    const cost = +it.totalApproved || +it.totalClaimed || null; if (!(isPSP(t) || pspIsMed(name) || cost > pspCostMin())) continue; seen.add(k);
+    out.push({ name, code: '', qty: +it.qtyApproved || null, from: '', to: '', cost, why: pspIsMed(name) ? 'name' : isPSP(t) ? 'marked' : 'cost', src: 'EOB ' + (e.approval || '') });
+  }
+  return out;
+}
+async function pspLoadCosts(codes) { const c = [...new Set(codes.filter(Boolean).map(String))].filter(x => !MEDCOST.has(x)); for (let i = 0; i < c.length; i += 60) await loadMedCosts(c.slice(i, i + 60)); }
+const pspWhyText = x => x.why === 'cost' ? '≈ ' + fmtEgp(Math.round(x.cost)) + ' EGP / month – above ' + fmtEgp(pspCostMin()) + ' (95% PSP)' : x.why === 'name' ? 'PSP medicine' : 'marked PSP';
+// the ticket's "PSP items in this request" box
+function pspItemsPanel(t) {
+  const box = el('div');
+  const draw = () => {
+    const tk = DB.tickets.get(t.no) || t; const L = pspTicketItems(tk); if (!L.length) return box.replaceChildren();
+    const member = String(tk.member || '').replace(/\D/g, '');
+    box.replaceChildren(el('h3', {}, '💊 PSP items in this request'), el('div', { class: 'slabox', style: 'display:grid;gap:8px;border-left:4px solid #6a4fb3' },
+      L.map(x => {
+        const plan = PSP.plans.find(p => p.member === member && pspKey(p.medicine) === pspKey(x.name)); const N = plan ? pspNext(plan) : null;
+        return el('div', { class: 'row', style: 'gap:8px;justify-content:space-between;flex-wrap:wrap;align-items:center' },
+          el('div', { style: 'min-width:200px;flex:1' }, el('b', { dir: 'auto' }, x.name), el('div', { class: 'small muted' }, [pspWhyText(x), x.qty ? x.qty + ' / month' : '', x.from && x.to ? dmy(x.from) + ' → ' + dmy(x.to) : '', 'from the ' + x.src].filter(Boolean).join(' · '))),
+          plan ? el('div', { class: 'small' }, el('span', { class: 'pill p-ok' }, '✓ In the PSP register'), ' plan #' + plan.id + (N && N.due ? ' · next due ' + dmy(N.due) : ''), ' ', el('a', { href: '#/psp?tab=plans&q=' + encodeURIComponent(member) }, 'Open'))
+            : el('button', { class: 'btn sm primary', type: 'button', title: 'Add this item to the PSP register (a plan – the monthly approvals follow from it)', onclick: () => pspRegisterItem(tk, x, draw) }, '📒 Register in PSP'));
+      }), el('div', { class: 'small muted' }, 'A PSP item = a PSP medicine, or an item above ' + fmtEgp(pspCostMin()) + ' EGP a month (Admin › PSP). Registered items appear in the 💊 PSP register at once.')));
+  };
+  const codes = ((t.validation || {}).result || []).map(x => x.code).filter(Boolean);
+  Promise.all([pspLoad(), pspLoadCosts(codes)]).then(draw, draw);
+  return box;
+}
+function pspRegisterItem(t, x, then) {
+  const a = (t.icare && t.icare.admin) || {}; const V = t.validation || {};
+  pspPlanDialog(null, { member: String(t.member || '').replace(/\D/g, ''), member_name: t.memberName || a.name || '', holder: V.holder || a.holder || '', mobile: phoneLocal(t.mobile || a.mobile || ''),
+    disease: (String(V.diagnosis || '').match(/\b[A-Z]\d{2}(?:\.\d{1,2})?\b/i) || [''])[0].toUpperCase(), medicine: x.name, qty: x.qty && x.qty <= 20 ? x.qty : 1,
+    start_date: x.from || pspToday(), end_date: x.to || '', ticket: t.no, note: 'From ' + t.no + ' (' + x.src + ')' }, () => { if (then) then(); });
+}
+
+/* ---------------- PSP – remove an entry (a test, a duplicate …) with the reason; restore (6 Dec 2026) ----------------
+   Nothing is deleted: the plan / approval leaves the register (status removed / cancelled + who, when, why) and stays in the
+   audit log; a supervisor can restore it. Removing a plan removes its approvals with it. */
+const PSP_REMOVE_REASONS = ['Test entry (تجربة)', 'Duplicate entry', 'Entered by mistake', 'Wrong member', 'Wrong medicine / quantity', 'Approval cancelled by GlobeMed', 'The member stopped the treatment', 'Other'];
+function pspRemoveDialog(kind, row) {
+  const p = kind === 'plan' ? row : (pspPlanOf(row) || {}); const iss = kind === 'plan' ? pspIssuesOf(row) : [];
+  const sel = el('select', { style: 'width:100%' }, opt('', '— choose the reason —', ''), PSP_REMOVE_REASONS.map(r => opt(r, r, ''))); const note = el('input', { type: 'text', dir: 'auto', placeholder: 'Details (required for “Other”)', style: 'width:100%' });
+  openDialog('🗑 Remove from the PSP register', [
+    el('div', { class: 'slabox', style: 'display:grid;gap:4px' }, el('b', { dir: 'auto' }, kind === 'plan' ? 'Plan #' + row.id + ' – ' + (p.member_name || p.member) + ' · ' + p.medicine : 'Approval ' + row.approval_no + ' (' + row.wa_code + ') – ' + (p.member_name || p.member || '') + ' · ' + (p.medicine || '')),
+      kind === 'plan' && iss.length ? el('div', { class: 'small', style: 'color:#8a5200' }, 'Its ' + iss.length + ' approval(s) are removed with it.') : null),
+    el('label', {}, 'Why is it removed?', sel), el('label', {}, 'Details', note),
+    el('div', { class: 'small muted' }, 'Nothing is deleted: it leaves the register and the dashboards, the reason is saved with your name and the time, and it stays in the audit log. A Supervisor / Admin can restore it (Plans › Removed).')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', style: 'background:var(--bad);border-color:var(--bad)', onclick: async ev => {
+      if (!sel.value) return toast('Choose the reason'); if (sel.value === 'Other' && !note.value.trim()) return toast('Write the reason');
+      const why = (sel.value + (note.value.trim() ? ' – ' + note.value.trim() : '')).slice(0, 300), at = new Date().toISOString(), by = pspWho(); ev.target.disabled = true;
+      try {
+        if (kind === 'plan') { await pspUpdate('psp_plan', row.id, { status: 'removed', removed_reason: why, removed_by: by, removed_at: at }); for (const i of iss) await pspUpdate('psp_issue', i.id, { status: 'cancelled', cancel_reason: 'plan removed: ' + why, cancelled_by: by, cancelled_at: at }); }
+        else await pspUpdate('psp_issue', row.id, { status: 'cancelled', cancel_reason: why, cancelled_by: by, cancelled_at: at });
+        await pspLoad(true); closeDialog(); toast((kind === 'plan' ? 'Plan' : 'Approval') + ' removed from the register – ' + sel.value); pspRedraw();
+      } catch (x) { toast(x.message); ev.target.disabled = false; }
+    } }, '🗑 Remove')], 'min(560px,calc(100vw - 24px))');
+}
+async function pspRestore(kind, row) {
+  if (!confirm('Put ' + (kind === 'plan' ? 'plan #' + row.id + ' (and the approvals removed with it)' : 'approval ' + row.approval_no) + ' back in the register?')) return;
+  try {
+    if (kind === 'plan') { await pspUpdate('psp_plan', row.id, { status: 'active', removed_reason: null, removed_by: null, removed_at: null }); for (const i of PSP.cancelled.filter(i => i.plan_id === row.id && /^plan removed:/.test(i.cancel_reason || ''))) await pspUpdate('psp_issue', i.id, { status: 'issued', cancel_reason: null, cancelled_by: null, cancelled_at: null }); }
+    else await pspUpdate('psp_issue', row.id, { status: 'issued', cancel_reason: null, cancelled_by: null, cancelled_at: null });
+    await pspLoad(true); toast('Restored'); pspRedraw();
+  } catch (x) { toast(/psp_plan_open/.test(x.message) ? 'This member already has an open plan for this medicine' : /psp_issue_approval/.test(x.message) ? 'This approval number is already in the register' : x.message); }
+}
+const pspCancelIssue = i => pspRemoveDialog('issue', i);
+
+/* ---------------- PSP – the approval PDF (6 Dec 2026) ----------------
+   "⬆ Upload the approval PDF" reads the GlobeMed EOB (approval no., date, member, item, quantity, provider, amounts), checks the
+   member and the medicine against the plan, keeps the PDF with the approval and sends it with the WhatsApp message. */
+async function pspReadApproval(file, plan) {
+  const e = await eobFromFile(file); const path = `${HD}/files/${plan.ticket || 'psp'}/psp_${rand(5)}_${safeName(file.name)}`; await FS.write(path, file);
+  return { e: e || null, path, name: file.name, checks: e ? pspApprovalChecks(e, plan) : [] };
+}
+// what the PDF says against the plan (pure; tested): [{ ok, text }]
+function pspApprovalChecks(e, plan) {
+  const out = []; const card = String(e.member || '').replace(/\D/g, ''), item = ((e.items || [])[0] || {}).item || '';
+  const med = String(item).replace(/\s*\/?\s*click here to fill posology\s*/i, '').trim();
+  out.push(card ? { ok: card === String(plan.member), text: card === String(plan.member) ? 'Member ' + card + ' = the plan' : 'The PDF is for card ' + card + ', the plan is ' + plan.member } : { ok: false, text: 'No card number read from the PDF' });
+  if (med) { const a = pspBrand(med), b = pspBrand(plan.medicine); const same = pspKey(med) === pspKey(plan.medicine) || (!!a && a === b); out.push({ ok: same, text: same ? 'Medicine ' + med : 'The PDF item is “' + med + '”, the plan is “' + plan.medicine + '”' }); }
+  if (!e.approval) out.push({ ok: false, text: 'No approval number read – type it' });
+  return out;
+}
+function pspAttachPdf(i) {
+  const p = pspPlanOf(i) || {};
+  const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', onchange: async ev => {
+    const file = ev.target.files[0]; if (!file) return;
+    try { toast('Reading ' + file.name + '…'); const R = await pspReadApproval(file, p);
+      if (R.e && R.e.approval && String(R.e.approval) !== String(i.approval_no) && !confirm('The PDF is approval ' + R.e.approval + ', this line is ' + i.approval_no + '. Attach it anyway?')) return;
+      await pspUpdate('psp_issue', i.id, { eob_path: R.path, eob_file: R.name }); await pspLoad(true); toast('Approval PDF attached to ' + i.wa_code); pspRedraw();
+    } catch (x) { toast('Could not attach the PDF: ' + x.message); }
+  } }); inp.click();
+}
+
+/* ---------------- PSP – WhatsApp tracking (6 Dec 2026) ----------------
+   The provider answers in its group with a poll (or a reply naming the code); a person can also set it here. Contacted /
+   delivered tell the member (when an admin switched member messages on). */
+const PSP_PSTATUS = { contacted: ['✅ Contacted', 'p-ok', 'تم التواصل مع العميل'], delivered: ['📦 Delivered', 'p-ok', 'تم توصيل الدواء'], no_answer: ['📵 Not reachable', 'p-over', 'لم نتمكن من الوصول للعميل'],
+  postponed: ['⏳ Postponed', 'p-due', 'العميل طلب التأجيل'], unavailable: ['⚠️ Not available', 'p-due', 'الدواء غير متوفر حالياً'], refused: ['❌ Not needed', 'p-muted', 'العميل لا يحتاج الدواء'] };
+// where an approval is in the WhatsApp cycle (pure; tested): stage 0 issued · 1 sent to the provider · 2 provider answered · 3 contacted · 4 delivered
+function pspTrack(i, now) {
+  now = now || Date.now(); const st = i.provider_status || '';
+  const stage = st === 'delivered' || i.delivered_at ? 4 : st === 'contacted' || i.communicated_at ? 3 : st ? 2 : i.wa_sent_at ? 1 : 0;
+  const hrs = (a, b) => a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 36e5) : null;
+  const sinceSent = i.wa_sent_at ? (now - Date.parse(i.wa_sent_at)) / 36e5 : null;
+  return { stage, status: st || (i.communicated_at ? 'contacted' : ''), problem: ['no_answer', 'unavailable', 'postponed', 'refused'].includes(st), waiting: stage >= 1 && stage < 4 && !['refused'].includes(st),
+    toContact: hrs(i.wa_sent_at, i.communicated_at), toDeliver: hrs(i.wa_sent_at, i.delivered_at), sinceSent, followups: +i.followups || 0, member: i.member_msgs || {}, rating: +i.feedback_score || null };
+}
+function pspTrackChips(i) {
+  if (i.tracked === false) return el('span', { class: 'small muted' }, 'history (imported)');
+  const T = pspTrack(i); const S = PSP_PSTATUS[T.status];
+  const step = (on, txt, tip) => el('span', { class: 'pspx-step' + (on ? ' on' : ''), title: tip || '' }, txt);
+  return el('div', { class: 'pspx-track' },
+    step(!!i.wa_sent_at, '📤', i.wa_sent_at ? 'Sent to the provider ' + fmtDate(i.wa_sent_at) : 'Not sent to the provider yet'),
+    step(T.stage >= 3, '☎', i.communicated_at ? 'Contacted ' + fmtDate(i.communicated_at) + ' – ' + (i.communicated_by || '') : 'Not contacted yet'),
+    step(T.stage >= 4, '📦', i.delivered_at ? 'Delivered ' + fmtDate(i.delivered_at) : 'Not delivered yet'),
+    step(!!(T.member.approval || T.member.contacted || T.member.delivered), '👤', ['approval', 'contacted', 'delivered'].filter(k => T.member[k]).map(k => 'member told: ' + k + ' ' + fmtDate(T.member[k])).join('\n') || 'No message to the member'),
+    S ? el('span', { class: 'pill ' + S[1], title: (i.provider_status_by || '') + ' · ' + fmtDate(i.provider_status_at) }, S[0]) : i.wa_sent_at ? el('span', { class: 'pill p-due' }, '⏳ waiting ' + Math.round(T.sinceSent) + ' h') : null,
+    T.followups ? el('span', { class: 'small muted', title: 'Automatic follow-ups sent to the group' }, '🔔' + T.followups) : null,
+    T.rating ? el('span', { class: 'small', title: i.feedback || '' }, '★'.repeat(T.rating)) : null);
+}
+function pspStatusDialog(i) {
+  const p = pspPlanOf(i) || {}; const sel = el('select', { style: 'width:100%' }, opt('', '— the provider\'s answer —', i.provider_status || ''), Object.entries(PSP_PSTATUS).map(([k, v]) => opt(k, v[0] + ' – ' + v[2], i.provider_status || '')));
+  const note = el('input', { type: 'text', dir: 'auto', placeholder: 'Note (e.g. the provider phoned)', style: 'width:100%' });
+  openDialog('Provider answer – ' + i.wa_code + ' · ' + (p.member_name || ''), [el('div', { class: 'small muted' }, 'Usually the provider chooses it in its WhatsApp group (the poll) and it is recorded by itself. Set it here when the provider answered another way. “Contacted” and “Delivered” also tell the member when member messages are on (Admin › WhatsApp & SMS).'),
+    el('label', {}, 'Status', sel), el('label', {}, 'Note', note)],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+      if (!sel.value) return toast('Choose the answer'); ev.target.disabled = true;
+      try { const r = await portalCall({ action: 'wa_track', issue_id: i.id, status: sel.value, note: note.value.trim() }); await pspLoad(true); closeDialog(); pspRedraw(); toast(i.wa_code + ': ' + PSP_PSTATUS[sel.value][0] + (r.member ? ' · member: ' + r.member : '')); }
+      catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Save')]);
+}
+// tracking numbers over a list of approvals (pure; tested)
+function pspTrackStats(list) {
+  const L = list.filter(i => i.tracked !== false); const T = L.map(i => ({ i, t: pspTrack(i) }));
+  const med = a => { const v = a.filter(x => x != null).sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+  const st = {}; for (const { t } of T) if (t.status) st[t.status] = (st[t.status] || 0) + 1;
+  const ratings = T.map(x => x.t.rating).filter(Boolean); const dist = [5, 4, 3, 2, 1].map(s => ratings.filter(r => r === s).length);
+  const byProv = new Map(); for (const { i, t } of T) { const k = i.provider || '—'; const o = byProv.get(k) || { provider: k, n: 0, sent: 0, contacted: 0, delivered: 0, problems: 0, follow: 0, tc: [], td: [], rt: [] }; o.n++; if (i.wa_sent_at) o.sent++; if (t.stage >= 3) o.contacted++; if (t.stage >= 4) o.delivered++; if (t.problem) o.problems++; o.follow += t.followups; o.tc.push(t.toContact); o.td.push(t.toDeliver); if (t.rating) o.rt.push(t.rating); byProv.set(k, o); }
+  return { n: L.length, sent: T.filter(x => x.t.stage >= 1).length, answered: T.filter(x => x.t.stage >= 2).length, contacted: T.filter(x => x.t.stage >= 3).length, delivered: T.filter(x => x.t.stage >= 4).length,
+    rated: ratings.length, ratingAvg: ratings.length ? ratings.reduce((s, r) => s + r, 0) / ratings.length : null, ratingDist: dist, status: st, problems: T.filter(x => x.t.problem).length,
+    waiting: T.filter(x => x.t.waiting && x.t.stage < 3).length, followups: T.reduce((s, x) => s + x.t.followups, 0), memberTold: T.filter(x => Object.keys(x.t.member).length).length,
+    toContact: med(T.map(x => x.t.toContact)), toDeliver: med(T.map(x => x.t.toDeliver)),
+    providers: [...byProv.values()].map(o => ({ ...o, tc: med(o.tc), td: med(o.td), rating: o.rt.length ? o.rt.reduce((s, r) => s + r, 0) / o.rt.length : null })).sort((a, b) => b.n - a.n) };
+}
+
+/* ---------------- charts for the PSP register (6 Dec 2026) ----------------
+   Thin bars on a recessive grid, one blue series (two: blue net + orange saving, with a legend and a table), a hover tooltip on every
+   mark, values in the text colour. Ordinal blue steps for the tracking funnel. */
+const pspxTip = { el: null };
+function pspxHover(target, html) {
+  const show = ev => { let t = pspxTip.el; if (!t || !t.isConnected) { t = pspxTip.el = el('div', { class: 'pspx-tip', role: 'tooltip' }); document.body.append(t); }
+    t.replaceChildren(...[].concat(html)); t.hidden = false; const r = (ev.currentTarget || target).getBoundingClientRect(); t.style.left = Math.min(window.innerWidth - 230, Math.max(6, r.left + r.width / 2 - 100)) + 'px'; t.style.top = Math.max(6, r.top - t.offsetHeight - 8) + 'px'; };
+  target.addEventListener('mouseenter', show); target.addEventListener('focus', show);
+  const hide = () => { if (pspxTip.el) pspxTip.el.hidden = true; }; target.addEventListener('mouseleave', hide); target.addEventListener('blur', hide);
+  return target;
+}
+const pspxNice = v => { if (!(v > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; };
+// how many gridline steps so every tick is a round number (25 → 5 steps of 5, 20 → 4 of 5, 10 → 5 of 2; 3 → 3 of 1)
+const pspxSteps = max => { if (max <= 5 && Number.isInteger(max)) return Math.max(1, max); const m = Math.round(max / Math.pow(10, Math.floor(Math.log10(max))) * 10) / 10; return m === 2 ? 4 : 5; };
+const pspxShort = v => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M' : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(v >= 1e4 ? 0 : 1) + 'k' : String(Math.round(v * 10) / 10);
+// vertical bars: data [{ label, values: [a, b?], tip }]; series [{ name, cls }]
+function pspxColumns(data, series, fmt) {
+  fmt = fmt || (v => v.toLocaleString('en')); const NS = 'http://www.w3.org/2000/svg'; const S = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const W = 640, H = 210, L = 46, R = 8, T = 10, B = 26, ns = series.length; const max = pspxNice(Math.max(0, ...data.flatMap(d => d.values.map(v => +v || 0))));
+  const svg = S('svg', { viewBox: `0 0 ${W} ${H}`, class: 'pspx-svg', role: 'img', 'aria-label': series.map(s => s.name).join(' and ') + ' by ' + (data.length > 1 ? 'month' : 'item') });
+  const NT = pspxSteps(max); for (let k = 0; k <= NT; k++) { const y = T + (H - T - B) * (1 - k / NT); svg.append(S('line', { x1: L, x2: W - R, y1: y, y2: y, class: 'pspx-gl' + (k === 0 ? ' base' : '') })); const tx = S('text', { x: L - 6, y: y + 4, class: 'pspx-ax', 'text-anchor': 'end' }); tx.textContent = pspxShort(max * k / NT); svg.append(tx); }
+  const cw = (W - L - R) / Math.max(1, data.length), bw = Math.max(3, Math.min(30, (cw - 8) / ns - (ns > 1 ? 2 : 0)));
+  data.forEach((d, i) => {
+    const x0 = L + i * cw + (cw - (bw * ns + (ns - 1) * 2)) / 2; const g = S('g', { class: 'pspx-col', tabindex: 0 });
+    g.append(S('rect', { x: L + i * cw, y: T, width: cw, height: H - T - B, class: 'pspx-hit' }));
+    d.values.forEach((v, j) => { const h = (H - T - B) * (Math.max(0, +v || 0) / max); if (h <= 0) return; const x = x0 + j * (bw + 2), y = T + (H - T - B) - h, r = Math.min(4, bw / 2, h);
+      g.append(S('path', { d: `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + h}Z`, class: 'pspx-bar ' + series[j].cls })); });
+    const lb = S('text', { x: L + i * cw + cw / 2, y: H - 8, class: 'pspx-ax', 'text-anchor': 'middle' }); lb.textContent = d.label; g.append(lb);
+    pspxHover(g, [el('b', {}, d.tip || d.label), ...series.map((s, j) => el('div', {}, el('span', { class: 'pspx-key ' + s.cls }), ' ' + s.name + ': ', el('b', {}, fmt(+d.values[j] || 0))))]);
+    svg.append(g);
+  });
+  const legend = ns > 1 ? el('div', { class: 'pspx-legend' }, series.map(s => el('span', {}, el('span', { class: 'pspx-key ' + s.cls }), s.name))) : null;
+  const table = el('details', { class: 'pspx-table' }, el('summary', {}, 'Show as a table'), el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, el('th', {}, ''), series.map(s => el('th', { class: 'n' }, s.name)))), el('tbody', {}, data.map(d => el('tr', {}, el('td', {}, d.tip || d.label), d.values.map(v => el('td', { class: 'n' }, fmt(+v || 0))))))));
+  return el('div', {}, legend, svg, table);
+}
+// horizontal ranked bars (HTML): rows [{ label, value, sub, tip }]
+function pspxBars(rows, fmt, cls, steps) {
+  fmt = fmt || (v => v.toLocaleString('en')); const max = Math.max(1, ...rows.map(r => +r.value || 0));
+  if (!rows.length) return el('div', { class: 'small muted', style: 'padding:14px 0' }, 'Nothing yet.');
+  return el('div', { class: 'pspx-hbars', role: 'list' }, rows.map((r, k) => pspxHover(el('div', { class: 'pspx-hrow', role: 'listitem', tabindex: 0 },
+    el('div', { class: 'pspx-hl', dir: 'auto', title: r.label }, r.label, r.sub ? el('span', { class: 'muted' }, ' · ' + r.sub) : null),
+    el('div', { class: 'pspx-htrack' }, el('div', { class: 'pspx-hbar ' + (steps ? steps[Math.min(k, steps.length - 1)] : cls || 's1'), style: 'width:' + Math.max(0.5, (+r.value || 0) / max * 100) + '%' })),
+    el('div', { class: 'pspx-hv' }, fmt(+r.value || 0))), [el('b', { dir: 'auto' }, r.label), el('div', {}, r.tip || fmt(+r.value || 0))])));
+}
+const pspxCard = (title, sub, body, wide) => el('section', { class: 'pspx-card' + (wide ? ' wide' : '') }, el('div', { class: 'pspx-ch' }, el('h4', {}, title), sub ? el('span', { class: 'small muted' }, sub) : null), body);
+const pspxKpi = (label, value, sub, tone, icon) => el('div', { class: 'pspx-kpi' + (tone ? ' ' + tone : '') }, el('div', { class: 'pspx-kl' }, icon ? el('span', { 'aria-hidden': 'true' }, icon + ' ') : null, label), el('div', { class: 'pspx-kv' }, value), sub ? el('div', { class: 'pspx-ks' }, sub) : null);
+
+// the Dashboard tab
+function pspDashboard(days, setDays) {
+  const mgr = pspMoneyOk(); const today = pspToday(); const since = pspAddDays(today, -days);
+  const months = []; { const d = pspD(today); d.setDate(1); d.setMonth(d.getMonth() - 11); for (let k = 0; k < 12; k++) { months.push(pspIso(d).slice(0, 7)); d.setMonth(d.getMonth() + 1); } }
+  const mName = m => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleString('en', { month: 'short' }) + (m.slice(5) === '01' ? ' ' + m.slice(2, 4) : '');
+  const byMonth = months.map(m => { const L = PSP.issues.filter(i => String(i.issue_date).slice(0, 7) === m); const sum = k => L.reduce((s, i) => s + (+(PSP.money.get(i.id) || {})[k] || 0), 0); return { m, n: L.length, net: sum('net'), saving: sum('saving'), members: new Set(L.map(i => (pspPlanOf(i) || {}).member)).size }; });
+  const period = PSP.issues.filter(i => String(i.issue_date) >= since); const S = pspTrackStats(period.filter(i => i.wa_sent_at || i.tracked !== false));
+  const count = (f) => { const M = new Map(); for (const i of period) { const k = f(i) || '—'; M.set(k, (M.get(k) || 0) + 1); } return [...M.entries()].sort((a, b) => b[1] - a[1]); };
+  const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—'; const hrs = h => h == null ? '—' : h < 48 ? Math.round(h) + ' h' : (h / 24).toFixed(1) + ' days';
+  const pick = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Period' }, [[30, '30 days'], [90, '90 days'], [365, '12 months']].map(([d, l]) => el('button', { type: 'button', class: d === days ? 'on' : '', onclick: () => setDays(d) }, l)));
+  const funnel = [['Approvals issued', S.n], ['Sent to the provider', S.sent], ['Provider answered', S.answered], ['Contacted the member', S.contacted], ['Delivered', S.delivered], ['Member rated', S.rated]];
+  return el('div', { class: 'pspx-dash' },
+    el('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, el('div', { class: 'small muted' }, 'Charts: last 12 months · tracking and rankings: the period chosen → ' + dmy(since) + ' – ' + dmy(today)), pick),
+    el('div', { class: 'pspx-grid' },
+      pspxCard('Approvals per month', 'issued approvals (cycles closed)', pspxColumns(byMonth.map(x => ({ label: mName(x.m), tip: x.m + ' · ' + x.members + ' member(s)', values: [x.n] })), [{ name: 'Approvals', cls: 's1' }])),
+      mgr ? pspxCard('Net and saving per month (EGP)', 'net = risk net · saving = Drug Eye price − net', pspxColumns(byMonth.map(x => ({ label: mName(x.m), tip: x.m, values: [x.net, x.saving] })), [{ name: 'Net', cls: 's1' }, { name: 'Saving', cls: 's2' }], v => fmtEgp(Math.round(v))))
+        : pspxCard('Members treated per month', 'members with an approval', pspxColumns(byMonth.map(x => ({ label: mName(x.m), tip: x.m, values: [x.members] })), [{ name: 'Members', cls: 's1' }])),
+      pspxCard('WhatsApp tracking – the cycle', 'approvals of the period followed on WhatsApp', el('div', {}, pspxBars(funnel.map(([l, v]) => ({ label: l, value: v, sub: pct(v, S.n), tip: v + ' of ' + S.n + ' (' + pct(v, S.n) + ')' })), null, null, ['o1', 'o2', 'o3', 'o4', 'o5', 'o6']),
+        el('div', { class: 'pspx-mini' }, el('span', {}, 'Median sent → contacted ', el('b', {}, hrs(S.toContact))), el('span', {}, 'sent → delivered ', el('b', {}, hrs(S.toDeliver))), el('span', {}, 'follow-ups ', el('b', {}, S.followups)), el('span', {}, 'members told ', el('b', {}, S.memberTold))))),
+      pspxCard('Provider answers', 'latest answer per approval', pspxBars(Object.entries(PSP_PSTATUS).map(([k, v]) => ({ label: v[0], value: S.status[k] || 0, sub: v[2] })).concat([{ label: '⏳ No answer yet', value: S.waiting, sub: 'sent, waiting' }]), null, 's1')),
+      pspxCard('Top providers', 'approvals routed in the period', pspxBars(count(i => i.provider || (pspPlanOf(i) || {}).provider).slice(0, 8).map(([k, v]) => ({ label: k, value: v })), null, 's1')),
+      pspxCard('Top medicines', 'approvals in the period', pspxBars(count(i => pspBrand((pspPlanOf(i) || {}).medicine) || (pspPlanOf(i) || {}).medicine).slice(0, 8).map(([k, v]) => ({ label: k, value: v })), null, 's1')),
+      pspxCard('Member satisfaction', S.rated ? 'average ' + S.ratingAvg.toFixed(1) + ' / 5 from ' + S.rated + ' rating(s)' : 'the rating poll after delivery', pspxBars([5, 4, 3, 2, 1].map((s, k) => ({ label: '★'.repeat(s), value: S.ratingDist[k], sub: ['excellent', 'very good', 'good', 'fair', 'not satisfied'][k] })), null, null, ['o1', 'o2', 'o3', 'o4', 'o5'])),
+      pspxCard('Provider performance', 'the period · median hours from the WhatsApp message', el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small pspx-perf' }, el('thead', {}, el('tr', {}, ['Provider', 'Approvals', 'Sent', 'Contacted', 'Delivered', '→ contact', '→ delivery', 'Problems', 'Follow-ups', 'Rating'].map((h, k) => el('th', { class: k ? 'n' : '' }, h)))),
+        el('tbody', {}, S.providers.length ? S.providers.slice(0, 15).map(o => el('tr', {}, el('td', { dir: 'auto' }, o.provider), el('td', { class: 'n' }, o.n), el('td', { class: 'n' }, o.sent), el('td', { class: 'n' }, pct(o.contacted, o.sent)), el('td', { class: 'n' }, pct(o.delivered, o.sent)), el('td', { class: 'n' }, hrs(o.tc)), el('td', { class: 'n' }, hrs(o.td)), el('td', { class: 'n' }, o.problems || '—'), el('td', { class: 'n' }, o.follow || '—'), el('td', { class: 'n' }, o.rating ? o.rating.toFixed(1) + ' ★' : '—'))) : el('tr', {}, el('td', { colspan: 10, class: 'muted' }, 'No approval sent on WhatsApp in this period yet.'))))), true)));
 }
 /* ---------------- ICD-10 (5 Dec 2026): typing a code shows the disease ----------------
    icd_ref = GlobeMed's "Chronic Diseases List التشخيصات المزمنة" (name, Arabic, chronic / critical) + the ICD-10 (WHO) name the
@@ -7524,7 +7910,7 @@ function pspMergeInfo(card, meds, holderRow, icareRow, tickets, plans) {
     mobile: pick(phoneLocal(lastPlan.mobile || ''), ...tk.map(t => phoneLocal(t.mobile || ''))),
     provider: pick(lastPlan.provider, medicines.find(x => x.psp && x.provider)?.provider), wa_group: lastPlan.wa_group || '',
     disease: diseases.find(c => ICD.map && ICD.map.get(c) && ICD.map.get(c).chronic) || diseases[0] || '', diseases, medicines,
-    ticket: tk[0] ? tk[0].no : '', end_date: icareRow && ic.expiry && /^\d{4}-\d{2}-\d{2}/.test(ic.expiry) ? String(ic.expiry).slice(0, 10) : '',
+    ticket: (tk.find(t => pspTicketItems(t).length) || {}).no || '', end_date: icareRow && ic.expiry && /^\d{4}-\d{2}-\d{2}/.test(ic.expiry) ? String(ic.expiry).slice(0, 10) : '',
     sources: [icareRow ? 'i-CARE (' + fmtDay(icareRow.read_at) + ')' : '', meds.length ? meds.length + ' line(s) in the GlobeMed files' : '', tk.length ? tk.length + ' ticket(s)' : '', plans.length ? plans.length + ' PSP plan(s)' : ''].filter(Boolean) };
 }
 
@@ -7562,12 +7948,14 @@ function pspReplySection(items, AR) {
       + `<p>Approved treatment period: from ${mo(from)} to ${mo(to)} (${n} month${n > 1 ? 's' : ''}); an approval is issued every month before the dispensing date – no new request is needed during this period.</p>`;
 }
 // the banner in the validation: which requested items are PSP medicines (tick off one that is not)
+const PSP_COST_ASKED = new WeakSet();
 function pspValBanner(V, redraw) {
-  const hits = V.items.map((it, i) => ({ it, i })).filter(({ it }) => it.name && pspIsMed(it.name)); if (!hits.length) return null;
+  const miss = V.items.map(x => x.code).filter(c => c && !MEDCOST.has(String(c))); if (miss.length && !PSP_COST_ASKED.has(V)) { PSP_COST_ASKED.add(V); pspLoadCosts(miss).then(redraw, () => null); }
+  const hits = V.items.map((it, i) => ({ it, i, L: pspLikely(it) })).filter(x => x.L); if (!hits.length) return null;
   return el('div', { class: 'slabox', style: 'display:grid;gap:4px;border-left:4px solid #6a4fb3' },
     el('b', { style: 'color:#6a4fb3' }, '💊 PSP medicine in this request'),
-    el('div', { class: 'small muted' }, 'Approved PSP items are answered as a Patient Support Program treatment (monthly approvals, from – to, the provider contacts the member) and added to the PSP register automatically when you save. Untick an item that is not PSP here.'),
-    hits.map(({ it, i }) => el('label', { class: 'row small', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: it.psp !== false, onchange: e => { it.psp = e.target.checked; redraw(); } }), '#' + (i + 1) + ' ' + it.name)));
+    el('div', { class: 'small muted' }, 'A PSP medicine, or an item above ' + fmtEgp(pspCostMin()) + ' EGP a month (95% of those are PSP). Approved PSP items are answered as a Patient Support Program treatment (monthly approvals, from – to, the provider contacts the member) and added to the PSP register automatically when you save. Untick an item that is not PSP here.'),
+    hits.map(({ it, i, L }) => el('label', { class: 'row small', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: it.psp !== false, onchange: e => { it.psp = e.target.checked; redraw(); } }), '#' + (i + 1) + ' ' + it.name, el('span', { class: 'muted' }, ' – ' + (L.why === 'cost' ? '≈ ' + fmtEgp(Math.round(L.cost)) + ' EGP / month' : 'PSP medicine')))));
 }
 // after the validation is saved: every approved PSP item becomes (or extends) a plan in the register
 async function pspFromValidation(t, R, CY, diagnosis) {
@@ -7683,12 +8071,16 @@ function waLinkBox() {
     const qrBox = el('div'); if (st.qr) loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js').then(() => { qrBox.replaceChildren(); new QRCode(qrBox, { text: st.qr, width: 260, height: 260, correctLevel: QRCode.CorrectLevel.L }); }).catch(x => qrBox.replaceChildren('QR could not be drawn: ' + x.message));
     const on = el('input', { type: 'checkbox', checked: C.on === true, disabled: !isAdm }), ph = el('input', { type: 'number', min: 1, max: 60, value: C.perHour || 20, disabled: !isAdm, style: 'width:80px' }), pd = el('input', { type: 'number', min: 1, max: 500, value: C.perDay || 150, disabled: !isAdm, style: 'width:80px' });
     const tests = el('input', { type: 'text', value: (C.testNumbers || []).join(', '), disabled: !isAdm, placeholder: '010xxxxxxxx, 011xxxxxxxx', style: 'width:100%' });
+    const fOn = el('input', { type: 'checkbox', checked: C.followOn !== false, disabled: !isAdm }), fH = el('input', { type: 'number', min: 1, max: 168, value: C.followHours || 24, disabled: !isAdm, style: 'width:70px' }), fMax = el('input', { type: 'number', min: 0, max: 10, value: C.followMax ?? 3, disabled: !isAdm, style: 'width:60px' });
+    const hFrom = el('input', { type: 'number', min: 0, max: 23, value: C.fromHour || 9, disabled: !isAdm, style: 'width:60px' }), hTo = el('input', { type: 'number', min: 1, max: 24, value: C.toHour || 21, disabled: !isAdm, style: 'width:60px' });
+    const mOn = el('input', { type: 'checkbox', checked: C.memberOn === true, disabled: !isAdm }), mTest = el('input', { type: 'checkbox', checked: C.memberTestOnly !== false, disabled: !isAdm });
     const provs = [...new Set([...Object.keys(C.groupMap || {}), ...PSP.plans.map(p => (p.provider || '').trim()).filter(Boolean)])].sort();
     const gsel = {}; const groups = st.groups || [];
     const mapRows = provs.map(pv => { const cur = (C.groupMap || {})[pv]; const s = el('select', { disabled: !isAdm, style: 'max-width:340px' }, opt('', '— not linked —', cur ? cur.id : ''), groups.map(g => opt(g.id, g.name, cur ? cur.id : ''))); gsel[pv] = s; return el('tr', {}, el('td', { dir: 'auto' }, pv), el('td', {}, s)); });
     const save = el('button', { class: 'btn primary sm', type: 'button', disabled: !isAdm, onclick: async e => { e.target.disabled = true;
       const map = {}; for (const [pv, s] of Object.entries(gsel)) if (s.value) map[pv] = { id: s.value, name: (groups.find(g => g.id === s.value) || {}).name || '' };
-      try { await portalCall({ action: 'wa_config', on: on.checked, perHour: +ph.value, perDay: +pd.value, testNumbers: tests.value.split(/[,\s]+/).filter(Boolean), groupMap: map }); toast('WhatsApp settings saved (kept in the audit log)'); draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
+      if (mOn.checked && !mTest.checked && C.memberTestOnly !== false && !confirm('Member messages will go to EVERY member of a PSP approval (not only the test numbers). Continue?')) { e.target.disabled = false; return; }
+      try { await portalCall({ action: 'wa_config', on: on.checked, perHour: +ph.value, perDay: +pd.value, testNumbers: tests.value.split(/[,\s]+/).filter(Boolean), groupMap: map, followOn: fOn.checked, followHours: +fH.value, followMax: +fMax.value, fromHour: +hFrom.value, toHour: +hTo.value, memberOn: mOn.checked, memberTestOnly: mTest.checked }); toast('WhatsApp settings saved (kept in the audit log)'); draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
     const tTo = el('select', {}, (C.testNumbers || []).map(n => opt(n, n))), tTx = el('textarea', { rows: 2, dir: 'auto', style: 'width:100%' }, 'رسالة تجريبية من نظام Sarwa Chronic – ' + 'ثروة لايف للتأمين' + ' ✅');
     const tState = el('span', { class: 'small muted' });
     const tBtn = el('button', { class: 'btn sm', type: 'button', disabled: !sup || !(C.testNumbers || []).length, onclick: async e => { e.target.disabled = true; tState.textContent = 'Queuing…';
@@ -7697,16 +8089,21 @@ function waLinkBox() {
       catch (x) { tState.textContent = '✗ ' + x.message; } e.target.disabled = false; } }, 'Send test');
     box.replaceChildren(
       el('div', { class: 'row', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, el('h3', { style: 'margin:0' }, '💬 WhatsApp – team number as a linked device (PSP provider groups)'), el('span', { class: 'pill ' + cls }, txt + (L.phone ? ' · ' + L.phone : '') + (L.name ? ' (' + L.name + ')' : ''))),
-      el('div', { class: 'small muted' }, 'The Chronic PC keeps the team number linked like WhatsApp Web and sends the PSP approval into the provider\'s group when an agent presses “Send to the group”. Provider replies “تم التواصل PSP-…” are recorded by themselves. Nothing is ever sent to a member, and nothing is sent without a person pressing Send.'),
+      el('div', { class: 'small muted' }, 'The Chronic PC keeps the team number linked like WhatsApp Web. When an agent presses “Send to the group”, the PSP approval (with its PDF) and a status poll go into the provider\'s group; the provider\'s choice (تم التواصل / تم التوصيل / لم نتمكن من الوصول …) is recorded in the register by itself. Automatic messages are only the follow-up below and the member messages below – both switched by an admin, every send is in the audit log.'),
       L.state !== 'ready' ? el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, el('b', {}, 'To link the team number: '), 'on the team phone (' + ((DB.settings.messaging || {}).sender || 'the team number') + ') open WhatsApp › Settings › Linked devices › Link a device, and scan the QR ' + (st.qr ? 'below' : 'shown on the Chronic PC (Start-WaBridge.ps1 -Visible) – it also appears here when the PC asks for it') + '. ', L.detail ? el('div', { class: 'small' }, L.detail) : null) : el('div', { class: 'small muted' }, 'Last report ' + (L.at ? fmtDate(L.at) : '—') + ' from ' + (L.pc || 'the Chronic PC') + ' · ' + (L.groups || 0) + ' group(s) on the number · ' + (st.sentHour || 0) + ' message(s) in the last hour'),
       st.qr ? el('div', { style: 'background:#fff;padding:12px;justify-self:start;border-radius:8px' }, qrBox) : null,
       el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Sending on')), el('label', {}, 'Max per hour ', ph), el('label', {}, 'Max per day ', pd)),
       el('label', { class: 'small' }, 'Test numbers (admins / supervisors may send a test to these only; up to 5)', tests),
+      el('div', { class: 'rule', style: 'display:grid;gap:8px' }, el('b', {}, 'PSP tracking'),
+        el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, fOn, 'Automatic follow-up to the provider\'s group'), el('label', {}, 'after ', fH, ' h without an answer'), el('label', {}, 'at most ', fMax, ' time(s)'), el('label', {}, 'only between ', hFrom, ':00 and ', hTo, ':00 Cairo')),
+        el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, mOn, el('b', {}, 'Member messages'), ' (approval + PDF when sent to the provider · “contacted” · “delivered” + a rating poll)'), el('label', { class: 'row', style: 'gap:6px' }, mTest, 'test numbers only')),
+        el('div', { class: 'small muted' }, 'The member messages go to the mobile on the PSP plan, from the team number, in Arabic (' + 'ثروة لايف للتأمين' + '). While “test numbers only” is ticked they go only to the test numbers above.')),
       el('div', {}, el('b', {}, 'Provider → WhatsApp group'), el('div', { class: 'small muted' }, 'Only linked groups can receive PSP approvals. ' + (groups.length ? '' : 'The group list appears when the number is connected.')),
         el('div', { style: 'overflow:auto;max-height:340px' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, el('th', {}, 'Provider (from the PSP register)'), el('th', {}, 'Group'))), el('tbody', {}, mapRows.length ? mapRows : el('tr', {}, el('td', { colspan: 2, class: 'muted' }, 'No providers in the PSP register yet.')))))),
       el('div', { class: 'row', style: 'gap:8px' }, save, isAdm ? null : el('span', { class: 'small muted' }, 'Only an admin can change these.'), C.setBy ? el('span', { class: 'small muted' }, 'last change ' + C.setBy + ' · ' + fmtDate(C.setAt)) : null),
       sup ? el('div', { class: 'rule' }, el('b', {}, 'Test message'), el('div', { class: 'g2' }, el('label', {}, 'To (test number)', tTo), el('label', {}, 'Text', tTx)), el('div', { class: 'row', style: 'gap:8px' }, tBtn, tState)) : null,
       el('details', {}, el('summary', {}, 'Last messages (' + (st.recent || []).length + ')'), el('table', { class: 'tbl small' }, el('tbody', {}, (st.recent || []).map(r => el('tr', {}, el('td', {}, fmtDate(r.created_at)), el('td', {}, r.kind === 'test' ? 'test' : 'PSP #' + r.issue_id), el('td', { dir: 'auto' }, r.chat_name || ''), el('td', {}, r.created_by_name || ''),
+        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test' })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
         el('td', {}, el('b', { style: 'color:' + (r.status === 'sent' ? '#2f8a4f' : r.status === 'failed' ? 'var(--bad)' : '#8a5200') }, r.status), r.error ? el('div', { class: 'small muted' }, r.error) : null), el('td', {}, r.status === 'queued' ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await portalCall({ action: 'wa_cancel', id: r.id }); draw(); } catch (x) { toast(x.message); } } }, 'Cancel') : null)))))));
     clearTimeout(timer); if (L.state !== 'ready' && box.isConnected !== false) timer = setTimeout(() => { if (box.isConnected) draw(); }, 6000);
   };
@@ -8269,7 +8666,7 @@ function validationDialog(no) {
     { const ic = (DB.tickets.get(no) || t).icare; const CL = ic && (ic.limits || []).length ? chronicLimit(ic.limits) : null; const appr = computeValidation(V, CY).some(x => x.final === 'APPROVED');
       if (CL && appr && CL.effective != null && CL.effective <= 0 && !confirm('⚠ ' + (CL.aml && CL.aml.balance != null && +CL.aml.balance <= 0 ? 'The annual limit (AML) is exhausted' : 'The Chronic & Pre-existing limit is exhausted') + ', but items are approved.\n\nSave anyway?')) return; }
     const R = computeValidation(V, CY); const missingCls = R.filter(x => !x.final);
-    for (const x of R) { const it = V.items[x.n - 1]; x.psp = !!(it && it.psp !== false && pspIsMed(x.name)); }   // PSP medicines: monthly approvals + the register
+    for (const x of R) { const it = V.items[x.n - 1]; x.psp = !!(it && it.psp !== false && pspLikely({ name: x.name, code: x.code || it.code })); }   // PSP medicines: monthly approvals + the register
     if (missingCls.length) return toast('Choose a class or final decision for item ' + missingCls.map(x => x.n).join(', '));
     const noWhy = R.filter(x => (x.final === 'NOT_COVERED' || x.final === 'NOT_JUSTIFIED') && !String(x.reason || '').trim());
     if (noWhy.length) return toast('Write the reason to the provider for item ' + noWhy.map(x => x.n).join(', ') + ' – e.g. "Zinctron: zinc supplement, not covered by the policy"');
@@ -8684,7 +9081,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-05c';
+const APP_VERSION = '2026-12-06a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
