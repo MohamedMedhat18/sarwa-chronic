@@ -1072,6 +1072,7 @@ function applyEv(S, e) {
     // requests without a card number / documents: what the check decided (merged / possible / suggest / sent / skipped / dismissed)
     case 'docreq': if (!t) return; t.docreq = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: (DOCREQ_STAGE[d.stage] || 'Documents check: ' + (d.stage || '')) + (d.why ? ' – ' + d.why : '') }); break;
     case 'icare.raw': if (!t) return; t.icareRaw = { ...d, evId: e.id, at: e.ts }; t.timeline.push({ ts: e.ts, by: e.by, text: 'i-CARE details received from the Edge helper' + (d.ok ? ' (' + (d.name || d.id) + ')' : ': ' + (d.error || 'not found')) }); break;
+    case 'icare.noteligible': if (!t) return; t.icareNot = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: '⛔ i-CARE: ' + (d.msg || 'Adherent not eligible') + ' – not a Sarwa Life member' }); t.updated = e.ts; break;
     case 'icare.check': if (!t) return; t.icare = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: 'i-CARE checked: ' + ((d.admin && d.admin.name) || '') + (d.verdict ? ' – ' + d.verdict : '') }); t.updated = e.ts; break;
     case 'eob.add': if (!t) return; t.eobs = (t.eobs || []).filter(x => x.approval !== d.approval); t.eobs.push({ ...d, at: e.ts, by: e.by }); t.timeline.push({ ts: e.ts, by: e.by, text: 'EOB approval ' + d.approval + ' added' + (d.totalApproved != null ? ' (' + d.totalApproved.toLocaleString() + ' EGP)' : '') }); t.updated = e.ts; break;
     case 'eob.remove': if (!t) return; { const x = (t.eobs || []).find(z => z.id === d.id); t.eobs = (t.eobs || []).filter(z => z.id !== d.id); if (x) t.timeline.push({ ts: e.ts, by: e.by, text: 'EOB approval ' + x.approval + ' removed' }); } break;
@@ -1965,6 +1966,7 @@ function folderPane(view) {
     ifN('smowait', 'SMO – waiting', { icon: '⏳', title: VIEW_DEFS.smowait.desc }),
     ifN('smodiff', 'SMO – differs from us', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.smodiff.desc }),
     page('#/smo', '📊', 'SMO & savings', 'SMO cases, outcomes and estimated cost avoided'),
+    el('h4', {}, 'PSP'), page('#/psp', '💊', 'PSP register', 'Monthly PSP treatments: when the next approval is due, provider follow-up on WhatsApp' + (isMgr() ? ', prices, offers and saving' : '')),
     el('a', { href: '#', title: 'Members whose annual limit (AML) is used up or nearly used up – for a person to decide on stopping the ID', onclick: e => { e.preventDefault(); amlReportDialog(); } }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '💳'), el('span', { class: 'nm' }, 'AML – needs attention')),
     // portal (Chronic Attach): shown once the first portal request arrived
     T.some(isPortal) ? [el('h4', {}, 'Portal'),
@@ -2089,7 +2091,8 @@ function ticketList(r) {
     if (VIEW_DEFS.responded.f(t) && openT(t)) chips.push(el('span', { class: 'chip c-resp', title: 'The provider wrote after our last reply' }, '↩ Provider replied'));
     if (t.aiRead && t.aiRead.data && !t.validation) chips.push(el('span', { class: 'chip c-ai', title: 'Claude read the prescription – open Validate to review' }, '✨ AI read'));
     if (t.decision && DECISIONS[t.decision]) { const D = DECISIONS[t.decision]; chips.push(el('span', { class: 'chip', style: 'background:' + D.bg + ';color:' + D.c, title: (t.decisionReason || '') + (t.decisionNote ? ' – ' + t.decisionNote : '') }, D.icon + ' ' + (t.decision === 'Partially approved' ? 'Partial' : t.decision))); }
-    if (t.icare) { const bad = (t.icare.issues || []).some(x => /differs|EXPIRED|Blacklist|Risk carrier|almost used/i.test(x)); chips.push(el('span', { class: 'chip ' + (bad ? 'c-bad' : 'c-ok'), title: 'GlobeMed i-CARE: ' + (t.icare.verdict || '') + ' · ' + fmtDate(t.icare.at) }, (bad ? '⚠' : '✓') + ' i-CARE')); }
+    if (notEligible(t)) chips.push(el('span', { class: 'chip c-bad', title: 'i-CARE: ' + (t.icareNot.msg || 'Adherent not eligible') + ' – not a Sarwa Life member' }, '⛔ Not Sarwa'));
+    else if (t.icare) { const bad = (t.icare.issues || []).some(x => /differs|EXPIRED|Blacklist|Risk carrier|almost used/i.test(x)); chips.push(el('span', { class: 'chip ' + (bad ? 'c-bad' : 'c-ok'), title: 'GlobeMed i-CARE: ' + (t.icare.verdict || '') + ' · ' + fmtDate(t.icare.at) }, (bad ? '⚠' : '✓') + ' i-CARE')); }
     if (t.mergedInto) chips.push(el('span', { class: 'chip' }, 'Merged → ' + t.mergedInto));
     if (t.msgs.some(m => m.kind === 'in' && m.atts && m.atts.some(a => a.cls === 'unreadable'))) chips.push(el('span', { class: 'chip c-bad', title: 'Has a Word / HEIC file – open it in Outlook' }, 'Word/HEIC'));
     t.tags.forEach(x => chips.push(el('span', { class: 'chip c-tag' }, '#' + x)));
@@ -3543,6 +3546,7 @@ function describeEv(e) {
     case 'ai.read': return ['ai', d.error ? 'AI reader: could not read' : 'AI reader read the prescription', d.error || ((d.data && d.data.items || []).length + ' item(s)' + (d.notes ? '\n' + d.notes : ''))];
     case 'ai.learn': return ['ai', 'Taught the AI reader', (d.items || []).length + ' item(s), ' + (d.items || []).filter(x => (x.changed || []).length).length + ' corrected'];
     case 'merge': return ['change', 'Merged', d.into ? 'Into ' + d.into : (d.from || []).join(', ')];
+    case 'icare.noteligible': return ['change', 'i-CARE: not a Sarwa Life member', (d.msg || 'Adherent not eligible') + (d.member ? '\nCard ' + d.member : '')];
     case 'icare.check': return ['change', 'i-CARE check', [(d.admin && d.admin.name), d.verdict].filter(Boolean).join('\n')];
     case 'eob.add': return ['change', 'EOB approval ' + (d.approval || '') + ' added', d.totalApproved != null ? d.totalApproved.toLocaleString() + ' EGP' : ''];
     case 'eob.remove': return ['change', 'EOB approval ' + (d.approval || '') + ' removed', ''];
@@ -4355,12 +4359,13 @@ function pspReport(from, to) {
 /* ---------------- Admin ---------------- */
 function adminView(r) {
   const sec = r.arg || 'general'; const S = DB.settings;
-  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
+  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
   const panel = el('div', { class: 'panel' });
   const save = async (section, value) => { if (!ME || ME.role !== 'admin') return toast('Only an admin can change team settings'); await emit('settings', null, { section, value }); toast('Saved for the whole team'); };
   const lines = arr => arr.join('\n'); const unlines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
   const b = {
     portal() { return portalAdmin(); },
+    psp() { return pspAdmin(save); },
     icare() { return [el('h2', {}, 'i-CARE reader'), el('p', { class: 'small' }, 'The reader on the Chronic PC reads members from i-CARE (read-only). When i-CARE asks for a verification code (OTP), a red banner appears for everyone and a Supervisor / Admin enters the code there – encrypted for the reader only, used once, never saved.'), icareAdmin()]; },
     docreq() {   // requests without a card number / documents: Off / Suggest only / Automatic (kept on the server, admin only)
       const host = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
@@ -4576,7 +4581,7 @@ function adminView(r) {
   const root = el('div', { class: 'adm' }, el('nav', { 'aria-label': 'Admin sections' }, SECS.map(([k, l]) => el('a', { href: '#/admin/' + k, class: k === sec ? 'on' : '' }, l))), panel);
   return { el: root, update: null };
 }
-const VIEWS = { tickets: ticketList, t: ticketView, dashboard, ignored: ignoredView, contacts: contactsView, reports: reportsView, admin: adminView, ph: portalHistoryView, smo: smoView };
+const VIEWS = { tickets: ticketList, t: ticketView, dashboard, ignored: ignoredView, contacts: contactsView, reports: reportsView, admin: adminView, ph: portalHistoryView, smo: smoView, psp: pspView };
 
 /* =====================================================================
    Chronic medication validation (Sarwa rules – from the Chronic Medication Review Module spec)
@@ -4798,7 +4803,9 @@ const canEOB = () => !!ME;   // agents are the assessors: any team member upload
 const isPSP = t => (t.tags || []).some(x => /^\s*psp\s*$/i.test(x));
 // the reply box's list: when a limit is exhausted, its reply comes first (★) – then the usual canned responses
 function replyCannedList(t) {
-  const base = isPortal(t) ? PORTAL_CANNED : cannedList(); const c = t && t.icare; if (!c || !(c.limits || []).length) return base;
+  const base0 = isPortal(t) ? PORTAL_CANNED : cannedList();
+  const base = t && notEligible(t) ? [{ title: '★ Not a Sarwa Life member (عربي)', html: notEligibleReplyHtml(t, 'AR') }, { title: '★ Not a Sarwa Life member (English)', html: notEligibleReplyHtml(t, 'EN') }, ...base0] : base0;
+  const c = t && t.icare; if (!c || !(c.limits || []).length) return base;
   const CL = chronicLimit(c.limits), amlEx = !!(CL.aml && CL.aml.balance != null && +CL.aml.balance <= 0), chEx = !amlEx && CL.effective != null && CL.effective <= 0;
   if (!amlEx && !chEx) return base; const k = amlEx ? 'aml' : 'chronic', name = amlEx ? 'AML exhausted' : 'Chronic & Pre-existing limit exhausted';
   return [{ title: '★ ' + name + ' (عربي)', html: limitReplyHtml(t, k, 'AR') }, { title: '★ ' + name + ' (English)', html: limitReplyHtml(t, k, 'EN') }, ...base];
@@ -4859,7 +4866,7 @@ function eobDialog(no, e, src) {
       for (const [k] of EOB_FIELDS) d[k] = f[k].value.trim();
       if (!d.approval) return toast('Approval number is required');
       if ((DB.tickets.get(no).eobs || []).some(x => x.approval === d.approval)) return toast('Approval ' + d.approval + ' is already on this ticket');
-      ev.target.disabled = true; try { await emit('eob.add', no, d); closeDialog(); toast('EOB approval ' + d.approval + ' saved – the ticket can now be resolved'); } catch (x) { toast(x.message); ev.target.disabled = false; }
+      ev.target.disabled = true; try { await emit('eob.add', no, d); closeDialog(); toast('EOB approval ' + d.approval + ' saved – the ticket can now be resolved'); const tk = DB.tickets.get(no); if (tk && isPSP(tk)) setTimeout(() => pspFromEob(tk, d).catch(x => toast('PSP register: ' + x.message)), 400); } catch (x) { toast(x.message); ev.target.disabled = false; }
     } }, 'Save EOB approval')], 'min(980px,calc(100vw - 24px))');
 }
 async function eobFromAttachment(no, a) {
@@ -4960,6 +4967,32 @@ function limitReplyHtml(t, kind, lang, o) {
     : kind === 'chronic' ? (AR ? 'نحيط سيادتكم علماً بأن المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد تم استنفاذه، ولذلك نعتذر عن التغطية التأمينية للأدوية الشهرية المطلوبة.' : 'please note that the financial limit for chronic and pre-existing conditions has been fully used; we therefore regret that the requested monthly medications cannot be covered under the insurance policy.')
     : (AR ? `نحيط سيادتكم علماً بأن الأدوية المعتمدة تُصرف من ${o.from} حتى ${o.to} في حدود المتبقي من المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد (${fmtEgp(o.amount)} جنيه)، وبعد ذلك يتم إيقاف التغطية لاستنفاذ المخصص.` : `please note that the approved medications can be dispensed from ${o.from} until ${o.to}, within the remaining chronic & pre-existing limit (${fmtEgp(o.amount)} EGP); coverage stops after that, as the limit will be fully used.`);
   return head + `<p dir="${dir}">${ref}${body}</p>`;
+}
+// ---- i-CARE "Adherent not eligible – Specified adherent is restricted to user" (5 Dec 2026): the card is not a Sarwa Life member
+// (another insurer served by GlobeMed). The team's own wording; the signature is added by the reply box. Nothing is sent automatically.
+const GM_APPROVALS = 'approvals@globemedegypt.com';
+const notEligible = t => !!(t && t.icareNot && t.icareNot.member === String(t.member || t.icareNot.member) && !(t.icare && t.icare.admin && t.icare.admin.individual === t.icareNot.member && String(t.icare.at) > String(t.icareNot.at)));
+function notEligibleReplyHtml(t, lang) {
+  const AR = lang !== 'EN', name = esc(t.memberName || ''), card = esc((t.icareNot && t.icareNot.member) || t.member || '…');
+  const mail = '<a href="mailto:' + GM_APPROVALS + '">' + GM_APPROVALS + '</a>';
+  if (AR) return '<p dir="rtl"><b>السادة / شريكنا الموقر</b><br>تحية طيبة وبعد،،،</p>'
+    + '<p dir="rtl">بالإشارة إلى الطلب المقدم ' + (name ? 'للعضو / ' + name + ' – ' : '') + 'رقم الكارت ' + card + ' (رقم التذكرة ' + t.no + ')، نحيط سيادتكم علماً بأن العضو غير مسجل لدى ساروا لايف للتأمين (Sarwa Life Insurance).</p>'
+    + '<p dir="rtl">الرجاء التكرم بإعادة إرسال الطلب لشركة التأمين الخاصة بسيادتكم، أو المتابعة مع جلوب ميد على البريد الإلكتروني التالي:<br><span dir="ltr">GlobeMed Approvals Department &lt;' + mail + '&gt;</span></p>';
+  return '<p><b>Dear Esteemed Partner,</b><br>Greetings,</p>'
+    + '<p>Regarding the request submitted ' + (name ? 'for member ' + name + ' – ' : 'for ') + 'card No. ' + card + ' (ticket No. ' + t.no + '), please note that this member is not insured with Sarwa Life Insurance.</p>'
+    + '<p>Kindly resend the request to your insurance company, or follow up with GlobeMed at:<br>GlobeMed Approvals Department &lt;' + mail + '&gt;</p>';
+}
+function useNotEligibleReply(t, lang) {
+  if (!(CUR.view && CUR.view.insertReply)) return toast('Open the ticket first');
+  CUR.view.insertReply(notEligibleReplyHtml(t, lang)); toast('Reply placed in the reply box – check it and press Send');
+}
+function notEligibleBox(t) {
+  const x = t.icareNot;
+  return el('div', { class: 'slabox', style: 'display:grid;gap:6px;border-left:4px solid var(--bad)' },
+    el('div', { style: 'color:var(--bad);font-weight:700' }, '⛔ Not a Sarwa Life member'),
+    el('div', { class: 'small' }, 'i-CARE: ', el('b', {}, x.msg || 'Adherent not eligible'), ' – card ' + (x.member || '') + ' · ' + fmtDate(x.at)),
+    el('div', { class: 'small muted' }, 'The card belongs to another insurer on GlobeMed. Reply: resend to their own insurer, or follow up with GlobeMed Approvals (' + GM_APPROVALS + '). If the card number was wrong, correct it – the reader checks the new one.'),
+    el('div', { class: 'row', style: 'gap:6px' }, ['AR', 'EN'].map(lg => el('button', { class: 'btn sm', type: 'button', title: 'Put this reply in the reply box – you check it and press Send', onclick: () => useNotEligibleReply(t, lg) }, '✉ Reply (' + (lg === 'AR' ? 'عربي' : 'English') + ')'))));
 }
 function useLimitReply(t, kind, lang, o) {
   if (!(CUR.view && CUR.view.insertReply)) return toast('Open the ticket first');
@@ -5535,6 +5568,10 @@ function chronicSummary(t, c) {
 }
 function icarePanel(t) {
   icareRereadIfOld(t);
+  if (notEligible(t)) { const rest = icarePanelBody(t); return [rest[0], notEligibleBox(t), ...rest.slice(1)]; }
+  return icarePanelBody(t);
+}
+function icarePanelBody(t) {
   const c = t.icare; const formName = t.aiRead && t.aiRead.data && t.aiRead.data.memberName;
   const nameWarn = formName && t.memberName && sameName(formName, t.memberName) === false;
   const readNow = el('button', { class: 'btn sm', type: 'button', title: 'The i-CARE reader on the Chronic PC reads this member (read-only): Administrative Info, contract dates and every limit', onclick: async e => { e.target.disabled = true; try { await icareAsk(t, me()); toast('Asked the i-CARE reader – the details arrive on this ticket in about a minute'); } catch (x) { toast(x.message); e.target.disabled = false; } } }, '⚡ Read from i-CARE');
@@ -6900,12 +6937,444 @@ function pspPanel(t) {
         el('div', { class: 'row', style: 'justify-content:space-between' }, el('b', {}, '✓ Approval ' + e.approval), el('span', { class: 'small muted' }, e.date)),
         el('div', { class: 'small', dir: 'auto' }, (e.items || []).map(i => i.item + ' × ' + (i.qtyApproved ?? '?') + (i.dosage ? ' — ' + i.dosage : '')).join('; ') || '—'),
         el('div', { class: 'small muted' }, 'Approved ' + (e.totalApproved != null ? e.totalApproved.toLocaleString() + ' EGP' : '—') + ' · ' + (e.provider || '') + ' · by ' + (e.approvedBy || '—')),
+        pspEobLine(t, e),
         el('div', { class: 'row', style: 'gap:6px;margin-top:4px' }, e.path ? el('button', { class: 'btn sm', type: 'button', onclick: async () => window.open(await fileUrl(e.path), '_blank') }, 'Open PDF') : null,
           canEOB() ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { if (confirm('Remove approval ' + e.approval + ' from this ticket?')) await emit('eob.remove', t.no, { id: e.id }); } }, 'Remove') : null))),
       el('div', { class: 'row', style: 'gap:6px' }, canEOB() ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => eobUpload(t.no) }, '⬆ Upload EOB PDF') : null,
         canEOB() ? pdfs.filter(a => !used.has(a.path)).slice(0, 4).map(a => el('button', { class: 'btn sm', type: 'button', title: 'Read this attachment as the EOB', onclick: () => eobFromAttachment(t.no, a) }, '📄 ' + String(a.name).slice(0, 18))) : null,
         el('button', { class: 'btn sm', type: 'button', title: 'Insert the PSP reply in the editor', onclick: () => CUR.view && CUR.view.insertReply && CUR.view.insertReply(PSP_REPLY_AR) }, '✉ PSP reply'),
         eobs.length ? el('button', { class: 'btn sm', type: 'button', onclick: () => xlsxDownload('EOB-' + t.no, [{ name: 'EOB approvals', rows: eobRows(eobs.map(e => ({ t, e }))) }]) }, '⬇ Excel') : null))];
+}
+/* ---------------- PSP register (5 Dec 2026) ----------------
+   PSP medicines (a direct discount or an offer such as one box free) given as a monthly treatment. One PLAN per member +
+   medicine (quantity, how long one approval lasts, provider), one ISSUE per approval (the EOB). The register says exactly when
+   the next approval is due and asks for it 7 working days before (Sunday–Thursday; the holidays set in Admin › PSP are skipped),
+   so the approval is out in time. After an approval: the provider is told on its WhatsApp group (a message with a tracking code,
+   sent by a person – nothing is sent automatically) and the provider's "تم التواصل" is recorded here with who / when.
+   Money – the Drug Eye price, the offer, total claimed, net (risk net) and the saving (original − net) – is for Senior /
+   Supervisor / Admin only: the database refuses it to agents (psp_* tables, row-level security), the screen only follows. */
+const PSP = { plans: [], issues: [], cancelled: [], money: new Map(), prices: [], audit: [], at: 0, loading: null };
+const PSP_QTY_TYPES = ['Box', 'Vial', 'Syringe', 'Pen', 'Ampoule', 'Pack', 'Unit'];
+const pspKey = s => String(s || '').toLowerCase().replace(/["“”'`]/g, '').replace(/\s+/g, ' ').trim();
+const pspD = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+const pspIso = d => d ? isoOf(d.getFullYear(), d.getMonth(), d.getDate()) : '';
+const pspToday = () => pspIso(new Date());
+const pspAddDays = (iso, n) => { const d = pspD(iso); if (!d) return ''; d.setDate(d.getDate() + n); return pspIso(d); };
+// working days in Egypt: Sunday–Thursday (Friday and Saturday off), and the holidays set in Admin › PSP
+const pspWorkday = (d, hol) => d.getDay() !== 5 && d.getDay() !== 6 && !hol.has(pspIso(d));
+function pspMinusWorkdays(iso, n, hol) { const d = pspD(iso); if (!d) return ''; hol = hol || new Set(); let k = 0; while (k < n) { d.setDate(d.getDate() - 1); if (pspWorkday(d, hol)) k++; } return pspIso(d); }
+function pspWorkdaysBetween(a, b, hol) { const d = pspD(a), e = pspD(b); if (!d || !e) return null; hol = hol || new Set(); let k = 0; while (d < e) { d.setDate(d.getDate() + 1); if (pspWorkday(d, hol)) k++; } return k; }
+const pspCfg = () => { const S = (DB && DB.settings && DB.settings.psp) || {}; return { leadDays: Math.max(1, Math.min(20, +S.leadDays || 7)), holidays: new Set((S.holidays || []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x))), confirmDays: Math.max(1, Math.min(10, +S.confirmDays || 2)), defaultDays: Math.max(7, Math.min(120, +S.defaultDays || 30)) }; };
+const pspMoneyOk = () => isMgr();   // Senior / Supervisor / Admin (the database decides; this only hides the empty columns)
+
+async function pspLoad(force) {
+  if (!force && PSP.at && Date.now() - PSP.at < 60000) return PSP;
+  if (PSP.loading) return PSP.loading;
+  PSP.loading = (async () => {
+    const all = async (tbl, order) => { const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await SB.from(tbl).select('*').order(order || 'id').range(from, from + 999); if (error) throw new Error(tbl + ': ' + error.message); out.push(...(data || [])); if (!data || data.length < 1000) break; } return out; };
+    const [plans, issues] = await Promise.all([all('psp_plan'), all('psp_issue')]);
+    PSP.plans = plans; PSP.issues = issues.filter(i => i.status !== 'cancelled'); PSP.cancelled = issues.filter(i => i.status === 'cancelled');
+    if (pspMoneyOk()) { const [m, p] = await Promise.all([all('psp_issue_money', 'issue_id'), all('psp_price')]); PSP.money = new Map(m.map(x => [x.issue_id, x])); PSP.prices = p; }
+    else { PSP.money = new Map(); PSP.prices = []; }
+    PSP.at = Date.now(); return PSP;
+  })().finally(() => { PSP.loading = null; });
+  return PSP.loading;
+}
+const pspIssuesOf = p => PSP.issues.filter(i => i.plan_id === p.id).sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)) || b.id - a.id);
+const pspPlanOf = i => PSP.plans.find(p => p.id === i.plan_id) || null;
+// when the next approval is due: the last approval's date + the days its quantity lasts (× the months it covers); no approval
+// yet = the plan's start. "Ask by" = the due date − the lead time in working days (7 by default).
+function pspNext(p, today) {
+  today = today || pspToday(); const C = pspCfg(); const iss = pspIssuesOf(p); const last = iss[0] || null;
+  const due = last ? (last.next_due || pspAddDays(last.issue_date, (+p.days_per_issue || C.defaultDays) * (+last.months || 1))) : (p.start_date || '');
+  const askBy = due ? pspMinusWorkdays(due, C.leadDays, C.holidays) : '';
+  const timing = p.status !== 'active' ? p.status : !due ? 'nodate' : today > due ? 'overdue' : today >= askBy ? 'due' : 'upcoming';
+  const flag = p.status !== 'active' || !due ? '' : p.end_date && due > p.end_date ? 'renew' : p.rx_until && due > p.rx_until ? 'newrx' : '';
+  return { last, count: iss.length, due, askBy, timing, flag, daysLeft: due ? Math.round((pspD(due) - pspD(today)) / 864e5) : null };
+}
+const PSP_TIMING = { overdue: ['⛔ Overdue', 'p-over'], due: ['● Issue now', 'p-due'], upcoming: ['Upcoming', 'p-ok'], nodate: ['No start date', 'p-muted'], paused: ['Paused', 'p-muted'], stopped: ['Stopped', 'p-muted'], ended: ['Ended', 'p-muted'] };
+const PSP_FLAG = { renew: '⚠ approval period ends before this date – renew / new decision', newrx: '⚠ prescription expires before this date – a new Rx is needed' };
+// the Drug Eye price and offer valid on a date; the offer applied to a quantity
+function pspPriceOf(med, onDate) { const k = pspKey(med), d = onDate || pspToday(); return PSP.prices.filter(x => pspKey(x.medicine) === k && String(x.valid_from) <= d && (!x.valid_to || String(x.valid_to) >= d)).sort((a, b) => String(b.valid_from).localeCompare(String(a.valid_from)) || b.id - a.id)[0] || null; }
+function pspOffer(pr, qty) {
+  const q = +qty || 1, u = +pr.unit_price || 0, orig = u * q;
+  if (pr.offer_kind === 'discount') return { original: orig, afterOffer: Math.round(orig * (1 - (+pr.discount_pct || 0) / 100) * 100) / 100, text: (+pr.discount_pct || 0) + '% discount' };
+  if (pr.offer_kind === 'free_units') { const b = +pr.buy_qty || 1, f = +pr.free_qty || 1; const free = Math.floor(q / (b + f)) * f; return { original: orig, afterOffer: u * (q - free), text: 'buy ' + b + ' get ' + f + ' free' + (free ? '' : ' (not reached with ' + q + ')') }; }
+  return { original: orig, afterOffer: orig, text: '' };
+}
+const pspOfferText = pr => !pr ? '' : pr.offer_kind === 'discount' ? pr.discount_pct + '% discount' : pr.offer_kind === 'free_units' ? 'buy ' + pr.buy_qty + ' get ' + pr.free_qty + ' free' : 'no offer';
+
+// ---- the WhatsApp message for the provider's group (Arabic; the code lets the provider's reply be matched) ----
+function pspWaText(i, p) {
+  const fmt = iso => iso ? dmy(String(iso).slice(0, 10)) : '';
+  return ['✅ موافقة PSP – Sarwa Life Insurance', 'كود المتابعة: ' + i.wa_code, 'رقم الموافقة: ' + i.approval_no, 'التاريخ: ' + fmt(i.issue_date),
+    'العضو: ' + (p.member_name || '') + ' – كارت ' + p.member, p.holder ? 'جهة العمل: ' + p.holder : null,
+    'الدواء: ' + p.medicine + ' × ' + (i.qty ?? p.qty) + ' ' + (i.qty_type || p.qty_type) + ((+i.months || 1) > 1 ? ' – لمدة ' + i.months + ' شهور' : ''),
+    p.mobile ? 'موبايل العضو: ' + p.mobile : null, 'مقدم الخدمة: ' + (i.provider || p.provider || ''), '',
+    'برجاء التواصل مع العميل لتوصيل الدواء، والرد على هذه الرسالة بـ: تم التواصل ' + i.wa_code].filter(x => x != null).join('\n');
+}
+// provider replies pasted from WhatsApp: the codes (PSP-000123) and approval numbers found in them
+function pspMatchReplies(text) {
+  const out = []; const seen = new Set(); const T = String(text || '');
+  for (const m of T.matchAll(/PSP-?\s?(\d{1,7})/gi)) { const i = PSP.issues.find(x => x.id === +m[1]); if (i && !seen.has(i.id)) { seen.add(i.id); out.push(i); } }
+  for (const m of T.matchAll(/\b(\d{7,12})\b/g)) { const i = PSP.issues.find(x => String(x.approval_no) === m[1]); if (i && !seen.has(i.id)) { seen.add(i.id); out.push(i); } }
+  return out;
+}
+
+async function pspUpdate(tbl, id, ch, key = 'id') { const { error } = await SB.from(tbl).update(ch).eq(key, id); if (error) throw new Error(error.message); }
+const pspWho = () => me() || (ME && ME.email) || '';
+function pspWaDialog(i) {
+  const p = pspPlanOf(i); if (!p) return toast('Plan not found');
+  const txt = el('textarea', { rows: 13, dir: 'rtl', style: 'width:100%;font-family:inherit' }, pspWaText(i, p));
+  const st = el('div', { class: 'small muted' }, i.wa_sent_at ? '✓ Sent to the group ' + fmtDate(i.wa_sent_at) + ' by ' + (i.wa_sent_by || '') : 'Not sent to the group yet.');
+  openDialog('WhatsApp – ' + i.wa_code + ' · ' + (p.provider || i.provider || ''), [
+    el('div', { class: 'small muted' }, 'Copy the message and send it in the provider\'s WhatsApp group' + (p.wa_group ? ' (“' + p.wa_group + '”)' : '') + ' from 01008033327. The provider answers “تم التواصل ' + i.wa_code + '” – record it with “Provider confirmed”.'), txt, st],
+    [el('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(txt.value); toast('Copied – paste it in the group'); } catch { txt.select(); } } }, '📋 Copy'),
+     el('button', { class: 'btn', type: 'button', title: 'Opens WhatsApp with the message – choose the provider\'s group', onclick: () => window.open('https://wa.me/?text=' + encodeURIComponent(txt.value), '_blank') }, '🟢 Open WhatsApp'),
+     el('button', { class: 'btn primary', type: 'button', onclick: async ev => { ev.target.disabled = true; try { await pspUpdate('psp_issue', i.id, { wa_sent_at: new Date().toISOString(), wa_sent_by: pspWho() }); await pspLoad(true); closeDialog(); toast(i.wa_code + ': marked as sent to the group'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, i.wa_sent_at ? 'Sent again' : '✓ Mark as sent to the group')], 'min(640px,calc(100vw - 24px))');
+}
+function pspConfirmDialog(list) {
+  list = [].concat(list); const note = el('textarea', { rows: 3, dir: 'auto', style: 'width:100%', placeholder: 'The provider\'s reply (e.g. تم التواصل – delivered tomorrow)' });
+  openDialog('Provider confirmed – ' + list.map(i => i.wa_code).join(', '), [el('div', { class: 'small muted' }, 'The provider said it contacted the member (تم التواصل). Saved with your name and the time.'), note],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => { ev.target.disabled = true;
+      try { for (const i of list) await pspUpdate('psp_issue', i.id, { communicated_at: new Date().toISOString(), communicated_by: pspWho(), communicated_note: note.value.trim().slice(0, 500) || 'تم التواصل' }); await pspLoad(true); closeDialog(); toast(list.length + ' approval(s): provider confirmed'); pspRedraw(); }
+      catch (x) { toast(x.message); ev.target.disabled = false; } } }, '✓ Provider confirmed')]);
+}
+function pspPasteRepliesDialog() {
+  const ta = el('textarea', { rows: 8, dir: 'auto', style: 'width:100%', placeholder: 'Paste the provider group\'s messages here (select them in WhatsApp → Copy). Every code PSP-000123 or approval number found is listed.' });
+  const out = el('div', { class: 'small' }); let found = [];
+  ta.oninput = () => { found = pspMatchReplies(ta.value).filter(i => !i.communicated_at); out.replaceChildren(found.length ? el('div', {}, el('b', {}, found.length + ' approval(s) not confirmed yet: '), found.map(i => { const p = pspPlanOf(i); return el('div', {}, i.wa_code + ' · ' + i.approval_no + ' · ' + ((p && p.member_name) || '') + ' · ' + ((p && p.medicine) || '')); })) : el('span', { class: 'muted' }, 'No open code or approval number found yet.')); };
+  openDialog('Provider replies (WhatsApp)', [ta, out], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'),
+    el('button', { class: 'btn primary', type: 'button', onclick: async ev => { if (!found.length) return toast('Nothing to confirm'); ev.target.disabled = true;
+      try { for (const i of found) await pspUpdate('psp_issue', i.id, { communicated_at: new Date().toISOString(), communicated_by: pspWho(), communicated_note: 'from the group: ' + ta.value.trim().slice(0, 300) }); await pspLoad(true); closeDialog(); toast(found.length + ' approval(s): provider confirmed'); pspRedraw(); }
+      catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Confirm the ones found')], 'min(640px,calc(100vw - 24px))');
+}
+
+// ---- plan (monthly treatment) ----
+const PSP_PLAN_FIELDS = [['member', 'Card no. (Individual NBR)', 'text'], ['member_name', 'Member name', 'text'], ['holder', 'Policy holder', 'text'], ['mobile', 'Member mobile', 'tel'],
+  ['disease', 'Disease (ICD-10)', 'text'], ['medicine', 'Medicine description', 'text'], ['qty', 'Quantity per approval', 'number'], ['qty_type', 'Quantity type', 'sel'],
+  ['days_per_issue', 'Days one approval lasts', 'number'], ['approval_mode', 'Approvals', 'mode'], ['months_per_approval', 'Months per approval', 'number'],
+  ['start_date', 'Start date', 'date'], ['end_date', 'Approved until', 'date'], ['rx_until', 'Prescription valid until', 'date'], ['provider', 'Provider (pharmacy)', 'text'], ['wa_group', 'Provider WhatsApp group', 'text'],
+  ['ticket', 'Request ticket', 'text'], ['status', 'Status', 'status'], ['note', 'Note', 'text']];
+function pspPlanDialog(plan, preset, then) {
+  const p = { qty: 1, qty_type: 'Box', days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, status: 'active', ...(preset || {}), ...(plan || {}) }; const f = {};
+  const inp = ([k, label, type]) => {
+    let e;
+    if (type === 'sel') e = el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, p[k])));
+    else if (type === 'mode') e = el('select', {}, opt('monthly', 'A new approval every cycle (month by month)', p[k]), opt('period', 'One approval covers several months', p[k]));
+    else if (type === 'status') e = el('select', {}, ['active', 'paused', 'stopped', 'ended'].map(x => opt(x, x[0].toUpperCase() + x.slice(1), p[k])));
+    else e = el('input', { type, value: p[k] ?? '', dir: 'auto', ...(type === 'number' ? { min: 1, step: k === 'qty' ? 'any' : 1 } : {}) });
+    f[k] = e; return el('label', {}, label, e);
+  };
+  openDialog(plan ? 'PSP plan – ' + (p.member_name || p.member) : 'New PSP plan (monthly treatment)', [
+    el('div', { class: 'small muted' }, 'One plan per member and medicine. “Days one approval lasts” decides the next due date (e.g. 28 caps once a day = 28; a box every 2 months = 60).'),
+    el('div', { class: 'g2' }, PSP_PLAN_FIELDS.map(inp))],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+      const v = {}; for (const [k, , type] of PSP_PLAN_FIELDS) { const x = f[k].value.trim(); v[k] = type === 'number' ? (x === '' ? null : +x) : type === 'date' ? (x || null) : x; }
+      v.member = String(v.member || '').replace(/\D/g, ''); v.mobile = phoneLocal(v.mobile || '');
+      if (!/^\d{6,12}$/.test(v.member)) return toast('Card number: 6–12 digits'); if (!v.medicine) return toast('Medicine is required');
+      if (!(v.qty > 0) || !(v.days_per_issue >= 1)) return toast('Quantity and days must be above 0');
+      ev.target.disabled = true;
+      try {
+        let id = plan && plan.id;
+        if (id) await pspUpdate('psp_plan', id, v);
+        else { const { data, error } = await SB.from('psp_plan').insert(v).select('id').single(); if (error) throw new Error(/psp_plan_open/.test(error.message) ? 'This member already has an open plan for this medicine' : error.message); id = data.id; }
+        await pspLoad(true); closeDialog(); toast('PSP plan saved'); pspRedraw(); if (then) then(PSP.plans.find(x => x.id === id));
+      } catch (x) { toast(x.message); ev.target.disabled = false; }
+    } }, 'Save plan')], 'min(900px,calc(100vw - 24px))');
+}
+
+// ---- approval issued (from the EOB or by hand) ----
+function pspIssueDialog(plan, preset) {
+  preset = preset || {}; const t = preset.ticket ? DB.tickets.get(preset.ticket) : null; const N = pspNext(plan); const mgr = pspMoneyOk();
+  const e = preset.eob || {}; const item = (e.items || [])[0] || {};
+  const f = {
+    approval_no: el('input', { type: 'text', value: e.approval || '', dir: 'ltr' }),
+    issue_date: el('input', { type: 'date', value: (e.date && dmyDate(e.date) ? pspIso(dmyDate(e.date)) : '') || pspToday() }),
+    qty: el('input', { type: 'number', min: 1, step: 'any', value: item.qtyApproved ?? plan.qty }),
+    qty_type: el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, plan.qty_type))),
+    months: el('input', { type: 'number', min: 1, max: 12, value: plan.approval_mode === 'period' ? plan.months_per_approval : 1 }),
+    provider: el('input', { type: 'text', value: e.provider || plan.provider || '', dir: 'auto' }),
+    next_due: el('input', { type: 'date' })
+  };
+  const calcDue = () => { f.next_due.value = pspAddDays(f.issue_date.value, (+plan.days_per_issue || 30) * (+f.months.value || 1)); };
+  f.issue_date.oninput = calcDue; f.months.oninput = calcDue; calcDue();
+  // money: from the EOB (total claimed / net) and the price list (Drug Eye price, offer) – shown only to Senior / Supervisor / Admin
+  const pr = mgr ? pspPriceOf(plan.medicine, f.issue_date.value) : null; const of = pr ? pspOffer(pr, f.qty.value) : null;
+  const m = { original_price: el('input', { type: 'number', step: 'any', value: of ? of.original : '' }), total_claimed: el('input', { type: 'number', step: 'any', value: e.totalApproved ?? e.totalClaimed ?? (of ? of.afterOffer : '') }),
+    net: el('input', { type: 'number', step: 'any', value: e.netAmount ?? '' }), offer: el('input', { type: 'text', value: of ? of.text : '' }) };
+  const files = []; if (t) for (const msg of t.msgs) for (const a of (msg.atts || [])) if (a.path && !files.some(x => x.path === a.path)) files.push({ path: a.path, name: a.name });
+  const fileBoxes = files.map(a => ({ a, c: el('input', { type: 'checkbox', checked: true }) }));
+  openDialog('PSP approval – ' + (plan.member_name || plan.member) + ' · ' + plan.medicine, [
+    el('div', { class: 'small muted' }, 'Due ' + (N.due ? dmy(N.due) : '—') + (N.last ? ' · last approval ' + N.last.approval_no + ' on ' + dmy(N.last.issue_date) : ' · first approval') + '. The next due date is filled from the plan – correct it if the provider dispenses differently.'),
+    el('div', { class: 'g2' }, el('label', {}, 'Approval no. (PSP Approved / SSNBR)', f.approval_no), el('label', {}, 'Approval date', f.issue_date), el('label', {}, 'Quantity', f.qty), el('label', {}, 'Quantity type', f.qty_type),
+      el('label', {}, 'Months this approval covers', f.months), el('label', {}, 'Provider', f.provider), el('label', {}, 'Next approval due', f.next_due)),
+    mgr ? el('div', { class: 'g2', style: 'border-top:1px solid var(--line);padding-top:8px' }, el('label', {}, 'Original price – Drug Eye (EGP)', m.original_price), el('label', {}, 'Total claimed after the offer (EGP)', m.total_claimed),
+      el('label', {}, 'Net – risk net (EGP)', m.net), el('label', {}, 'Offer', m.offer), el('div', { class: 'small muted' }, pr ? 'Price list: ' + fmtEgp(pr.unit_price) + ' per ' + pr.unit + ' · ' + pspOfferText(pr) : 'No price for this medicine in the price list – enter the Drug Eye price.'))
+      : el('div', { class: 'small muted' }, e.approval ? 'The amounts on the EOB are saved for the managers.' : ''),
+    files.length ? el('div', { class: 'small' }, el('b', {}, 'Files this approval is based on'), fileBoxes.map(({ a, c }) => el('label', { class: 'row', style: 'gap:6px' }, c, a.name))) : null],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+      const no = f.approval_no.value.replace(/\D/g, ''); if (!/^\d{5,14}$/.test(no)) return toast('Approval number: digits only (5–14)');
+      if (PSP.issues.some(x => String(x.approval_no) === no)) return toast('Approval ' + no + ' is already in the register');
+      ev.target.disabled = true;
+      try {
+        const row = { plan_id: plan.id, ticket: preset.ticket || plan.ticket || null, approval_no: no, issue_date: f.issue_date.value, qty: +f.qty.value || plan.qty, qty_type: f.qty_type.value, months: +f.months.value || 1,
+          next_due: f.next_due.value || null, provider: f.provider.value.trim() || plan.provider, eob_path: e.path || null, eob_file: e.fileName || null, files: fileBoxes.filter(x => x.c.checked).map(x => x.a) };
+        const { data, error } = await SB.from('psp_issue').insert(row).select('*').single(); if (error) throw new Error(/psp_issue_approval/.test(error.message) ? 'Approval ' + no + ' is already in the register' : error.message);
+        const num = x => x.value === '' ? null : +x.value;
+        const money = mgr ? { issue_id: data.id, original_price: num(m.original_price), total_claimed: num(m.total_claimed), net: num(m.net), offer: m.offer.value.trim() || null }
+          : { issue_id: data.id, total_claimed: e.totalApproved ?? e.totalClaimed ?? null, net: e.netAmount ?? null };
+        if (money.original_price != null || money.total_claimed != null || money.net != null) { const { error: e2 } = await SB.from('psp_issue_money').insert(money); if (e2) toast('Approval saved; the amounts were not: ' + e2.message); }
+        if (row.provider && row.provider !== plan.provider) await pspUpdate('psp_plan', plan.id, { provider: row.provider }).catch(() => { });
+        await pspLoad(true); closeDialog(); toast('Approval ' + no + ' added – ' + data.wa_code); pspRedraw(); pspWaDialog(PSP.issues.find(x => x.id === data.id) || data);
+      } catch (x) { toast(x.message); ev.target.disabled = false; }
+    } }, 'Save approval')], 'min(900px,calc(100vw - 24px))');
+}
+// from a ticket's EOB: the member's open plan for this medicine, else a new plan prefilled from the EOB and the ticket
+async function pspFromEob(t, e) {
+  await pspLoad(true);
+  if (PSP.issues.some(x => String(x.approval_no) === String(e.approval))) return toast('Approval ' + e.approval + ' is already in the PSP register');
+  const member = String(e.member || t.member || '').replace(/\D/g, ''); const item = (e.items || [])[0] || {};
+  const med = String(item.item || '').replace(/\s*\/?\s*click here to fill posology\s*/i, '').trim();
+  const open = PSP.plans.filter(p => p.member === member && ['active', 'paused'].includes(p.status));
+  const exact = open.find(p => pspKey(p.medicine) === pspKey(med)) || (open.length === 1 && !med ? open[0] : null);
+  if (exact) return pspIssueDialog(exact, { ticket: t.no, eob: e });
+  const a = (t.icare && t.icare.admin) || {};
+  pspPlanDialog(null, { member, member_name: e.name || t.memberName || a.name || '', holder: e.policyHolder || a.holder || '', mobile: phoneLocal(t.mobile || a.mobile || ''), disease: (String(e.diagnosis || '').match(/\b[A-Z]\d{2}(?:\.\d{1,2})?\b/i) || [''])[0].toUpperCase(),
+    medicine: med, qty: item.qtyApproved || 1, qty_type: /vial/i.test(item.unit || '') ? 'Vial' : 'Box', provider: e.provider || '', ticket: t.no, start_date: e.date && dmyDate(e.date) ? pspIso(dmyDate(e.date)) : pspToday() },
+    p => p && pspIssueDialog(p, { ticket: t.no, eob: e }));
+}
+// on the ticket's PSP panel: where this EOB is in the register
+function pspEobLine(t, e) {
+  const box = el('div', { class: 'small' });
+  const draw = () => { const i = PSP.issues.find(x => String(x.approval_no) === String(e.approval));
+    box.replaceChildren(i ? el('span', {}, '📒 ' + i.wa_code + ' · ', i.communicated_at ? el('b', { style: 'color:#2f8a4f' }, '✓ provider confirmed ' + fmtDay(i.communicated_at)) : i.wa_sent_at ? el('b', { style: 'color:#8a5200' }, '⏳ sent to the group – waiting for the provider') : el('b', { style: 'color:#8a5200' }, '⚠ not sent to the provider group yet'), ' ',
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspWaDialog(i) }, 'WhatsApp'), i.communicated_at ? null : el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspConfirmDialog(i) }, '✓ Confirmed'))
+      : el('button', { class: 'btn sm', type: 'button', title: 'Add this approval to the PSP register (plan, next due date, provider follow-up)', onclick: () => pspFromEob(t, e).catch(x => toast(x.message)) }, '📒 Add to PSP register')); };
+  pspLoad().then(draw, () => box.replaceChildren(el('span', { class: 'muted' }, 'PSP register not available'))); return box;
+}
+
+// ---- price list (Senior / Supervisor / Admin) ----
+function pspPriceDialog(medicine) {
+  const cur = medicine ? pspPriceOf(medicine) : null;
+  const f = { medicine: el('input', { type: 'text', value: medicine || '', dir: 'auto', list: 'pspMeds' }), unit_price: el('input', { type: 'number', step: 'any', min: 0, value: cur ? cur.unit_price : '' }), unit: el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, cur ? cur.unit : 'Box'))),
+    offer_kind: el('select', {}, opt('none', 'No offer', cur && cur.offer_kind), opt('discount', 'Direct discount %', cur && cur.offer_kind), opt('free_units', 'Free units (buy X get Y)', cur && cur.offer_kind)),
+    discount_pct: el('input', { type: 'number', step: 'any', min: 0, max: 100, value: cur ? cur.discount_pct ?? '' : '' }), buy_qty: el('input', { type: 'number', min: 1, value: cur ? cur.buy_qty ?? '' : '' }), free_qty: el('input', { type: 'number', min: 1, value: cur ? cur.free_qty ?? '' : '' }),
+    valid_from: el('input', { type: 'date', value: pspToday() }), valid_to: el('input', { type: 'date', value: '' }), note: el('input', { type: 'text', value: '' }) };
+  const dl = el('datalist', { id: 'pspMeds' }, [...new Set(PSP.plans.map(p => p.medicine))].sort().map(x => el('option', { value: x })));
+  openDialog(medicine ? 'Price / offer – ' + medicine : 'New price / offer', [dl, el('div', { class: 'small muted' }, 'A change is saved as a new line from its date – the old price stays for the approvals before it (audit log).'),
+    el('div', { class: 'g2' }, Object.entries({ medicine: 'Medicine', unit_price: 'Drug Eye price per unit (EGP)', unit: 'Unit', offer_kind: 'Offer', discount_pct: 'Discount %', buy_qty: 'Buy (units)', free_qty: 'Free (units)', valid_from: 'Valid from', valid_to: 'Valid until (empty = open)', note: 'Note' }).map(([k, l]) => el('label', {}, l, f[k])))],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+      const n = x => x.value === '' ? null : +x.value; const v = { medicine: f.medicine.value.trim(), unit_price: n(f.unit_price), unit: f.unit.value, offer_kind: f.offer_kind.value, discount_pct: f.offer_kind.value === 'discount' ? n(f.discount_pct) : null,
+        buy_qty: f.offer_kind.value === 'free_units' ? n(f.buy_qty) : null, free_qty: f.offer_kind.value === 'free_units' ? n(f.free_qty) : null, valid_from: f.valid_from.value || pspToday(), valid_to: f.valid_to.value || null, note: f.note.value.trim() || null };
+      if (!v.medicine || v.unit_price == null) return toast('Medicine and price are required');
+      if (v.offer_kind === 'discount' && v.discount_pct == null) return toast('Discount % is required'); if (v.offer_kind === 'free_units' && (!v.buy_qty || !v.free_qty)) return toast('Buy and free units are required');
+      ev.target.disabled = true; const { error } = await SB.from('psp_price').insert(v); if (error) { ev.target.disabled = false; return toast(error.message); }
+      await pspLoad(true); closeDialog(); toast('Price saved from ' + dmy(v.valid_from)); pspRedraw();
+    } }, 'Save price')], 'min(760px,calc(100vw - 24px))');
+}
+function pspMoneyDialog(i) {
+  const m = PSP.money.get(i.id) || {}; const p = pspPlanOf(i) || {};
+  const f = { original_price: el('input', { type: 'number', step: 'any', value: m.original_price ?? '' }), total_claimed: el('input', { type: 'number', step: 'any', value: m.total_claimed ?? '' }), net: el('input', { type: 'number', step: 'any', value: m.net ?? '' }), offer: el('input', { type: 'text', value: m.offer || '' }) };
+  const pr = pspPriceOf(p.medicine, i.issue_date); const of = pr ? pspOffer(pr, i.qty) : null;
+  openDialog('Amounts – ' + i.wa_code + ' · approval ' + i.approval_no, [el('div', { class: 'g2' }, el('label', {}, 'Original price – Drug Eye (EGP)', f.original_price), el('label', {}, 'Total claimed after the offer (EGP)', f.total_claimed), el('label', {}, 'Net – risk net (EGP)', f.net), el('label', {}, 'Offer', f.offer)),
+    of ? el('div', { class: 'small muted' }, 'Price list on ' + dmy(i.issue_date) + ': ' + fmtEgp(of.original) + ' for ' + i.qty + ' · ' + (of.text || 'no offer') + ' → ' + fmtEgp(of.afterOffer), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.original_price.value = of.original; if (!f.total_claimed.value) f.total_claimed.value = of.afterOffer; if (!f.offer.value) f.offer.value = of.text; } }, 'Use')) : null],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => { ev.target.disabled = true; const n = x => x.value === '' ? null : +x.value;
+      const v = { original_price: n(f.original_price), total_claimed: n(f.total_claimed), net: n(f.net), offer: f.offer.value.trim() || null };
+      const { error } = PSP.money.has(i.id) ? await SB.from('psp_issue_money').update(v).eq('issue_id', i.id) : await SB.from('psp_issue_money').insert({ issue_id: i.id, ...v });
+      if (error) { ev.target.disabled = false; return toast(error.message); } await pspLoad(true); closeDialog(); toast('Amounts saved'); pspRedraw(); } }, 'Save')]);
+}
+function pspCancelIssue(i) {
+  const why = prompt('Cancel approval ' + i.approval_no + ' (' + i.wa_code + ') in the register – why? (it stays in the audit log)'); if (!why || !why.trim()) return;
+  pspUpdate('psp_issue', i.id, { status: 'cancelled', cancel_reason: why.trim().slice(0, 300) }).then(() => pspLoad(true)).then(() => { toast('Approval cancelled in the register'); pspRedraw(); }, x => toast(x.message));
+}
+
+// ---- import from the PSP working sheet (Excel) – Senior / Supervisor / Admin; nothing is overwritten ----
+function pspCellDate(v) {
+  if (v instanceof Date && !isNaN(v)) return pspIso(v);
+  if (typeof v === 'number' && v > 30000 && v < 60000) { const d = new Date(Math.round((v - 25569) * 864e5)); return isoOf(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
+  const m = String(v ?? '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (m) { const d = +m[1], mo = +m[2]; if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return isoOf(+m[3], mo - 1, d); }
+  return '';
+}
+function pspReadSheet(rows, sheet) {   // rows: arrays (first = header); → { plans: Map(key → plan), issues: [], problems: [] }
+  const H = (rows[0] || []).map(h => String(h || '').trim().toLowerCase()); const col = (...names) => { for (const n of names) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
+  const C = { holder: col('policy holder name'), member: col('individual nbr'), name: col('individual name'), med: col('medicine description'), dis: col('disease'), start: col('start date', 'month'), issue: col('issue data', 'issue date'), end: col('end date'),
+    qty: col('quantity'), qtyType: col('quantity type'), orig: col('original price', 'total price'), claimed: col('total claimed'), net: col('net'), appr: col('psp approved'), prov: col('provider'), disp: col('dispensed'), tel: col('tel'), notes: col('notes') };
+  const out = { plans: new Map(), issues: [], problems: [] }; if (C.member < 0 || C.med < 0) return out;
+  const num = v => { const x = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(x) ? x : null; };
+  rows.slice(1).forEach((r, k) => {
+    const g = i => i >= 0 ? r[i] : null; const member = String(g(C.member) ?? '').replace(/\D/g, ''), med = String(g(C.med) ?? '').replace(/\s+/g, ' ').trim(); const rowNo = k + 2;
+    if (!/^\d{6,12}$/.test(member) || !med) { if (member || med) out.problems.push(sheet + ' row ' + rowNo + ': no card number or medicine'); return; }
+    const qt = String(g(C.qtyType) ?? '').trim(); const qtyType = PSP_QTY_TYPES.find(x => x.toLowerCase() === qt.toLowerCase().replace(/^syring$/, 'syringe')) || 'Box';
+    const qty = num(g(C.qty)); const start = pspCellDate(g(C.start)), issue = pspCellDate(g(C.issue)) || start, end = pspCellDate(g(C.end));
+    const tel = String(g(C.tel) ?? '').replace(/\D/g, ''); const note = [g(C.disp), g(C.notes)].filter(x => x != null && String(x).trim() && !/^\d{9,}$/.test(String(x).trim())).join(' · ');
+    const key = member + '|' + pspKey(med);
+    const p = out.plans.get(key) || { member, member_name: String(g(C.name) ?? '').trim(), holder: String(g(C.holder) ?? '').trim(), mobile: /^1[0125]\d{8}$/.test(tel) ? '0' + tel : /^01[0125]\d{8}$/.test(tel) ? tel : '', disease: String(g(C.dis) ?? '').trim().toUpperCase().slice(0, 12),
+      medicine: med, qty: qty > 0 && qty < 100 ? qty : 1, qty_type: qtyType, days_per_issue: 30, approval_mode: 'monthly', months_per_approval: 1, start_date: start || null, end_date: end || null, provider: String(g(C.prov) ?? '').trim(), status: 'active', note: note.slice(0, 300) || null };
+    if (start && (!p.start_date || start < p.start_date)) p.start_date = start; if (end && (!p.end_date || end > p.end_date)) p.end_date = end; if (!p.provider && g(C.prov)) p.provider = String(g(C.prov)).trim();
+    out.plans.set(key, p);
+    const appr = String(g(C.appr) ?? '').replace(/\.0+$/, '').trim();
+    if (!/^\d{7,12}$/.test(appr)) { if (appr) out.problems.push(sheet + ' row ' + rowNo + ': "PSP Approved" is not an approval number – plan kept, approval skipped'); return; }
+    if (!issue) { out.problems.push(sheet + ' row ' + rowNo + ': no readable date for approval ' + appr + ' – skipped'); return; }
+    const orig = num(g(C.orig)), net = num(g(C.net)), claimed = num(g(C.claimed));
+    const bad = net != null && (net > 1e6 || (orig != null && net > orig * 1.5)); if (bad) out.problems.push(sheet + ' row ' + rowNo + ': NET looks wrong (' + net + ') – amounts of approval ' + appr + ' left empty');
+    out.issues.push({ key, approval_no: appr, issue_date: issue, qty: qty > 0 && qty < 100 ? qty : null, qty_type: qtyType, provider: String(g(C.prov) ?? '').trim() || null, money: bad ? null : { original_price: orig, total_claimed: claimed, net } });
+  });
+  return out;
+}
+function pspImportDialog() {
+  const fileIn = el('input', { type: 'file', accept: '.xlsx,.xls' }); const out = el('div', { class: 'small' }, 'Choose the PSP working sheet (e.g. “Working Sheet .xlsx”). Every tab with “Individual NBR” and “Medicine Description” is read. Nothing in the register is overwritten: existing plans are kept, approvals already in the register are skipped.');
+  let R = null;
+  fileIn.onchange = async () => {
+    const file = fileIn.files[0]; if (!file) return; out.replaceChildren('Reading…');
+    try {
+      await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'); await pspLoad(true);
+      const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: true });
+      R = { plans: new Map(), issues: [], problems: [], sheets: [] };
+      for (const name of wb.SheetNames) { const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, blankrows: false }); const s = pspReadSheet(rows, name); if (!s.plans.size) continue;
+        R.sheets.push(name + ': ' + s.plans.size + ' plan(s), ' + s.issues.length + ' approval(s)'); for (const [k, p] of s.plans) { const o = R.plans.get(k); if (!o) R.plans.set(k, p); else { if (p.start_date && (!o.start_date || p.start_date < o.start_date)) o.start_date = p.start_date; if (p.end_date && (!o.end_date || p.end_date > o.end_date)) o.end_date = p.end_date; for (const f of ['mobile', 'holder', 'provider', 'disease', 'note']) if (!o[f] && p[f]) o[f] = p[f]; } }
+        for (const i of s.issues) if (!R.issues.some(x => x.approval_no === i.approval_no)) R.issues.push(i); R.problems.push(...s.problems); }
+      const exists = new Set(PSP.plans.filter(p => ['active', 'paused'].includes(p.status)).map(p => p.member + '|' + pspKey(p.medicine))); const have = new Set(PSP.issues.map(i => String(i.approval_no)));
+      R.newPlans = [...R.plans.entries()].filter(([k]) => !exists.has(k)); R.newIssues = R.issues.filter(i => !have.has(i.approval_no));
+      // a plan whose approval period ended more than a month ago is imported as Ended
+      const old = pspAddDays(pspToday(), -31); for (const [, p] of R.newPlans) if (p.end_date && p.end_date < old) p.status = 'ended';
+      out.replaceChildren(el('div', {}, R.sheets.map(s => el('div', {}, '• ' + s))), el('p', {}, el('b', {}, R.newPlans.length + ' new plan(s)'), ' (' + (R.plans.size - R.newPlans.length) + ' already in the register) · ', el('b', {}, R.newIssues.length + ' new approval(s)'), ' (' + (R.issues.length - R.newIssues.length) + ' already in)'),
+        R.problems.length ? el('details', {}, el('summary', {}, R.problems.length + ' row(s) to check'), el('ul', {}, R.problems.slice(0, 200).map(x => el('li', {}, x)))) : el('p', { class: 'muted' }, 'No row problems.'));
+    } catch (x) { out.replaceChildren('Could not read the file: ' + x.message); R = null; }
+  };
+  openDialog('Import the PSP working sheet', [fileIn, out], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+    if (!R) return toast('Choose the file first'); if (!confirm('Import ' + R.newPlans.length + ' plan(s) and ' + R.newIssues.length + ' approval(s) into the PSP register?')) return; ev.target.disabled = true;
+    let np = 0, ni = 0, nm = 0; const errs = [];
+    try {
+      for (const [, p] of R.newPlans) { const { error } = await SB.from('psp_plan').insert(p); if (error && !/psp_plan_open/.test(error.message)) errs.push(p.member + ' ' + p.medicine + ': ' + error.message); else if (!error) np++; }
+      await pspLoad(true); const byKey = new Map(PSP.plans.filter(p => ['active', 'paused', 'ended'].includes(p.status)).map(p => [p.member + '|' + pspKey(p.medicine), p]));
+      for (const i of R.newIssues.sort((a, b) => a.issue_date.localeCompare(b.issue_date))) {
+        const p = byKey.get(i.key); if (!p) { errs.push('approval ' + i.approval_no + ': plan not found'); continue; }
+        const { data, error } = await SB.from('psp_issue').insert({ plan_id: p.id, approval_no: i.approval_no, issue_date: i.issue_date, qty: i.qty ?? p.qty, qty_type: i.qty_type, months: 1, next_due: pspAddDays(i.issue_date, +p.days_per_issue || 30), provider: i.provider || p.provider, communicated_note: 'imported from the PSP working sheet' }).select('id').single();
+        if (error) { errs.push('approval ' + i.approval_no + ': ' + error.message); continue; } ni++;
+        if (i.money && (i.money.original_price != null || i.money.net != null)) { const { error: e2 } = await SB.from('psp_issue_money').insert({ issue_id: data.id, ...i.money, offer: null }); if (!e2) nm++; }
+      }
+      await pspLoad(true); closeDialog(); toast('Imported ' + np + ' plan(s), ' + ni + ' approval(s), ' + nm + ' with amounts' + (errs.length ? ' · ' + errs.length + ' problem(s) – see the browser console' : '')); if (errs.length) console.warn('PSP import', errs); pspRedraw();
+    } catch (x) { toast(x.message); ev.target.disabled = false; }
+  } }, 'Import')], 'min(760px,calc(100vw - 24px))');
+}
+
+// ---- export (agents: no money columns – they do not have them) ----
+function pspExport() {
+  const mgr = pspMoneyOk();
+  const plans = PSP.plans.map(p => { const N = pspNext(p); return { 'Plan': p.id, 'Card': p.member, 'Member': p.member_name, 'Policy holder': p.holder, 'Mobile': p.mobile, 'Disease': p.disease, 'Medicine': p.medicine, 'Quantity': p.qty, 'Quantity type': p.qty_type,
+    'Days per approval': p.days_per_issue, 'Approvals': p.approval_mode, 'Start': p.start_date, 'Approved until': p.end_date, 'Rx until': p.rx_until, 'Provider': p.provider, 'Status': p.status, 'Approvals issued': N.count, 'Last approval': N.last ? N.last.approval_no : '', 'Last date': N.last ? N.last.issue_date : '',
+    'Next due': N.due, 'Ask by': N.askBy, 'State': (PSP_TIMING[N.timing] || [N.timing])[0], 'Flag': N.flag ? PSP_FLAG[N.flag] : '', 'Ticket': p.ticket, 'Note': p.note }; });
+  const issues = PSP.issues.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id) || {}; return { 'Code': i.wa_code, 'Approval no.': i.approval_no, 'Date': i.issue_date, 'Card': p.member, 'Member': p.member_name, 'Policy holder': p.holder, 'Disease': p.disease, 'Medicine': p.medicine, 'Quantity': i.qty, 'Quantity type': i.qty_type, 'Months': i.months,
+    'Provider': i.provider, ...(mgr ? { 'Original price (Drug Eye)': m.original_price, 'Total claimed (after offer)': m.total_claimed, 'Net (risk net)': m.net, 'Saving': m.saving, 'Offer': m.offer } : {}),
+    'Sent to group': i.wa_sent_at ? fmtDate(i.wa_sent_at) : '', 'Provider confirmed': i.communicated_at ? fmtDate(i.communicated_at) : '', 'Confirmed by': i.communicated_by || '', 'Provider reply': i.communicated_note || '', 'Next due': i.next_due, 'Ticket': i.ticket, 'Files': (i.files || []).map(f => f.name).join('; ') }; });
+  return xlsxDownload('PSP-register', [{ name: 'Due & plans', rows: plans }, { name: 'Approvals', rows: issues }]);
+}
+
+let PSP_VIEW = null; const pspRedraw = () => { if (PSP_VIEW) PSP_VIEW(); };
+function pspView(r) {
+  const root = el('div', { class: 'panel', style: 'max-width:1400px' }); const mgr = pspMoneyOk();
+  const tabs = [['due', 'Due & refills'], ['approvals', 'Approvals & provider'], ['plans', 'Plans'], ...(mgr ? [['prices', 'Prices & offers'], ['saving', 'Saving & providers'], ['audit', 'Audit log']] : [])];
+  let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'due'; let q = r.params.get('q') || ''; let only = true;
+  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
+  const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider, approval…', value: q, style: 'min-width:280px', oninput: () => { q = search.value; draw(); } });
+  const match = (...xs) => !q.trim() || xs.join(' ').toLowerCase().includes(q.trim().toLowerCase());
+  const tbl = (heads, rows) => el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, heads.map(h => el('th', {}, h)))), el('tbody', {}, rows.length ? rows : el('tr', {}, el('td', { colspan: heads.length, class: 'muted' }, 'Nothing here.')))));
+  const tile = (l, v, sub, tone) => el('div', { style: 'border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:150px' + (tone ? ';border-left:4px solid ' + tone : '') }, el('div', { class: 'small muted' }, l), el('div', { style: 'font-size:22px;font-weight:700' }, v), sub ? el('div', { class: 'small muted' }, sub) : null);
+  const tLink = no => no ? el('a', { href: '#/t/' + no }, no) : '';
+  const pill = (txt, cls) => el('span', { class: 'pill ' + cls }, txt);
+  function draw() {
+    const C = pspCfg(); const today = pspToday();
+    const rows = PSP.plans.map(p => ({ p, N: pspNext(p, today) }));
+    const act = rows.filter(x => x.p.status === 'active'); const overdue = act.filter(x => x.N.timing === 'overdue'), dueNow = act.filter(x => x.N.timing === 'due');
+    const waiting = PSP.issues.filter(i => !i.communicated_at && i.issue_date >= pspAddDays(today, -60)); const late = waiting.filter(i => (pspWorkdaysBetween(i.wa_sent_at ? String(i.wa_sent_at).slice(0, 10) : i.issue_date, today, C.holidays) || 0) >= C.confirmDays);
+    const head = el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:8px 0' },
+      tile('Overdue', overdue.length, 'the approval date has passed', overdue.length ? 'var(--bad)' : ''), tile('Issue now', dueNow.length, 'due within ' + C.leadDays + ' working days', dueNow.length ? '#c98a00' : ''),
+      tile('Active plans', act.length, rows.length + ' in the register'), tile('Waiting for the provider', waiting.length, late.length + ' over ' + C.confirmDays + ' working days', late.length ? '#c98a00' : ''),
+      tile('Not sent to the group', PSP.issues.filter(i => !i.wa_sent_at && !i.communicated_at && i.issue_date >= pspAddDays(today, -30)).length, 'last 30 days'));
+    let content;
+    if (tab === 'due') {
+      const list = rows.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder) && (only ? x.p.status === 'active' && ['overdue', 'due', 'nodate'].includes(x.N.timing) || x.p.status === 'active' && x.N.flag && x.N.timing !== 'upcoming' : x.p.status === 'active'))
+        .sort((a, b) => String(a.N.due || '0').localeCompare(String(b.N.due || '0')));
+      content = [el('label', { class: 'row small', style: 'gap:6px;margin:6px 0' }, el('input', { type: 'checkbox', checked: only, onchange: e => { only = e.target.checked; draw(); } }), 'Only what needs an approval now (overdue + due within ' + C.leadDays + ' working days)'),
+        tbl(['State', 'Next due', 'Ask by', 'Member', 'Medicine', 'Qty', 'Provider', 'Last approval', 'Ticket', ''], list.map(({ p, N }) => el('tr', {},
+          el('td', {}, pill(...(PSP_TIMING[N.timing] || [N.timing, 'p-muted'])), N.flag ? el('div', { class: 'small', style: 'color:#8a5200' }, PSP_FLAG[N.flag]) : null),
+          el('td', {}, N.due ? dmy(N.due) : '—', N.daysLeft != null ? el('div', { class: 'small muted' }, N.daysLeft < 0 ? -N.daysLeft + ' day(s) late' : 'in ' + N.daysLeft + ' day(s)') : null), el('td', {}, N.askBy ? dmy(N.askBy) : '—'),
+          el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, p.member + (p.holder ? ' · ' + p.holder : ''))), el('td', { dir: 'auto' }, p.medicine, p.disease ? el('div', { class: 'small muted' }, p.disease) : null),
+          el('td', {}, (p.qty || '') + ' ' + (p.qty_type || '')), el('td', { dir: 'auto' }, p.provider || ''), el('td', {}, N.last ? N.last.approval_no + ' · ' + dmy(N.last.issue_date) : '—'), el('td', {}, tLink(p.ticket)),
+          el('td', {}, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval'), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPlanDialog(p) }, 'Edit')))))];
+    } else if (tab === 'approvals') {
+      const list = PSP.issues.filter(i => { const p = pspPlanOf(i) || {}; return match(i.approval_no, i.wa_code, i.provider, p.member, p.member_name, p.medicine) && (!only || !i.communicated_at); }).sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)) || b.id - a.id).slice(0, 500);
+      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0;flex-wrap:wrap' }, el('label', { class: 'row small', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: only, onchange: e => { only = e.target.checked; draw(); } }), 'Only approvals the provider has not confirmed'),
+        el('button', { class: 'btn sm', type: 'button', onclick: pspPasteRepliesDialog }, '📋 Paste provider replies')),
+        tbl(['Code', 'Approval', 'Date', 'Member', 'Medicine', 'Qty', 'Provider', 'Group', 'Provider confirmed', ...(mgr ? ['Net', 'Saving'] : []), 'Files', ''], list.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id); const age = pspWorkdaysBetween(i.wa_sent_at ? String(i.wa_sent_at).slice(0, 10) : i.issue_date, today, C.holidays) || 0;
+          return el('tr', {}, el('td', {}, el('b', {}, i.wa_code)), el('td', {}, i.approval_no), el('td', {}, dmy(i.issue_date)), el('td', { dir: 'auto' }, p.member_name || '', el('div', { class: 'small muted' }, p.member || '')), el('td', { dir: 'auto' }, p.medicine || ''),
+            el('td', {}, (i.qty ?? '') + ' ' + (i.qty_type || '') + ((+i.months || 1) > 1 ? ' · ' + i.months + ' mo' : '')), el('td', { dir: 'auto' }, i.provider || ''),
+            el('td', {}, i.wa_sent_at ? el('span', { title: 'by ' + (i.wa_sent_by || '') }, '✓ ' + fmtDay(i.wa_sent_at)) : el('span', { style: 'color:#8a5200' }, 'not sent')),
+            el('td', {}, i.communicated_at ? el('span', { style: 'color:#2f8a4f', title: (i.communicated_note || '') + ' – ' + (i.communicated_by || '') }, '✓ ' + fmtDay(i.communicated_at)) : el('span', { style: 'color:' + (age >= C.confirmDays ? 'var(--bad)' : '#8a5200') }, '⏳ ' + age + ' working day(s)')),
+            ...(mgr ? [el('td', { class: 'n' }, m ? fmtEgp(m.net) : '—'), el('td', { class: 'n' }, m && m.saving != null ? fmtEgp(m.saving) : '—')] : []),
+            el('td', {}, i.eob_path ? el('button', { class: 'btn sm ghost', type: 'button', title: i.eob_file || 'EOB', onclick: async () => window.open(await fileUrl(i.eob_path), '_blank') }, 'EOB') : null, (i.files || []).length ? el('button', { class: 'btn sm ghost', type: 'button', title: (i.files || []).map(f => f.name).join('\n'), onclick: () => pspFilesDialog(i) }, '📎 ' + i.files.length) : null, i.ticket ? el('div', {}, tLink(i.ticket)) : null),
+            el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => pspWaDialog(i) }, 'WhatsApp'), ' ', i.communicated_at ? null : el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspConfirmDialog(i) }, '✓ Confirmed'),
+              mgr ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspMoneyDialog(i) }, 'Amounts') : null, el('button', { class: 'btn sm ghost', type: 'button', title: 'Cancel this approval in the register (kept in the audit log)', onclick: () => pspCancelIssue(i) }, 'Cancel'))); }))];
+    } else if (tab === 'plans') {
+      const list = rows.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder, x.p.disease)).sort((a, b) => String(a.p.member_name).localeCompare(String(b.p.member_name)));
+      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPlanDialog(null) }, '+ New plan')),
+        tbl(['Member', 'Policy holder', 'Disease', 'Medicine', 'Qty', 'Every', 'Start', 'Approved until', 'Rx until', 'Provider', 'Approvals', 'Status', ''], list.map(({ p, N }) => el('tr', {},
+          el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, p.member + (p.mobile ? ' · ' + p.mobile : ''))), el('td', { dir: 'auto' }, p.holder || ''), el('td', {}, p.disease || ''), el('td', { dir: 'auto' }, p.medicine),
+          el('td', {}, (p.qty || '') + ' ' + (p.qty_type || '')), el('td', {}, p.days_per_issue + ' days' + (p.approval_mode === 'period' ? ' · ' + p.months_per_approval + ' mo/approval' : '')), el('td', {}, dmy(p.start_date || '')), el('td', {}, dmy(p.end_date || '')), el('td', {}, dmy(p.rx_until || '')),
+          el('td', { dir: 'auto' }, p.provider || ''), el('td', {}, N.count), el('td', {}, pill(p.status, p.status === 'active' ? 'p-ok' : 'p-muted')), el('td', {}, el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPlanDialog(p) }, 'Edit'), ' ', el('button', { class: 'btn sm', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval')))))];
+    } else if (tab === 'prices') {
+      const meds = [...new Set([...PSP.prices.map(x => x.medicine), ...PSP.plans.filter(p => p.status === 'active').map(p => p.medicine)])].filter(m => match(m)).sort();
+      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPriceDialog('') }, '+ New price / offer'), el('span', { class: 'small muted' }, 'Prices and offers change monthly: a change is a new line from its date; the old one stays for past approvals.')),
+        tbl(['Medicine', 'Drug Eye price', 'Offer', 'Valid', 'Active plans', 'History', ''], meds.map(m => { const pr = pspPriceOf(m); const hist = PSP.prices.filter(x => pspKey(x.medicine) === pspKey(m)).sort((a, b) => String(b.valid_from).localeCompare(String(a.valid_from)));
+          return el('tr', {}, el('td', { dir: 'auto' }, m), el('td', { class: 'n' }, pr ? fmtEgp(pr.unit_price) + ' / ' + pr.unit : el('span', { style: 'color:#8a5200' }, 'no price')), el('td', {}, pr ? pspOfferText(pr) : ''), el('td', {}, pr ? dmy(pr.valid_from) + ' → ' + (pr.valid_to ? dmy(pr.valid_to) : 'open') : ''),
+            el('td', {}, PSP.plans.filter(p => p.status === 'active' && pspKey(p.medicine) === pspKey(m)).length), el('td', { class: 'small muted' }, hist.slice(1, 4).map(h => dmy(h.valid_from) + ': ' + fmtEgp(h.unit_price) + ' ' + pspOfferText(h)).join(' · ')),
+            el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => pspPriceDialog(m) }, pr ? 'Update' : 'Set price'))); }))];
+    } else if (tab === 'saving') {
+      const fromIn = el('input', { type: 'month', value: pspToday().slice(0, 4) + '-01' }), toIn = el('input', { type: 'month', value: pspToday().slice(0, 7) });
+      const box = el('div'); const calc = () => {
+        const f = fromIn.value || '0000-00', t = toIn.value || '9999-99'; const L = PSP.issues.filter(i => String(i.issue_date).slice(0, 7) >= f && String(i.issue_date).slice(0, 7) <= t).map(i => ({ i, p: pspPlanOf(i) || {}, m: PSP.money.get(i.id) || {} }));
+        const sum = (arr, k) => arr.reduce((s, x) => s + (+x.m[k] || 0), 0); const priced = L.filter(x => x.m.original_price != null && x.m.net != null);
+        const by = keyF => { const M = new Map(); for (const x of L) { const k = keyF(x) || '—'; const o = M.get(k) || { n: 0, net: 0, claimed: 0, saving: 0, orig: 0 }; o.n++; o.net += +x.m.net || 0; o.claimed += +x.m.total_claimed || 0; o.orig += +x.m.original_price || 0; o.saving += x.m.original_price != null && x.m.net != null ? +x.m.saving || 0 : 0; M.set(k, o); } return [...M.entries()]; };
+        const grid = (title, ents, sortKey) => el('div', { style: 'flex:1;min-width:320px' }, el('h3', {}, title), tbl(['', 'Approvals', 'Original', 'Net', 'Saving'], ents.sort((a, b) => sortKey ? String(a[0]).localeCompare(String(b[0])) : b[1].n - a[1].n).map(([k, o]) => el('tr', {}, el('td', { dir: 'auto' }, k), el('td', { class: 'n' }, o.n), el('td', { class: 'n' }, fmtEgp(o.orig)), el('td', { class: 'n' }, fmtEgp(o.net)), el('td', { class: 'n' }, el('b', {}, fmtEgp(o.saving)))))));
+        box.replaceChildren(el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:8px 0' }, tile('Approvals', L.length, priced.length + ' with original price and net'), tile('Original price (Drug Eye)', fmtEgp(sum(priced, 'original_price'))), tile('Net (risk net)', fmtEgp(sum(L, 'net'))),
+          tile('Saving (original − net)', fmtEgp(sum(priced, 'saving')), L.length - priced.length ? (L.length - priced.length) + ' approval(s) without amounts – not counted' : '', '#2f8a4f')),
+          el('div', { class: 'row', style: 'gap:18px;flex-wrap:wrap;align-items:flex-start' }, grid('By provider – approvals routed', by(x => x.i.provider || x.p.provider)), grid('By month', by(x => String(x.i.issue_date).slice(0, 7)), true), grid('By medicine', by(x => x.p.medicine)), grid('By policy holder', by(x => x.p.holder))));
+      };
+      fromIn.onchange = calc; toIn.onchange = calc; calc();
+      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0' }, el('label', {}, 'From ', fromIn), el('label', {}, 'To ', toIn), el('span', { class: 'small muted' }, 'Saving = original price (Drug Eye) − net (risk net), per approval.')), box];
+    } else if (tab === 'audit') {
+      content = [el('p', { class: 'small muted' }, 'Every change to the PSP register, prices and amounts – who, when, what (old → new). Nothing can be deleted.'), (() => { const b = el('div', {}, 'Loading…');
+        SB.from('psp_audit').select('*').order('id', { ascending: false }).limit(400).then(({ data, error }) => { if (error) return b.replaceChildren(error.message);
+          b.replaceChildren(tbl(['When', 'Who', 'Table', 'Row', 'Action', 'Change'], (data || []).filter(a => match(a.actor_name, a.tbl, a.row_id, JSON.stringify(a.changes))).map(a => el('tr', {}, el('td', {}, fmtDate(a.at)), el('td', {}, a.actor_name || ''), el('td', {}, String(a.tbl).replace('psp_', '')), el('td', {}, a.row_id), el('td', {}, a.action),
+            el('td', { class: 'small', dir: 'auto', style: 'max-width:520px' }, a.action === 'update' ? Object.entries(a.changes || {}).map(([k, v]) => k + ': ' + JSON.stringify(v[0]) + ' → ' + JSON.stringify(v[1])).join(' · ') : Object.entries(a.changes || {}).filter(([k, v]) => v != null && v !== '' && !/^(created_|updated_|id$)/.test(k)).map(([k, v]) => k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' · ').slice(0, 400)))))); }); return b; })()];
+    }
+    body.replaceChildren(head, el('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:8px 0' }, tabs.map(([k, l]) => el('button', { class: 'btn sm ' + (k === tab ? 'primary' : 'ghost'), type: 'button', onclick: () => { tab = k; only = true; draw(); } }, l))), ...[].concat(content));
+  }
+  root.append(el('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' }, el('h2', { style: 'margin:0' }, '💊 PSP register'),
+    el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, search, el('button', { class: 'btn sm', type: 'button', onclick: () => pspLoad(true).then(draw, x => toast(x.message)) }, '↻'), el('button', { class: 'btn sm', type: 'button', onclick: () => pspExport().catch(x => toast(x.message)) }, '⬇ Excel'),
+      mgr ? el('button', { class: 'btn sm', type: 'button', onclick: pspImportDialog }, '⬆ Import working sheet') : null)),
+    el('p', { class: 'small muted', style: 'margin:4px 0' }, 'Monthly PSP treatments: the next approval is asked for ' + pspCfg().leadDays + ' working days before it is due (Sunday–Thursday). After an approval, send the WhatsApp message to the provider\'s group and record the provider\'s “تم التواصل”.' + (mgr ? '' : ' Prices, offers and saving are visible to Senior / Supervisor / Admin.')), body);
+  PSP_VIEW = () => { if (root.isConnected) draw(); };
+  pspLoad(true).then(draw, x => body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the PSP register: ' + x.message)));
+  return { el: root, update: () => { } };
+}
+function pspFilesDialog(i) {
+  openDialog('Files – ' + i.wa_code + ' · approval ' + i.approval_no, [el('div', { class: 'small muted' }, 'What this approval was based on' + (i.ticket ? ' (ticket ' + i.ticket + ')' : '') + '.'),
+    el('div', { style: 'display:grid;gap:6px' }, [i.eob_path ? { path: i.eob_path, name: '📄 EOB – ' + (i.eob_file || 'approval') } : null, ...(i.files || [])].filter(Boolean).map(f => el('button', { class: 'btn sm', type: 'button', style: 'justify-self:start', onclick: async () => { try { window.open(await fileUrl(f.path), '_blank'); } catch (x) { toast(x.message); } } }, f.name)))],
+    [i.ticket ? el('a', { class: 'btn', href: '#/t/' + i.ticket, onclick: closeDialog }, 'Open ticket ' + i.ticket) : null, el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')]);
+}
+// Admin › PSP: working-day holidays, lead time, provider confirmation time, default days per approval
+function pspAdmin(save) {
+  const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
+  const lead = el('input', { type: 'number', min: 1, max: 20, value: S.leadDays || 7, disabled: !isAdm, style: 'width:80px' }), conf = el('input', { type: 'number', min: 1, max: 10, value: S.confirmDays || 2, disabled: !isAdm, style: 'width:80px' });
+  const days = el('input', { type: 'number', min: 7, max: 120, value: S.defaultDays || 30, disabled: !isAdm, style: 'width:80px' });
+  const hol = el('textarea', { rows: 6, disabled: !isAdm, style: 'width:100%', placeholder: 'One date per line: 2026-12-25' }, (S.holidays || []).join('\n'));
+  return [el('h2', {}, 'PSP register'), el('p', { class: 'small' }, 'Monthly PSP treatments (#/psp). Changes are saved for the whole team and kept in the history (who / when).'),
+    el('div', { class: 'g2' }, el('label', {}, 'Ask for the next approval – working days before it is due', lead), el('label', {}, 'Provider should confirm within (working days)', conf), el('label', {}, 'Default days one approval lasts', days)),
+    el('label', {}, 'Public holidays (not working days; Friday and Saturday are always off)', hol),
+    isAdm ? el('button', { class: 'btn primary', type: 'button', onclick: () => { const H = hol.value.split(/\s+/).map(x => x.trim()).filter(Boolean); const bad = H.filter(x => !/^\d{4}-\d{2}-\d{2}$/.test(x)); if (bad.length) return toast('Dates as YYYY-MM-DD: ' + bad.slice(0, 3).join(', '));
+      save('psp', { leadDays: Math.max(1, Math.min(20, +lead.value || 7)), confirmDays: Math.max(1, Math.min(10, +conf.value || 2)), defaultDays: Math.max(7, Math.min(120, +days.value || 30)), holidays: [...new Set(H)].sort() }); } }, 'Save') : el('p', { class: 'small muted' }, 'Only an admin can change these.')];
 }
 /* ---------------- Medicine search (GlobeMed list) + Drug Eye ---------------- */
 const MEDCAT = { list: null, loading: null };
@@ -7877,7 +8346,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-04a';
+const APP_VERSION = '2026-12-05a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

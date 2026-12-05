@@ -330,7 +330,10 @@ const rowsOf = (page, url) => page.evaluate(async (u) => {
   return [...d.querySelectorAll('tr')].filter((tr) => !tr.querySelector('table')).map((tr) => [...tr.children].map((c) => c.textContent.replace(/\s+/g, ' ').trim()));
 }, url);
 
-// Patient Information: card number → the result area (HTML) with the member's links; null = not found
+// i-CARE's own words when the card is not ours (only i-CARE's fixed message is kept – never member data)
+const NOT_ELIGIBLE = /adherent\s+not\s+eligible|restricted\s+to\s+user/i;
+const NOT_ELIGIBLE_MSG = (txt) => { const m = txt.match(/adherent\s+not\s+eligible\s*:?\s*([A-Za-z ,.'-]{0,80}?restricted to user)?/i); return ('Adherent not eligible' + (m && m[1] ? ': ' + m[1].trim() : /restricted to user/i.test(txt) ? ': Specified adherent is restricted to user' : '')).slice(0, 120); };
+// Patient Information: card number → the result area (HTML) with the member's links; null = not found; { notEligible } = not a Sarwa Life member
 async function search(page, member) {
   if (!(await signedIn(page))) throw new SignedOut('signed out');
   await page.evaluate(() => window.ColdFusion.navigate('../Assistance/Index.cfm', 'WorkArea'));
@@ -342,13 +345,17 @@ async function search(page, member) {
     const html = await page.locator('#WorkArea').innerHTML().catch(() => '');
     if (/AdministrativeInfo\.cfm\?indnbr=/i.test(html)) return html;
     if (await page.locator('input[type=password]').count()) throw new SignedOut('signed out');
-    if (i >= 4 && /no (record|data|result|patient)|not found|does not exist|invalid/i.test(html.replace(/<[^>]+>/g, ' '))) return null;
+    const txt = html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+    // 5 Dec 2026: "Adherent not eligible : Specified adherent is restricted to user" = the card is not a Sarwa Life member (another insurer on GlobeMed)
+    if (NOT_ELIGIBLE.test(txt)) return { notEligible: NOT_ELIGIBLE_MSG(txt) };
+    if (i >= 4 && /no (record|data|result|patient)|not found|does not exist|invalid/i.test(txt)) return null;
   }
   return null;
 }
 
 async function readMember(page, member) {
   const html = await search(page, member);
+  if (html && html.notEligible) return { status: 'notfound', code: 'not_eligible', error: 'i-CARE: ' + html.notEligible + ' – the card is not a Sarwa Life member', icareMsg: html.notEligible };
   if (!html) return { status: 'notfound', error: 'i-CARE Patient Information has no Administrative Info for this card number' };
   const m = html.match(/AdministrativeInfo\.cfm\?indnbr=(\d+)&(?:amp;)?contnbr=(\d+)/i);
   if (!m || m[1] !== member) return { status: 'notfound', error: 'i-CARE returned another member for this card number' };

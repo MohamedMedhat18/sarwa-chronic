@@ -537,6 +537,7 @@ async function healthHtml(now: number) {
     + (mh ? `<p>Outlook PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}</p>` : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const ar = await getState('aml_report'); const { count: mi } = await db.from('member_icare').select('member', { count: 'exact', head: true }); return `<p>AML report: ${ar.to ? 'monthly to ' + esc2(String(ar.to).split(';').length) + ' internal address(es), threshold ' + (+ar.threshold || 10) + '%' + (ar.lastMonth ? ', last sent for ' + esc2(ar.lastMonth) + ' (' + (ar.lastRows ?? '?') + ' members)' : '') : '<b>no address set yet</b> (Needs attention › AML report › Settings)'} · ${mi || 0} member(s) with an i-CARE read${ar.lastError ? ' · last error: ' + esc2(ar.lastError) : ''}</p>`; })()
     + await (async () => { const dc = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) }; const { data: dr } = await db.from('events').select('d').eq('type', 'docreq').gte('ts', new Date(now - DAY).toISOString()).limit(500);
       const n = (s: string) => ((dr || []) as any[]).filter((x) => x.d?.stage === s).length;
@@ -628,8 +629,16 @@ async function icareResult(b: any) {
       if (took) await insertEv('i-CARE reader', 'icare.check', tw.ticket, { ...d, via: 'bridge (same member, read for ' + ticket + ')' });
     }
   }
+  // 5 Dec 2026: i-CARE says "Adherent not eligible – restricted to user" = not a Sarwa Life member → written on the ticket once
+  // (the app shows it with a ready reply; nothing is sent). Only i-CARE's fixed message is kept.
+  if (status === 'notfound' && b.code === 'not_eligible' && ticket) {
+    const msg = /adherent not eligible/i.test(String(b.icareMsg || '')) ? cleanStr(b.icareMsg, 120).replace(/[^A-Za-z :,.'-]/g, '') : 'Adherent not eligible: Specified adherent is restricted to user';
+    const { data: last } = await db.from('events').select('d').eq('t', ticket).eq('type', 'icare.noteligible').order('seq', { ascending: false }).limit(1);
+    const prevMember = last && last[0] && (last[0] as any).d && (last[0] as any).d.member;
+    if (prevMember !== member) await insertEv('i-CARE reader', 'icare.noteligible', ticket, { member, msg, via: 'bridge', fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() });
+  }
   await db.from('icare_queue').update({ status, done_at: nowIso(), error: status === 'done' ? null : short }).eq('id', id);
-  await log({ direction: 'system', action: 'icare_read', ok: status !== 'error', error: status === 'done' ? null : status + (short ? ': ' + short : ''), detail: { ticket } });
+  await log({ direction: 'system', action: 'icare_read',ok: status !== 'error', error: status === 'done' ? null : status + (short ? ': ' + short : ''), detail: { ticket } });
   return { ok: true };
 }
 // every 10 minutes (asked by the reader's own polling – no app needs to be open): the open tickets due a read go into the queue
@@ -841,6 +850,34 @@ async function otpConfigSet(who: Who, b: any) {
   return { ok: true, config: v };
 }
 // daily health report: the codes of the last 24 h and why the sessions ended
+// 5 Dec 2026 – PSP register in the daily health report: approvals overdue / due within the lead time (working days Sun–Thu,
+// the holidays from Admin › PSP), approvals the provider has not confirmed; and the i-CARE "not a Sarwa Life member" results.
+// Counts only – no member data in the email.
+async function pspHealthLine(now: number) {
+  const { data: setEv } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'psp').order('seq', { ascending: false }).limit(1);
+  const S = ((setEv && setEv[0] && (setEv[0] as any).d && (setEv[0] as any).d.value) || {}) as any;
+  const lead = Math.max(1, Math.min(20, +S.leadDays || 7)), confirmDays = Math.max(1, Math.min(10, +S.confirmDays || 2));
+  const hol = new Set<string>((S.holidays || []).filter((x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)));
+  const day = (iso: string) => new Date(iso + 'T12:00:00Z'); const isoOf = (d: Date) => d.toISOString().slice(0, 10);
+  const work = (d: Date) => d.getUTCDay() !== 5 && d.getUTCDay() !== 6 && !hol.has(isoOf(d));
+  const minusWork = (iso: string, n: number) => { const d = day(iso); let k = 0; while (k < n) { d.setUTCDate(d.getUTCDate() - 1); if (work(d)) k++; } return isoOf(d); };
+  const workBetween = (a: string, b: string) => { const d = day(a), e = day(b); let k = 0; while (d < e) { d.setUTCDate(d.getUTCDate() + 1); if (work(d)) k++; } return k; };
+  const today = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-');
+  const { data: plans, error } = await db.from('psp_plan').select('id,days_per_issue,start_date,status').eq('status', 'active'); if (error) throw new Error(error.message);
+  const { data: iss } = await db.from('psp_issue').select('plan_id,issue_date,months,next_due,wa_sent_at,communicated_at').eq('status', 'issued');
+  const last = new Map<number, any>(); for (const i of (iss || []) as any[]) { const o = last.get(i.plan_id); if (!o || String(i.issue_date) > String(o.issue_date)) last.set(i.plan_id, i); }
+  let overdue = 0, dueNow = 0;
+  for (const p of (plans || []) as any[]) {
+    const l = last.get(p.id); const due = l ? (l.next_due || isoOf(new Date(day(l.issue_date).getTime() + (+p.days_per_issue || 30) * (+l.months || 1) * 864e5))) : (p.start_date || '');
+    if (!due) continue; if (today > due) overdue++; else if (today >= minusWork(due, lead)) dueNow++;
+  }
+  const recent = ((iss || []) as any[]).filter((i) => !i.communicated_at && String(i.issue_date) >= isoOf(new Date(now - 60 * 864e5)));
+  const late = recent.filter((i) => workBetween(i.wa_sent_at ? String(i.wa_sent_at).slice(0, 10) : String(i.issue_date), today) >= confirmDays).length;
+  const notSent = recent.filter((i) => !i.wa_sent_at).length;
+  const { count: ne } = await db.from('events').select('id', { count: 'exact', head: true }).eq('type', 'icare.noteligible').gte('ts', new Date(now - DAY).toISOString());
+  return `<p>PSP register: ${(plans || []).length} active plan(s) · <b>${overdue} overdue</b> · ${dueNow} to issue now (due within ${lead} working days) · ${recent.length} approval(s) waiting for the provider's "تم التواصل"${late ? ' – <b>' + late + ' over ' + confirmDays + ' working days</b>' : ''} · ${notSent} not sent to the provider group</p>`
+    + `<p>i-CARE "Adherent not eligible" (not a Sarwa Life member): ${ne || 0} in 24 h – each ticket shows a ready reply (resend to their insurer / GlobeMed Approvals); nothing is sent automatically</p>`;
+}
 async function otpHealthLine(now: number) {
   const esc3 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
   const rows = (((await getState('icare_otp_log')).rows || []) as any[]).filter((r) => now - Date.parse(r.openedAt) < DAY);

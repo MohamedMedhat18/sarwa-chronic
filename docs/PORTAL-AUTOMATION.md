@@ -558,3 +558,53 @@ the code requests, settings). The daily health report has an "i-CARE verificatio
 `node tests/icare-otp-e2e.mjs <TEST url> <test token file> <folder with node_modules>` runs the real reader against a simulated
 i-CARE on 127.0.0.1 (tests/icare-mock.mjs) and the TEST project. It covers: code asked, wrong code, right code, queued reads in
 order, keep-alive, PC restart, session ended by i-CARE, three wrong codes, Send a new code, expired code, and nobody entering it.
+
+## i-CARE "Adherent not eligible" – not a Sarwa Life member (5 Dec 2026, CHR-001754)
+
+When i-CARE answers a card number with *Adherent not eligible : Specified adherent is restricted to user*, the card belongs to
+another insurer served by GlobeMed. The reader now recognises the message at once (before it was saved as "not found" after a
+30-second wait) and the server writes `icare.noteligible` on the ticket, once per card. The ticket shows a red box
+"Not a Sarwa Life member" with two buttons, Reply (Arabic) and Reply (English), and the same replies come first in the reply
+list. The reply asks the provider to resend the request to their own insurer, or to follow up with GlobeMed Approvals
+(approvals@globemedegypt.com). The reply goes into the reply box only: a person checks it and presses Send.
+The list shows a "Not Sarwa" chip, and the daily health report counts these results.
+
+## PSP register (5 Dec 2026)
+
+`#/psp` (menu › PSP › PSP register). It holds the monthly PSP treatments, which are medicines with a direct discount or an
+offer such as one box free.
+
+- **Plan:** one per member and medicine. It holds the quantity, how many days one approval lasts, monthly approvals or one
+  approval for several months, start date, approved-until date, prescription end, provider and the provider's WhatsApp group.
+- **Approval (issue):** one per EOB. It holds the approval number, date, quantity, provider, the EOB and the request's files
+  it was based on, and a tracking code `PSP-000123`.
+- **Next due date:** the last approval's date plus the days one approval lasts, multiplied by the months it covers. The app
+  asks for the approval **7 working days before** it is due (Sunday–Thursday, plus the holidays in Admin › PSP register).
+  The "Due & refills" tab lists what is overdue or due now. It also warns when the due date is after "approved until"
+  (renew) or after the prescription ends (a new Rx is needed).
+- **From a ticket:** saving an EOB on a PSP ticket opens the register. If the member already has an open plan for the
+  medicine, a new approval is added to it; otherwise a new plan is opened, prefilled from the EOB. The ticket's PSP panel then
+  shows the code and whether the provider has confirmed.
+- **WhatsApp:** you chose the safe route on 5 Dec 2026. No automation is linked to the number (WhatsApp's rules forbid it, and
+  the official API cannot use the existing provider groups). The app builds the message with the tracking code. A person copies
+  it, or uses "Open WhatsApp" and picks the group, sends it from 01008033327, and presses "Mark as sent to the group".
+  The provider answers "تم التواصل PSP-000123". To record it, press "✓ Confirmed", or paste the group's messages into
+  "Paste provider replies", which finds the approvals by code or approval number. Who and when are saved each time.
+  The later move to the official API (Meta business verification, new groups of up to 8 members per provider) only changes
+  how a message is sent.
+- **Money (Senior / Supervisor / Admin only, enforced by the database):** the Drug Eye price and offer per medicine, kept as
+  dated history; total claimed after the offer; net (risk net); saving = original − net, computed by the database.
+  The "Saving & providers" tab breaks these down by provider (approvals routed), month, medicine and policy holder.
+  An agent's approval stores the EOB amounts, but the agent cannot read them back. Agents never see prices, offers or saving
+  (row-level security on `psp_issue_money` and `psp_price`).
+- **Audit and deletion:** every insert or update is written to `psp_audit` with who, when, and old → new. Nothing can be
+  deleted: a plan is stopped or ended, and an approval is cancelled with a reason.
+- **Import:** "Import working sheet" (Senior+) reads the PSP working sheet. Every tab with Individual NBR and Medicine
+  Description is read. It shows a preview, never overwrites anything, and skips approval numbers already in the register.
+  Dates it cannot read and impossible NET values are listed by sheet and row, never guessed.
+- **Health report:** shows active plans, overdue, due now, approvals waiting for the provider (late after 2 working days)
+  and approvals not yet sent to the group.
+
+Tests: `node tests/regressions.mjs` covers due dates, working days and holidays, offers, the import, reply matching, and the
+database role rules (read from the migration). `snaptest/psp.html?run=1` runs the real register code with synthetic data and a
+fake database that applies the same role rules: 21 checks.

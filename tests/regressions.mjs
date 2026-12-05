@@ -622,4 +622,66 @@ ok(/if \(SESS\.wantNewCode && HEADLESS\) \{ SESS\.wantNewCode = false; if \(!\(a
 ok(/const reason = personAsked \? 'renew' : cleanStr\(b\.reason, 40\);/.test(srv), 'OTP: a request a person asked for says so ("a new code was asked for … by …")');
 ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\):\\d\+\$/.test(ib), 'tests point the reader at a simulated i-CARE on this PC only (127.0.0.1 / localhost)');
 
+// ---- CHR-001754 (5 Dec 2026): i-CARE "Adherent not eligible : Specified adherent is restricted to user" = not a Sarwa Life member ----
+{
+  const NE = new Function(grab(ib, 'NOT_ELIGIBLE') + '\n' + grab(ib, 'NOT_ELIGIBLE_MSG') + '\nreturn { NOT_ELIGIBLE, NOT_ELIGIBLE_MSG };')();
+  const page = ' Adherent not eligible : Specified adherent is restricted to user Please enter Individual Number to get your Patient Information: ';
+  ok(NE.NOT_ELIGIBLE.test(page) && !NE.NOT_ELIGIBLE.test(' No record found ') && NE.NOT_ELIGIBLE_MSG(page) === 'Adherent not eligible: Specified adherent is restricted to user', 'reader: i-CARE’s "Adherent not eligible – restricted to user" is recognised, with its own words');
+  const sr = grab(ib, 'search');
+  ok(sr.indexOf('NOT_ELIGIBLE.test(txt)') > 0 && sr.indexOf('NOT_ELIGIBLE.test(txt)') < sr.indexOf('no (record|data'), 'reader: the not-eligible message is checked at once (no 30 s wait, not "not found")');
+  ok(/code: 'not_eligible'/.test(grab(ib, 'readMember')), 'reader: the result says not_eligible (status stays "notfound" – no table change)');
+  const ir = grab(srv, 'icareResult');
+  ok(/b\.code === 'not_eligible' && ticket/.test(ir) && /'icare\.noteligible'/.test(ir) && /prevMember !== member/.test(ir), 'server: written on the ticket once per card (no repeat at every re-read)');
+  const NA = load(app, ['esc', 'GM_APPROVALS', 'notEligible', 'notEligibleReplyHtml']);
+  const tk = { no: 'CHR-000001', member: '99999999', memberName: 'TEST MEMBER', icareNot: { member: '99999999', msg: 'Adherent not eligible', at: '2026-12-05T10:00:00Z' } };
+  ok(NA.notEligible(tk) && !NA.notEligible({ ...tk, member: '88888888' }) && !NA.notEligible({ ...tk, icare: { admin: { individual: '99999999' }, at: '2026-12-05T11:00:00Z' } }), 'app: shown only for the same card, and gone after a newer good i-CARE read');
+  const ar = NA.notEligibleReplyHtml(tk, 'AR'), en = NA.notEligibleReplyHtml(tk, 'EN');
+  ok(/الرجاء التكرم بإعادة إرسال الطلب لشركة التأمين الخاصة بسيادتكم/.test(ar) && /المتابعة مع جلوب ميد/.test(ar) && /approvals@globemedegypt\.com/.test(ar) && /CHR-000001/.test(ar), 'Arabic reply: resend to your insurer, or GlobeMed Approvals by email, with the ticket');
+  ok(/resend the request to your insurance company/.test(en) && /GlobeMed Approvals Department &lt;<a href="mailto:approvals@globemedegypt.com">/.test(en), 'English reply too');
+  ok(grab(app, 'replyCannedList').includes("'★ Not a Sarwa Life member (عربي)'") && app.includes('useNotEligibleReply(t, lg)') && !/notEligibleReplyHtml[^\n]*queueReply/.test(app), 'the reply is first in the reply list and a button puts it in the reply box – never sent by itself');
+}
+
+// ---- PSP register (5 Dec 2026): due dates, working days, offers, import, WhatsApp tracking; money only for Senior+ ----
+{
+  const P = load(app, ['PSP', 'PSP_QTY_TYPES', 'pspKey', 'pspD', 'pspIso', 'pspToday', 'pspAddDays', 'pspWorkday', 'pspMinusWorkdays', 'pspWorkdaysBetween', 'pspCfg', 'pspIssuesOf', 'pspPlanOf', 'pspNext', 'pspPriceOf', 'pspOffer', 'pspOfferText', 'pspWaText', 'pspMatchReplies', 'pspCellDate', 'pspReadSheet'],
+    "const pad = (n, l = 2) => String(n).padStart(l, '0'); const isoOf = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`; const dmy = iso => iso ? iso.split('-').reverse().join('/') : ''; let DB = { settings: { psp: { leadDays: 7, holidays: ['2026-12-10'] } } };\n");
+  ok(P.pspMinusWorkdays('2026-12-17', 7) === '2026-12-08', 'ask by = 7 working days before (Sunday–Thursday): due Thu 17/12 → ask Tue 8/12 (Friday / Saturday skipped)');
+  ok(P.pspMinusWorkdays('2026-12-17', 7, new Set(['2026-12-10'])) === '2026-12-07', 'a public holiday set in Admin is not a working day');
+  ok(P.pspWorkdaysBetween('2026-12-03', '2026-12-08') === 3, 'working days between Thu 3/12 and Tue 8/12 = Sun, Mon, Tue');
+  const plan = { id: 1, status: 'active', days_per_issue: 28, start_date: '2026-11-01', end_date: '2027-01-31', rx_until: '2026-12-31', medicine: 'TESTMED PSP 0.5 mg 28 caps', member: '99000001', member_name: 'TEST MEMBER', qty: 1, qty_type: 'Box', provider: 'Test Pharmacy' };
+  P.PSP.plans = [plan]; P.PSP.issues = [];
+  let N = P.pspNext(plan, '2026-10-22');
+  ok(N.due === '2026-11-01' && N.timing === 'due' && N.count === 0, 'no approval yet: due on the start date; inside the 7 working days = "Issue now"');
+  P.PSP.issues = [{ id: 7, plan_id: 1, approval_no: '990000007', issue_date: '2026-12-01', months: 1, qty: 1, qty_type: 'Box', provider: 'Test Pharmacy', wa_code: 'PSP-000007' }];
+  N = P.pspNext(plan, '2026-12-05');
+  ok(N.due === '2026-12-29' && N.askBy === '2026-12-20' && N.timing === 'upcoming', 'after an approval: due = date + days one approval lasts (1/12 + 28 = 29/12), ask by 7 working days before (Sun 20/12)');
+  ok(P.pspNext(plan, '2026-12-20').timing === 'due' && P.pspNext(plan, '2026-12-30').timing === 'overdue', 'inside the lead time = Issue now; after the due date = Overdue');
+  P.PSP.issues[0].issue_date = '2027-01-10'; N = P.pspNext(plan, '2027-01-30');
+  ok(N.flag === 'renew', 'a due date after "Approved until" is flagged (renew / new decision)');
+  P.PSP.issues[0].issue_date = '2026-12-10'; N = P.pspNext(plan, '2026-12-20');
+  ok(N.due === '2027-01-07' && N.flag === 'newrx', 'a due date after the prescription ends is flagged (a new Rx is needed)');
+  P.PSP.issues[0].next_due = '2027-02-15'; ok(P.pspNext(plan, '2026-12-20').due === '2027-02-15', 'a next due date corrected on the approval wins');
+  ok(P.pspNext({ ...plan, status: 'paused' }, '2026-12-20').timing === 'paused', 'a paused plan is not asked for');
+  const off = P.pspOffer({ unit_price: 1000, offer_kind: 'free_units', buy_qty: 1, free_qty: 1 }, 2), dis = P.pspOffer({ unit_price: 1000, offer_kind: 'discount', discount_pct: 20 }, 3);
+  ok(off.original === 2000 && off.afterOffer === 1000 && dis.original === 3000 && dis.afterOffer === 2400, 'offers: buy 1 get 1 (2 boxes → 1 paid), 20% discount');
+  P.PSP.prices = [{ id: 1, medicine: 'TESTMED PSP 0.5 mg 28 caps', unit_price: 900, unit: 'Box', offer_kind: 'none', valid_from: '2026-11-01' }, { id: 2, medicine: 'TESTMED  PSP 0.5 mg 28 caps', unit_price: 1000, unit: 'Box', offer_kind: 'discount', discount_pct: 10, valid_from: '2026-12-01' }];
+  ok(P.pspPriceOf(plan.medicine, '2026-11-15').unit_price === 900 && P.pspPriceOf(plan.medicine, '2026-12-02').unit_price === 1000, 'the price valid on the approval date is used (monthly price changes keep history)');
+  P.PSP.issues[0].next_due = null; const wa = P.pspWaText(P.PSP.issues[0], plan);
+  ok(/كود المتابعة: PSP-000007/.test(wa) && /رقم الموافقة: 990000007/.test(wa) && /تم التواصل PSP-000007/.test(wa) && !/EGP|سعر|net/i.test(wa), 'WhatsApp message: tracking code, approval no., the reply to send back – and no prices');
+  ok(P.pspMatchReplies('[10:21] Test Pharmacy: تم التواصل PSP-000007 ✔').length === 1 && P.pspMatchReplies('تم التواصل مع العميل موافقة 990000007').length === 1 && P.pspMatchReplies('ok').length === 0, 'provider replies pasted from the group are matched by code or approval number');
+  ok(P.pspCellDate(new Date(2026, 8, 1)) === '2026-09-01' && P.pspCellDate('30/4/2027') === '2027-04-30' && P.pspCellDate(46303) === '2026-10-08' && P.pspCellDate('02/28/2/2027') === '' && P.pspCellDate('15/7') === '', 'sheet dates: real dates, d/m/yyyy, Excel numbers; broken ones are not guessed');
+  const sheet = [['Policy Holder Name', 'Individual NBR', 'Individual Name', 'Medicine Description', 'Disease', 'Start Date', 'End Date', 'Quantity', 'Quantity Type', 'original price', 'Total Claimed', 'NET', 'PSP Approved', 'Provider', 'dispensed', 'TEL'],
+    ['TEST HOLDER', 99000002, 'TEST TWO', 'TESTMED B PSP 40 mg 2 amp', 'm06.99', new Date(2026, 10, 1), '30/4/2027', 1, 'BOX', 10000, 8000, 6400, 990000011, 'Test Pharmacy', 'BOX EVERY 2 MONTHS', 1001234567],
+    ['TEST HOLDER', 99000002, 'TEST TWO', 'TESTMED B PSP 40 mg 2 amp', 'M06.99', new Date(2026, 11, 1), '', 1, 'Box', 10000, 8000, 121790780, 990000012, 'Test Pharmacy', '', ''],
+    ['TEST HOLDER', 99000003, 'TEST THREE', 'TESTMED C', 'G35', '15/7', '', 1, 'box', 5000, 5000, 4000, 'El Test Pharmacies', 'Test Pharmacy', '', '']];
+  const R = P.pspReadSheet(sheet, 'Log PSP'); const p2 = R.plans.get('99000002|testmed b psp 40 mg 2 amp');
+  ok(R.plans.size === 2 && p2 && p2.disease === 'M06.99' && p2.qty_type === 'Box' && p2.mobile === '01001234567' && p2.start_date === '2026-11-01' && p2.end_date === '2027-04-30' && /EVERY 2 MONTHS/.test(p2.note), 'import: one plan per member + medicine; ICD upper-case, quantity type, mobile with 0, dates, the dispensing note');
+  ok(R.issues.length === 2 && R.issues[0].money.net === 6400 && R.issues[1].money === null && R.problems.some(x => /row 3: NET looks wrong/.test(x)) && R.problems.some(x => /row 4: "PSP Approved" is not an approval number/.test(x)), 'import: approvals with amounts; an impossible NET is left empty and listed; a provider name in the approval column is listed, not imported');
+  ok(!R.problems.join(' ').match(/TEST TWO|TEST THREE|9900000[23]/), 'import problems name the sheet and row only – no member names or cards');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261205090000_psp_register.sql'), 'utf8');
+  ok(/role in \('admin', 'supervisor', 'senior'\)/.test(mig) && /"mgr read psp money" +on public\.psp_issue_money for select using \(public\.is_psp_mgr\(\)\)/.test(mig) && /"mgr read psp_price" +on public\.psp_price for select using \(public\.is_psp_mgr\(\)\)/.test(mig) && !/for delete/.test(mig), 'database: prices, offers, amounts and saving readable only by Senior / Supervisor / Admin; nothing can be deleted');
+  ok(/saving +numeric generated always as \(original_price - net\) stored/.test(mig) && /psp_audit_fn/.test(mig) && /after insert or update on public\.psp_issue_money/.test(mig), 'saving = original − net (computed by the database); every change audited');
+  ok(/if \(pspMoneyOk\(\)\) \{ const \[m, p\]/.test(grab(app, 'pspLoad')) && !/psp_issue_money|psp_price/.test(grab(app, 'pspWaText')), 'the app asks for money only as Senior+; the WhatsApp text never has it');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
