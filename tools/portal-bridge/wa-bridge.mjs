@@ -11,8 +11,8 @@
 // It never sends to a member, never sends on its own, and stops sending when the admin switches WhatsApp off.
 // The session (WhatsApp's own login of this linked device) stays in %LOCALAPPDATA%\ChronicPortalBridge\wa-session on this PC.
 import pkg from 'whatsapp-web.js';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
 
 const { Client, LocalAuth } = pkg;
 const env = process.env;
@@ -50,8 +50,13 @@ async function report(extra = {}) {
   catch (e) { log('state report failed:', safe(e.message)); }
 }
 
+// The library's default user agent says "Chrome 101" – WhatsApp Web (2026) logs such a browser out before the QR / right after
+// linking (seen 5 Dec 2026: "disconnected LOGOUT"). Tell the truth: the installed Chrome's own version.
+const CHROME_MAJOR = (() => { try { return readdirSync(dirname(CHROME)).map((d) => (/^(\d+)\.\d+\.\d+\.\d+$/.exec(d) || [])[1]).filter(Boolean).map(Number).sort((a, b) => b - a)[0] || 0; } catch { return 0; } })();
+const UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_MAJOR || 140}.0.0.0 Safari/537.36`;
 const client = new Client({
   authStrategy: new LocalAuth({ clientId: 'team', dataPath: join(DATA, 'wa-session') }),
+  userAgent: UA,
   puppeteer: { executablePath: CHROME, headless: HEADLESS, args: ['--no-first-run', '--no-default-browser-check', '--disable-gpu'] },
 });
 

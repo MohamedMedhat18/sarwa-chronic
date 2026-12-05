@@ -746,6 +746,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/isAdmin\(/.test(wa.slice(wa.indexOf("'wa_config'"), wa.indexOf("'wa_send'"))) && /isSupervisor\(/.test(wa), 'only an admin changes the WhatsApp settings; a test needs a supervisor');
   ok(/if \(!S\.on\)|r\.off|off:/.test(wa + wb) && /gap\(\)/.test(wb) && !/setInterval\([^)]*sendMessage/.test(wb) && /msg\.fromMe\) return/.test(wb) && /q && q\.fromMe/.test(wb), 'the PC sends only queued jobs, 8–20 s apart, honours the switch; reads only provider messages (a quote counts only if it quotes us)');
   ok(/\\d\{6,\}\/g, '#'/.test(wb), 'the WhatsApp log hides numbers');
+  ok(/userAgent: UA/.test(wb) && /Chrome\/\$\{CHROME_MAJOR/.test(wb) && !/Chrome\/101/.test(wb), 'WhatsApp Web gets the real Chrome version (the library default "Chrome 101" is logged out by WhatsApp)');
   const mig2 = fs.readFileSync(path.join(root, 'supabase/migrations/20261205150000_icd_ref_wa_outbox.sql'), 'utf8');
   ok(/wa_outbox enable row level security/.test(mig2) && /"members read wa_outbox" on public\.wa_outbox for select using \(public\.is_member\(\)\)/.test(mig2) && !/on public\.wa_outbox for (insert|update|delete|all)/.test(mig2) && /wa_outbox_issue_open on public\.wa_outbox \(issue_id\) where status in \('queued', 'sending'\)/.test(mig2), 'database: the WhatsApp queue is read-only for the team (only the server writes it) and one open send per approval');
   ok(/\('E14\.9'[^)]*'Diabetes'/.test(mig2) || /'E14\.9',\s*'Diabetes/.test(mig2), 'the ICD list has E14.9 = Diabetes');

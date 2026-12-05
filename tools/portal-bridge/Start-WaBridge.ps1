@@ -23,7 +23,7 @@ try {
   Push-Location $app
   $ErrorActionPreference = 'Continue'
   while ($true) {
-    & node wa-bridge.mjs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $logFile -Append
+    & node wa-bridge.mjs 2>&1 | ForEach-Object { $l = "$_"; $l; $l | Out-File -FilePath $logFile -Append -Encoding utf8 }   # one encoding (UTF-8) in wa.log
     $code = $LASTEXITCODE
     if ($code -eq 10) { "$((Get-Date).ToUniversalTime().ToString('o')) WhatsApp link cannot start (settings / Chrome) - next try in 1 hour" | Out-File -FilePath $logFile -Append -Encoding utf8; Start-Sleep -Seconds 3600; continue }
     "$((Get-Date).ToUniversalTime().ToString('o')) WhatsApp link stopped (exit $code) - starting it again in 30 s" | Out-File -FilePath $logFile -Append -Encoding utf8
