@@ -864,19 +864,20 @@ async function pspHealthLine(now: number) {
   const minusWork = (iso: string, n: number) => { const d = day(iso); let k = 0; while (k < n) { d.setUTCDate(d.getUTCDate() - 1); if (work(d)) k++; } return isoOf(d); };
   const workBetween = (a: string, b: string) => { const d = day(a), e = day(b); let k = 0; while (d < e) { d.setUTCDate(d.getUTCDate() + 1); if (work(d)) k++; } return k; };
   const today = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-');
-  const { data: plans, error } = await db.from('psp_plan').select('id,days_per_issue,start_date,status').eq('status', 'active'); if (error) throw new Error(error.message);
-  const { data: iss } = await db.from('psp_issue').select('plan_id,issue_date,months,next_due,wa_sent_at,communicated_at').eq('status', 'issued');
+  const { data: plans, error } = await db.from('psp_plan').select('id,days_per_issue,start_date,end_date,status').eq('status', 'active'); if (error) throw new Error(error.message);
+  const { data: iss } = await db.from('psp_issue').select('plan_id,issue_date,months,next_due,wa_sent_at,communicated_at,tracked').eq('status', 'issued');
   const last = new Map<number, any>(); for (const i of (iss || []) as any[]) { const o = last.get(i.plan_id); if (!o || String(i.issue_date) > String(o.issue_date)) last.set(i.plan_id, i); }
-  let overdue = 0, dueNow = 0;
+  let overdue = 0, dueNow = 0, dueToday = 0, ending = 0;
   for (const p of (plans || []) as any[]) {
     const l = last.get(p.id); const due = l ? (l.next_due || isoOf(new Date(day(l.issue_date).getTime() + (+p.days_per_issue || 30) * (+l.months || 1) * 864e5))) : (p.start_date || '');
-    if (!due) continue; if (today > due) overdue++; else if (today >= minusWork(due, lead)) dueNow++;
+    if (p.end_date && (String(p.end_date) < today || String(p.end_date).slice(0, 7) === today.slice(0, 7) || (due && due > String(p.end_date)))) ending++;
+    if (!due) continue; if (today > due) overdue++; else if (today === due) dueToday++; else if (today >= minusWork(due, lead)) dueNow++;
   }
-  const recent = ((iss || []) as any[]).filter((i) => !i.communicated_at && String(i.issue_date) >= isoOf(new Date(now - 60 * 864e5)));
+  const recent = ((iss || []) as any[]).filter((i) => i.tracked !== false && !i.communicated_at && String(i.issue_date) >= isoOf(new Date(now - 60 * 864e5)));
   const late = recent.filter((i) => workBetween(i.wa_sent_at ? String(i.wa_sent_at).slice(0, 10) : String(i.issue_date), today) >= confirmDays).length;
   const notSent = recent.filter((i) => !i.wa_sent_at).length;
   const { count: ne } = await db.from('events').select('id', { count: 'exact', head: true }).eq('type', 'icare.noteligible').gte('ts', new Date(now - DAY).toISOString());
-  return `<p>PSP register: ${(plans || []).length} active plan(s) · <b>${overdue} overdue</b> · ${dueNow} to issue now (due within ${lead} working days) · ${recent.length} approval(s) waiting for the provider's "تم التواصل"${late ? ' – <b>' + late + ' over ' + confirmDays + ' working days</b>' : ''} · ${notSent} not sent to the provider group · a requested item counts as PSP above ${costMin.toLocaleString('en')} EGP a month (Admin › PSP)</p>`
+  return `<p>PSP register: ${(plans || []).length} active plan(s) · <b>${dueToday} due today</b> · <b>${overdue} overdue</b> · ${dueNow} to issue now (due within ${lead} working days) · ${ending} approval period(s) ended / ending – renew or end · ${recent.length} approval(s) waiting for the provider's "تم التواصل"${late ? ' – <b>' + late + ' over ' + confirmDays + ' working days</b>' : ''} · ${notSent} not sent to the provider group · a requested item counts as PSP above ${costMin.toLocaleString('en')} EGP a month (Admin › PSP)</p>`
     + `<p>i-CARE "Adherent not eligible" (not a Sarwa Life member): ${ne || 0} in 24 h – each ticket shows a ready reply (resend to their insurer / GlobeMed Approvals); nothing is sent automatically</p>`;
 }
 // ---- WhatsApp – the team number as a LINKED DEVICE on the Chronic PC (wa-bridge.mjs, 5–6 Dec 2026) ----

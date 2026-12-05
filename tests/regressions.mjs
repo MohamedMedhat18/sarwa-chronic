@@ -643,7 +643,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
 
 // ---- PSP register (5 Dec 2026): due dates, working days, offers, import, WhatsApp tracking; money only for Senior+ ----
 {
-  const P = load(app, ['PSP', 'PSP_QTY_TYPES', 'pspKey', 'pspD', 'pspIso', 'pspToday', 'pspAddDays', 'pspWorkday', 'pspMinusWorkdays', 'pspWorkdaysBetween', 'pspCfg', 'pspIssuesOf', 'pspPlanOf', 'pspNext', 'pspPriceOf', 'pspOffer', 'pspOfferText', 'CO_AR', 'pspWaText', 'pspMatchReplies', 'pspCellDate', 'pspCellDate0', 'pspReadSheet'],
+  const P = load(app, ['PSP', 'PSP_QTY_TYPES', 'pspKey', 'pspD', 'pspIso', 'pspToday', 'pspAddDays', 'pspWorkday', 'pspMinusWorkdays', 'pspWorkdaysBetween', 'pspCfg', 'pspIssuesOf', 'pspPlanOf', 'pspNext', 'pspProvKey', 'pspItemKey', 'pspLineIs', 'pspPriceFor', 'pspPriceOf', 'pspOffer', 'pspOfferText', 'CO_AR', 'pspWaText', 'pspMatchReplies', 'pspCellDate', 'pspCellDate0', 'pspReadSheet'],
     "const pad = (n, l = 2) => String(n).padStart(l, '0'); const isoOf = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`; const dmy = iso => iso ? iso.split('-').reverse().join('/') : ''; let DB = { settings: { psp: { leadDays: 7, holidays: ['2026-12-10'] } } };\n");
   ok(P.pspMinusWorkdays('2026-12-17', 7) === '2026-12-08', 'ask by = 7 working days before (Sunday–Thursday): due Thu 17/12 → ask Tue 8/12 (Friday / Saturday skipped)');
   ok(P.pspMinusWorkdays('2026-12-17', 7, new Set(['2026-12-10'])) === '2026-12-07', 'a public holiday set in Admin is not a working day');
@@ -847,6 +847,63 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   const pw = grab(app, 'pspWaDialog');
   ok(!/messaging \|\| \{\}\)\.sender/.test(pw) && /fromNo\.textContent = L\.phone/.test(pw), 'the PSP WhatsApp window shows the number really linked on the Chronic PC');
   ok(/m\.via === 'team' \? \(\/\^sent\/i/.test(grab(app, 'msgCard')), 'the conversation shows "Waiting for the Chronic PC" until WhatsApp accepted the message');
+}
+
+// ---- 6 Dec 2026 (3): prices & offers per GlobeMed item and provider, price alarms on the approvals, approvals due today / this month ----
+{
+  const names = ['pad', 'isoOf', 'pspIso', 'pspKey', 'pspD', 'pspAddDays', 'pspProvKey', 'pspItemKey', 'pspPlanItemKey', 'pspLineIs', 'pspPriceFor', 'pspOffer', 'pspOfferText', 'pspMedian', 'pspBench', 'pspPriceCheck', 'pspLearnedLines', 'pspDueBuckets', 'pspWhen'];
+  const PSP = globalThis.__TPSP = { prices: [] };
+  const P = load(app, names, "const fmtEgp = n => n == null ? '—' : Number(n).toLocaleString('en'); const PSP = globalThis.__TPSP; const pspToday = () => '2026-12-06';\n");
+  const plan = { id: 1, medicine: 'TESTMED 10 MG 28 TAB', item_code: '9001', qty: 1, qty_type: 'Box' }, planOf = () => plan;
+  // approvals: provider A charges 25 % below Drug Eye, provider B 10 %; one approval at A charged the full price
+  const iss = [], money = new Map(); let id = 0;
+  const add = (prov, orig, paid, d) => { id++; iss.push({ id, plan_id: 1, provider: prov, qty: 2, qty_type: 'Box', issue_date: d }); money.set(id, { original_price: orig, total_claimed: paid }); return iss[iss.length - 1]; };
+  add('Pharmacy A', 2000, 1500, '2026-09-01'); add('Pharmacy A', 2000, 1500, '2026-10-01'); add('Pharmacy A', 2000, 1500, '2026-11-01');
+  add('Pharmacy B', 2000, 1800, '2026-10-05'); add('Pharmacy B', 2000, 1800, '2026-11-05');
+  const full = add('Pharmacy A', 2000, 2000, '2026-12-01');
+  const bench = P.pspBench(iss, money, i => planOf(i), '2025-01-01'); const it = bench.get('c:9001');
+  ok(it && it.byProv.size === 2 && it.best.provider === 'Pharmacy A' && it.best.unitPaid === 750 && it.byProv.get('pharmacy b').offerPct === 10, 'what the approvals cost: per GlobeMed item and provider, median per unit, offer %, the cheapest provider');
+  ok(P.pspBench(iss, money, i => ({ ...plan, item_code: null }), '').has('m:' + P.pspKey(plan.medicine)) && P.pspItemKey('', 'X') === 'm:x' && P.pspItemKey(' 77 ', 'X') === 'c:77', 'without an item code the medicine name is the key');
+  const c1 = P.pspPriceCheck(full, plan, money.get(full.id), bench, null);
+  ok(c1.level === 'bad' && /Offer not applied/.test(c1.notes[0].t) && /Pharmacy A/.test(c1.notes[0].t) && c1.over === 500, 'alarm: approval at the full Drug Eye price where the provider usually gives its offer (500 EGP more)');
+  const atB = iss.find(i => i.provider === 'Pharmacy B');
+  const c2 = P.pspPriceCheck(atB, plan, money.get(atB.id), bench, null);
+  ok(c2.level === 'warn' && c2.notes.some(n => /Cheaper at Pharmacy A/.test(n.t)), 'alarm: the same item is cheaper at another provider');
+  ok(P.pspPriceCheck(iss[0], plan, money.get(iss[0].id), bench, null).level === 'ok', 'an approval with the usual offer is OK');
+  ok(P.pspPriceCheck(iss[0], plan, null, bench, null).level === 'none', 'no amounts = no check');
+  // the price list: a provider's own line wins over the line for every provider; the latest line valid on the date
+  PSP.prices.push({ id: 1, item_code: '9001', medicine: 'TESTMED', provider: null, unit_price: 1000, unit: 'Box', offer_kind: 'discount', discount_pct: 20, valid_from: '2026-01-01' },
+    { id: 2, item_code: '9001', medicine: 'TESTMED', provider: 'Pharmacy B', unit_price: 1000, unit: 'Box', offer_kind: 'net_price', offer_price: 850, valid_from: '2026-01-01' },
+    { id: 3, item_code: '9001', medicine: 'TESTMED', provider: null, unit_price: 1100, unit: 'Box', offer_kind: 'discount', discount_pct: 20, valid_from: '2027-01-01' });
+  ok(P.pspPriceFor({ code: '9001', provider: 'pharmacy  b', date: '2026-12-01' }).id === 2 && P.pspPriceFor({ code: '9001', provider: 'Pharmacy A', date: '2026-12-01' }).id === 1 && P.pspPriceFor({ code: '9001', date: '2027-02-01' }).id === 3, 'price line: the provider\'s own line first, else every provider; the line valid on the date');
+  ok(P.pspPriceFor({ med: 'testmed', date: '2026-12-01' }).id === 1 && P.pspPriceFor({ code: '1', date: '2026-12-01' }) === null, 'found by item code or by name');
+  ok(P.pspPriceFor({ code: '9002', med: 'TESTMED', date: '2026-12-01' }) === null && P.pspLineIs({ item_code: null, medicine: 'testmed' }, '9002', 'TESTMED') && !P.pspLineIs({ item_code: '9001', medicine: 'TESTMED' }, '9002', 'TESTMED'), 'a price line with a GlobeMed code is never used for another code with the same name');
+  ok(P.pspOffer(PSP.prices[1], 2).afterOffer === 1700 && P.pspOfferText(PSP.prices[1]) === 'offer price 850 / Box' && P.pspOffer(PSP.prices[0], 2).afterOffer === 1600, 'offers: offer price per unit and discount %');
+  const c3 = P.pspPriceCheck(atB, plan, money.get(atB.id), bench, P.pspPriceFor);
+  ok(c3.level === 'bad' && /Charged more than the offer/.test(c3.notes.find(n => n.lv === 'bad').t) && c3.expected === 1700 && c3.over === 100, 'with a price line: charged more than the offer → alarm with what it should be');
+  const learned = P.pspLearnedLines(bench, () => false);
+  ok(learned.length === 2 && learned[0].provider === 'Pharmacy A' && learned[0].unit_price === 1000 && learned[0].offer_kind === 'discount' && learned[0].discount_pct === 25 && learned[0].source === 'learned', 'price lines learned from the approvals (Drug Eye per unit + the usual offer)');
+  ok(P.pspLearnedLines(bench, () => true).length === 0, 'no learned line where a price line exists');
+  // due today / overdue / this month / period ending / dates to check
+  const T = '2026-12-06', mk = (due, extra = {}) => ({ p: { status: 'active', start_date: '2026-01-01', end_date: '2027-06-30', ...extra }, N: { due, askBy: due ? P.pspAddDays(due, -9) : '', daysLeft: due ? Math.round((P.pspD(due) - P.pspD(T)) / 864e5) : null } });
+  const R = [mk('2026-12-06'), mk('2026-12-01'), mk('2026-12-10'), mk('2026-12-28'), mk('2027-01-20'), mk('', { start_date: null }), mk('2026-12-20', { end_date: '2026-12-15' }), mk('2027-01-02', { end_date: '2026-11-30' }), mk('2026-12-25', { start_date: '2027-01-01', end_date: '2026-12-31' }), { p: { status: 'paused' }, N: { due: '2026-12-06' } }];
+  const Bk = P.pspDueBuckets(R, T);
+  ok(Bk.today.length === 1 && Bk.overdue.length === 1 && Bk.now.length === 1 && Bk.month.length === 3 && Bk.nodate.length === 1, 'due today, overdue, within the lead time, later this month, no date – paused plans not counted');
+  ok(Bk.ended.length === 1 && Bk.ending.length === 2 && Bk.check.length === 1, 'approval period ended / ending this month or before the next due date; end before start = dates to check');
+  ok(P.pspWhen(R[0].N, T)[0] === 'Issue today' && P.pspWhen(R[1].N, T)[0] === '5 day(s) late' && /^Issue now/.test(P.pspWhen(R[2].N, T)[0]) && P.pspWhen(R[4].N, T)[1] === 'info', 'the due list says "Today", "N days late", "Issue now"');
+  // the screens
+  const v = grab(app, 'pspView');
+  ok((v.match(/tab === 'prices'/g) || []).length === 1 && /pspPricesView\(match, pfilter/.test(v), 'Prices & offers tab is drawn (the empty duplicate branch is gone)');
+  ok(/pspAlarmBar\(B, alarms, go\)/.test(v) && /pspDueBuckets\(rows, today\)/.test(v) && /'🔴 Due today'/.test(v) && /should be issued TODAY/.test(v), 'alarm bar on every tab; Due tab filters with "should be issued TODAY"');
+  ok(/'⛔ Price alarms'/.test(v) && /'🗂 Imported history'/.test(v) && /Show 100 more/.test(v) && /pspMenu\(/.test(v), 'approvals: price alarm and imported-history filters, 100 rows at a time, actions in a ⋯ menu');
+  const idlg = grab(app, 'pspIssueDialog'), mdlg = grab(app, 'pspMoneyDialog'), pdlg = grab(app, 'pspPriceDialog');
+  ok(/pspPriceFor\(\{ code: plan\.item_code/.test(idlg) && /c\.level === 'bad' && !confirm/.test(idlg) && /c\.level === 'bad' && !confirm/.test(mdlg), 'new approval / amounts: the price alarm is shown and must be confirmed before saving');
+  ok(/medField\(it/.test(pdlg) && /item_code/.test(pdlg) && /provider/.test(pdlg) && /'net_price'/.test(pdlg) && /openDrugEye/.test(pdlg) && /\.insert\(v\)/.test(pdlg) && !/\.update\(|\.delete\(/.test(pdlg), 'price line: GlobeMed item + code, provider, Drug Eye price, offer (incl. offer price); always a new line (history kept)');
+  ok(/id="cntPsp"/.test(app) && /pspBadge\(\)/.test(grab(app, 'updateBadges')) && /300000/.test(grab(app, 'pspBadge')), 'left rail: PSP icon with the number of approvals to issue now (reloaded at most every 5 minutes)');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261206150000_psp_prices_v2.sql'), 'utf8');
+  ok(/add column if not exists item_code/.test(mig) && /add column if not exists provider/.test(mig) && /'net_price'/.test(mig) && /'learned'/.test(mig) && !/drop table|delete from|drop column|update public/i.test(mig), 'database: item code, provider, offer price, learned lines – additive only');
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'); const hl = grab(srv, 'pspHealthLine');
+  ok(/dueToday/.test(hl) && /due today/.test(hl) && /i\.tracked !== false && !i\.communicated_at/.test(hl), 'daily health report: due today, periods ending; imported history is not counted as waiting for the provider');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -416,6 +416,48 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-opts{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);font-size:13px}
 .pspx-sendstate{display:grid;gap:3px;font-size:12.5px;margin-top:6px}
 .pspx-perf td,.pspx-perf th{white-space:nowrap}
+.pspx-alarms{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 2px}
+.pspx-alarm{display:flex;align-items:center;gap:9px;padding:8px 13px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font:inherit;font-size:12.5px;color:var(--text);cursor:pointer;text-align:left;box-shadow:var(--shadow)}
+.pspx-alarm b{font-size:19px;line-height:1;font-variant-numeric:tabular-nums}
+.pspx-alarm.bad{background:var(--bad-bg);border-color:var(--bad)} .pspx-alarm.bad b{color:var(--bad)}
+.pspx-alarm.warn{background:var(--warn-bg);border-color:var(--warn)} .pspx-alarm.warn b{color:var(--warn)}
+.pspx-alarm.info{background:var(--info-bg);border-color:var(--info)} .pspx-alarm.info b{color:var(--info)}
+.pspx-alarm.ok{background:var(--ok-bg);border-color:var(--ok);cursor:default} .pspx-alarm.ok b{color:var(--ok)}
+.pspx-alarm:not(.ok):hover{transform:translateY(-1px)}
+.pspx-tbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.pspx-tw{overflow:auto;border:1px solid var(--border);border-radius:12px;background:var(--surface);max-height:calc(100vh - 250px)}
+.pspx-t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.pspx-t thead th{position:sticky;top:0;z-index:1;background:var(--surface-2);color:var(--muted);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+.pspx-t td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+.pspx-t tbody tr:last-child td{border-bottom:0}
+.pspx-t tbody tr:hover td{background:var(--surface-2)}
+.pspx-t .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pspx-t tr.alarm td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
+.pspx-code{font-weight:700;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;white-space:nowrap}
+.pspx-main{font-weight:600;color:var(--text)}
+.pspx-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+.pspx-mono{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.pspx-clamp{max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pspx-empty{text-align:center;color:var(--muted);padding:28px 12px!important}
+.pspx-menu{display:inline-block;vertical-align:middle}
+.pspx-menu>summary{list-style:none;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;border:1px solid var(--border);background:var(--surface);font-weight:800;line-height:1}
+.pspx-menu>summary::-webkit-details-marker{display:none}
+.pspx-menu[open]>summary,.pspx-menu>summary:hover{background:var(--surface-3)}
+.pspx-mpop{position:fixed;z-index:2500;min-width:210px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:4px;display:grid}
+.pspx-mpop button{all:unset;cursor:pointer;padding:7px 10px;border-radius:7px;font-size:13px;color:var(--text)}
+.pspx-mpop button:hover,.pspx-mpop button:focus-visible{background:var(--surface-2)} .pspx-mpop button.danger{color:var(--bad)}
+.pspx-chk{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;font:inherit;font-size:11.5px;font-weight:650;border:1px solid;cursor:pointer;white-space:nowrap}
+.pspx-chk.bad{color:var(--bad);background:var(--bad-bg);border-color:var(--bad)} .pspx-chk.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn)} .pspx-chk.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok)} .pspx-chk.info{color:var(--info);background:var(--info-bg);border-color:var(--info)}
+.pspx-pbox{display:grid;gap:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);border-left-width:4px;font-size:12.5px;margin:8px 0;line-height:1.45}
+.pspx-pbox.bad{background:var(--bad-bg);border-color:var(--bad)} .pspx-pbox.warn{background:var(--warn-bg);border-color:var(--warn)} .pspx-pbox.ok{background:var(--ok-bg);border-color:var(--ok)} .pspx-pbox.info{background:var(--info-bg);border-color:var(--info)}
+.pspx-when{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.pspx-when.bad{background:var(--bad);color:#fff} .pspx-when.warn{background:var(--warn-bg);color:var(--warn);box-shadow:inset 0 0 0 1px var(--warn)} .pspx-when.info{background:var(--info-bg);color:var(--info)}
+.pspx-flag{font-size:11.5px;margin-top:3px;font-weight:600} .pspx-flag.bad{color:var(--bad)} .pspx-flag.warn{color:var(--warn)}
+.pspx-hist{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.04em;padding:1px 6px;border-radius:5px;background:var(--surface-3);color:var(--muted);margin-left:6px;vertical-align:1px}
+.pspx-best{display:inline-block;margin-left:6px;font-size:10px;font-weight:800;padding:1px 6px;border-radius:5px;background:var(--ok-bg);color:var(--ok)}
+.rail a .cnt.hot{background:var(--bad);animation:pspxPulse 1.6s ease-in-out infinite}
+@keyframes pspxPulse{0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}50%{box-shadow:0 0 0 5px rgba(220,38,38,0)}}
+@media (prefers-reduced-motion:reduce){.rail a .cnt.hot{animation:none}}
 @media (max-width:700px){.pspx-grid{grid-template-columns:1fr}.pspx-hrow{grid-template-columns:110px 1fr 50px}.pspx-tools input[type=search]{min-width:0;width:100%}}
 </style>
 </head>
@@ -428,6 +470,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
     <a href="#/ignored" data-r="ignored" data-tip="Emails not turned into tickets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></a>
     <a href="#/contacts" data-r="contacts" data-tip="Contacts &amp; members"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/><path d="M16 4a4 4 0 0 1 0 8M22 21c0-3-2-5.5-4.5-6.5"/></svg></a>
     <a href="#/reports" data-r="reports" data-tip="Reports"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></a>
+    <a href="#/psp?tab=due" data-r="psp" data-tip="PSP register"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="m8.5 8.5 7 7"/></svg><span class="cnt" id="cntPsp" hidden></span></a>
     <a href="#/admin" data-r="admin" data-tip="Admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
   </nav>
   <div class="main">
@@ -1822,6 +1865,7 @@ function updateBadges() {
   const unassigned = [...DB.tickets.values()].filter(t => !t.agent && t.status === 'Open' && !t.mergedInto).length;
   const c = $('#cntNew'); c.hidden = !unassigned; c.textContent = unassigned > 99 ? '99+' : unassigned;
   document.title = (unassigned ? `(${unassigned}) ` : '') + 'Sarwa Chronic';
+  if (typeof pspBadge === 'function') try { pspBadge(); } catch { }
   const n = me(); $('#meName').textContent = n || 'Set your name'; $('#meAv').replaceWith(Object.assign(avatar(n || '?', true), { id: 'meAv' }));
   drawAvail();
 }
@@ -7085,14 +7129,221 @@ function pspNext(p, today) {
 const PSP_TIMING = { overdue: ['⛔ Overdue', 'p-over'], due: ['● Issue now', 'p-due'], upcoming: ['Upcoming', 'p-ok'], nodate: ['No start date', 'p-muted'], paused: ['Paused', 'p-muted'], stopped: ['Stopped', 'p-muted'], ended: ['Ended', 'p-muted'] };
 const PSP_FLAG = { renew: '⚠ approval period ends before this date – renew / new decision', newrx: '⚠ prescription expires before this date – a new Rx is needed' };
 // the Drug Eye price and offer valid on a date; the offer applied to a quantity
-function pspPriceOf(med, onDate) { const k = pspKey(med), d = onDate || pspToday(); return PSP.prices.filter(x => pspKey(x.medicine) === k && String(x.valid_from) <= d && (!x.valid_to || String(x.valid_to) >= d)).sort((a, b) => String(b.valid_from).localeCompare(String(a.valid_from)) || b.id - a.id)[0] || null; }
+function pspPriceOf(med, onDate) { return pspPriceFor({ med, date: onDate }); }
 function pspOffer(pr, qty) {
   const q = +qty || 1, u = +pr.unit_price || 0, orig = u * q;
   if (pr.offer_kind === 'discount') return { original: orig, afterOffer: Math.round(orig * (1 - (+pr.discount_pct || 0) / 100) * 100) / 100, text: (+pr.discount_pct || 0) + '% discount' };
   if (pr.offer_kind === 'free_units') { const b = +pr.buy_qty || 1, f = +pr.free_qty || 1; const free = Math.floor(q / (b + f)) * f; return { original: orig, afterOffer: u * (q - free), text: 'buy ' + b + ' get ' + f + ' free' + (free ? '' : ' (not reached with ' + q + ')') }; }
+  if (pr.offer_kind === 'net_price' && pr.offer_price != null) return { original: orig, afterOffer: Math.round(+pr.offer_price * q * 100) / 100, text: 'offer price ' + fmtEgp(pr.offer_price) + ' / ' + (pr.unit || 'unit') };
   return { original: orig, afterOffer: orig, text: '' };
 }
-const pspOfferText = pr => !pr ? '' : pr.offer_kind === 'discount' ? pr.discount_pct + '% discount' : pr.offer_kind === 'free_units' ? 'buy ' + pr.buy_qty + ' get ' + pr.free_qty + ' free' : 'no offer';
+const pspOfferText = pr => !pr ? '' : pr.offer_kind === 'discount' ? pr.discount_pct + '% discount' : pr.offer_kind === 'free_units' ? 'buy ' + pr.buy_qty + ' get ' + pr.free_qty + ' free' : pr.offer_kind === 'net_price' ? 'offer price ' + fmtEgp(pr.offer_price) + ' / ' + (pr.unit || 'unit') : 'no offer';
+
+/* ---- prices & offers per GlobeMed item and provider, learned from the approvals, checked on every approval (6 Dec 2026) ----
+   A price line = an item (GlobeMed item code + name), its Drug Eye price per unit and the offer – for every provider or for one
+   provider – valid from a date (history kept, audit log). "What the approvals cost" is learned from the amounts already in the
+   register: per item and provider the median Drug Eye price per unit, the median price charged per unit (total claimed) and the
+   offer it means. Every approval is checked: charged more than the price list after the offer, the offer not applied, or the same
+   item cheaper at another provider → a price alarm on the approval, in its window before saving, and in Prices & offers. */
+const pspProvKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();
+const pspItemKey = (code, med) => code != null && String(code).trim() ? 'c:' + String(code).trim() : 'm:' + pspKey(med);
+const pspPlanItemKey = p => pspItemKey(p && p.item_code, p && p.medicine);
+// does a price line belong to this item? A line with a GlobeMed code belongs to that code only; otherwise the name decides (pure; tested)
+const pspLineIs = (x, code, med) => { const lc = x.item_code != null ? String(x.item_code).trim() : '', c = code != null ? String(code).trim() : ''; return lc && c ? lc === c : !!med && pspKey(x.medicine) === pspKey(med); };
+// the price line valid on a date for an item (code or name) at a provider: the provider's own line first, else the line for all
+function pspPriceFor(q) {
+  const d = q.date || pspToday(), k = pspKey(q.med), c = q.code != null ? String(q.code).trim() : '', pv = pspProvKey(q.provider);
+  const L = PSP.prices.filter(x => (pspLineIs(x, c, q.med) || (!k && c && String(x.item_code || '').trim() === c)) && String(x.valid_from) <= d && (!x.valid_to || String(x.valid_to) >= d) && (!x.provider || (pv && pspProvKey(x.provider) === pv)));
+  return L.sort((a, b) => (b.provider ? 1 : 0) - (a.provider ? 1 : 0) || String(b.valid_from).localeCompare(String(a.valid_from)) || b.id - a.id)[0] || null;
+}
+const pspMedian = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+// what the approvals really cost, per item and provider (pure; tested)
+function pspBench(issues, money, planOf, since) {
+  const M = new Map();
+  for (const i of issues) {
+    if (since && String(i.issue_date) < since) continue;
+    const m = money.get(i.id), p = planOf(i); if (!m || !p) continue; const q = +i.qty || +p.qty || 1;
+    const o = +m.original_price > 0 ? m.original_price / q : null, c = +m.total_claimed > 0 ? m.total_claimed / q : null; if (!o && !c) continue;
+    const key = pspPlanItemKey(p), pv = pspProvKey(i.provider || p.provider), d = String(i.issue_date || '');
+    let it = M.get(key); if (!it) M.set(key, it = { key, code: p.item_code || '', med: p.medicine, unit: i.qty_type || p.qty_type || 'Box', byProv: new Map(), o: [], c: [], n: 0 });
+    it.n++; if (o) it.o.push(o); if (c) it.c.push(c);
+    let b = it.byProv.get(pv); if (!b) it.byProv.set(pv, b = { provider: i.provider || p.provider || '', o: [], c: [], n: 0, first: d, last: d });
+    b.n++; if (o) b.o.push(o); if (c) b.c.push(c); if (d > b.last) b.last = d; if (d && d < b.first) b.first = d;
+  }
+  for (const it of M.values()) {
+    it.unitOrig = pspMedian(it.o); it.unitPaid = pspMedian(it.c);
+    for (const b of it.byProv.values()) { b.unitOrig = pspMedian(b.o); b.unitPaid = pspMedian(b.c); b.offerPct = b.unitOrig && b.unitPaid ? Math.max(0, Math.round((1 - b.unitPaid / b.unitOrig) * 1000) / 10) : null; }
+    it.best = [...it.byProv.values()].filter(b => b.unitPaid && b.n >= 2).sort((a, b) => a.unitPaid - b.unitPaid)[0] || null;
+  }
+  return M;
+}
+function pspBenchNow() { if (PSP.benchAt !== PSP.at) { PSP.benchAt = PSP.at; PSP.bench = pspBench(PSP.issues, PSP.money, pspPlanOf, pspAddDays(pspToday(), -400)); } return PSP.bench || new Map(); }
+// is this approval priced right? (pure; tested) → { level: none | ok | info | warn | bad, notes: [{ lv, t }], over: EGP too much, expected }
+function pspPriceCheck(i, p, m, bench, priceFor) {
+  const out = { level: 'none', notes: [], over: 0, expected: null };
+  if (!i || !p || !m) return out;
+  const q = +i.qty || +p.qty || 1, unitName = i.qty_type || p.qty_type || 'unit';
+  const charged = +m.total_claimed > 0 ? +m.total_claimed : null, orig = +m.original_price > 0 ? +m.original_price : null;
+  if (charged == null && orig == null) return out; out.level = 'ok';
+  const R = { ok: 0, info: 1, warn: 2, bad: 3 };
+  // over = the EGP too much of the most serious note (an offer not applied wins over "cheaper elsewhere")
+  const add = (lv, t, over) => { const o = over > 0 ? Math.round(over) : 0; if (R[lv] > R[out.level]) { out.level = lv; out.over = o; } else if (R[lv] === R[out.level]) out.over = Math.max(out.over, o); out.notes.push({ lv, t }); };
+  const prov = i.provider || p.provider || '';
+  const pr = priceFor ? priceFor({ code: p.item_code, med: p.medicine, provider: prov, date: i.issue_date }) : null;
+  if (pr) {
+    const of = pspOffer(pr, q); out.expected = of.afterOffer;
+    if (orig != null && of.original > 0 && orig > of.original * 1.02 + 1) add('warn', 'Drug Eye price on the approval ' + fmtEgp(orig) + ' – the price list says ' + fmtEgp(of.original) + ' for ' + q + ' ' + unitName);
+    if (charged != null && of.afterOffer > 0 && charged > of.afterOffer * 1.02 + 1) {
+      const noOffer = pr.offer_kind !== 'none' && of.original > 0 && charged >= of.original * 0.99;
+      add('bad', (noOffer ? 'Offer not applied' : 'Charged more than the offer') + ': ' + fmtEgp(charged) + ' for ' + q + ' ' + unitName + ' – with ' + (pspOfferText(pr) === 'no offer' ? 'the price list' : pspOfferText(pr)) + (pr.provider ? ' at ' + pr.provider : '') + ' it should be ' + fmtEgp(of.afterOffer) + ' (' + fmtEgp(Math.round(charged - of.afterOffer)) + ' EGP more)', charged - of.afterOffer);
+    }
+  }
+  const B = bench ? bench.get(pspPlanItemKey(p)) : null;
+  if (B && charged != null) {
+    const unit = charged / q, pv = pspProvKey(prov), own = B.byProv.get(pv);
+    if (!pr && own && own.n >= 2 && own.offerPct >= 3 && orig != null && charged >= orig * 0.99) add('bad', 'Offer not applied: ' + (own.provider || prov) + ' usually gives ' + own.offerPct + '% off Drug Eye (' + fmtEgp(Math.round(own.unitPaid)) + ' / ' + unitName + ', ' + own.n + ' approvals) – this one is the full price', charged - own.unitPaid * q);
+    else if (!pr && own && own.n >= 3 && own.unitPaid && unit > own.unitPaid * 1.05) add('warn', 'Higher than usual at ' + (own.provider || prov) + ': ' + fmtEgp(Math.round(unit)) + ' / ' + unitName + ' – usually ' + fmtEgp(Math.round(own.unitPaid)) + ' (' + own.n + ' approvals)', (unit - own.unitPaid) * q);
+    const best = B.best;
+    if (best && pspProvKey(best.provider) !== pv && unit > best.unitPaid * 1.05) add('warn', 'Cheaper at ' + best.provider + ': ' + fmtEgp(Math.round(best.unitPaid)) + ' / ' + unitName + (best.offerPct ? ' (offer ' + best.offerPct + '% off Drug Eye)' : '') + ' – this approval ' + fmtEgp(Math.round(unit)) + ' / ' + unitName + ' (' + fmtEgp(Math.round((unit - best.unitPaid) * q)) + ' EGP more)', (unit - best.unitPaid) * q);
+  }
+  return out;
+}
+const PSP_PCHK = { bad: ['⛔ Price alarm', 'bad'], warn: ['⚠ Check price', 'warn'], info: ['ℹ Price note', 'info'], ok: ['✓ Price OK', 'ok'] };
+const pspPriceChip = (c, onClick) => c && PSP_PCHK[c.level] ? el('button', { type: 'button', class: 'pspx-chk ' + PSP_PCHK[c.level][1], title: c.notes.map(n => n.t).join('\n') || 'Charged as the price list / the usual price', onclick: onClick || null }, PSP_PCHK[c.level][0] + (c.over ? ' +' + fmtEgp(c.over) : '')) : null;
+const pspPriceBox = c => !c || c.level === 'none' ? null : el('div', { class: 'pspx-pbox ' + c.level }, el('b', {}, c.level === 'bad' ? '⛔ Price alarm – check before you continue' : c.level === 'warn' ? '⚠ Check the price' : c.level === 'ok' ? '✓ The price matches the price list / what the approvals usually cost' : 'ℹ Price note'), c.notes.map(n => el('div', {}, (n.lv === 'bad' ? '⛔ ' : n.lv === 'warn' ? '⚠ ' : 'ℹ ') + n.t)));
+// the price alarms of the last N days (managers)
+function pspPriceAlarms(days) {
+  if (!pspMoneyOk()) return []; const since = pspAddDays(pspToday(), -(days || 180)); const bench = pspBenchNow();
+  return PSP.issues.filter(i => String(i.issue_date) >= since).map(i => { const p = pspPlanOf(i) || {}; return { i, p, c: pspPriceCheck(i, p, PSP.money.get(i.id), bench, pspPriceFor) }; })
+    .filter(x => x.c.level === 'bad' || x.c.level === 'warn').sort((a, b) => (b.c.level === 'bad') - (a.c.level === 'bad') || b.c.over - a.c.over);
+}
+// price lines suggested from the approvals – items / providers without a price line yet (pure; tested)
+function pspLearnedLines(bench, hasLine) {
+  const out = [];
+  for (const it of bench.values()) for (const b of it.byProv.values()) {
+    if (!b.unitOrig || hasLine(it, b)) continue; const pct = b.offerPct != null && b.offerPct >= 1 ? b.offerPct : 0;
+    out.push({ item_code: it.code || null, medicine: it.med, provider: b.provider || null, unit: it.unit || 'Box', unit_price: Math.round(b.unitOrig * 100) / 100, offer_kind: pct ? 'discount' : 'none', discount_pct: pct || null,
+      valid_from: b.first || pspToday(), source: 'learned', note: 'learned from ' + b.n + ' approval(s)' + (b.unitPaid ? ' – median ' + fmtEgp(Math.round(b.unitPaid)) + ' charged per ' + (it.unit || 'unit') : ''), n: b.n });
+  }
+  return out.sort((a, b) => b.n - a.n);
+}
+/* ---- due: which approvals must be issued today / this month, and the plans whose dates need a look (pure; tested) ---- */
+function pspDueBuckets(rows, today) {
+  const B = { overdue: [], today: [], now: [], month: [], ended: [], ending: [], nodate: [], check: [] }; const mon = today.slice(0, 7);
+  for (const x of rows) {
+    const { p, N } = x; if (p.status !== 'active') continue;
+    if (!N.due) B.nodate.push(x); else if (N.due < today) B.overdue.push(x); else if (N.due === today) B.today.push(x); else if (N.askBy && N.askBy <= today) B.now.push(x); else if (N.due.slice(0, 7) === mon) B.month.push(x);
+    if (p.end_date && p.end_date < today) B.ended.push(x); else if (p.end_date && (p.end_date.slice(0, 7) === mon || (N.due && N.due > p.end_date))) B.ending.push(x);
+    if (p.start_date && p.end_date && p.end_date < p.start_date) B.check.push(x);
+  }
+  return B;
+}
+const pspWhen = (N, today) => !N.due ? ['No date', 'info'] : N.due < today ? [Math.round((pspD(today) - pspD(N.due)) / 864e5) + ' day(s) late', 'bad'] : N.due === today ? ['Issue today', 'bad'] : N.askBy && N.askBy <= today ? ['Issue now · in ' + N.daysLeft + ' d', 'warn'] : ['In ' + N.daysLeft + ' day(s)', 'info'];
+function pspAlarmBar(B, alarms, go) {
+  const card = (n, label, tone, onClick) => n ? el('button', { type: 'button', class: 'pspx-alarm ' + tone, onclick: onClick }, el('b', {}, n), el('span', {}, label)) : null;
+  const L = [card(B.today.length, 'due today – issue the approval today', 'bad', () => go('due', 'today')), card(B.overdue.length, 'overdue – the due date has passed', 'bad', () => go('due', 'overdue')),
+    card(B.now.length, 'to issue now (due within ' + pspCfg().leadDays + ' working days)', 'warn', () => go('due', 'now')), card(B.month.length, 'more due later this month', 'info', () => go('due', 'month')),
+    card(B.ended.length + B.ending.length, 'approval period ended / ending – renew or end the plan', 'warn', () => go('due', 'ending')),
+    card(alarms.filter(x => x.c.level === 'bad').length, 'price alarm(s) – offer not applied / charged more', 'bad', () => go('prices', 'alarms')),
+    card(alarms.filter(x => x.c.level === 'warn').length, 'approval(s) cheaper at another provider', 'warn', () => go('prices', 'alarms'))].filter(Boolean);
+  return L.length ? el('div', { class: 'pspx-alarms', role: 'status' }, L) : el('div', { class: 'pspx-alarms' }, el('div', { class: 'pspx-alarm ok' }, el('b', {}, '✓'), el('span', {}, 'Nothing due today, nothing overdue')));
+}
+// the PSP icon in the left rail: approvals to issue now (overdue + today + within the lead time)
+let PSP_BADGE_AT = 0;
+function pspBadge() {
+  const c = document.getElementById('cntPsp'); if (!c || typeof SB === 'undefined' || !SB || !me()) return;
+  const show = () => { const B = pspDueBuckets(PSP.plans.map(p => ({ p, N: pspNext(p) })), pspToday()); const n = B.overdue.length + B.today.length + B.now.length; c.hidden = !n; c.textContent = n > 99 ? '99+' : String(n);
+    c.classList.toggle('hot', B.today.length + B.overdue.length > 0); c.parentElement.dataset.tip = 'PSP register – ' + B.today.length + ' due today · ' + B.overdue.length + ' overdue · ' + B.now.length + ' to issue now'; };
+  if (PSP.at && Date.now() - PSP.at < 300000) return show();
+  if (Date.now() - PSP_BADGE_AT < 300000) return; PSP_BADGE_AT = Date.now(); pspLoad(true).then(show, () => { });
+}
+// a small "⋯" menu (fixed position so a scrolling table does not cut it)
+function pspMenu(items) {
+  const pop = el('div', { class: 'pspx-mpop' }); const sum = el('summary', { title: 'More', 'aria-label': 'More actions' }, '⋯'); const d = el('details', { class: 'pspx-menu' }, sum, pop);
+  pop.append(...items.filter(Boolean).map(([label, fn, cls]) => el('button', { type: 'button', class: cls || '', onclick: () => { d.open = false; fn(); } }, label)));
+  d.addEventListener('toggle', () => { if (!d.open) return; document.querySelectorAll('details.pspx-menu[open]').forEach(x => { if (x !== d) x.open = false; }); const r = sum.getBoundingClientRect(); pop.style.top = Math.min(window.innerHeight - 260, r.bottom + 4) + 'px'; pop.style.left = Math.max(8, r.right - 210) + 'px'; });
+  return d;
+}
+document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('details.pspx-menu')) document.querySelectorAll('details.pspx-menu[open]').forEach(x => { x.open = false; }); });
+const pspT = (heads, rows, empty) => el('div', { class: 'pspx-tw' }, el('table', { class: 'pspx-t' }, el('thead', {}, el('tr', {}, heads.map(h => Array.isArray(h) ? el('th', { class: h[1] }, h[0]) : el('th', {}, h)))),
+  el('tbody', {}, rows.length ? rows : el('tr', {}, el('td', { colspan: heads.length, class: 'pspx-empty' }, empty || 'Nothing here.')))));
+function pspPriceCheckDialog(i, c) {
+  const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id) || {};
+  openDialog('Price check – ' + i.wa_code + ' · approval ' + i.approval_no, [el('div', { class: 'small muted', dir: 'auto' }, (p.medicine || '') + ' · ' + (i.qty ?? '') + ' ' + (i.qty_type || '') + ' · ' + (i.provider || p.provider || '') + ' · ' + dmy(i.issue_date)),
+    el('div', { class: 'g2' }, el('div', {}, el('div', { class: 'small muted' }, 'Drug Eye (original)'), el('b', {}, fmtEgp(m.original_price))), el('div', {}, el('div', { class: 'small muted' }, 'Charged (total claimed)'), el('b', {}, fmtEgp(m.total_claimed))),
+      el('div', {}, el('div', { class: 'small muted' }, 'Net (risk net)'), el('b', {}, fmtEgp(m.net))), el('div', {}, el('div', { class: 'small muted' }, 'Expected with the price list'), el('b', {}, c.expected != null ? fmtEgp(c.expected) : '— no price line'))), pspPriceBox(c)],
+    [el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); pspPriceDialog({ medicine: p.medicine, item_code: p.item_code, provider: i.provider || p.provider }); } }, 'Price list for this item'), el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); pspMoneyDialog(i); } }, 'Correct the amounts'), el('button', { class: 'btn primary', type: 'button', onclick: closeDialog }, 'Close')], 'min(680px,calc(100vw - 24px))');
+}
+// the Prices & offers tab
+function pspPricesView(match, pfilter, setP) {
+  const today = pspToday(), bench = pspBenchNow(), mon = n => n == null ? '—' : fmtEgp(Math.round(n * 100) / 100);
+  const cur = PSP.prices.filter(x => String(x.valid_from) <= today && (!x.valid_to || String(x.valid_to) >= today));
+  const items = new Map(); const addItem = (code, med) => { const k = pspItemKey(code, med); if (!items.has(k)) items.set(k, { k, code: code ? String(code).trim() : '', med, plans: 0 }); return items.get(k); };
+  for (const p of PSP.plans) if (p.status === 'active') addItem(p.item_code, p.medicine).plans++;
+  for (const x of cur) addItem(x.item_code, x.medicine);
+  const linesOf = it => cur.filter(x => pspLineIs(x, it.code, it.med));
+  const alarms = pspPriceAlarms(180); const learned = pspLearnedLines(bench, (it, b) => PSP.prices.some(x => pspLineIs(x, it.code, it.med) && (!x.provider || pspProvKey(x.provider) === pspProvKey(b.provider))));
+  const noCode = [...new Map(PSP.plans.filter(p => p.status !== 'removed' && !(p.item_code && String(p.item_code).trim())).map(p => [pspKey(p.medicine), p.medicine])).values()];
+  const F = { list: ['💲 Price list', items.size], alarms: ['⛔ Price alarms', alarms.length], bench: ['📈 What the approvals cost', bench.size], link: ['🔗 Link to GlobeMed items', noCode.length] };
+  const bar = el('div', { class: 'pspx-tbar' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Prices' }, Object.entries(F).map(([k, [l, n]]) => el('button', { type: 'button', class: k === pfilter ? 'on' : '', onclick: () => setP(k) }, l, el('span', { class: 'pspx-n' }, n)))),
+    el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPriceDialog({}) }, '+ Price / offer'),
+    learned.length ? el('button', { class: 'btn sm', type: 'button', title: 'Price lines for the items / providers that have none, from the amounts of their approvals', onclick: () => pspLearnDialog(learned) }, '✨ Create from the approvals (' + learned.length + ')') : null);
+  const itemCell = (code, med) => el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: med || '' }, med || '—'), el('div', { class: 'pspx-sub pspx-mono' }, code ? 'GlobeMed ' + code : 'no item code'));
+  let content;
+  if (pfilter === 'alarms') {
+    content = pspT(['Approval', 'Item', 'Provider', ['Charged', 'num'], ['Expected / best', 'num'], 'What is wrong', ''], alarms.filter(x => match(x.p.medicine, x.p.member_name, x.i.provider, x.i.approval_no)).map(({ i, p, c }) => { const m = PSP.money.get(i.id) || {};
+      return el('tr', { class: c.level === 'bad' ? 'alarm' : '' }, el('td', {}, el('div', { class: 'pspx-code' }, i.wa_code), el('div', { class: 'pspx-sub pspx-mono' }, i.approval_no + ' · ' + dmy(i.issue_date))), itemCell(p.item_code, p.medicine), el('td', { dir: 'auto' }, el('div', { class: 'pspx-main' }, i.provider || p.provider || '')),
+        el('td', { class: 'num' }, el('div', { class: 'pspx-main' }, fmtEgp(m.total_claimed)), el('div', { class: 'pspx-sub' }, (i.qty ?? '') + ' ' + (i.qty_type || ''))), el('td', { class: 'num' }, c.expected != null ? fmtEgp(c.expected) : '—', c.over ? el('div', { class: 'pspx-sub', style: 'color:var(--bad);font-weight:700' }, '+' + fmtEgp(c.over) + ' EGP') : null),
+        el('td', { class: 'small', style: 'max-width:420px' }, c.notes.filter(n => n.lv !== 'info').map(n => el('div', {}, (n.lv === 'bad' ? '⛔ ' : '⚠ ') + n.t))), el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm', type: 'button', onclick: () => pspPriceCheckDialog(i, c) }, 'Open'))); }), 'No price alarm in the last 180 days. 👍');
+  } else if (pfilter === 'bench') {
+    const rowsB = []; for (const it of [...bench.values()].sort((a, b) => b.n - a.n)) { if (!match(it.med, it.code)) continue; const provs = [...it.byProv.values()].sort((a, b) => (a.unitPaid || 9e9) - (b.unitPaid || 9e9));
+      provs.forEach((b, k) => rowsB.push(el('tr', {}, k === 0 ? itemCell(it.code, it.med) : el('td', {}), el('td', { dir: 'auto' }, el('span', { class: 'pspx-main' }, b.provider || '—'), it.best && b === it.best && it.byProv.size > 1 ? el('span', { class: 'pspx-best' }, 'BEST') : null),
+        el('td', { class: 'num' }, b.n), el('td', { class: 'num' }, mon(b.unitOrig)), el('td', { class: 'num' }, el('b', {}, mon(b.unitPaid))), el('td', { class: 'num' }, b.offerPct != null ? b.offerPct + '%' : '—'), el('td', {}, dmy(b.last)),
+        el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPriceDialog({ medicine: it.med, item_code: it.code, provider: b.provider, unit: it.unit, unit_price: b.unitOrig ? Math.round(b.unitOrig * 100) / 100 : '', discount_pct: b.offerPct || '' }) }, 'Make price line'))))); }
+    content = [el('p', { class: 'small muted' }, 'From the amounts in the register (last 13 months): per item and provider, the median Drug Eye price per unit and the median charged per unit (total claimed). The offer = how much below Drug Eye it was charged. Link the medicines to their GlobeMed item so the same item written differently is counted together.'),
+      pspT(['Item', 'Provider', ['Approvals', 'num'], ['Drug Eye / unit', 'num'], ['Charged / unit', 'num'], ['Offer', 'num'], 'Last', ''], rowsB, 'No approvals with amounts yet.')];
+  } else if (pfilter === 'link') {
+    const box = el('div', {}, el('p', { class: 'small muted' }, 'Loading the GlobeMed list…'));
+    loadMedCat().then(() => box.replaceChildren(el('p', { class: 'small muted' }, 'Choose the GlobeMed item of each medicine in the register. Saved on every plan with that medicine (audit log) – prices, alarms and “what the approvals cost” then use the item code.'),
+      pspT(['Medicine in the register', 'Plans', 'GlobeMed item', ''], noCode.filter(m => match(m)).map(med => { const sug = medSearch(med, 6); const sel = el('select', { style: 'max-width:420px' }, opt('', '— choose —', sug[0] ? String(sug[0].med_code) : ''), sug.filter(s => s.med_code != null && String(s.med_code).trim()).map(s => opt(String(s.med_code), s.med_code + ' · ' + s.med_desc + (s.members ? ' (' + s.members.toLocaleString() + ' members)' : ''), sug[0] ? String(sug[0].med_code) : '')));
+        const n = PSP.plans.filter(p => pspKey(p.medicine) === pspKey(med) && p.status !== 'removed');
+        return el('tr', {}, el('td', { dir: 'auto' }, el('div', { class: 'pspx-main' }, med)), el('td', { class: 'num' }, n.length), el('td', {}, sel), el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => { if (!sel.value) return toast('Choose the item'); ev.target.disabled = true;
+          try { for (const p of n) await pspUpdate('psp_plan', p.id, { item_code: sel.value }); await pspLoad(true); toast(med + ' → GlobeMed ' + sel.value + ' (' + n.length + ' plan(s))'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Save'))); }), 'Every medicine has its GlobeMed item code. 👍')),
+      x => box.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'GlobeMed list not available: ' + x.message)));
+    content = box;
+  } else {
+    const rowsL = [];
+    for (const it of [...items.values()].sort((a, b) => b.plans - a.plans || String(a.med).localeCompare(String(b.med)))) {
+      if (!match(it.med, it.code)) continue; const L = linesOf(it); const B = bench.get(it.k);
+      const said = b => b ? el('div', {}, el('b', {}, mon(b.unitPaid)), el('div', { class: 'pspx-sub' }, (b.offerPct ? b.offerPct + '% off · ' : '') + b.n + ' approval(s)' + (B && B.best && b === B.best && B.byProv.size > 1 ? ' · best' : ''))) : el('span', { class: 'pspx-sub' }, '—');
+      if (!L.length) { rowsL.push(el('tr', {}, itemCell(it.code, it.med), el('td', {}, el('span', { class: 'pspx-sub' }, 'every provider')), el('td', { class: 'num' }, el('span', { class: 'pill p-due' }, 'no price')), el('td', {}, '—'), el('td', { class: 'num' }, '—'),
+        el('td', { class: 'num' }, B ? said(B.best || [...B.byProv.values()][0]) : el('span', { class: 'pspx-sub' }, 'no amounts yet')), el('td', { class: 'num' }, it.plans), el('td', {}, '—'),
+        el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPriceDialog({ medicine: it.med, item_code: it.code }) }, 'Set price')))); continue; }
+      for (const x of L) { const of = pspOffer(x, 1); const b = B && (x.provider ? B.byProv.get(pspProvKey(x.provider)) : B.best);
+        rowsL.push(el('tr', {}, itemCell(x.item_code || it.code, x.medicine), el('td', { dir: 'auto' }, x.provider ? el('span', { class: 'pspx-main' }, x.provider) : el('span', { class: 'pspx-sub' }, 'every provider')),
+          el('td', { class: 'num' }, el('b', {}, fmtEgp(x.unit_price)), el('div', { class: 'pspx-sub' }, 'per ' + x.unit)), el('td', {}, el('span', { class: 'pill ' + (x.offer_kind === 'none' ? 'p-muted' : 'p-ok') }, pspOfferText(x)), x.source === 'learned' ? el('div', { class: 'pspx-sub' }, '✨ learned') : null),
+          el('td', { class: 'num' }, el('b', {}, fmtEgp(of.afterOffer))), el('td', { class: 'num' }, said(b)), el('td', { class: 'num' }, it.plans), el('td', { class: 'small' }, dmy(x.valid_from) + ' →', el('div', { class: 'pspx-sub' }, x.valid_to ? dmy(x.valid_to) : 'open')),
+          el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm', type: 'button', onclick: () => pspPriceDialog({ line: x }) }, 'Update'), pspMenu([['History of this item', () => pspPriceHistory(x)], ['End this price today', async () => { if (!confirm('End this price line today? It stays in the history.')) return; try { await pspUpdate('psp_price', x.id, { valid_to: today }); await pspLoad(true); pspRedraw(); toast('Price line ended'); } catch (e) { toast(e.message); } }, 'danger']])))); }
+    }
+    content = [el('p', { class: 'small muted' }, 'One line per item (GlobeMed item code + name) and provider: the Drug Eye price per unit and the offer. A change is a new line from its date – the old one stays for the past approvals (audit log). Every approval is checked against it; without a line, against what the approvals of that item usually cost.'),
+      pspT(['Item', 'Provider', ['Drug Eye', 'num'], 'Offer', ['After offer / unit', 'num'], ['Approvals say / unit', 'num'], ['Plans', 'num'], 'Valid', ''], rowsL, 'No items yet.')];
+  }
+  return [bar, ...[].concat(content)];
+}
+function pspPriceHistory(x) {
+  const H = PSP.prices.filter(y => pspLineIs(y, x.item_code, x.medicine)).sort((a, b) => String(b.valid_from).localeCompare(String(a.valid_from)) || b.id - a.id);
+  openDialog('Price history – ' + x.medicine, [pspT(['From', 'Until', 'Provider', ['Drug Eye', 'num'], 'Offer', 'Note'], H.map(h => el('tr', {}, el('td', {}, dmy(h.valid_from)), el('td', {}, h.valid_to ? dmy(h.valid_to) : 'open'), el('td', {}, h.provider || 'every provider'), el('td', { class: 'num' }, fmtEgp(h.unit_price) + ' / ' + h.unit), el('td', {}, pspOfferText(h)), el('td', { class: 'small' }, h.note || ''))))],
+    [el('button', { class: 'btn primary', type: 'button', onclick: closeDialog }, 'Close')], 'min(820px,calc(100vw - 24px))');
+}
+function pspLearnDialog(list) {
+  const rows = list.map(x => ({ x, c: el('input', { type: 'checkbox', checked: x.n >= 2 }) }));
+  openDialog('✨ Price lines from the approvals', [el('p', { class: 'small muted' }, 'For each item and provider without a price line: the median Drug Eye price per unit and the offer it was charged with. Ticked lines are saved (marked “learned”, valid from the first approval) – correct any of them later with Update. Lines from one approval only are not ticked.'),
+    pspT(['', 'Item', 'Provider', ['Drug Eye / unit', 'num'], 'Offer', ['Approvals', 'num'], 'From'], rows.map(({ x, c }) => el('tr', {}, el('td', {}, c), el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, x.medicine), el('div', { class: 'pspx-sub pspx-mono' }, x.item_code ? 'GlobeMed ' + x.item_code : 'no item code')), el('td', { dir: 'auto' }, x.provider || 'every provider'),
+      el('td', { class: 'num' }, fmtEgp(x.unit_price) + ' / ' + x.unit), el('td', {}, pspOfferText(x)), el('td', { class: 'num' }, x.n), el('td', {}, dmy(x.valid_from)))))],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+      const pick = rows.filter(r => r.c.checked).map(({ x }) => { const { n, ...v } = x; return v; }); if (!pick.length) return toast('Nothing ticked'); ev.target.disabled = true;
+      const { error } = await SB.from('psp_price').insert(pick); if (error) { ev.target.disabled = false; return toast(error.message); } await pspLoad(true); closeDialog(); toast(pick.length + ' price line(s) saved'); pspRedraw(); } }, 'Save ticked lines')], 'min(980px,calc(100vw - 24px))');
+}
 
 // ---- the WhatsApp message for the provider's group (Arabic; the code lets the provider's reply be matched) ----
 function pspWaText(i, p) {
@@ -7297,9 +7548,14 @@ function pspIssueDialog(plan, preset) {
   const calcDue = () => { f.next_due.value = pspAddDays(f.issue_date.value, (+plan.days_per_issue || 30) * (+f.months.value || 1)); };
   f.issue_date.oninput = calcDue; f.months.oninput = calcDue; calcDue();
   // money: from the EOB (total claimed / net) and the price list (Drug Eye price, offer) – shown only to Senior / Supervisor / Admin
-  const pr = mgr ? pspPriceOf(plan.medicine, f.issue_date.value) : null; const of = pr ? pspOffer(pr, f.qty.value) : null;
+  const pr = mgr ? pspPriceFor({ code: plan.item_code, med: plan.medicine, provider: f.provider.value, date: f.issue_date.value }) : null; const of = pr ? pspOffer(pr, f.qty.value) : null;
   const m = { original_price: el('input', { type: 'number', step: 'any', value: of ? of.original : '' }), total_claimed: el('input', { type: 'number', step: 'any', value: e.totalApproved ?? e.totalClaimed ?? (of ? of.afterOffer : '') }),
     net: el('input', { type: 'number', step: 'any', value: e.netAmount ?? '' }), offer: el('input', { type: 'text', value: of ? of.text : '' }) };
+  // price alarm while typing: charged more than the price list after the offer, offer not applied, or cheaper at another provider
+  const pbox = el('div'); const numv = x => x.value === '' ? null : +x.value;
+  const pcheck = () => mgr ? pspPriceCheck({ id: 0, qty: +f.qty.value || plan.qty, qty_type: f.qty_type.value, provider: f.provider.value.trim() || plan.provider, issue_date: f.issue_date.value }, plan, { original_price: numv(m.original_price), total_claimed: numv(m.total_claimed) }, pspBenchNow(), pspPriceFor) : { level: 'none', notes: [] };
+  const pdraw = () => pbox.replaceChildren(pspPriceBox(pcheck()) || '');
+  if (mgr) { for (const x of [m.original_price, m.total_claimed, f.qty, f.provider, f.issue_date]) x.addEventListener('input', pdraw); f.qty_type.addEventListener('change', pdraw); pdraw(); }
   const upInfo = el('div', { class: 'small' });
   const upBtn = el('button', { class: 'btn primary', type: 'button', onclick: () => { const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', onchange: async ev => {
     const file = ev.target.files[0]; if (!file) return; upInfo.replaceChildren('Reading ' + file.name + '…');
@@ -7308,7 +7564,7 @@ function pspIssueDialog(plan, preset) {
       if (!R.e) { upInfo.replaceChildren(el('span', { style: 'color:#8a5200' }, '📎 ' + file.name + ' is kept with the approval – it is not a GlobeMed EOB, type the details.')); return; }
       e = R.e; const it = (e.items || [])[0] || {};
       if (e.approval) f.approval_no.value = e.approval; if (e.date && dmyDate(e.date)) f.issue_date.value = pspIso(dmyDate(e.date)); if (it.qtyApproved) f.qty.value = it.qtyApproved; if (e.provider) f.provider.value = e.provider; calcDue();
-      if (mgr) { if (e.totalClaimed != null && !m.original_price.value) m.original_price.value = e.totalClaimed; if (e.totalApproved != null) m.total_claimed.value = e.totalApproved; if (e.netAmount != null) m.net.value = e.netAmount; }
+      if (mgr) { if (e.totalClaimed != null && !m.original_price.value) m.original_price.value = e.totalClaimed; if (e.totalApproved != null) m.total_claimed.value = e.totalApproved; if (e.netAmount != null) m.net.value = e.netAmount; pdraw(); }
       const good = R.checks.every(c => c.ok);
       upInfo.replaceChildren(el('div', { class: 'slabox', style: 'display:grid;gap:3px;border-left:4px solid ' + (good ? '#2f8a4f' : '#c98a00') }, el('b', {}, '📄 ' + file.name + ' – approval ' + (e.approval || '?') + (e.date ? ' · ' + e.date : '') + (e.provider ? ' · ' + e.provider : '')),
         R.checks.map(c => el('div', { style: 'color:' + (c.ok ? '#2f8a4f' : '#8a5200') }, (c.ok ? '✓ ' : '⚠ ') + c.text)),
@@ -7324,13 +7580,15 @@ function pspIssueDialog(plan, preset) {
     el('div', { class: 'g2' }, el('label', {}, 'Approval no. (PSP Approved / SSNBR)', f.approval_no), el('label', {}, 'Approval date', f.issue_date), el('label', {}, 'Quantity', f.qty), el('label', {}, 'Quantity type', f.qty_type),
       el('label', {}, 'Months this approval covers', f.months), el('label', {}, 'Provider', f.provider), el('label', {}, 'Next approval due', f.next_due)),
     mgr ? el('div', { class: 'g2', style: 'border-top:1px solid var(--line);padding-top:8px' }, el('label', {}, 'Original price – Drug Eye (EGP)', m.original_price), el('label', {}, 'Total claimed after the offer (EGP)', m.total_claimed),
-      el('label', {}, 'Net – risk net (EGP)', m.net), el('label', {}, 'Offer', m.offer), el('div', { class: 'small muted' }, pr ? 'Price list: ' + fmtEgp(pr.unit_price) + ' per ' + pr.unit + ' · ' + pspOfferText(pr) : 'No price for this medicine in the price list – enter the Drug Eye price.'))
+      el('label', {}, 'Net – risk net (EGP)', m.net), el('label', {}, 'Offer', m.offer), el('div', { class: 'small muted' }, pr ? 'Price list' + (pr.provider ? ' at ' + pr.provider : '') + ': ' + fmtEgp(pr.unit_price) + ' per ' + pr.unit + ' · ' + pspOfferText(pr) : 'No price for this medicine in the price list – enter the Drug Eye price.'))
       : el('div', { class: 'small muted' }, e.approval ? 'The amounts on the EOB are saved for the managers.' : ''),
+    mgr ? pbox : null,
     files.length ? el('div', { class: 'small' }, el('b', {}, 'Files this approval is based on'), fileBoxes.map(({ a, c }) => el('label', { class: 'row', style: 'gap:6px' }, c, a.name))) : null],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
       const no = f.approval_no.value.replace(/\D/g, ''); if (!/^\d{5,14}$/.test(no)) return toast('Approval number: digits only (5–14)');
       if (PSP.issues.some(x => String(x.approval_no) === no)) return toast('Approval ' + no + ' is already in the register');
       if (e.member && String(e.member).replace(/\D/g, '') !== String(plan.member) && !confirm('The approval PDF is for card ' + e.member + ', this plan is card ' + plan.member + '. Save it on this plan anyway?')) return;
+      { const c = pcheck(); if (c.level === 'bad' && !confirm('⛔ Price alarm\n\n' + c.notes.filter(x => x.lv === 'bad').map(x => x.t).join('\n') + '\n\nSave this approval anyway?')) return; }
       ev.target.disabled = true;
       try {
         const row = { plan_id: plan.id, ticket: preset.ticket || plan.ticket || null, approval_no: no, issue_date: f.issue_date.value, qty: +f.qty.value || plan.qty, qty_type: f.qty_type.value, months: +f.months.value || 1,
@@ -7369,37 +7627,66 @@ function pspEobLine(t, e) {
   pspLoad().then(draw, () => box.replaceChildren(el('span', { class: 'muted' }, 'PSP register not available'))); return box;
 }
 
-// ---- price list (Senior / Supervisor / Admin) ----
-function pspPriceDialog(medicine) {
-  const cur = medicine ? pspPriceOf(medicine) : null;
-  const f = { medicine: el('input', { type: 'text', value: medicine || '', dir: 'auto', list: 'pspMeds' }), unit_price: el('input', { type: 'number', step: 'any', min: 0, value: cur ? cur.unit_price : '' }), unit: el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, cur ? cur.unit : 'Box'))),
-    offer_kind: el('select', {}, opt('none', 'No offer', cur && cur.offer_kind), opt('discount', 'Direct discount %', cur && cur.offer_kind), opt('free_units', 'Free units (buy X get Y)', cur && cur.offer_kind)),
-    discount_pct: el('input', { type: 'number', step: 'any', min: 0, max: 100, value: cur ? cur.discount_pct ?? '' : '' }), buy_qty: el('input', { type: 'number', min: 1, value: cur ? cur.buy_qty ?? '' : '' }), free_qty: el('input', { type: 'number', min: 1, value: cur ? cur.free_qty ?? '' : '' }),
-    valid_from: el('input', { type: 'date', value: pspToday() }), valid_to: el('input', { type: 'date', value: '' }), note: el('input', { type: 'text', value: '' }) };
-  const dl = el('datalist', { id: 'pspMeds' }, [...new Set(PSP.plans.map(p => p.medicine))].sort().map(x => el('option', { value: x })));
-  openDialog(medicine ? 'Price / offer – ' + medicine : 'New price / offer', [dl, el('div', { class: 'small muted' }, 'A change is saved as a new line from its date – the old price stays for the approvals before it (audit log).'),
-    el('div', { class: 'g2' }, Object.entries({ medicine: 'Medicine', unit_price: 'Drug Eye price per unit (EGP)', unit: 'Unit', offer_kind: 'Offer', discount_pct: 'Discount %', buy_qty: 'Buy (units)', free_qty: 'Free (units)', valid_from: 'Valid from', valid_to: 'Valid until (empty = open)', note: 'Note' }).map(([k, l]) => el('label', {}, l, f[k])))],
+// ---- price list (Senior / Supervisor / Admin): GlobeMed item + Drug Eye price + offer, for every provider or one provider ----
+function pspPriceDialog(a) {
+  a = typeof a === 'string' ? { medicine: a } : (a || {}); const line = a.line || null; const today = pspToday();
+  const cur = line || (a.medicine || a.item_code ? pspPriceFor({ code: a.item_code, med: a.medicine, provider: a.provider }) : null);
+  const v0 = { unit: 'Box', offer_kind: 'none', ...(cur || {}) }; for (const k of ['medicine', 'item_code', 'provider', 'unit', 'unit_price', 'discount_pct']) if (a[k] != null && a[k] !== '') v0[k] = a[k];
+  if (!line && a.discount_pct) v0.offer_kind = 'discount';
+  const it = { name: v0.medicine || '' }; const codeInfo = el('div', { class: 'small muted' }, v0.item_code ? 'GlobeMed ' + v0.item_code : 'Pick the item from the GlobeMed list – the code is filled.');
+  const f = { item_code: el('input', { type: 'text', value: v0.item_code || '', dir: 'ltr', placeholder: 'GlobeMed item code' }), provider: el('input', { type: 'text', value: v0.provider || '', dir: 'auto', list: 'pspProvs', placeholder: 'empty = every provider' }),
+    unit_price: el('input', { type: 'number', step: 'any', min: 0, value: v0.unit_price ?? '' }), unit: el('select', {}, PSP_QTY_TYPES.map(x => opt(x, x, v0.unit))),
+    offer_kind: el('select', {}, opt('none', 'No offer', v0.offer_kind), opt('discount', 'Direct discount %', v0.offer_kind), opt('free_units', 'Free units (buy X get Y)', v0.offer_kind), opt('net_price', 'Offer price per unit', v0.offer_kind)),
+    discount_pct: el('input', { type: 'number', step: 'any', min: 0, max: 100, value: v0.discount_pct ?? '' }), buy_qty: el('input', { type: 'number', min: 1, value: v0.buy_qty ?? '' }), free_qty: el('input', { type: 'number', min: 1, value: v0.free_qty ?? '' }),
+    offer_price: el('input', { type: 'number', step: 'any', min: 0, value: v0.offer_price ?? '' }), valid_from: el('input', { type: 'date', value: today }), valid_to: el('input', { type: 'date', value: '' }), note: el('input', { type: 'text', value: '' }) };
+  const L = (label, x) => el('label', {}, label, x);
+  const lab = { discount_pct: L('Discount %', f.discount_pct), buy_qty: L('Buy (units)', f.buy_qty), free_qty: L('Free (units)', f.free_qty), offer_price: L('Offer price per unit (EGP)', f.offer_price) };
+  const prev = el('div', { class: 'pspx-pbox info' }); const n = x => x.value === '' ? null : +x.value;
+  const draw = () => {
+    const k = f.offer_kind.value; lab.discount_pct.hidden = k !== 'discount'; lab.buy_qty.hidden = lab.free_qty.hidden = k !== 'free_units'; lab.offer_price.hidden = k !== 'net_price';
+    const pr = { unit_price: n(f.unit_price), unit: f.unit.value, offer_kind: k, discount_pct: n(f.discount_pct), buy_qty: n(f.buy_qty), free_qty: n(f.free_qty), offer_price: n(f.offer_price) };
+    const B = pspBenchNow().get(pspItemKey(f.item_code.value, it.name)); const b = B ? (f.provider.value.trim() ? B.byProv.get(pspProvKey(f.provider.value)) : B.best || [...B.byProv.values()][0]) : null;
+    prev.replaceChildren(pr.unit_price != null ? el('div', {}, el('b', {}, '1 ' + pr.unit + ': Drug Eye ' + fmtEgp(pr.unit_price) + ' → ' + fmtEgp(pspOffer(pr, 1).afterOffer) + ' after the offer' + (f.provider.value.trim() ? ' at ' + f.provider.value.trim() : ' (every provider)'))) : el('div', {}, 'Enter the Drug Eye price per unit (🔎 opens Drug Eye).'),
+      b ? el('div', {}, '📈 What the approvals cost' + (b.provider ? ' at ' + b.provider : '') + ': Drug Eye ' + fmtEgp(Math.round(b.unitOrig || 0)) + ' · charged ' + fmtEgp(Math.round(b.unitPaid || 0)) + ' per unit' + (b.offerPct ? ' (' + b.offerPct + '% off)' : '') + ' – ' + b.n + ' approval(s) ',
+        el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { if (b.unitOrig) f.unit_price.value = Math.round(b.unitOrig * 100) / 100; if (b.offerPct) { f.offer_kind.value = 'discount'; f.discount_pct.value = b.offerPct; } draw(); } }, 'Use these')) : el('div', { class: 'muted' }, B ? 'No approvals with amounts at this provider yet.' : 'No approvals with amounts for this item yet.'));
+  };
+  const med = medField(it, m => { const c = m ? pspItemCode(m.med_desc, m) : null; if (c) { f.item_code.value = c.code; codeInfo.textContent = 'GlobeMed ' + c.code + (c.info ? ' · ' + c.info : ''); } draw(); });
+  for (const x of Object.values(f)) x.addEventListener('input', draw); f.offer_kind.addEventListener('change', draw); f.unit.addEventListener('change', draw); draw();
+  const provs = [...new Set([...PSP.plans.map(p => p.provider), ...PSP.issues.map(i => i.provider)].filter(Boolean).map(s => String(s).trim()))].sort();
+  openDialog(line ? 'Update price – ' + line.medicine : v0.medicine ? 'Price / offer – ' + v0.medicine : 'New price / offer', [el('datalist', { id: 'pspProvs' }, provs.map(x => el('option', { value: x }))),
+    el('div', { class: 'small muted' }, 'One line per item and provider (empty provider = every provider; a provider\'s own line wins). A change is saved as a new line from its date – the old one stays for the approvals before it (audit log).'),
+    el('div', { class: 'g2' }, L('Item name (GlobeMed list)', med), L('GlobeMed item code', el('div', {}, f.item_code, codeInfo)), L('Provider', f.provider), L('Unit', f.unit),
+      L('Original price – Drug Eye per unit (EGP)', el('div', { class: 'row', style: 'gap:6px' }, f.unit_price, el('button', { class: 'btn sm ghost', type: 'button', title: 'Search Drug Eye (opens in a new tab, name copied)', onclick: () => openDrugEye(it.name) }, '🔎 Drug Eye'))),
+      L('Offer', f.offer_kind), lab.discount_pct, lab.buy_qty, lab.free_qty, lab.offer_price, L('Valid from', f.valid_from), L('Valid until (empty = open)', f.valid_to), L('Note', f.note)), prev],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
-      const n = x => x.value === '' ? null : +x.value; const v = { medicine: f.medicine.value.trim(), unit_price: n(f.unit_price), unit: f.unit.value, offer_kind: f.offer_kind.value, discount_pct: f.offer_kind.value === 'discount' ? n(f.discount_pct) : null,
-        buy_qty: f.offer_kind.value === 'free_units' ? n(f.buy_qty) : null, free_qty: f.offer_kind.value === 'free_units' ? n(f.free_qty) : null, valid_from: f.valid_from.value || pspToday(), valid_to: f.valid_to.value || null, note: f.note.value.trim() || null };
-      if (!v.medicine || v.unit_price == null) return toast('Medicine and price are required');
-      if (v.offer_kind === 'discount' && v.discount_pct == null) return toast('Discount % is required'); if (v.offer_kind === 'free_units' && (!v.buy_qty || !v.free_qty)) return toast('Buy and free units are required');
+      const k = f.offer_kind.value;
+      const v = { medicine: String(it.name || '').trim(), item_code: f.item_code.value.trim() || null, provider: f.provider.value.trim() || null, unit_price: n(f.unit_price), unit: f.unit.value, offer_kind: k,
+        discount_pct: k === 'discount' ? n(f.discount_pct) : null, buy_qty: k === 'free_units' ? n(f.buy_qty) : null, free_qty: k === 'free_units' ? n(f.free_qty) : null, offer_price: k === 'net_price' ? n(f.offer_price) : null,
+        valid_from: f.valid_from.value || today, valid_to: f.valid_to.value || null, note: f.note.value.trim() || null, source: 'manual' };
+      if (!v.medicine || v.unit_price == null) return toast('Item name and Drug Eye price are required');
+      if (k === 'discount' && v.discount_pct == null) return toast('Discount % is required'); if (k === 'free_units' && (!v.buy_qty || !v.free_qty)) return toast('Buy and free units are required');
+      if (k === 'net_price' && v.offer_price == null) return toast('The offer price is required'); if (k === 'net_price' && v.offer_price > v.unit_price) return toast('The offer price is higher than the Drug Eye price');
+      if (v.valid_to && v.valid_to < v.valid_from) return toast('“Valid until” is before “valid from”');
       ev.target.disabled = true; const { error } = await SB.from('psp_price').insert(v); if (error) { ev.target.disabled = false; return toast(error.message); }
       await pspLoad(true); closeDialog(); toast('Price saved from ' + dmy(v.valid_from)); pspRedraw();
-    } }, 'Save price')], 'min(760px,calc(100vw - 24px))');
+    } }, 'Save price')], 'min(820px,calc(100vw - 24px))');
 }
 function pspMoneyDialog(i) {
   const m = PSP.money.get(i.id) || {}; const p = pspPlanOf(i) || {};
   const f = { original_price: el('input', { type: 'number', step: 'any', value: m.original_price ?? '' }), total_claimed: el('input', { type: 'number', step: 'any', value: m.total_claimed ?? '' }), net: el('input', { type: 'number', step: 'any', value: m.net ?? '' }), offer: el('input', { type: 'text', value: m.offer || '' }) };
-  const pr = pspPriceOf(p.medicine, i.issue_date); const of = pr ? pspOffer(pr, i.qty) : null;
-  openDialog('Amounts – ' + i.wa_code + ' · approval ' + i.approval_no, [el('div', { class: 'g2' }, el('label', {}, 'Original price – Drug Eye (EGP)', f.original_price), el('label', {}, 'Total claimed after the offer (EGP)', f.total_claimed), el('label', {}, 'Net – risk net (EGP)', f.net), el('label', {}, 'Offer', f.offer)),
-    of ? el('div', { class: 'small muted' }, 'Price list on ' + dmy(i.issue_date) + ': ' + fmtEgp(of.original) + ' for ' + i.qty + ' · ' + (of.text || 'no offer') + ' → ' + fmtEgp(of.afterOffer), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.original_price.value = of.original; if (!f.total_claimed.value) f.total_claimed.value = of.afterOffer; if (!f.offer.value) f.offer.value = of.text; } }, 'Use')) : null],
-    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => { ev.target.disabled = true; const n = x => x.value === '' ? null : +x.value;
-      const v = { original_price: n(f.original_price), total_claimed: n(f.total_claimed), net: n(f.net), offer: f.offer.value.trim() || null };
+  const pr = pspPriceFor({ code: p.item_code, med: p.medicine, provider: i.provider || p.provider, date: i.issue_date }); const of = pr ? pspOffer(pr, i.qty) : null;
+  const n = x => x.value === '' ? null : +x.value; const box = el('div');
+  const check = () => pspPriceCheck(i, p, { original_price: n(f.original_price), total_claimed: n(f.total_claimed) }, pspBenchNow(), pspPriceFor);
+  const draw = () => box.replaceChildren(pspPriceBox(check()) || ''); for (const x of Object.values(f)) x.addEventListener('input', draw); draw();
+  openDialog('Amounts – ' + i.wa_code + ' · approval ' + i.approval_no, [el('div', { class: 'small muted', dir: 'auto' }, (p.medicine || '') + ' · ' + (i.qty ?? '') + ' ' + (i.qty_type || '') + ' · ' + (i.provider || p.provider || '') + ' · ' + dmy(i.issue_date)),
+    el('div', { class: 'g2' }, el('label', {}, 'Original price – Drug Eye (EGP)', f.original_price), el('label', {}, 'Total claimed after the offer (EGP)', f.total_claimed), el('label', {}, 'Net – risk net (EGP)', f.net), el('label', {}, 'Offer', f.offer)),
+    of ? el('div', { class: 'small muted' }, 'Price list on ' + dmy(i.issue_date) + (pr.provider ? ' at ' + pr.provider : '') + ': ' + fmtEgp(of.original) + ' for ' + i.qty + ' · ' + (of.text || 'no offer') + ' → ' + fmtEgp(of.afterOffer), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.original_price.value = of.original; if (!f.total_claimed.value) f.total_claimed.value = of.afterOffer; if (!f.offer.value) f.offer.value = of.text; draw(); } }, 'Use')) : null, box],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
+      const c = check(); if (c.level === 'bad' && !confirm('⛔ Price alarm\n\n' + c.notes.filter(x => x.lv === 'bad').map(x => x.t).join('\n') + '\n\nSave these amounts anyway?')) return;
+      ev.target.disabled = true; const v = { original_price: n(f.original_price), total_claimed: n(f.total_claimed), net: n(f.net), offer: f.offer.value.trim() || null };
       const { error } = PSP.money.has(i.id) ? await SB.from('psp_issue_money').update(v).eq('issue_id', i.id) : await SB.from('psp_issue_money').insert({ issue_id: i.id, ...v });
-      if (error) { ev.target.disabled = false; return toast(error.message); } await pspLoad(true); closeDialog(); toast('Amounts saved'); pspRedraw(); } }, 'Save')]);
+      if (error) { ev.target.disabled = false; return toast(error.message); } await pspLoad(true); closeDialog(); toast('Amounts saved'); pspRedraw(); } }, 'Save')], 'min(720px,calc(100vw - 24px))');
 }
-
 // ---- import from the PSP working sheet (Excel) – Senior / Supervisor / Admin; nothing is overwritten ----
 function pspCellDate(v) { const s = pspCellDate0(v); const y = +s.slice(0, 4); return s && y >= 2015 && y <= new Date().getFullYear() + 3 ? s : ''; }
 function pspCellDate0(v) {
@@ -7488,7 +7775,7 @@ let PSP_VIEW = null; const pspRedraw = () => { if (PSP_VIEW) PSP_VIEW(); };
 function pspView(r) {
   const root = el('div', { class: 'panel pspx', style: 'max-width:1440px' }); const mgr = pspMoneyOk();
   const tabs = [['dash', '📊 Dashboard'], ['month', '🗓 Monthly cycle'], ['due', '⏰ Due & refills'], ['approvals', '📲 Approvals & tracking'], ['plans', '📋 Plans'], ...(mgr ? [['prices', '💲 Prices & offers'], ['saving', '💰 Saving'], ['audit', '🧾 Audit log']] : [])];
-  let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'dash'; let q = r.params.get('q') || ''; let only = true; let days = 90, afilter = r.params.get('f') || 'all', showRemoved = false;
+  let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'dash'; let q = r.params.get('q') || ''; let only = true; let days = 90, afilter = r.params.get('f') || 'all', showRemoved = false; let dfilter = r.params.get('d') || 'act', pfilter = r.params.get('p') || 'list', lim = 100;
   let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : pspToday().slice(0, 7);
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider, approval…', value: q, style: 'min-width:280px', oninput: () => { q = search.value; draw(); } });
@@ -7505,6 +7792,7 @@ function pspView(r) {
     const mon = today.slice(0, 7), monIss = PSP.issues.filter(i => String(i.issue_date).slice(0, 7) === mon), yr = today.slice(0, 4);
     const S30 = pspTrackStats(PSP.issues.filter(i => i.issue_date >= pspAddDays(today, -30))); const pc = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
     const msum = (L, k) => L.reduce((s, i) => s + (+(PSP.money.get(i.id) || {})[k] || 0), 0);
+    const B = pspDueBuckets(rows, today); const alarms = mgr ? pspPriceAlarms(180) : []; const go = (t, f) => { tab = t; if (t === 'due') dfilter = f; else pfilter = f; lim = 100; draw(); };
     const head = el('div', { class: 'pspx-kpis' },
       pspxKpi('Active plans', act.length, new Set(act.map(x => x.p.member)).size + ' member(s)', '', '📋'),
       pspxKpi('Need an approval now', overdue.length + dueNow.length, overdue.length ? overdue.length + ' overdue · ' + dueNow.length + ' within ' + C.leadDays + ' working days' : 'within ' + C.leadDays + ' working days', overdue.length ? 'bad' : dueNow.length ? 'warn' : 'good', '⏰'),
@@ -7518,31 +7806,54 @@ function pspView(r) {
     if (tab === 'dash') content = pspDashboard(days, d => { days = d; draw(); });
     else if (tab === 'month') content = pspMonthView(month, m => { month = m; draw(); }, tbl, tile, pill, tLink, match);
     else if (tab === 'due') {
-      const list = rows.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder) && (only ? x.p.status === 'active' && ['overdue', 'due', 'nodate'].includes(x.N.timing) || x.p.status === 'active' && x.N.flag && x.N.timing !== 'upcoming' : x.p.status === 'active'))
-        .sort((a, b) => String(a.N.due || '0').localeCompare(String(b.N.due || '0')));
-      content = [el('label', { class: 'row small', style: 'gap:6px;margin:6px 0' }, el('input', { type: 'checkbox', checked: only, onchange: e => { only = e.target.checked; draw(); } }), 'Only what needs an approval now (overdue + due within ' + C.leadDays + ' working days)'),
-        tbl(['State', 'Next due', 'Ask by', 'Member', 'Medicine', 'Qty', 'Provider', 'Last approval', 'Ticket', ''], list.map(({ p, N }) => el('tr', {},
-          el('td', {}, pill(...(PSP_TIMING[N.timing] || [N.timing, 'p-muted'])), N.flag ? el('div', { class: 'small', style: 'color:#8a5200' }, PSP_FLAG[N.flag]) : null),
-          el('td', {}, N.due ? dmy(N.due) : '—', N.daysLeft != null ? el('div', { class: 'small muted' }, N.daysLeft < 0 ? -N.daysLeft + ' day(s) late' : 'in ' + N.daysLeft + ' day(s)') : null), el('td', {}, N.askBy ? dmy(N.askBy) : '—'),
-          el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, p.member + (p.holder ? ' · ' + p.holder : ''))), el('td', { dir: 'auto' }, p.medicine, p.disease ? el('div', { class: 'small muted' }, p.disease + ' ' + icdTitle(icdOf(p.disease))) : null),
-          el('td', {}, (p.qty || '') + ' ' + (p.qty_type || '')), el('td', { dir: 'auto' }, p.provider || ''), el('td', {}, N.last ? N.last.approval_no + ' · ' + dmy(N.last.issue_date) : '—'), el('td', {}, tLink(p.ticket)),
-          el('td', {}, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval'), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspPlanDialog(p) }, 'Edit')))))];
+      const DF = { act: ['🔔 To issue now', [...B.today, ...B.overdue, ...B.now]], today: ['🔴 Due today', B.today], overdue: ['⛔ Overdue', B.overdue], now: ['🟠 Within ' + C.leadDays + ' working days', B.now], month: ['🗓 Later this month', B.month],
+        ending: ['⌛ Period ending / ended', [...B.ended, ...B.ending]], check: ['❓ Dates to check', [...B.nodate, ...B.check]], all: ['All active', act] };
+      const key = DF[dfilter] ? dfilter : 'act'; const monthName = new Date(today + 'T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+      const rk = N => !N.due ? 3 : N.due === today ? 0 : N.due < today ? 1 : 2;
+      const list = [...new Set(DF[key][1])].filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder, x.p.item_code)).sort((a, b) => rk(a.N) - rk(b.N) || String(a.N.due || '0').localeCompare(String(b.N.due || '0')));
+      const why = { act: 'Approvals to issue now: due today first, then overdue, then due within the lead time of ' + C.leadDays + ' working days.', today: '🔴 These approvals should be issued TODAY (' + dmy(today) + '). Issue each with “+ Approval” – the next due date moves on by itself.',
+        overdue: '⛔ The due date has passed – the member may be without the medicine. Issue the approval, or pause / end the plan.', now: 'Due within the lead time – ask for them by the “ask by” date.', month: 'Due later in ' + monthName + ' – not yet in the lead time.',
+        ending: 'The approval period (end date) has passed, ends this month or ends before the next due date: renew the approval period (new decision) or end the plan.', check: 'Plans with no start date, or an end date before the start date – correct the dates with Edit.', all: 'Every active plan by its next due date.' }[key];
+      const period = (p, N) => { const fl = [];
+        if (!p.start_date) fl.push(['no start date', 'warn']); if (p.start_date && p.end_date && p.end_date < p.start_date) fl.push(['end date before the start date', 'bad']);
+        if (p.end_date && p.end_date < today) fl.push(['ended ' + dmy(p.end_date) + ' – renew or end the plan', 'bad']); else if (p.end_date && N.due && N.due > p.end_date) fl.push(['ends before the next due date – renew', 'warn']); else if (p.end_date && p.end_date.slice(0, 7) === today.slice(0, 7)) fl.push(['ends this month', 'warn']);
+        if (p.rx_until && N.due && N.due > p.rx_until) fl.push(['prescription ends ' + dmy(p.rx_until) + ' – new Rx', 'warn']);
+        return el('td', {}, el('div', { class: 'pspx-mono small' }, (p.start_date ? dmy(p.start_date) : '—') + ' → ' + (p.end_date ? dmy(p.end_date) : 'open')), fl.map(([t, c]) => el('div', { class: 'pspx-flag ' + c }, '⚠ ' + t))); };
+      content = [el('div', { class: 'pspx-tbar' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Due' }, Object.entries(DF).map(([k, [l, L]]) => el('button', { type: 'button', class: k === key ? 'on' : '', onclick: () => { dfilter = k; draw(); } }, l, el('span', { class: 'pspx-n' }, new Set(L).size))))),
+        el('div', { class: 'pspx-pbox ' + (key === 'today' || key === 'overdue' ? 'bad' : key === 'ending' || key === 'check' || key === 'now' ? 'warn' : 'info') }, why),
+        pspT(['When', 'Member', 'Medicine', 'Provider', 'Approval period', 'Last approval', ''], list.map(({ p, N }) => { const [wt, wc] = pspWhen(N, today);
+          return el('tr', { class: N.due && N.due <= today ? 'alarm' : '' }, el('td', {}, el('span', { class: 'pspx-when ' + wc }, wt), el('div', { class: 'pspx-sub' }, N.due ? 'due ' + dmy(N.due) : 'no start date'), N.askBy && N.due > today ? el('div', { class: 'pspx-sub' }, 'ask by ' + dmy(N.askBy)) : null),
+            el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.member_name || '' }, p.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, p.member), p.holder ? el('div', { class: 'pspx-sub pspx-clamp', title: p.holder }, p.holder) : null),
+            el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.medicine }, p.medicine), el('div', { class: 'pspx-sub' }, (p.qty || '') + ' ' + (p.qty_type || '') + ' every ' + (p.days_per_issue || C.defaultDays) + ' days' + (p.disease ? ' · ' + p.disease : ''))),
+            el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp', title: p.provider || '' }, p.provider || '—')), period(p, N),
+            el('td', {}, N.last ? el('div', { class: 'pspx-mono small' }, N.last.approval_no) : '—', N.last ? el('div', { class: 'pspx-sub' }, dmy(N.last.issue_date) + ' · ' + N.count + ' in all') : el('div', { class: 'pspx-sub' }, 'first approval')),
+            el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspIssueDialog(p) }, '+ Approval'),
+              pspMenu([['Edit plan', () => pspPlanDialog(p)], p.ticket ? ['Open ticket ' + p.ticket, () => { location.hash = '#/t/' + p.ticket; }] : null, ['Remove from the register…', () => pspRemoveDialog('plan', p), 'danger']]))); }),
+          key === 'act' ? 'Nothing to issue now. 👍 See “Later this month”.' : 'Nothing here.')];
     } else if (tab === 'approvals') {
+      const bench = mgr ? pspBenchNow() : null; const chk = new Map();
+      const pc = i => { if (!mgr) return null; if (!chk.has(i.id)) chk.set(i.id, pspPriceCheck(i, pspPlanOf(i) || {}, PSP.money.get(i.id), bench, pspPriceFor)); return chk.get(i.id); };
       const F = { all: ['All', () => true], notsent: ['📤 Not sent yet', i => !i.wa_sent_at && i.tracked !== false], waiting: ['⏳ Waiting for the provider', i => { const t = pspTrack(i); return i.tracked !== false && t.stage >= 1 && t.stage < 3 && !t.problem; }],
-        contacted: ['✅ Contacted', i => pspTrack(i).stage === 3], delivered: ['📦 Delivered', i => pspTrack(i).stage === 4], problems: ['⚠ Problems', i => pspTrack(i).problem] };
+        contacted: ['✅ Contacted', i => pspTrack(i).stage === 3], delivered: ['📦 Delivered', i => pspTrack(i).stage === 4], problems: ['⚠ Problems', i => pspTrack(i).problem], hist: ['🗂 Imported history', i => i.tracked === false],
+        ...(mgr ? { price: ['⛔ Price alarms', i => ['bad', 'warn'].includes((pc(i) || {}).level)] } : {}) };
       const base = PSP.issues.filter(i => { const p = pspPlanOf(i) || {}; return match(i.approval_no, i.wa_code, i.provider, p.member, p.member_name, p.medicine); });
-      const list = base.filter(F[afilter] ? F[afilter][1] : () => true).sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)) || b.id - a.id).slice(0, 500);
-      content = [el('div', { class: 'row', style: 'gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Filter' }, Object.entries(F).map(([k, [l, f]]) => el('button', { type: 'button', class: k === afilter ? 'on' : '', onclick: () => { afilter = k; draw(); } }, l, el('span', { class: 'pspx-n' }, base.filter(f).length)))),
+      const all = base.filter(F[afilter] ? F[afilter][1] : () => true).sort((a, b) => String(b.issue_date).localeCompare(String(a.issue_date)) || b.id - a.id); const list = all.slice(0, lim);
+      content = [el('div', { class: 'pspx-tbar' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Filter' }, Object.entries(F).map(([k, [l, f]]) => el('button', { type: 'button', class: k === afilter ? 'on' : '', onclick: () => { afilter = k; lim = 100; draw(); } }, l, el('span', { class: 'pspx-n' }, base.filter(f).length)))),
         el('button', { class: 'btn sm', type: 'button', onclick: pspPasteRepliesDialog }, '📋 Paste provider replies')),
-        tbl(['Code', 'Approval', 'Date', 'Member', 'Medicine', 'Qty', 'Provider', 'WhatsApp tracking', ...(mgr ? ['Net', 'Saving'] : []), 'Files', ''], list.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id);
-          return el('tr', {}, el('td', {}, el('b', {}, i.wa_code)), el('td', {}, i.approval_no), el('td', {}, dmy(i.issue_date)), el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, (p.member || '') + (p.mobile ? ' · ' + p.mobile : ''))), el('td', { dir: 'auto' }, p.medicine || ''),
-            el('td', {}, (i.qty ?? '') + ' ' + (i.qty_type || '') + ((+i.months || 1) > 1 ? ' · ' + i.months + ' mo' : '')), el('td', { dir: 'auto' }, i.provider || ''),
+        pspT(['Approval', 'Member', 'Medicine', 'Provider', 'WhatsApp tracking', ...(mgr ? [['Net · saving', 'num']] : []), ''], list.map(i => { const p = pspPlanOf(i) || {}; const m = PSP.money.get(i.id); const c = pc(i); const alarm = c && (c.level === 'bad' || c.level === 'warn') ? c : null;
+          return el('tr', { class: alarm && alarm.level === 'bad' ? 'alarm' : '' },
+            el('td', {}, el('div', {}, el('span', { class: 'pspx-code' }, i.wa_code), i.tracked === false ? el('span', { class: 'pspx-hist', title: 'Imported from the old working sheet – history only, no WhatsApp' }, 'HISTORY') : null),
+              el('div', { class: 'pspx-sub pspx-mono' }, i.approval_no), el('div', { class: 'pspx-sub' }, dmy(i.issue_date), i.ticket ? ' · ' : '', i.ticket ? tLink(i.ticket) : null)),
+            el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.member_name || '' }, p.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, (p.member || '') + (p.mobile ? ' · ' + p.mobile : ''))),
+            el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.medicine || '' }, p.medicine || '—'), el('div', { class: 'pspx-sub' }, (i.qty ?? '') + ' ' + (i.qty_type || '') + ((+i.months || 1) > 1 ? ' · ' + i.months + ' months' : ''))),
+            el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp', title: i.provider || p.provider || '' }, i.provider || p.provider || '—')),
             el('td', {}, pspTrackChips(i)),
-            ...(mgr ? [el('td', { class: 'n' }, m ? fmtEgp(m.net) : '—'), el('td', { class: 'n' }, m && m.saving != null ? fmtEgp(m.saving) : '—')] : []),
-            el('td', {}, i.eob_path ? el('button', { class: 'btn sm ghost', type: 'button', title: i.eob_file || 'approval PDF', onclick: async () => window.open(await fileUrl(i.eob_path), '_blank') }, '📄 PDF') : el('button', { class: 'btn sm ghost', type: 'button', title: 'Attach the approval PDF (it is sent with the WhatsApp message)', onclick: () => pspAttachPdf(i) }, '⬆ PDF'),
-              (i.files || []).length ? el('button', { class: 'btn sm ghost', type: 'button', title: (i.files || []).map(f => f.name).join('\n'), onclick: () => pspFilesDialog(i) }, '📎 ' + i.files.length) : null, i.ticket ? el('div', {}, tLink(i.ticket)) : null),
-            el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm' + (i.wa_sent_at || i.tracked === false ? '' : ' primary'), type: 'button', onclick: () => pspWaDialog(i) }, '📲 WhatsApp'), el('button', { class: 'btn sm ghost', type: 'button', title: 'Set the provider\'s answer by hand', onclick: () => pspStatusDialog(i) }, 'Status'),
-              mgr ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspMoneyDialog(i) }, 'Amounts') : null, el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove from the register (with the reason – kept in the audit log)', onclick: () => pspRemoveDialog('issue', i) }, '🗑'))); }))];
+            ...(mgr ? [el('td', { class: 'num' }, m && m.net != null ? el('div', { class: 'pspx-main' }, fmtEgp(m.net)) : el('span', { class: 'pspx-sub' }, '—'), m && m.saving != null ? el('div', { class: 'pspx-sub' }, 'saving ' + fmtEgp(m.saving)) : null, pspPriceChip(alarm, () => pspPriceCheckDialog(i, c)))] : []),
+            el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm' + (i.wa_sent_at || i.tracked === false ? '' : ' primary'), type: 'button', onclick: () => pspWaDialog(i) }, i.wa_sent_at ? '📲 Sent' : '📲 Send'),
+              i.eob_path ? el('button', { class: 'btn sm ghost', type: 'button', title: i.eob_file || 'approval PDF', onclick: async () => window.open(await fileUrl(i.eob_path), '_blank') }, '📄 PDF') : el('button', { class: 'btn sm ghost', type: 'button', title: 'Attach the approval PDF (it is sent with the WhatsApp message)', onclick: () => pspAttachPdf(i) }, '⬆ PDF'),
+              pspMenu([['Set the provider\'s answer by hand', () => pspStatusDialog(i)], mgr ? ['Amounts', () => pspMoneyDialog(i)] : null, mgr ? ['Price check', () => pspPriceCheckDialog(i, c || pc(i))] : null,
+                (i.files || []).length ? ['Files (' + i.files.length + ')', () => pspFilesDialog(i)] : null, p.id ? ['Open the plan', () => pspPlanDialog(p)] : null, ['Remove from the register…', () => pspRemoveDialog('issue', i), 'danger']]))); }), 'No approvals here.'),
+        all.length > lim ? el('div', { class: 'row', style: 'justify-content:center;margin:10px 0' }, el('button', { class: 'btn sm', type: 'button', onclick: () => { lim += 100; draw(); } }, 'Show 100 more (' + (all.length - lim) + ' left)')) : el('div', { class: 'pspx-sub', style: 'text-align:center;margin:8px 0' }, all.length + ' approval(s)')];
     } else if (tab === 'plans') {
       const list = rows.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder, x.p.disease)).sort((a, b) => String(a.p.member_name).localeCompare(String(b.p.member_name)));
       const removed = [...PSP.removedPlans.map(p => ({ kind: 'plan', row: p, p, at: p.removed_at, by: p.removed_by, why: p.removed_reason })), ...PSP.cancelled.filter(i => !/^plan removed:/.test(i.cancel_reason || '')).map(i => ({ kind: 'issue', row: i, p: PSP.plans.find(x => x.id === i.plan_id) || PSP.removedPlans.find(x => x.id === i.plan_id) || {}, at: i.cancelled_at, by: i.cancelled_by, why: i.cancel_reason }))]
@@ -7558,14 +7869,7 @@ function pspView(r) {
           tbl(['Removed', 'By', 'What', 'Member', 'Medicine', 'Reason', ''], removed.map(x => el('tr', {}, el('td', {}, x.at ? fmtDate(x.at) : '—'), el('td', {}, x.by || ''), el('td', {}, x.kind === 'plan' ? 'Plan #' + x.row.id : 'Approval ' + x.row.approval_no),
             el('td', { dir: 'auto' }, x.p.member_name || '', el('div', { class: 'small muted' }, x.p.member || '')), el('td', { dir: 'auto' }, x.p.medicine || ''), el('td', { dir: 'auto', class: 'small' }, x.why || ''),
             el('td', {}, isMgr() && (x.kind === 'plan' || PSP.plans.some(p => p.id === x.row.plan_id)) ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspRestore(x.kind, x.row) }, '↩ Restore') : null))))) : null];
-    } else if (tab === 'prices') {
-    } else if (tab === 'prices') {
-      const meds = [...new Set([...PSP.prices.map(x => x.medicine), ...PSP.plans.filter(p => p.status === 'active').map(p => p.medicine)])].filter(m => match(m)).sort();
-      content = [el('div', { class: 'row', style: 'gap:8px;margin:6px 0' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPriceDialog('') }, '+ New price / offer'), el('span', { class: 'small muted' }, 'Prices and offers change monthly: a change is a new line from its date; the old one stays for past approvals.')),
-        tbl(['Medicine', 'Drug Eye price', 'Offer', 'Valid', 'Active plans', 'History', ''], meds.map(m => { const pr = pspPriceOf(m); const hist = PSP.prices.filter(x => pspKey(x.medicine) === pspKey(m)).sort((a, b) => String(b.valid_from).localeCompare(String(a.valid_from)));
-          return el('tr', {}, el('td', { dir: 'auto' }, m), el('td', { class: 'n' }, pr ? fmtEgp(pr.unit_price) + ' / ' + pr.unit : el('span', { style: 'color:#8a5200' }, 'no price')), el('td', {}, pr ? pspOfferText(pr) : ''), el('td', {}, pr ? dmy(pr.valid_from) + ' → ' + (pr.valid_to ? dmy(pr.valid_to) : 'open') : ''),
-            el('td', {}, PSP.plans.filter(p => p.status === 'active' && pspKey(p.medicine) === pspKey(m)).length), el('td', { class: 'small muted' }, hist.slice(1, 4).map(h => dmy(h.valid_from) + ': ' + fmtEgp(h.unit_price) + ' ' + pspOfferText(h)).join(' · ')),
-            el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => pspPriceDialog(m) }, pr ? 'Update' : 'Set price'))); }))];
+    } else if (tab === 'prices') { content = pspPricesView(match, pfilter, k => { pfilter = k; draw(); });
     } else if (tab === 'saving') {
       const fromIn = el('input', { type: 'month', value: pspToday().slice(0, 4) + '-01' }), toIn = el('input', { type: 'month', value: pspToday().slice(0, 7) });
       const box = el('div'); const calc = () => {
@@ -7585,7 +7889,7 @@ function pspView(r) {
           b.replaceChildren(tbl(['When', 'Who', 'Table', 'Row', 'Action', 'Change'], (data || []).filter(a => match(a.actor_name, a.tbl, a.row_id, JSON.stringify(a.changes))).map(a => el('tr', {}, el('td', {}, fmtDate(a.at)), el('td', {}, a.actor_name || ''), el('td', {}, String(a.tbl).replace('psp_', '')), el('td', {}, a.row_id), el('td', {}, a.action),
             el('td', { class: 'small', dir: 'auto', style: 'max-width:520px' }, a.action === 'update' ? Object.entries(a.changes || {}).map(([k, v]) => k + ': ' + JSON.stringify(v[0]) + ' → ' + JSON.stringify(v[1])).join(' · ') : Object.entries(a.changes || {}).filter(([k, v]) => v != null && v !== '' && !/^(created_|updated_|id$)/.test(k)).map(([k, v]) => k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' · ').slice(0, 400)))))); }); return b; })()];
     }
-    body.replaceChildren(head, el('nav', { class: 'pspx-tabs', role: 'tablist' }, tabs.map(([k, l]) => el('button', { class: k === tab ? 'on' : '', role: 'tab', 'aria-selected': String(k === tab), type: 'button', onclick: () => { tab = k; only = true; draw(); } }, l))), el('div', { class: 'pspx-body' }, ...[].concat(content)));
+    body.replaceChildren(head, pspAlarmBar(B, alarms, go), el('nav', { class: 'pspx-tabs', role: 'tablist' }, tabs.map(([k, l]) => el('button', { class: k === tab ? 'on' : '', role: 'tab', 'aria-selected': String(k === tab), type: 'button', onclick: () => { tab = k; only = true; lim = 100; draw(); } }, l))), el('div', { class: 'pspx-body' }, ...[].concat(content)));
   }
   root.append(el('header', { class: 'pspx-hero' }, el('div', {}, el('div', { class: 'pspx-eyebrow' }, 'Patient Support Program'), el('h2', {}, '💊 PSP register'),
       el('p', {}, 'Monthly PSP treatments: each dispensing date is a cycle, asked for ' + pspCfg().leadDays + ' working days before it is due and closed by the approval number. The approval goes to the provider\'s WhatsApp group with its PDF; the provider\'s answer (contacted / delivered) comes back here by itself.' + (mgr ? '' : ' Prices, offers and saving: Senior / Supervisor / Admin.'))),
@@ -9105,7 +9409,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06c';
+const APP_VERSION = '2026-12-06d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

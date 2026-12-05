@@ -653,3 +653,15 @@ fake database that applies the same role rules: 21 checks.
 - Server action `psp_import` (Admin, or the PC's portal token): the same rules as the app's import dialog – nothing overwritten,
   approval numbers already in the register skipped, every imported approval is history (`tracked = false`: no WhatsApp, no
   follow-up, no member message). A dry run (counts only) unless `dry: false`. Logged as `psp_import` in the audit log.
+
+## PSP prices & offers, price alarms, approvals due today (6 Dec 2026)
+- **Price list** (PSP register › Prices & offers, Senior / Supervisor / Admin): one line per GlobeMed item (name from the GlobeMed list, item code filled) and provider (empty = every provider; a provider's own line wins): the Drug Eye price per unit and the offer – discount %, buy X get Y, or an offer price per unit. A change is a new line from its date; old lines stay for past approvals (audit trigger on `psp_price`). A line with an item code is used only for that code.
+- **What the approvals cost**: learned from the amounts already in the register (last 13 months) – per item and provider the median Drug Eye price per unit, the median charged per unit (total claimed) and the offer it means; the cheapest provider is marked. “Create from the approvals” turns these into price lines (marked *learned*, ticked only when ≥ 2 approvals) after a manager ticks them.
+- **Price alarms** on every approval (table chip, Prices & offers › Price alarms, the new-approval and amounts windows – saving with a ⛔ alarm asks for a confirmation):
+  - ⛔ charged more than the price list after the offer (shows what it should be and how much more),
+  - ⛔ offer not applied (full Drug Eye price where the provider usually gives its offer),
+  - ⚠ higher than usual at this provider / the same item cheaper at another provider,
+  - ⚠ Drug Eye price on the approval above the price list.
+- **Due alarms**: an alarm bar on every tab of the register (due today, overdue, to issue now, later this month, approval period ended / ending, price alarms) – each opens the matching list; Due & refills says “Issue today” / “N days late” / “Issue now” and checks the start and end dates (no start date, end before start, period ended or ending before the next due date, prescription ending). The 💊 icon in the left rail shows how many approvals must be issued now (red when one is due today or overdue).
+- Daily health report: due today, overdue, to issue now, approval periods ended / ending; imported history is not counted as waiting for the provider.
+- Database (`20261206150000_psp_prices_v2.sql`, additive): `psp_price.item_code`, `provider`, `offer_price`, `source` ('manual' | 'learned'), offer kind 'net_price'.
