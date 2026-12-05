@@ -999,6 +999,54 @@ async function waFollowUps(cfg: any, allowedGroups: Map<string, string>) {
   if (n) await log({ direction: 'out', action: 'wa_followup', ok: true, detail: { queued: n, after_hours: +cfg.followHours || 24 } });
   return n;
 }
+// a WhatsApp message of a ticket (kind 'ticket') may go to this chat? – a member's own mobile only (pure; tested)
+const waTicketChatOk = (chat: unknown) => /^201[0125]\d{8}@c\.us$/.test(String(chat || ''));
+// ---- import of the old PSP working sheet (Admin, or the Chronic PC's portal token) – the same rules as the app's import dialog:
+// nothing is overwritten (a plan already open for the card + medicine is kept, an approval number already in the register is skipped),
+// every imported approval is history (tracked = false → no WhatsApp, no follow-up, no member message). dry = count only.
+const pspKeySrv = (s: unknown) => String(s || '').toLowerCase().replace(/["“”'`]/g, '').replace(/\s+/g, ' ').trim();
+async function pspImport(who: any, body: any) {
+  if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
+  const dry = body.dry !== false; const actor = who.kind === 'user' ? who.name : 'Chronic PC (token)';
+  const D = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+  const N = (v: unknown) => v == null || v === '' || !isFinite(+v!) ? null : +v!;
+  const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+  const old = addDays(new Date().toISOString().slice(0, 10), -31);
+  const plans = (Array.isArray(body.plans) ? body.plans : []).slice(0, 3000).map((p: any) => {
+    const member = str(p.member, 12).replace(/\D/g, ''), medicine = str(p.medicine, 300).replace(/\s+/g, ' ').trim(); const mob = str(p.mobile, 11);
+    const r = { member, member_name: str(p.member_name, 200).trim() || null, holder: str(p.holder, 200).trim() || null, mobile: /^01[0125]\d{8}$/.test(mob) ? mob : null, disease: str(p.disease, 12).trim().toUpperCase() || null,
+      medicine, qty: N(p.qty) && N(p.qty)! > 0 && N(p.qty)! < 100 ? N(p.qty) : 1, qty_type: str(p.qty_type, 20) || 'Box', days_per_issue: 30, approval_mode: 'monthly', months_per_approval: 1,
+      start_date: D(p.start_date), end_date: D(p.end_date), provider: str(p.provider, 200).trim() || null, status: 'active', note: str(p.note, 300).trim() || null };
+    if (r.end_date && r.end_date < old) r.status = 'ended';
+    return r;
+  }).filter((p: any) => /^\d{6,12}$/.test(p.member) && p.medicine);
+  const issues = (Array.isArray(body.issues) ? body.issues : []).slice(0, 10000).map((i: any) => ({ key: str(i.key, 400), approval_no: str(i.approval_no, 12).replace(/\D/g, ''), issue_date: D(i.issue_date), qty: N(i.qty), qty_type: str(i.qty_type, 20) || null,
+    provider: str(i.provider, 200).trim() || null, money: i.money && typeof i.money === 'object' ? { original_price: N(i.money.original_price), total_claimed: N(i.money.total_claimed), net: N(i.money.net) } : null }))
+    .filter((i: any) => /^\d{7,12}$/.test(i.approval_no) && i.issue_date && i.key);
+  // what is already in the register
+  const members = [...new Set(plans.map((p: any) => p.member))]; const have = new Map<string, any>();
+  for (let k = 0; k < members.length; k += 200) { const { data, error } = await db.from('psp_plan').select('id,member,medicine,status,days_per_issue,qty,provider').in('member', members.slice(k, k + 200)); if (error) return { error: error.message, status: 500 };
+    for (const p of (data || []) as any[]) { const key = p.member + '|' + pspKeySrv(p.medicine); const o = have.get(key); if (['active', 'paused', 'ended'].includes(p.status) && (!o || ['active', 'paused'].includes(p.status))) have.set(key, p); } }
+  const open = (key: string) => { const p = have.get(key); return p && ['active', 'paused'].includes(p.status); };
+  const nos = [...new Set(issues.map((i: any) => i.approval_no))]; const haveNo = new Set<string>();
+  for (let k = 0; k < nos.length; k += 300) { const { data } = await db.from('psp_issue').select('approval_no').in('approval_no', nos.slice(k, k + 300)); for (const x of (data || []) as any[]) haveNo.add(String(x.approval_no)); }
+  const seen = new Set<string>(); const newPlans = plans.filter((p: any) => { const key = p.member + '|' + pspKeySrv(p.medicine); if (open(key) || seen.has(key)) return false; seen.add(key); return true; });
+  const seenNo = new Set<string>(); const newIssues = issues.filter((i: any) => { if (haveNo.has(i.approval_no) || seenNo.has(i.approval_no)) return false; seenNo.add(i.approval_no); return true; });
+  const res: Record<string, unknown> = { ok: true, dry, plans: plans.length, newPlans: newPlans.length, issues: issues.length, newIssues: newIssues.length, ended: newPlans.filter((p: any) => p.status === 'ended').length };
+  if (dry) return res;
+  let np = 0, ni = 0, nm = 0; const errs: string[] = [];
+  for (const p of newPlans) { const { data, error } = await db.from('psp_plan').insert(p).select('id,member,medicine,status,days_per_issue,qty,provider').single();
+    if (error) { if (!/psp_plan_open/.test(error.message)) errs.push('plan ' + (np + errs.length + 1) + ': ' + error.message.slice(0, 120)); continue; } np++; have.set(p.member + '|' + pspKeySrv(p.medicine), data); }
+  for (const i of newIssues.sort((a: any, b: any) => a.issue_date.localeCompare(b.issue_date))) {
+    const p = have.get(i.key); if (!p) { errs.push('approval ' + i.approval_no + ': plan not found'); continue; }
+    const { data, error } = await db.from('psp_issue').insert({ plan_id: p.id, approval_no: i.approval_no, issue_date: i.issue_date, qty: i.qty && i.qty > 0 && i.qty < 100 ? i.qty : p.qty, qty_type: i.qty_type, months: 1,
+      next_due: addDays(i.issue_date, +p.days_per_issue || 30), provider: i.provider || p.provider, communicated_note: 'imported from the PSP working sheet', tracked: false }).select('id').single();
+    if (error) { errs.push('approval ' + i.approval_no + ': ' + error.message.slice(0, 120)); continue; } ni++;
+    if (i.money && (i.money.original_price != null || i.money.net != null)) { const { error: e2 } = await db.from('psp_issue_money').insert({ issue_id: data.id, ...i.money, offer: null }); if (!e2) nm++; else errs.push('amounts of ' + i.approval_no + ': ' + e2.message.slice(0, 120)); }
+  }
+  await log({ direction: 'system', action: 'psp_import', ok: !errs.length, actor, detail: { plans: np, approvals: ni, amounts: nm, problems: errs.length, sheet: str(body.source, 120) } });
+  return { ...res, insertedPlans: np, insertedIssues: ni, withAmounts: nm, problems: errs.slice(0, 200) };
+}
 async function waAction(who: any, body: any, isTok: boolean) {
   const cfg = await waCfg(); const actor = who.kind === 'user' ? who.name : 'token';
   const allowedGroups = new Map(Object.values(cfg.groupMap || {}).filter((g: any) => g && g.id).map((g: any) => [String(g.id), String(g.name || '')]));
@@ -1007,7 +1055,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
     case 'wa_status': {
       const link = await getState('wa_link'); const age = link.at ? Date.now() - Date.parse(link.at) : null;
       const qr = await getState('wa_qr'); const showQr = isAdmin(who) && link.state === 'qr' && qr.at && Date.now() - Date.parse(qr.at) < 90000;
-      const { data: q } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_name,status,created_at,created_by_name,sent_at,error,auto').order('id', { ascending: false }).limit(isAdmin(who) || isSupervisor(who) ? 60 : 20);
+      const { data: q } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,ticket,chat_name,status,created_at,created_by_name,sent_at,error,auto').order('id', { ascending: false }).limit(isAdmin(who) || isSupervisor(who) ? 60 : 20);
       return { ok: true, link: { state: age != null && age > 3 * 60000 ? 'offline' : link.state || 'never', phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length },
         groups: (link.groups || []).map((g: any) => ({ id: g.id, name: g.name, allowed: allowedGroups.has(String(g.id)) })),
         config: { on: cfg.on === true, perHour: cfg.perHour, perDay: cfg.perDay, groupMap: cfg.groupMap || {}, testNumbers: isSupervisor(who) ? cfg.testNumbers || [] : [], setBy: cfg.setBy || '', setAt: cfg.setAt || '',
@@ -1074,6 +1122,22 @@ async function waAction(who: any, body: any, isTok: boolean) {
       await log({ direction: 'out', action: 'wa_member', ok: r === 'queued', actor, detail: { issue: iss.id, kind, result: r } });
       return r === 'queued' ? { ok: true } : { error: r, status: 400 };
     }
+    case 'wa_direct': {   // an agent sends a WhatsApp message to the member of a ticket – from the same team number (the linked device)
+      if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
+      if (cfg.on !== true) return { error: 'WhatsApp sending is switched off (Admin › WhatsApp & SMS)', status: 400 };
+      const to = waLocal(body.to); if (!/^01[0125]\d{8}$/.test(to)) return { error: 'Enter an Egyptian mobile number: 01xxxxxxxxx', status: 400 };
+      const text = str(body.text, 4000).trim(); if (!text) return { error: 'Empty message', status: 400 };
+      const ticket = str(body.ticket, 30).trim(); if (!/^[A-Z]{2,8}-\d{1,9}$/.test(ticket)) return { error: 'Ticket number missing', status: 400 };
+      const ref = str(body.ref, 80).trim(); if (!ref) return { error: 'Message reference missing', status: 400 };
+      const { data: dup } = await db.from('wa_outbox').select('id,status').eq('ref', ref).maybeSingle(); if (dup) return { ok: true, id: dup.id, already: true };
+      if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
+      if (await waSentLastHours(24) >= cfg.perDay) return { error: `Daily limit reached (${cfg.perDay} messages)`, status: 429 };
+      const id = await waPut({ kind: 'ticket', purpose: 'ticket', ticket, ref, chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3), text, created_by: who.id, created_by_name: who.name });
+      if (!id) { const { data: d2 } = await db.from('wa_outbox').select('id').eq('ref', ref).maybeSingle(); return { ok: true, id: d2 ? d2.id : null, already: true }; }
+      await log({ direction: 'out', action: 'wa_queue', ok: true, actor, ticket, detail: { id, kind: 'ticket' } });
+      const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
+      return { ok: true, id, ready, from: link.phone || '', note: ready ? 'Sending from the team number ' + (link.phone || '') + '…' : 'Queued – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it is sent when it is back' };
+    }
     case 'wa_cancel': {
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
       const { data } = await db.from('wa_outbox').update({ status: 'cancelled', error: 'cancelled by ' + who.name }).eq('id', +body.id || 0).eq('status', 'queued').select('id').maybeSingle();
@@ -1105,6 +1169,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         const fail = async (why: string) => { await db.from('wa_outbox').update({ status: 'failed', error: why }).eq('id', r.id); };
         if (r.kind === 'psp' && !allowedGroups.has(String(r.chat_id))) { await fail('group no longer linked to a provider'); continue; }
         if (r.kind === 'member') { const m = waMemberOk(cfg, String(r.chat_id).replace(/@c\.us$/, '')); if (!m.ok) { await fail('not sent: ' + m.why); continue; } }
+        if (r.kind === 'ticket' && !waTicketChatOk(r.chat_id)) { await fail('not a member mobile'); continue; }
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
         if (r.media_path) { const { data: s, error: se } = await db.storage.from(BUCKET).createSignedUrl(r.media_path, 600); if (se || !s?.signedUrl) { await fail('the approval PDF could not be read: ' + str(se?.message, 120)); continue; } media = { url: s.signedUrl, name: r.media_name || 'approval.pdf', mime: 'application/pdf' }; }
@@ -1121,10 +1186,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
         const at = nowIso(); await db.from('wa_outbox').update({ status: 'sent', sent_at: at, wa_msg_id: str(body.msg_id, 200), error: null }).eq('id', r.id);
         if (r.issue_id && r.purpose === 'approval') await db.from('psp_issue').update({ wa_sent_at: at, wa_sent_by: (r.created_by_name || '') + ' · WhatsApp (team number)' }).eq('id', r.issue_id);
         if (r.issue_id && /^member_(approval|contacted|delivered)$/.test(r.purpose)) { const { data: i } = await db.from('psp_issue').select('member_msgs').eq('id', r.issue_id).maybeSingle(); await db.from('psp_issue').update({ member_msgs: { ...((i && i.member_msgs) || {}), [r.purpose.slice(7)]: at } }).eq('id', r.issue_id); }
-        await log({ direction: 'out', action: 'wa_sent', ok: true, detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, group: r.kind === 'member' ? 'member' : r.chat_name, auto: r.auto } });
+        if (r.kind === 'ticket' && r.ticket && r.ref) { const link = await getState('wa_link'); await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state: 'Sent', from: link.phone || '', at }).catch(() => {}); }
+        await log({ direction: 'out', action: 'wa_sent', ok: true, ticket: r.ticket || null, detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, group: r.kind === 'member' || r.kind === 'ticket' ? 'member' : r.chat_name, auto: r.auto } });
       } else {
         const again = body.retry === true && (r.tries || 0) < 3;
         await db.from('wa_outbox').update({ status: again ? 'queued' : 'failed', error: str(body.error, 300) }).eq('id', r.id);
+        if (!again && r.kind === 'ticket' && r.ticket && r.ref) await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state: 'Failed', error: str(body.error, 300) }).catch(() => {});
         await log({ direction: 'out', action: 'wa_failed', ok: false, error: str(body.error, 300), detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, retry: again } });
       }
       return { ok: true };
@@ -2633,6 +2700,7 @@ Deno.serve(async (req) => {
     }
 
     // ---- WhatsApp linked device (team number): the app (status / settings / send) and the Chronic PC (portal token) ----
+    if (body.action === 'psp_import') { const r: any = await pspImport(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (typeof body.action === 'string' && body.action.startsWith('wa_')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
     if (body.action === 'otp_status') return json(await otpStatus());

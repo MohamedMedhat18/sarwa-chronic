@@ -826,4 +826,27 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/const d = await origDoc\(m, t, false\);/.test(grab(app, 'renderSnapshot')), 'the snapshot still has the pictures inside');
 }
 
+// ---- 6 Dec 2026 (2): every WhatsApp of the ticketing system from the same team number; the old PSP working sheet imported as history ----
+{
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const ok1 = new Function(grab(srv, 'waTicketChatOk').replace(/: unknown/g, '') + '\nreturn waTicketChatOk;')();
+  ok(ok1('201000000000@c.us') && !ok1('120363000000000000@g.us') && !ok1('20123@c.us') && !ok1(''), 'a ticket message goes to a member mobile only (never a group)');
+  const wa = srv.slice(srv.indexOf('async function waAction'), srv.indexOf('function waHealthLine'));
+  const dr = wa.slice(wa.indexOf("case 'wa_direct'"), wa.indexOf("case 'wa_cancel'"));
+  ok(/who\.kind !== 'user'/.test(dr) && /cfg\.on !== true/.test(dr) && /perHour/.test(dr) && /perDay/.test(dr) && /eq\('ref', ref\)/.test(dr) && /kind: 'ticket'/.test(dr) && /log\(/.test(dr), 'ticket WhatsApp: a signed-in person, the kill switch, the hourly / daily limits, once per message (ref), in the audit log');
+  const rs = wa.slice(wa.indexOf("case 'wa_result'"), wa.indexOf("case 'wa_vote'"));
+  ok(/kind === 'ticket'[^\n]*state: 'Sent'/.test(rs) && /kind === 'ticket'[^\n]*state: 'Failed'/.test(rs) && rs.indexOf("state: 'Sent'") > rs.indexOf("body.ok === true"), '"Sent" is written in the ticket only after WhatsApp accepted it; a failure is written too');
+  ok(/r\.kind === 'ticket' && !waTicketChatOk/.test(wa), 'the PC is given a ticket message only for a member mobile');
+  const im = grab(srv, 'pspImport');
+  ok(/isAdmin\(who\)/.test(im) && /body\.dry !== false/.test(im) && /tracked: false/.test(im) && !/\.update\(|\.delete\(|\.upsert\(/.test(im) && /log\(/.test(im), 'working sheet import on the server: admin only, a dry run unless asked, history (tracked = false), never updates or deletes, audit log');
+  ok(/haveNo\.has\(i\.approval_no\)/.test(im) && /open\(key\)/.test(im) && /r\.status = 'ended'/.test(im), 'the import skips approvals already in the register and plans already open; an old plan is Ended');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261206120000_wa_ticket_messages.sql'), 'utf8');
+  ok(/'ticket'\)\)/.test(mig) && /add column if not exists ref/.test(mig) && /wa_outbox_ref on public\.wa_outbox \(ref\)/.test(mig) && !/drop table|delete from|drop column/i.test(mig), 'database: the ticket kind, ticket + ref columns, one message per ref; nothing removed');
+  const md = grab(app, 'msgDialog');
+  ok(/action: 'wa_direct', ticket: no, to: n, text: txt\.value, ref: ev\.id/.test(md) && /via: 'team', state: 'Queued'/.test(md) && /W\.config\.on/.test(md) && /msg\.sms\.state', no, \{ ref: ev\.id, state: 'Failed'/.test(md), 'ticket › WhatsApp: sent from the team number (Queued → Sent by the PC), a failure is written in the ticket');
+  const pw = grab(app, 'pspWaDialog');
+  ok(!/messaging \|\| \{\}\)\.sender/.test(pw) && /fromNo\.textContent = L\.phone/.test(pw), 'the PSP WhatsApp window shows the number really linked on the Chronic PC');
+  ok(/m\.via === 'team' \? \(\/\^sent\/i/.test(grab(app, 'msgCard')), 'the conversation shows "Waiting for the Chronic PC" until WhatsApp accepted the message');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

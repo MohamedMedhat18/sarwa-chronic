@@ -637,3 +637,19 @@ fake database that applies the same role rules: 21 checks.
 - Symptom: screenshots visible in Outlook, "none" in the ticket. Nothing was lost – every file was saved (attCheck: Outlook 9 / saved 9, Outlook 2 / saved 2).
 - Cause: Outlook keeps many emails as RTF, so the ticket has only their text. In the Original view (team default since 2 Dec) the pasted pictures that the text cannot place were added at the END of the email frame, and the frame stops at 2400 px – a 150–211-line email is 3,000–7,000 px, so the pictures were cut off; the header's "Attachments" line left them out and the picture strip showed only in the Simplified view.
 - Fix: the Original view shows every picture it does not place **below the frame** ("📎 N picture(s) pasted in this email", click for full size, Save, Signature), and the Attachments line counts them. The snapshot still has them inside. Applies to every ticket at once (354 emails / 193 tickets in the last 30 days had this shape); no data change needed.
+
+## One WhatsApp number for the whole ticketing system (6 Dec 2026)
+
+- Every WhatsApp message goes out from the team number linked on the Chronic PC (the same linked device as the PSP messages):
+  ticket › 💬 WhatsApp › Send queues a `wa_outbox` row of kind `ticket` (server action `wa_direct`), the PC sends it, and the
+  ticket shows "Waiting for the Chronic PC" until WhatsApp accepted it, then "Sent" (`msg.sms.state` written by the server).
+  A failure is written in the ticket too. One message per ticket event (`ref`, unique) – no double send. Kill switch, hourly /
+  daily limits and the audit log are the same as for PSP.
+- The number shown in the PSP WhatsApp window is the number really linked (`wa_link.phone`), not the Admin text setting.
+- If the team WhatsApp is switched off, the ticket falls back to the WhatsApp Business account (if connected) or opens WhatsApp.
+
+## Old PSP working sheet import from the Chronic PC (6 Dec 2026)
+
+- Server action `psp_import` (Admin, or the PC's portal token): the same rules as the app's import dialog – nothing overwritten,
+  approval numbers already in the register skipped, every imported approval is history (`tracked = false`: no WhatsApp, no
+  follow-up, no member message). A dry run (counts only) unless `dry: false`. Logged as `psp_import` in the audit log.

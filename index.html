@@ -1126,8 +1126,8 @@ function applyEv(S, e) {
       if (!t) return; t.portal = { ...(d.portal || {}), ...(t.portal || {}), requestId: String(d.requestId) }; t.portalLinked = t.source !== 'portal';
       t.timeline.push({ ts: e.ts, by: e.by, text: 'Portal request #' + d.requestId + ' added to this ticket' + (d.why ? ' – ' + d.why : '') }); t.updated = e.ts; break;
     }
-    case 'msg.sms': if (!t) return; t.msgs.push({ kind: 'sms', id: e.id, at: e.ts, by: e.by, ...d }); t.timeline.push({ ts: e.ts, by: e.by, text: (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' (sent directly' + (d.from ? ' from ' + d.from : '') + ')' : d.via === 'manual' ? ' (opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app') + ')' : ''), detail: d.text }); t.updated = e.ts; break;
-    case 'msg.sms.state': { if (!t) return; const m = t.msgs.find(x => x.kind === 'sms' && x.id === d.ref); if (m) { m.state = d.state; m.error = d.error || ''; } if (/fail/i.test(d.state)) t.timeline.push({ ts: e.ts, by: 'SMS gateway', text: 'SMS to ' + (m ? m.to : '') + ' failed', detail: d.error || d.state }); break; }
+    case 'msg.sms': if (!t) return; t.msgs.push({ kind: 'sms', id: e.id, at: e.ts, by: e.by, ...d }); t.timeline.push({ ts: e.ts, by: e.by, text: (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' (sent directly' + (d.from ? ' from ' + d.from : '') + ')' : d.via === 'team' ? ' (team WhatsApp' + (d.from ? ' ' + d.from : '') + ')' : d.via === 'manual' ? ' (opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app') + ')' : ''), detail: d.text }); t.updated = e.ts; break;
+    case 'msg.sms.state': { if (!t) return; const m = t.msgs.find(x => x.kind === 'sms' && x.id === d.ref); if (m) { m.state = d.state; m.error = d.error || ''; if (d.from) m.from = d.from; } const w = m && m.channel === 'whatsapp'; if (/fail/i.test(d.state)) t.timeline.push({ ts: e.ts, by: w ? 'Team WhatsApp' : 'SMS gateway', text: (w ? 'WhatsApp' : 'SMS') + ' to ' + (m ? m.to : '') + ' failed', detail: d.error || d.state }); break; }
     case 'view': if (!t) return; (t.views = t.views || []).push({ ts: e.ts, by: e.by }); break;
     // requests without a card number / documents: what the check decided (merged / possible / suggest / sent / skipped / dismissed)
     case 'docreq': if (!t) return; t.docreq = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: (DOCREQ_STAGE[d.stage] || 'Documents check: ' + (d.stage || '')) + (d.why ? ' – ' + d.why : '') }); break;
@@ -2392,7 +2392,7 @@ const visAtts = m => (m.atts || []).filter(a => !a.cid);
 function msgCard(m, t, fromNo) {
   if (m.kind === 'sms') {   // WhatsApp / SMS to the member
     const wa = m.channel === 'whatsapp';
-    const st = m.via === 'manual' ? ['Opened in ' + (wa ? 'WhatsApp' : 'SMS app'), 'p-muted'] : /fail|error/i.test(m.state || '') ? ['Failed', 'p-bad'] : /deliver|read/i.test(m.state || '') ? ['Delivered', 'p-ok'] : m.via === 'direct' ? ['Sent', 'p-ok'] : null;
+    const st = m.via === 'manual' ? ['Opened in ' + (wa ? 'WhatsApp' : 'SMS app'), 'p-muted'] : /fail|error/i.test(m.state || '') ? ['Failed', 'p-bad'] : /deliver|read/i.test(m.state || '') ? ['Delivered', 'p-ok'] : m.via === 'team' ? (/^sent/i.test(m.state || '') ? ['Sent', 'p-ok'] : ['Waiting for the Chronic PC', 'p-due']) : m.via === 'direct' ? ['Sent', 'p-ok'] : null;
     return el('div', { class: 'msg sms', style: 'border-left:3px solid ' + (wa ? '#25d366' : '#2f6fb0'), title: m.error || '' },
       el('div', { class: 'smh' }, avatar(m.by, true), el('b', {}, m.by), el('span', { class: 'pill', style: 'background:' + (wa ? '#e6f9ee;color:#128c4a' : '#e7effa;color:#2f6fb0') }, wa ? '💬 WhatsApp' : '✉ SMS'),
         el('span', {}, 'to ', el('b', {}, m.to), m.toName ? el('span', { class: 'muted' }, ' (' + m.toName + ')') : null),
@@ -3604,8 +3604,8 @@ function describeEv(e) {
     case 'att.fix': return ['message', 'Attachment saved again (Retry)', (d.atts || []).map(a => a.name).join('\n')];
     case 'att.check': return ['message', 'Attachment check: file(s) missing', (d.missing || []).map(a => a.name).join('\n') + (d.why ? '\n' + d.why : '')];
     case 'note': return ['message', d.desc ? 'Description added' : 'Private note', clip(stripHtml(d.html))];
-    case 'msg.sms': return ['message', (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' – sent directly' : d.via === 'manual' ? ' – opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS app') : ''), (d.toName ? d.toName + '\n' : '') + (d.from ? 'From: ' + d.from + '\n' : '') + clip(d.text)];
-    case 'msg.sms.state': return ['message', 'SMS delivery: ' + d.state, d.error || ''];
+    case 'msg.sms': return ['message', (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' – sent directly' : d.via === 'team' ? ' – team WhatsApp' : d.via === 'manual' ? ' – opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS app') : ''), (d.toName ? d.toName + '\n' : '') + (d.from ? 'From: ' + d.from + '\n' : '') + clip(d.text)];
+    case 'msg.sms.state': return ['message', (e.by === 'Team WhatsApp' ? 'WhatsApp: ' : 'SMS delivery: ') + d.state, d.error || ''];
     case 'update': { const ks = Object.keys(d); return ['change', ks.some(k => k === 'status') ? 'Status → ' + d.status : 'Changed ' + ks.map(k => k.replace(/^_/, '')).join(', '), ks.map(k => k.replace(/^_/, '') + ': ' + clip(fmtV(d[k]), 160)).join('\n')]; }
     case 'validation': return ['change', 'Validation saved', typeof valSummary === 'function' ? valSummary(d) : ''];
     case 'ai.request': return ['ai', 'Asked the AI reader to read the attachments', ''];
@@ -6969,6 +6969,7 @@ function msgDialog(no, channel, number) {
   const sendBtn = el('button', { class: 'btn primary', type: 'button', disabled: true, style: wa ? 'background:#25d366;border-color:#25d366' : '' }, 'Send');
   const manualBtn = el('button', { class: 'btn', type: 'button', hidden: true }, wa ? 'Open WhatsApp instead' : 'Open SMS app instead');
   const check = () => { const n = phoneLocal(to.value); if (!validMobile(n)) { toast('Enter an Egyptian mobile number: 01xxxxxxxxx'); to.focus(); return null; } if (!txt.value.trim()) { txt.focus(); return null; } return n; };
+  let TEAM = null;   // the team number's linked device (the same number as the PSP messages)
   const log = async (n, extra) => { await emit('msg.sms', no, { channel, to: n, toName: t.memberName || '', text: txt.value, ...extra }).then(async ev => { if (n !== phoneLocal(t.mobile) && !(t.icare && t.icare.admin && phoneLocal(t.icare.admin.mobile) === n)) await emit('update', no, { mobile: n }); if (extra.via === 'direct' && channel === 'sms' && extra.pid) smsStateLater(no, ev.id, extra.pid); }); };
   manualBtn.onclick = async () => {
     const n = check(); if (!n) return;
@@ -6980,6 +6981,19 @@ function msgDialog(no, channel, number) {
   sendBtn.onclick = async () => {
     const n = check(); if (!n) return;
     sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
+    if (wa && TEAM) {   // queued on the server, sent by the Chronic PC from the team number; "Sent" only when WhatsApp accepted it
+      let ev = null;
+      try {
+        ev = await emit('msg.sms', no, { channel, to: n, toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', from: TEAM.phone || '' });
+        if (n !== phoneLocal(t.mobile) && !(t.icare && t.icare.admin && phoneLocal(t.icare.admin.mobile) === n)) await emit('update', no, { mobile: n });
+        const r = await portalCall({ action: 'wa_direct', ticket: no, to: n, text: txt.value, ref: ev.id }); WA.at = 0;
+        toast('WhatsApp to ' + n + ': ' + (r.note || 'queued') ); closeDialog();
+      } catch (x) {
+        if (ev) { try { await emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }); } catch { } closeDialog(); toast('WhatsApp not sent: ' + x.message); return; }
+        sendBtn.disabled = false; sendBtn.textContent = 'Send'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
+      }
+      return;
+    }
     try {
       const r = await notifyCall({ action: 'send', channel, to: n, text: txt.value });
       await log(n, { via: 'direct', state: r.state || 'Sent', pid: r.id || '', from: r.from || M.sender || '', template: !!r.template });
@@ -6990,9 +7004,13 @@ function msgDialog(no, channel, number) {
     el('div', { class: 'g2' }, el('label', {}, 'To (member mobile)', to), el('label', {}, 'Template', tpl)),
     el('label', {}, 'Message', txt), how],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), manualBtn, sendBtn]);
-  notifyStatus().then(S => {
-    const c = S && S[channel];
-    if (c && c.on) { sendBtn.disabled = false; manualBtn.hidden = true; how.textContent = wa ? `Sent directly from the team WhatsApp Business number ${c.number || ''}${c.name ? ' (' + c.name + ')' : ''}.` : `Sent directly from the team SMS phone${c.device ? ' (' + c.device + ')' : ''}${M.sender ? ' – ' + M.sender : ''}.`; }
+  Promise.all([notifyStatus(), wa ? waStatus().catch(() => null) : null]).then(([S, W]) => {
+    const c = S && S[channel]; const L = W && W.link;
+    if (wa && W && W.config && W.config.on && L && L.phone && !['never', 'stopped'].includes(L.state)) {
+      TEAM = L; sendBtn.disabled = false; manualBtn.hidden = true;
+      how.textContent = 'Sent from the team WhatsApp number ' + L.phone + (L.name ? ' (' + L.name + ')' : '') + ' – the same number as the PSP messages. ' + (L.state === 'ready' ? '' : 'The Chronic PC WhatsApp is ' + ((WA_STATE[L.state] || [L.state])[0]) + ' – the message waits and goes out when it is back.');
+    }
+    else if (c && c.on) { sendBtn.disabled = false; manualBtn.hidden = true; how.textContent = wa ? `Sent directly from the team WhatsApp Business number ${c.number || ''}${c.name ? ' (' + c.name + ')' : ''}.` : `Sent directly from the team SMS phone${c.device ? ' (' + c.device + ')' : ''}${M.sender ? ' – ' + M.sender : ''}.`; }
     else { sendBtn.hidden = true; manualBtn.hidden = false; manualBtn.className = 'btn primary'; manualBtn.textContent = wa ? 'Open WhatsApp' : 'Open SMS app'; how.replaceChildren(el('div', { class: 'banner', style: 'border-radius:8px;display:block' }, el('b', {}, (wa ? 'WhatsApp' : 'SMS') + ' direct sending is not connected yet. '), 'Once an admin connects the ' + (wa ? 'WhatsApp Business' : 'SMS phone') + ' account, this button sends instantly from the server – nothing opens. For now it opens ' + (wa ? 'WhatsApp' : 'the SMS app') + ' with the message ready. ',
         ME && ME.role === 'admin' ? el('a', { href: '#/admin/messaging', onclick: closeDialog, style: 'font-weight:600' }, 'Connect it now →') : null)); }
   });
@@ -7105,9 +7123,9 @@ function pspWaDialog(i) {
     el('label', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, pdf, '📎 Attach the approval PDF', i.eob_path ? el('span', { class: 'small muted' }, '(' + (i.eob_file || 'approval.pdf') + ')') : el('button', { class: 'btn sm', type: 'button', onclick: () => { closeDialog(); pspAttachPdf(i); } }, '⬆ Attach the PDF first')),
     el('label', { class: 'row', style: 'gap:6px' }, poll, '📊 Add the status poll – the provider chooses: تم التواصل · تم التوصيل · لم نتمكن من الوصول …'),
     el('label', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, mem, '👤 Tell the member too (the approval' + (i.eob_path ? ' + PDF' : '') + ')', memNote));
-  const direct = el('div', { class: 'small muted' }, 'Checking the team WhatsApp…');
+  const direct = el('div', { class: 'small muted' }, 'Checking the team WhatsApp…'); const fromNo = el('b', {}, '…');
   waStatus(true).then(S => {
-    const L = S.link || {}, C = S.config || {}; const allowed = (S.groups || []).filter(g => g.allowed); const prov = String(i.provider || p.provider || '').trim(); const g0 = waGroupFor(S, prov, p.wa_group);
+    const L = S.link || {}, C = S.config || {}; fromNo.textContent = L.phone || 'not linked yet'; const allowed = (S.groups || []).filter(g => g.allowed); const prov = String(i.provider || p.provider || '').trim(); const g0 = waGroupFor(S, prov, p.wa_group);
     memNote.textContent = C.memberOn ? (C.memberTestOnly ? '– member messages: test numbers only for now' : '– to ' + (p.mobile || 'no mobile on the plan')) : '– member messages are off (Admin › WhatsApp & SMS)';
     if (!C.memberOn) { mem.checked = false; mem.disabled = true; }
     if (!C.on) return direct.replaceChildren(el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, 'Direct sending is switched off (Admin › WhatsApp & SMS) – copy the message or open WhatsApp.'));
@@ -7141,7 +7159,7 @@ function pspWaDialog(i) {
     direct.replaceChildren(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Team number ' + (L.phone || '') + ':'), el('span', { class: 'pill ' + ((WA_STATE[L.state] || [])[1] || 'p-muted') }, (WA_STATE[L.state] || [L.state])[0]), sel, btn), linkBox, state);
   }).catch(x => direct.replaceChildren('Team WhatsApp not available: ' + x.message));
   openDialog('WhatsApp – ' + i.wa_code + ' · ' + (p.provider || i.provider || ''), [
-    el('div', { class: 'small muted' }, 'Sent from the team number ' + ((DB.settings.messaging || {}).sender || '') + ' to the provider\'s WhatsApp group' + (p.wa_group ? ' (“' + p.wa_group + '”)' : '') + '. The provider answers by choosing in the poll (or replying “تم التواصل / تم التوصيل ' + i.wa_code + '”) – the register is updated at once; no answer in ' + 24 + ' h → an automatic follow-up in the group.'),
+    el('div', { class: 'small muted' }, 'Sent from the team number ', fromNo, ' to the provider\'s WhatsApp group' + (p.wa_group ? ' (“' + p.wa_group + '”)' : '') + '. The provider answers by choosing in the poll (or replying “تم التواصل / تم التوصيل ' + i.wa_code + '”) – the register is updated at once; no answer in ' + 24 + ' h → an automatic follow-up in the group.'),
     txt, opts, direct, st],
     [el('button', { class: 'btn ghost', type: 'button', title: 'Only when you sent it yourself from the phone', style: 'margin-right:auto', onclick: async ev => { if (!confirm('Did you send it yourself from the team phone? It is only recorded – nothing is sent.')) return; ev.target.disabled = true; try { await pspUpdate('psp_issue', i.id, { wa_sent_at: new Date().toISOString(), wa_sent_by: pspWho() + ' (sent by hand)' }); await pspLoad(true); closeDialog(); toast(i.wa_code + ': recorded as sent by hand'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'I sent it by hand'),
      el('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(txt.value); toast('Copied – paste it in the group'); } catch { txt.select(); } } }, '📋 Copy'),
@@ -8109,7 +8127,7 @@ function waLinkBox() {
       el('div', { class: 'row', style: 'gap:8px' }, save, isAdm ? null : el('span', { class: 'small muted' }, 'Only an admin can change these.'), C.setBy ? el('span', { class: 'small muted' }, 'last change ' + C.setBy + ' · ' + fmtDate(C.setAt)) : null),
       sup ? el('div', { class: 'rule' }, el('b', {}, 'Test message'), el('div', { class: 'g2' }, el('label', {}, 'To (test number)', tTo), el('label', {}, 'Text', tTx)), el('div', { class: 'row', style: 'gap:8px' }, tBtn, tState)) : null,
       el('details', {}, el('summary', {}, 'Last messages (' + (st.recent || []).length + ')'), el('table', { class: 'tbl small' }, el('tbody', {}, (st.recent || []).map(r => el('tr', {}, el('td', {}, fmtDate(r.created_at)), el('td', {}, r.kind === 'test' ? 'test' : 'PSP #' + r.issue_id), el('td', { dir: 'auto' }, r.chat_name || ''), el('td', {}, r.created_by_name || ''),
-        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test' })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
+        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test', ticket: '💬 ticket ' + (r.ticket || '') })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
         el('td', {}, el('b', { style: 'color:' + (r.status === 'sent' ? '#2f8a4f' : r.status === 'failed' ? 'var(--bad)' : '#8a5200') }, r.status), r.error ? el('div', { class: 'small muted' }, r.error) : null), el('td', {}, r.status === 'queued' ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await portalCall({ action: 'wa_cancel', id: r.id }); draw(); } catch (x) { toast(x.message); } } }, 'Cancel') : null)))))));
     clearTimeout(timer); if (L.state !== 'ready' && box.isConnected !== false) timer = setTimeout(() => { if (box.isConnected) draw(); }, 6000);
   };
@@ -9087,7 +9105,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06b';
+const APP_VERSION = '2026-12-06c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
