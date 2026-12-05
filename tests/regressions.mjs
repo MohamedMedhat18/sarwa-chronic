@@ -817,4 +817,13 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/pspTicketItems\(/.test(grab(app, 'pspPlanDialog')), 'the plan\'s Request ticket must have a PSP item');
 }
 
+// ---- CHR-001729 (5 Dec 2026): screenshots pasted in a long Outlook (RTF) email were cut off at the bottom of the Original view ----
+{
+  const od = grab(app, 'origDoc'), of = grab(app, 'origFrame'), oh = grab(app, 'origHeader');
+  ok(/extrasInside = true/.test(od) && /if \(extra\.length && extrasInside\)/.test(od) && /unplaced/.test(od.slice(od.lastIndexOf('return {'))), 'origDoc returns the pictures it does not place; they go inside only for the snapshot');
+  ok(/origDoc\(m, t, remote, false\)/.test(of) && /d\.unplaced\.map\(inPic\)/.test(of) && /picture\(s\) pasted in this email/.test(of), 'the on-screen Original view shows every pasted picture OUTSIDE the frame (never cut off by its height)');
+  ok(/picture\(s\) pasted in the email/.test(oh), 'the Attachments line of the Original view counts the pasted pictures');
+  ok(/const d = await origDoc\(m, t, false\);/.test(grab(app, 'renderSnapshot')), 'the snapshot still has the pictures inside');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

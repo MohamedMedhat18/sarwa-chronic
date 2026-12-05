@@ -2527,12 +2527,16 @@ function collapseQuoted(doc) {
 }
 function origHeader(m, t) {
   const r = (k, v) => v ? '<tr><td style="color:#56607a;padding:1px 10px 1px 0;vertical-align:top;white-space:nowrap"><b>' + k + ':</b></td><td dir="auto">' + esc(v) + '</td></tr>' : '';
-  const files = (m.atts || []).filter(a => a.path && !a.inline).map(a => a.name + ' (' + fmtSize(+a.size || 0) + ')').join('; ');
+  const pics = (m.atts || []).filter(a => a.path && a.inline && isPic(a) && !picHidden(a)).length;
+  const files = [(m.atts || []).filter(a => a.path && !a.inline).map(a => a.name + ' (' + fmtSize(+a.size || 0) + ')').join('; '), pics ? pics + ' picture(s) pasted in the email' : ''].filter(Boolean).join(' · ');
   const from = m.kind === 'out' && !m.outlook ? (m.by || 'Chronic') + ' <' + (DB.settings.general.mailbox || 'Chronic@sarwa.life') + '>' : (m.fromName || '') + (m.fromEmail ? ' <' + m.fromEmail + '>' : '');
   return '<table role="presentation" style="font:13px Arial,Helvetica,sans-serif;border-bottom:1px solid #d6d9e0;margin:0 0 12px;padding-bottom:8px;width:100%">' + r('From', from) + r('Sent', fmtDate(m.sentAt || m.at)) + r('To', m.to) + r('Cc', m.cc) + r('Subject', m.subject || (t && t.subject)) + r('Attachments', files) + '</table>';
 }
 // the full document for the frame / the snapshot
-async function origDoc(m, t, remote) {
+// extrasInside: the pasted pictures the email does not place go at the end of the document (the snapshot); the on-screen
+// frame shows them OUTSIDE instead (CHR-001729, 5 Dec 2026: an Outlook RTF email of 211 lines is taller than the frame's
+// 2400 px, so pictures added after the text were cut off and the agent saw no screenshot at all)
+async function origDoc(m, t, remote, extrasInside = true) {
   let html = m.htmlPath ? await FS.text(m.htmlPath) : m.html ? String(m.html) : '<div dir="auto" style="white-space:pre-wrap;font:14px Arial,Helvetica,sans-serif">' + esc(m.text || '') + '</div>';
   const doc = cleanEmailHtml(html);
   const imgs = [...doc.querySelectorAll('img[src^="cid:" i], img[src^="CID:"]')];
@@ -2542,8 +2546,9 @@ async function origDoc(m, t, remote) {
     try { imgs[i].setAttribute('src', await blobToDataUrl(await FS.file(a.path))); } catch { imgs[i].setAttribute('alt', '[picture not available yet]'); imgs[i].removeAttribute('src'); }
   }
   const placed = new Set(atts.filter(Boolean).map(a => a.path));
-  const extra = (m.atts || []).filter(a => a.path && a.inline && isPic(a) && !picHidden(a) && !placed.has(a.path) && +a.size <= 8 * 1048576);
-  if (extra.length) { const box = doc.createElement('div'); box.setAttribute('style', 'margin-top:10px;border-top:1px dashed #ccc;padding-top:6px');
+  const unplaced = (m.atts || []).filter(a => a.path && a.inline && isPic(a) && !picHidden(a) && !placed.has(a.path));
+  const extra = unplaced.filter(a => +a.size <= 8 * 1048576);
+  if (extra.length && extrasInside) { const box = doc.createElement('div'); box.setAttribute('style', 'margin-top:10px;border-top:1px dashed #ccc;padding-top:6px');
     for (const a of extra) { try { const im = doc.createElement('img'); im.setAttribute('src', await blobToDataUrl(await FS.file(a.path))); im.setAttribute('alt', a.name); im.setAttribute('data-path', a.path); im.setAttribute('style', 'max-width:100%;display:block;margin:4px 0'); box.appendChild(im); } catch { } }
     doc.body.appendChild(box); }
   for (let i = 0; i < imgs.length; i++) if (atts[i] && atts[i].path) imgs[i].setAttribute('data-path', atts[i].path);
@@ -2554,20 +2559,21 @@ async function origDoc(m, t, remote) {
   const head = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + csp + '"><style>body{margin:12px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style>';
   const styles = [...doc.querySelectorAll('style')].map(s => s.outerHTML).join('');   // the email's own styles (inside the frame only)
   doc.querySelectorAll('head style').forEach(s => s.remove());
-  return { srcdoc: '<!doctype html><html><head>' + head + styles + '</head><body' + (doc.body.getAttribute('dir') ? ' dir="' + esc(doc.body.getAttribute('dir')) + '"' : '') + '>' + doc.body.innerHTML + '</body></html>', remoteN, quoted };
+  return { srcdoc: '<!doctype html><html><head>' + head + styles + '</head><body' + (doc.body.getAttribute('dir') ? ' dir="' + esc(doc.body.getAttribute('dir')) + '"' : '') + '>' + doc.body.innerHTML + '</body></html>', remoteN, quoted, unplaced };
 }
 const ORIG_SANDBOX = 'allow-same-origin allow-popups allow-popups-to-escape-sandbox';   // no scripts, no forms
 function origFrame(m, t) {
   const box = el('div', { class: 'mb', style: 'padding:0 14px 8px 54px' }, el('div', { class: 'small muted' }, 'Loading the original view…'));
   const draw = async remote => {
     try {
-      const d = await origDoc(m, t, remote);
+      const d = await origDoc(m, t, remote, false);
       const fr = el('iframe', { sandbox: ORIG_SANDBOX, title: 'Original email', style: 'width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;height:240px' });
       const fit = () => { try { const h = fr.contentDocument.documentElement.scrollHeight; fr.style.height = Math.min(Math.max(h + 6, 80), 2400) + 'px'; } catch { } };
       fr.addEventListener('load', () => { fit(); try { fr.contentDocument.addEventListener('toggle', fit, true); for (const im of fr.contentDocument.images) { im.addEventListener('load', fit);
         const p = im.getAttribute('data-path'); if (p) { im.style.cursor = 'zoom-in'; im.title = 'Click for full size'; im.addEventListener('click', async () => { try { window.open(await fileUrl(p), '_blank', 'noopener'); } catch { } }); } } } catch { } });
       fr.srcdoc = d.srcdoc;
-      box.replaceChildren(fr, !remote && d.remoteN ? el('button', { class: 'btn sm ghost', type: 'button', style: 'margin-top:4px', title: 'Pictures from outside servers can tell the sender the email was opened', onclick: () => draw(true) }, '🖼 Load ' + d.remoteN + ' external picture(s)') : null);
+      const strip = (d.unplaced || []).length ? el('div', { class: 'inpics', style: 'margin-top:8px;display:flex;flex-wrap:wrap;gap:8px' }, el('div', { class: 'small', style: 'width:100%;font-weight:600' }, '📎 ' + d.unplaced.length + ' picture(s) pasted in this email'), d.unplaced.map(inPic)) : null;
+      box.replaceChildren(...[fr, strip, !remote && d.remoteN ? el('button', { class: 'btn sm ghost', type: 'button', style: 'margin-top:4px', title: 'Pictures from outside servers can tell the sender the email was opened', onclick: () => draw(true) }, '🖼 Load ' + d.remoteN + ' external picture(s)') : null].filter(Boolean));
     } catch (x) { box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad,#b0281c)' }, 'Original view not available: ' + (x.message || x))); }
   };
   draw(false); return box;
@@ -9081,7 +9087,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06a';
+const APP_VERSION = '2026-12-06b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
