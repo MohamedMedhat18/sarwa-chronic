@@ -17,6 +17,7 @@
 // notices it (on a send, the group list or the minute check), puts the message back in the queue and restarts itself (exit 6 –
 // Start-WaBridge.ps1 starts it again with the saved link, no new QR). Messages to members carry the Sarwa Life picture card
 // (cards\*.png next to this file) with the message as its caption; the approval PDF follows as a document.
+// It also joins a provider's WhatsApp group from an invite link an admin pasted in Sarwa Chronic (the group is then linked).
 import pkg from 'whatsapp-web.js';
 import { join, dirname } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -160,12 +161,27 @@ async function sendOne(job) {
   }
 }
 
+// an admin pasted a provider group's invite link (PSP › Providers & groups): join it with the team number; Sarwa Chronic links it
+async function joinOne(j) {
+  try {
+    const r = await client.acceptInvite(j.code); const gid = typeof r === 'string' ? r : (r && (r._serialized || (r.gid && r.gid._serialized))) || '';
+    let name = ''; if (gid) { try { const c = await client.getChatById(gid); name = c.name || ''; } catch { } }
+    await call('wa_joined', { code: j.code, ok: !!gid, id: gid, name, error: gid ? '' : 'WhatsApp did not return the group (the group may need an admin to approve the request)' });
+    log(gid ? 'joined a provider group by invite link' : 'invite link: no group returned'); await refreshGroups(); await report();
+  } catch (e) {
+    const m = (e && e.message) || String(e || ''); log('joining a group failed:', safe(m));
+    await call('wa_joined', { code: j.code, ok: false, retry: DEAD.test(m), error: DEAD.test(m) ? 'WhatsApp Web reloaded – trying again' : /not-authorized|401|403|404|410|revoked|gone|invalid|expired/i.test(m) ? 'the invite link is invalid or was reset – ask the provider for a new link' : /Cannot read prop|of undefined/i.test(m) ? 'the group needs its admin to approve the team number – ask the provider to approve it or add the number' : safe(m) }).catch(() => { });
+    if (DEAD.test(m)) await restart('joining a group');
+  }
+}
+
 async function loop() {
   for (;;) {
     try {
       if (S.state === 'ready' && !S.sending) {
         if (Date.now() - S.groupsAt > GROUPS_MS) await refreshGroups();
         const r = await call('wa_next'); S.on = !r.off;
+        for (const j of r.joins || []) await joinOne(j);
         for (const job of r.jobs || []) { S.sending = true; try { await sendOne(job); } finally { S.sending = false; } }
       }
     } catch (e) { log('queue:', safe(e.message)); }

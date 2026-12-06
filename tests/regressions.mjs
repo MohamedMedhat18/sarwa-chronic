@@ -937,4 +937,22 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
 
 // real failure 6 Dec 2026: an invisible BOM (U+FEFF) pasted into the stylesheet made the browser drop the chart colours (black / invisible bars)
 ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + String.fromCharCode(92) + "ufeff' + rows"), 'no invisible BOM character in the app (the CSV export writes it as an escape)');
+// ---- 6 Dec 2026 (g): per provider – message the member or not; join a provider's group from its invite link ----
+{
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  const strip = (src) => src.replace(/(\w)\??: (?:string|unknown|any|number|boolean)(?=\s*[,)=])/g, '$1');
+  const W = new Function(['waProvKey', 'waMemberProvOk', 'waInviteCode'].map((n) => strip(grab(srv, n))).join('\n') + '\nreturn { waProvKey, waMemberProvOk, waInviteCode };')();
+  const P = load(app, ['pspProvKey']);
+  ok(['Wasfy Pharmacy', 'wasfy  pharmacy', ' El-Ezaby ', 'صيدلية مصر - فرع 2', 'Cleopatra Heaven Hospital Pharmacy'].every((x) => W.waProvKey(x) === P.pspProvKey(x)), 'the server reads a provider name exactly like the register (one provider however it is written)');
+  const cfg = { memberOff: [W.waProvKey('Wasfy Pharmacy')] };
+  ok(!W.waMemberProvOk(cfg, 'wasfy  PHARMACY') && W.waMemberProvOk(cfg, 'El Ezaby') && W.waMemberProvOk({}, 'Wasfy Pharmacy'), 'member messages: off for a provider the admin switched off, on for the others (default on)');
+  ok(W.waInviteCode('https://chat.whatsapp.com/AbCdEfGhIjKlMnOp12') === 'AbCdEfGhIjKlMnOp12' && W.waInviteCode('join: chat.whatsapp.com/invite/XyZ0123456789a') === 'XyZ0123456789a' && W.waInviteCode('https://example.com/abc') === '' && W.waInviteCode('') === '', 'a group invite link gives its code; anything else is refused');
+  const wm = grab(srv, 'waMember');
+  ok(/force = false/.test(wm) && /!force && !waMemberProvOk\(cfg, i\.provider \|\| p\.provider\)/.test(wm) && /'approval', \{ id: who\.id, name: who\.name \}, false, body\.member === true\)/.test(srv) && /kind, \{ id: who\.id, name: who\.name \}, false, true\)/.test(srv), 'automatic member messages (approval, contacted, delivered) follow the provider switch; an agent who ticks / presses "send to the member" still can');
+  const wj = srv.slice(srv.indexOf("case 'wa_join'"), srv.indexOf("case 'wa_direct'"));
+  ok(/isAdmin\(who\)/.test(wj) && /waInviteCode/.test(wj) && /detail: \{ provider \} \}\);   \/\/ the link itself is not logged/.test(wj) && /case 'wa_joined'/.test(srv) && /code: ''/.test(srv.slice(srv.indexOf("case 'wa_joined'"))), 'joining by invite link: admin only, the link is not written in the log and is forgotten once used');
+  ok(/acceptInvite\(j\.code\)/.test(wb) && /call\('wa_joined'/.test(wb) && /for \(const j of r\.joins \|\| \[\]\) await joinOne\(j\);/.test(wb), 'the Chronic PC joins the group from the link and reports the group back');
+  ok(/'Message the member'/.test(app) && /memberOff: \[\.\.\.off\]/.test(app) && /action: 'wa_join'/.test(app) && /\(C\.memberOff \|\| \[\]\)\.includes\(pspProvKey\(prov\)\)/.test(app), 'Providers & groups: a member-message switch and "Join by link" per provider; the send window follows the switch');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

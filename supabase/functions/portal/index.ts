@@ -895,7 +895,13 @@ async function pspHealthLine(now: number) {
 // the note under every message to a member: the team number is for notices only – how to reach us (Admin can change the text)
 const WA_FOOTER = ['━━━━━━━━━━━━', 'ℹ️ هذا الرقم مخصص لإرسال الإشعارات فقط ولا يتم الرد على الرسائل الواردة عليه.', 'للاستفسار يسعدنا تواصلكم مع خدمة العملاء:', '📞 15185', '📞 \u200E+20 10 29111672', '📧 Chronic@sarwa.life'].join('\n');
 const WA_DEFAULT = { on: false, perHour: 20, perDay: 150, testNumbers: [] as string[], groupMap: {} as Record<string, { id: string; name: string }>,
-  followOn: true, followHours: 24, followMax: 3, memberOn: false, memberTestOnly: true, fromHour: 9, toHour: 21, logoOn: true, footer: WA_FOOTER };
+  followOn: true, followHours: 24, followMax: 3, memberOn: false, memberTestOnly: true, fromHour: 9, toHour: 21, logoOn: true, footer: WA_FOOTER, memberOff: [] as string[] };
+// one provider however it is written ("Wasfy Pharmacy" = "wasfy  pharmacy") – the same rule as the register's pspProvKey – pure; tested
+const waProvKey = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').trim();
+// may this provider's approvals message the member by themselves? (PSP › Providers & groups › Message the member) – pure; tested
+const waMemberProvOk = (cfg: any, prov: unknown) => !(cfg.memberOff || []).includes(waProvKey(prov));
+// a WhatsApp group invite link → its code – pure; tested
+const waInviteCode = (s: unknown) => { const m = /chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9]{10,40})/.exec(String(s ?? '')); return m ? m[1] : ''; };
 // the message + the contact note (once) – pure; tested
 const waWithFooter = (text: string, footer: unknown) => { const f = String(footer ?? '').trim(); return !f || String(text).includes(f) ? String(text) : String(text).trimEnd() + '\n\n' + f; };
 // which Sarwa Life picture card goes on top of a message to a member (none on polls / provider groups) – pure; tested
@@ -959,8 +965,9 @@ function waMemberOk(cfg: any, mobile: unknown) {
   if (cfg.memberTestOnly !== false && !(cfg.testNumbers || []).includes(to)) return { ok: false, why: 'member messages go to the test numbers only for now (Admin › WhatsApp & SMS)' };
   return { ok: true, to, why: '' };
 }
-async function waMember(cfg: any, i: any, p: any, kind: string, by: { id?: string | null; name: string }, auto: boolean) {
+async function waMember(cfg: any, i: any, p: any, kind: string, by: { id?: string | null; name: string }, auto: boolean, force = false) {
   if (i.tracked === false) return 'history (imported) – no message';
+  if (!force && !waMemberProvOk(cfg, i.provider || p.provider)) return 'member messages are off for this provider (PSP › Providers & groups)';
   const m = waMemberOk(cfg, p.mobile); if (!m.ok) return m.why;
   const purpose = 'member_' + kind; if (await waHas(i.id, purpose)) return 'already sent';
   const base = { kind: 'member', issue_id: i.id, chat_id: waChatOfPhone(m.to!), chat_name: 'member …' + m.to!.slice(-3), created_by: by.id || null, created_by_name: by.name, auto };
@@ -1068,7 +1075,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
         groups: (link.groups || []).map((g: any) => ({ id: g.id, name: g.name, allowed: allowedGroups.has(String(g.id)) })),
         config: { on: cfg.on === true, perHour: cfg.perHour, perDay: cfg.perDay, groupMap: cfg.groupMap || {}, testNumbers: isSupervisor(who) ? cfg.testNumbers || [] : [], setBy: cfg.setBy || '', setAt: cfg.setAt || '',
           followOn: cfg.followOn !== false, followHours: +cfg.followHours || 24, followMax: +cfg.followMax, memberOn: cfg.memberOn === true, memberTestOnly: cfg.memberTestOnly !== false, fromHour: +cfg.fromHour || 9, toHour: +cfg.toHour || 21,
-          logoOn: cfg.logoOn !== false, footer: String(cfg.footer ?? WA_FOOTER), footerDefault: WA_FOOTER },
+          logoOn: cfg.logoOn !== false, footer: String(cfg.footer ?? WA_FOOTER), footerDefault: WA_FOOTER, memberOff: cfg.memberOff || [] },
+        joins: isAdmin(who) ? (((await getState('wa_joins')).list || []) as any[]).slice(-20).map((x) => ({ provider: x.provider, state: x.state, at: x.at, by: x.by, group: x.group || '', error: x.error || '' })) : [],
         options: WA_PSTATUS, qr: showQr ? qr.qr : '', recent: q || [], sentHour: await waSentLastHours(1) };
     }
     case 'wa_config': {
@@ -1080,11 +1088,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const n = (k: string, lo: number, hi: number, d: number) => { const v = body[k] != null && body[k] !== '' ? Math.round(+body[k]) : +cfg[k]; return Math.max(lo, Math.min(hi, isFinite(v) ? v : d)); };
       const nx = { on: b('on', false), perHour: n('perHour', 1, 60, 20), perDay: n('perDay', 1, 500, 150), testNumbers: [...new Set(tests)], groupMap: map,
         followOn: b('followOn', true), followHours: n('followHours', 1, 168, 24), followMax: n('followMax', 0, 10, 3), memberOn: b('memberOn', false), memberTestOnly: b('memberTestOnly', true), fromHour: n('fromHour', 0, 23, 9), toHour: n('toHour', 1, 24, 21),
+        memberOff: [...new Set((Array.isArray(body.memberOff) ? body.memberOff : cfg.memberOff || []).map(waProvKey).filter(Boolean))].slice(0, 300) as string[],
         logoOn: b('logoOn', true), footer: typeof body.footer === 'string' ? str(body.footer, 700).trim() : String(cfg.footer ?? WA_FOOTER), setBy: actor, setAt: nowIso() };
       await setState('wa_config', nx);
       await log({ direction: 'system', action: 'wa_config', ok: true, actor, detail: { on: nx.on, was: cfg.on === true, perHour: nx.perHour, perDay: nx.perDay, groups: Object.keys(map).length, testNumbers: nx.testNumbers.length,
         followOn: nx.followOn, followHours: nx.followHours, followMax: nx.followMax, memberOn: nx.memberOn, memberWas: cfg.memberOn === true, memberTestOnly: nx.memberTestOnly, hours: nx.fromHour + '-' + nx.toHour,
-        logoOn: nx.logoOn, logoWas: cfg.logoOn !== false, footerChanged: nx.footer !== String(cfg.footer ?? WA_FOOTER), footerLen: nx.footer.length } });
+        memberOff: nx.memberOff.length, logoOn: nx.logoOn, logoWas: cfg.logoOn !== false, footerChanged: nx.footer !== String(cfg.footer ?? WA_FOOTER), footerLen: nx.footer.length } });
       return { ok: true };
     }
     case 'wa_send': {
@@ -1113,7 +1122,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const id = await waPut({ kind: 'psp', purpose: 'approval', issue_id: iss.id, chat_id: chat, chat_name: gname, text, media_path: pdf ? iss.eob_path : null, media_name: pdf ? 'PSP-approval-' + iss.approval_no + '.pdf' : null, ...by });
       if (!id) return { error: 'Already on its way', status: 409 };
       const poll = body.poll === false ? null : waPollProvider(iss, p); const pollId = poll ? await waPut({ kind: 'psp', purpose: 'poll', issue_id: iss.id, chat_id: chat, chat_name: gname, text: poll.q, poll, ...by }) : 0;
-      const member = body.member === false ? 'not asked' : await waMember(cfg, iss, p, 'approval', { id: who.id, name: who.name }, false);
+      const member = body.member === false ? 'not asked' : await waMember(cfg, iss, p, 'approval', { id: who.id, name: who.name }, false, body.member === true);
       await log({ direction: 'out', action: 'wa_queue', ok: true, actor, detail: { id, kind: 'psp', issue: iss.id, group: gname, pdf, poll: !!pollId, member } });
       const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
       return { ok: true, id, poll_id: pollId || null, member, ready, note: ready ? 'Sending from the team number…' : 'Queued – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it is sent when it is back' };
@@ -1129,9 +1138,19 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const kind = ['approval', 'contacted', 'delivered'].includes(body.kind) ? body.kind : '';
       const { data: iss } = await db.from('psp_issue').select('*').eq('id', +body.issue_id || 0).maybeSingle(); if (!kind || !iss || iss.status !== 'issued') return { error: 'Approval not found (or cancelled)', status: 404 };
       const { data: p } = await db.from('psp_plan').select('*').eq('id', iss.plan_id).maybeSingle(); if (!p) return { error: 'Plan not found', status: 404 };
-      const r = await waMember(cfg, iss, p, kind, { id: who.id, name: who.name }, false);
+      const r = await waMember(cfg, iss, p, kind, { id: who.id, name: who.name }, false, true);
       await log({ direction: 'out', action: 'wa_member', ok: r === 'queued', actor, detail: { issue: iss.id, kind, result: r } });
       return r === 'queued' ? { ok: true } : { error: r, status: 400 };
+    }
+    case 'wa_join': {   // an admin pastes a provider group's invite link: the Chronic PC joins the group with the team number and links it to the provider
+      if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
+      const code = waInviteCode(body.link); if (!code) return { error: 'Paste the group invite link (https://chat.whatsapp.com/…)', status: 400 };
+      const provider = str(body.provider, 120).trim(); if (!provider) return { error: 'Provider missing', status: 400 };
+      const list = (((await getState('wa_joins')).list || []) as any[]).filter((x) => x.code !== code).slice(-30);
+      list.push({ code, provider, by: who.name, at: nowIso(), state: 'waiting', tries: 0 }); await setState('wa_joins', { list });
+      await log({ direction: 'system', action: 'wa_join', ok: true, actor, detail: { provider } });   // the link itself is not logged
+      const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
+      return { ok: true, note: ready ? 'The team number joins the group within a minute – it is then linked to ' + provider : 'Saved – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it joins when it is back' };
     }
     case 'wa_direct': {   // an agent sends a WhatsApp message to the member of a ticket – from the same team number (the linked device)
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
@@ -1173,7 +1192,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const stale = new Date(Date.now() - 10 * 60000).toISOString();
       await db.from('wa_outbox').update({ status: 'failed', error: 'no answer from the PC after 3 tries' }).eq('status', 'sending').lt('taken_at', stale).gte('tries', 3);
       const { count: sentH } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('status', 'sent').gte('sent_at', new Date(Date.now() - 3600000).toISOString());
-      if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], wait: 'hourly limit' };
+      // group invite links an admin pasted (PSP › Providers & groups): at most 2 at a time, again after 10 min, 3 tries
+      const jl = (((await getState('wa_joins')).list || []) as any[]); const jOld = Date.now() - 10 * 60000;
+      const joins = jl.filter((x) => x.code && (x.state === 'waiting' || (x.state === 'taken' && Date.parse(x.takenAt) < jOld && (x.tries || 0) < 3))).slice(0, 2);
+      if (joins.length) { for (const x of joins) Object.assign(x, { state: 'taken', takenAt: nowIso(), tries: (x.tries || 0) + 1 }); await setState('wa_joins', { list: jl }); }
+      const jOut = joins.map((x) => ({ code: x.code }));
+      if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, wait: 'hourly limit' };
       const { data } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll').or(`status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`).order('id').limit(1);
       const out: unknown[] = [];
       for (const r of (data || []) as any[]) {
@@ -1188,7 +1212,20 @@ async function waAction(who: any, body: any, isTok: boolean) {
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
         if (u) out.push({ id: r.id, chat_id: r.chat_id, text: r.text, media, card: waCardOf(cfg, r), poll: r.poll && Array.isArray(r.poll.options) ? { q: str(r.poll.q, 250), options: r.poll.options.slice(0, 12).map((x: unknown) => str(x, 100)) } : null });
       }
-      return { ok: true, jobs: out };
+      return { ok: true, jobs: out, joins: jOut };
+    }
+    case 'wa_joined': {   // the PC joined (or could not join) a provider group from an invite link
+      const jl = (((await getState('wa_joins')).list || []) as any[]); const x = jl.find((y) => y.code && y.code === str(body.code, 60) && y.state === 'taken'); if (!x) return { ok: true, ignored: true };
+      const id = str(body.id, 80), name = str(body.name, 120), at = nowIso();
+      if (body.ok === true && /@g\.us$/.test(id)) {
+        const c2 = await waCfg(); const map: Record<string, { id: string; name: string }> = { ...(c2.groupMap || {}) };
+        for (const k of Object.keys(map)) if (waProvKey(k) === waProvKey(x.provider)) delete map[k];
+        map[x.provider] = { id, name: name || x.provider }; await setState('wa_config', { ...c2, groupMap: map, setBy: 'invite link · ' + x.by, setAt: at });
+        Object.assign(x, { state: 'joined', group: name, doneAt: at, code: '' });
+      } else Object.assign(x, body.retry === true && (x.tries || 0) < 3 ? { state: 'waiting', error: str(body.error, 200) } : { state: 'failed', error: str(body.error, 200) || 'could not join', doneAt: at, code: '' });
+      await setState('wa_joins', { list: jl });
+      await log({ direction: 'system', action: 'wa_joined', ok: x.state === 'joined', actor: 'whatsapp', error: x.state === 'failed' ? x.error : null, detail: { provider: x.provider, group: name, by: x.by } });
+      return { ok: true };
     }
     case 'wa_result': {
       const { data: r } = await db.from('wa_outbox').select('*').eq('id', +body.id || 0).maybeSingle(); if (!r) return { error: 'Unknown job', status: 404 };
@@ -1248,7 +1285,7 @@ async function waHealthLine(now: number) {
   const { count: open } = await db.from('psp_issue').select('id', { count: 'exact', head: true }).eq('status', 'issued').eq('tracked', true).not('wa_sent_at', 'is', null).is('delivered_at', null).gte('issue_date', new Date(now - 45 * DAY).toISOString().slice(0, 10));
   const age = link.at ? now - Date.parse(link.at) : null; const st = !link.at ? 'never linked' : age! > 3 * 60000 ? 'not reporting since ' + cairo(new Date(link.at)) : link.state;
   return `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded</p>`
-    + `<p>PSP WhatsApp tracking: follow-up ${cfg.followOn !== false && +cfg.followMax > 0 ? 'after ' + (+cfg.followHours || 24) + ' h, up to ' + cfg.followMax + ' (' + (+cfg.fromHour || 9) + ':00–' + (+cfg.toHour || 21) + ':00 Cairo)' : '<b>off</b>'} · Sarwa Life picture card ${cfg.logoOn !== false ? 'on' : '<b>off</b>'} · contact note ${String(cfg.footer ?? WA_FOOTER).trim() ? 'on' : '<b>off</b>'} · member messages ${cfg.memberOn === true ? (cfg.memberTestOnly !== false ? 'on – <b>test numbers only</b>' : '<b>on – every member</b>') : 'off'} · last 24 h: ${await cntP('followup')} follow-up(s), ${await cntP('member_%')} member message(s) · ${open || 0} approval(s) sent to a provider and not delivered yet (45 days)</p>`;
+    + `<p>PSP WhatsApp tracking: follow-up ${cfg.followOn !== false && +cfg.followMax > 0 ? 'after ' + (+cfg.followHours || 24) + ' h, up to ' + cfg.followMax + ' (' + (+cfg.fromHour || 9) + ':00–' + (+cfg.toHour || 21) + ':00 Cairo)' : '<b>off</b>'} · Sarwa Life picture card ${cfg.logoOn !== false ? 'on' : '<b>off</b>'}${(cfg.memberOff || []).length ? ' · member messages off for ' + cfg.memberOff.length + ' provider(s)' : ''} · contact note ${String(cfg.footer ?? WA_FOOTER).trim() ? 'on' : '<b>off</b>'} · member messages ${cfg.memberOn === true ? (cfg.memberTestOnly !== false ? 'on – <b>test numbers only</b>' : '<b>on – every member</b>') : 'off'} · last 24 h: ${await cntP('followup')} follow-up(s), ${await cntP('member_%')} member message(s) · ${open || 0} approval(s) sent to a provider and not delivered yet (45 days)</p>`;
 }
 async function otpHealthLine(now: number) {
   const esc3 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
