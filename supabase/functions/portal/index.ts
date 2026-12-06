@@ -587,6 +587,93 @@ async function alertAdmin(j: any, status: string, error: string) {
 // queued and sends the result here; the result is written on the ticket ONCE (event icare.check, via 'bridge'), with the member's
 // name and mobile like the manual check. Member data goes only into the ticket's events – never into logs or the queue.
 const ICARE_ADMIN_KEYS = ['riskCarrier', 'holder', 'name', 'individual', 'mobile', 'cls', 'contract', 'contractType', 'dob', 'relation', 'gender', 'marital', 'start', 'expiry', 'uw', 'gr', 'grDate', 'baby', 'blacklistDate', 'blacklistReason'];
+// ---- PSP: i-CARE check of the plans (6 Dec 2026) ----
+// PSP › Plans › "🔎 i-CARE check": the reader on the Chronic PC (read-only on i-CARE, the OTP stays a human step) reads each plan's
+// member once – jobs in icare_queue with ticket 'PSP', taken after the open tickets and before the night reads. The read fills ONLY
+// empty plan fields (member name, policy holder, mobile): nothing the team typed is changed, every change is in psp_audit.
+const PSP_ICARE = 'PSP';
+const pspBlank = (v: unknown) => !String(v ?? '').trim();
+// which members to read (pure; tested): 'missing' = a plan without name / holder / mobile, or never read in i-CARE; 'all' = every plan
+// member; a member waiting already, or read by this check lately (7 days for 'missing', 1 day for 'all'), is not asked again
+function pspIcarePick(plans: any[], read: Set<string>, open: Set<string>, recent: Map<string, number>, scope: string, now: number) {
+  const by = new Map<string, boolean>();
+  for (const p of plans) { const m = String(p.member || ''); if (!/^\d{6,10}$/.test(m)) continue; by.set(m, !!by.get(m) || pspBlank(p.member_name) || pspBlank(p.holder) || pspBlank(p.mobile)); }
+  const out: string[] = []; let miss = 0, never = 0, waiting = 0, lately = 0; const gap = (scope === 'all' ? 1 : 7) * 864e5;
+  for (const [m, isMiss] of by) {
+    if (isMiss) miss++; if (!read.has(m)) never++;
+    if (scope !== 'all' && !isMiss && read.has(m)) continue;
+    if (open.has(m)) { waiting++; continue; } if (recent.has(m) && now - (recent.get(m) as number) < gap) { lately++; continue; }
+    out.push(m);
+  }
+  return { members: by.size, miss, never, waiting, lately, pick: out };
+}
+async function pspIcareCheck(who: any, body: any) {
+  if (!who || who.kind !== 'user') return { error: 'Sign in first', status: 403 };
+  const one = String(body.member || '').replace(/\D/g, ''); const mgr = isSupervisor(who) || who.role === 'senior';
+  if (!one && !mgr) return { error: 'The i-CARE check of all plans is for Senior / Supervisor / Admin – open one plan to read its member', status: 403 };
+  if ((await getState('icare_config')).off === true) return { error: 'The i-CARE reader is switched off (Admin)', status: 409 };
+  const scope = body.scope === 'all' ? 'all' : 'missing';
+  const { data: plans, error } = await db.from('psp_plan').select('member,member_name,holder,mobile,status').in('status', one ? ['active', 'paused', 'stopped', 'ended'] : ['active', 'paused']);
+  if (error) return { error: error.message, status: 400 };
+  const L = ((plans || []) as any[]).filter((p) => !one || p.member === one); if (one && !L.length) return { error: 'No plan with this card number', status: 404 };
+  const ids = [...new Set(L.map((p) => String(p.member)))]; const read = new Set<string>(), open = new Set<string>(), recent = new Map<string, number>();
+  for (let i = 0; i < ids.length; i += 300) {
+    const part = ids.slice(i, i + 300);
+    const { data: r } = await db.from('member_icare').select('member').in('member', part); for (const x of (r || []) as any[]) read.add(x.member);
+    const { data: q } = await db.from('icare_queue').select('member,status,done_at').eq('ticket', PSP_ICARE).in('member', part).gte('requested_at', new Date(Date.now() - 8 * 864e5).toISOString());
+    for (const x of (q || []) as any[]) { if (['queued', 'taken'].includes(x.status)) open.add(x.member); else if (x.status === 'done' && x.done_at) recent.set(x.member, Math.max(recent.get(x.member) || 0, Date.parse(x.done_at))); }
+  }
+  const P = one ? { members: 1, miss: 0, never: read.has(one) ? 0 : 1, waiting: open.has(one) ? 1 : 0, lately: 0, pick: open.has(one) ? [] : [one] } : pspIcarePick(L, read, open, recent, scope, Date.now());
+  const { count: ahead } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
+  const etaMin = Math.ceil(((ahead || 0) + P.pick.length) * 0.75);
+  const res = { ok: true, scope, members: P.members, missing: P.miss, never: P.never, waiting: P.waiting, lately: P.lately, toRead: P.pick.length, ahead: ahead || 0, etaMin };
+  if (body.dry === true) return res;
+  if (!P.pick.length) return { ...res, queued: 0 };
+  let queued = 0;
+  for (let i = 0; i < P.pick.length; i += 200) {
+    const { data: ins, error: e } = await db.from('icare_queue').insert(P.pick.slice(i, i + 200).map((m) => ({ ticket: PSP_ICARE, member: m, requested_by: who.name + ' · PSP i-CARE check' }))).select('id');
+    if (e && !/duplicate|unique/i.test(e.message)) return { error: e.message, status: 400 }; queued += (ins || []).length;
+  }
+  const at = nowIso(); if (!one) await setState('psp_icare', { at, by: who.name, scope, queued, filled: { plans: 0, member_name: 0, holder: 0, mobile: 0 } });
+  await log({ direction: 'system', action: 'psp_icare_check', ok: true, actor: who.name, detail: { scope: one ? 'one plan' : scope, queued } });
+  return { ...res, queued, at };
+}
+// the read of one PSP job: kept as the member's latest read, and the plan's EMPTY fields filled
+async function pspIcareResult(b: any, id: number, member: string, status: string, short: string) {
+  let filled: Record<string, number> = {};
+  if (status === 'done') {
+    const a = b.admin || {}; const admin: Record<string, string> = {}; for (const k of ICARE_ADMIN_KEYS) admin[k] = cleanStr(a[k], 160);
+    if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
+    const limits = (Array.isArray(b.limits) ? b.limits : []).slice(0, 60).map((l: any) => ({ level: cleanStr(l.level, 60), desc: cleanStr(l.desc, 160), curr: cleanStr(l.curr, 6), limit: cleanNum(l.limit), used: cleanNum(l.used), balance: cleanNum(l.balance), perTransaction: !!l.perTransaction, pool: cleanStr(l.pool, 40) }));
+    const cv = b.cover || {};
+    await db.from('member_icare').upsert({ member, d: { admin: { name: admin.name, holder: admin.holder, contract: admin.contract, start: admin.start, expiry: admin.expiry }, limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso() });
+    const mob = phoneLocal(admin.mobile); const vals: Record<string, string> = { member_name: admin.name, holder: admin.holder, mobile: /^01[0125]\d{8}$/.test(mob) ? mob : '' };
+    const touched = new Set<number>();
+    for (const [k, v] of Object.entries(vals)) {
+      if (!v) continue;   // only an empty field is filled – .or() keeps every value the team typed
+      const { data: u } = await db.from('psp_plan').update({ [k]: v }).eq('member', member).neq('status', 'removed').or(`${k}.is.null,${k}.eq.`).select('id');
+      if (u && u.length) { filled[k] = u.length; for (const x of u as any[]) touched.add(x.id); }
+    }
+    if (touched.size) {
+      const st = await getState('psp_icare'); if (st.at) { const f = st.filled || {}; for (const k of Object.keys(filled)) f[k] = (f[k] || 0) + filled[k]; f.plans = (f.plans || 0) + touched.size; await setState('psp_icare', { ...st, filled: f }); }
+    }
+  }
+  await db.from('icare_queue').update({ status, done_at: nowIso(), error: status === 'done' ? null : short }).eq('id', id);
+  await log({ direction: 'system', action: 'psp_icare_read', ok: status !== 'error', error: status === 'done' ? null : status + (short ? ': ' + short : ''), detail: { filled } });   // field counts only, no member data
+  return { ok: true };
+}
+// progress of the last check (PSP › Plans): the jobs since it started, the fields filled, members i-CARE did not find (card numbers only)
+async function pspIcareStatus(who: any) {
+  if (!who || who.kind !== 'user') return { error: 'Sign in first', status: 403 };
+  const st = await getState('psp_icare'); const h = await getState('icare_health');
+  const reader = { state: h.state || 'unknown', at: h.at || null, detail: h.state === 'ok' ? '' : cleanStr(h.detail, 160), off: (await getState('icare_config')).off === true };
+  if (!st.at) return { ok: true, last: null, reader };
+  const { data: q } = await db.from('icare_queue').select('member,status,error').eq('ticket', PSP_ICARE).gte('requested_at', new Date(Date.parse(st.at) - 1000).toISOString()).limit(2000);
+  const n: Record<string, number> = { queued: 0, taken: 0, done: 0, notfound: 0, error: 0 }; const notFound: string[] = [], failed: string[] = [];
+  for (const x of (q || []) as any[]) { n[x.status] = (n[x.status] || 0) + 1; if (x.status === 'notfound') notFound.push(x.member); if (x.status === 'error') failed.push(x.member); }
+  const { count: ahead } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '').neq('ticket', PSP_ICARE);
+  return { ok: true, last: { at: st.at, by: st.by, scope: st.scope, queued: st.queued, filled: st.filled || {} }, counts: n, notFound: notFound.slice(0, 200), failed: failed.slice(0, 200), ticketsAhead: ahead || 0, reader };
+}
 const ICARE_COVER_KEYS = ['holder', 'effective', 'expiry', 'beneficiary', 'eligibility', 'cls', 'sheet', 'annualMax', 'printed'];
 const cleanStr = (v: unknown, n = 200) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const cleanNum = (v: unknown) => v == null || v === '' || !isFinite(+v) ? null : Math.round(+v * 1000) / 1000;
@@ -596,6 +683,7 @@ async function icareResult(b: any) {
   if (!job || job.ticket !== ticket || job.member !== member) return { error: 'unknown job' };
   const status = ['done', 'notfound', 'error'].includes(b.status) ? b.status : 'error';
   const short = cleanStr(b.error, 300);   // a reason, never member data (the reader sends only its own messages)
+  if (ticket === PSP_ICARE) return await pspIcareResult(b, id, member, status, short);
   if (status === 'done' && !ticket) {   // a night read for the monthly AML report (no ticket): only the member's latest read is kept
     const a = b.admin || {}; const admin: Record<string, string> = {}; for (const k of ICARE_ADMIN_KEYS) admin[k] = cleanStr(a[k], 160);
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
@@ -864,7 +952,7 @@ async function pspHealthLine(now: number) {
   const minusWork = (iso: string, n: number) => { const d = day(iso); let k = 0; while (k < n) { d.setUTCDate(d.getUTCDate() - 1); if (work(d)) k++; } return isoOf(d); };
   const workBetween = (a: string, b: string) => { const d = day(a), e = day(b); let k = 0; while (d < e) { d.setUTCDate(d.getUTCDate() + 1); if (work(d)) k++; } return k; };
   const today = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-');
-  const { data: plans, error } = await db.from('psp_plan').select('id,days_per_issue,start_date,end_date,status').eq('status', 'active'); if (error) throw new Error(error.message);
+  const { data: plans, error } = await db.from('psp_plan').select('id,days_per_issue,start_date,end_date,status,member_name,holder,mobile').eq('status', 'active'); if (error) throw new Error(error.message);
   const { data: iss } = await db.from('psp_issue').select('plan_id,issue_date,months,next_due,wa_sent_at,communicated_at,tracked').eq('status', 'issued');
   const last = new Map<number, any>(); for (const i of (iss || []) as any[]) { const o = last.get(i.plan_id); if (!o || String(i.issue_date) > String(o.issue_date)) last.set(i.plan_id, i); }
   let overdue = 0, dueNow = 0, dueToday = 0, ending = 0;
@@ -878,6 +966,8 @@ async function pspHealthLine(now: number) {
   const notSent = recent.filter((i) => !i.wa_sent_at).length;
   const { count: ne } = await db.from('events').select('id', { count: 'exact', head: true }).eq('type', 'icare.noteligible').gte('ts', new Date(now - DAY).toISOString());
   return `<p>PSP register: ${(plans || []).length} active plan(s) · <b>${dueToday} due today</b> · <b>${overdue} overdue</b> · ${dueNow} to issue now (due within ${lead} working days) · ${ending} approval period(s) ended / ending – renew or end · ${recent.length} approval(s) waiting for the provider's "تم التواصل"${late ? ' – <b>' + late + ' over ' + confirmDays + ' working days</b>' : ''} · ${notSent} not sent to the provider group · a requested item counts as PSP above ${costMin.toLocaleString('en')} EGP a month (Admin › PSP)</p>`
+    + await (async () => { const P = (plans || []) as any[]; const nm = P.filter((p) => pspBlank(p.mobile)).length, nn = P.filter((p) => pspBlank(p.member_name) || pspBlank(p.holder)).length; const st = await getState('psp_icare'); const f = st.filled || {};
+        return `<p>PSP plans missing data: ${nm} without a mobile · ${nn} without a name / policy holder${st.at ? ` · last i-CARE check ${cairo(new Date(st.at))} by ${String(st.by || '').replace(/</g, '&lt;')}: ${st.queued || 0} member(s) asked, ${f.plans || 0} plan(s) filled (empty fields only)` : ' · no i-CARE check run yet (PSP › Plans › 🔎 i-CARE check)'}</p>`; })()
     + `<p>i-CARE "Adherent not eligible" (not a Sarwa Life member): ${ne || 0} in 24 h – each ticket shows a ready reply (resend to their insurer / GlobeMed Approvals); nothing is sent automatically</p>`;
 }
 // ---- WhatsApp – the team number as a LINKED DEVICE on the Chronic PC (wa-bridge.mjs, 5–6 Dec 2026) ----
@@ -1349,7 +1439,7 @@ async function amlReportRows(threshold: number) {
   for (let i = 0; i < ids.length; i += 300) {
     const part = ids.slice(i, i + 300);
     const { data: mc } = await db.from('member_cost').select('member,monthly_cost').in('member', part); for (const m of (mc || []) as any[]) cost.set(m.member, m.monthly_cost);
-    const { data: q } = await db.from('icare_queue').select('member,ticket').in('member', part).neq('ticket', ''); for (const x of (q || []) as any[]) { const s = tk.get(x.member) || new Set(); s.add(x.ticket); tk.set(x.member, s); }
+    const { data: q } = await db.from('icare_queue').select('member,ticket').in('member', part).like('ticket', 'CHR-%'); for (const x of (q || []) as any[]) { const s = tk.get(x.member) || new Set(); s.add(x.ticket); tk.set(x.member, s); }
   }
   return rows.sort((x, y) => x.pct - y.pct).map((r) => ({
     card: r.member, name: r.d?.admin?.name || '', holder: r.d?.admin?.holder || '', contract: r.d?.admin?.contract || '', start: r.d?.cover?.effective || r.d?.admin?.start || '', expiry: r.d?.cover?.expiry || r.d?.admin?.expiry || '',
@@ -2756,6 +2846,7 @@ Deno.serve(async (req) => {
     }
 
     // ---- WhatsApp linked device (team number): the app (status / settings / send) and the Chronic PC (portal token) ----
+    if (body.action === 'psp_icare_check' || body.action === 'psp_icare_status') { const r: any = body.action === 'psp_icare_check' ? await pspIcareCheck(who, body) : await pspIcareStatus(who); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'psp_import') { const r: any = await pspImport(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (typeof body.action === 'string' && body.action.startsWith('wa_')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
@@ -2772,10 +2863,11 @@ Deno.serve(async (req) => {
           await icareAutoEnqueue().catch((e) => log({ direction: 'system', action: 'icare_auto', ok: false, error: errMsg(e) }));   // every 10 min, no app needed
           const stale = new Date(Date.now() - 10 * 60000).toISOString();
           await db.from('icare_queue').update({ status: 'error', done_at: nowIso(), error: 'no result after 3 tries' }).eq('status', 'taken').lt('taken_at', stale).gte('tries', 3);
-          // ticket jobs first; the monthly night reads (no ticket) only 20:00–07:00 Cairo, so the account is free in the day
+          // ticket jobs first, then the PSP plans check; the monthly night reads (no ticket) only 20:00–07:00 Cairo, so the account is free in the day
           const night = (() => { const h = new Date().getUTCHours(); return h >= 18 || h < 5; })();
           const pick = (q: any) => q.or(`status.eq.queued,and(status.eq.taken,taken_at.lt.${stale})`).order('requested_at').limit(Math.max(1, Math.min(5, +body.limit || 1)));
-          let { data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').neq('ticket', ''));
+          let { data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').neq('ticket', '').neq('ticket', PSP_ICARE));
+          if (!data || !data.length) ({ data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').eq('ticket', PSP_ICARE)));   // PSP › Plans › i-CARE check
           if ((!data || !data.length) && night) ({ data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').eq('ticket', '')));
           const out: unknown[] = [];
           for (const r of (data || []) as any[]) {

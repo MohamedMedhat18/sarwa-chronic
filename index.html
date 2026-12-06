@@ -469,6 +469,8 @@ tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visi
 .pspx-hrow.click{border-radius:8px} .pspx-hrow.click:hover{background:var(--surface-2)} .pspx-hrow.click:hover .pspx-hl{color:var(--accent)}
 .pspx-col.click:hover .pspx-bar{filter:brightness(1.15)}
 .pspx-perf tr.click:hover td{background:var(--surface-2)}
+.pspx-t tr.pspx-grp td{background:var(--surface-2);font-weight:700;font-size:12.5px;padding:7px 12px;border-top:2px solid var(--border)} .pspx-t tr.pspx-grp .pspx-n{margin-left:8px;font-weight:600}
+.pspx-sub.bad{color:var(--bad);font-weight:600} .pspx-flag.ok{color:#2f8a4f}
 .pspx-sumline{display:flex;gap:18px;flex-wrap:wrap;align-items:baseline;padding:9px 12px;margin-bottom:10px;border-radius:10px;background:var(--surface-2);font-size:13px}
 .pspx-sumline b{font-size:16px}
 .pspx-dhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--border)}
@@ -7671,7 +7673,7 @@ function pspPlanDialog(plan, preset, then) {
   const grid = el('div', { class: 'g2' }, PSP_PLAN_FIELDS.map(inp));
   f.item_code.addEventListener('input', () => { delete f.item_code.dataset.auto; });   // a code the person typed is theirs – never replaced
   // the card number fills the rest (only empty fields, or fields filled by an earlier card – never what the person typed)
-  const setF = (k, v) => { if (v == null || v === '' || !f[k]) return; if (touched.has(k) && String(f[k].value).trim()) return; if (String(f[k].value).trim() && !f[k].dataset.auto) return; f[k].value = v; f[k].dataset.auto = '1'; if (k === 'disease' && icd) icd.refresh(); };
+  const setF = (k, v) => { if (v == null || v === '' || !f[k]) return false; if (touched.has(k) && String(f[k].value).trim()) return false; if (String(f[k].value).trim() && !f[k].dataset.auto) return false; if (String(f[k].value) === String(v)) return false; f[k].value = v; f[k].dataset.auto = '1'; if (k === 'disease' && icd) icd.refresh(); return true; };
   const useMed = m => { for (const [k, v] of [['medicine', m.medicine], ['qty', m.qty], ['qty_type', m.qty_type], ['provider', m.provider], ['disease', m.disease]]) if (v) { f[k].value = v; f[k].dataset.auto = '1'; } if (icd) icd.refresh(); setCode(null);
     const dup = PSP.plans.find(x => x.member === f.member.value.replace(/\D/g, '') && ['active', 'paused'].includes(x.status) && pspKey(x.medicine) === pspKey(m.medicine) && (!plan || x.id !== plan.id)); if (dup) toast('This member already has an open PSP plan for ' + m.medicine); };
   const fill = async () => {
@@ -7679,10 +7681,11 @@ function pspPlanDialog(plan, preset, then) {
     auto.replaceChildren(el('span', { class: 'muted' }, 'Looking up card ' + card + '…'));
     try {
       await Promise.all([pspLoad(), icdLoad().catch(() => null), tkFill(card).catch(() => null)]); const I = await pspMemberInfo(card); if (!I || f.member.value.replace(/\D/g, '') !== card) return;
-      for (const k of ['member_name', 'holder', 'mobile', 'provider', 'wa_group', 'ticket', 'end_date']) setF(k, I[k]); if (!plan) setF('disease', I.disease);
+      // a saved plan: only its EMPTY name / holder / mobile / provider / group are filled (shown – saved with "Save plan")
+      let nf = 0; for (const k of plan ? ['member_name', 'holder', 'mobile', 'provider', 'wa_group'] : ['member_name', 'holder', 'mobile', 'provider', 'wa_group', 'ticket', 'end_date']) if (setF(k, I[k])) nf++; if (!plan) setF('disease', I.disease);
       const open = PSP.plans.filter(x => x.member === card && ['active', 'paused'].includes(x.status) && (!plan || x.id !== plan.id));
       auto.replaceChildren(el('div', { class: 'slabox', style: 'display:grid;gap:6px;border-left:4px solid #2f8a4f' },
-        el('div', {}, I.sources.length ? el('span', {}, '✓ Filled from ', el('b', {}, I.sources.join(' · ')), ' – check it.') : el('span', { style: 'color:#8a5200' }, 'Nothing known about card ' + card + ' yet (no i-CARE read, no GlobeMed file line, no ticket) – type the details.')),
+        el('div', {}, plan && I.sources.length && !nf ? el('span', {}, 'Nothing empty to fill from ', el('b', {}, I.sources.join(' · ')), '.') : plan && nf ? el('span', {}, '✓ ' + nf + ' empty field(s) filled from ', el('b', {}, I.sources.join(' · ')), ' – check them and press “Save plan”.') : I.sources.length ? el('span', {}, '✓ Filled from ', el('b', {}, I.sources.join(' · ')), ' – check it.') : el('span', { style: 'color:#8a5200' }, 'Nothing known about card ' + card + ' yet (no i-CARE read, no GlobeMed file line, no ticket) – type the details.')),
         I.diseases.length ? el('div', { class: 'small' }, 'Diagnoses in the files: ', I.diseases.slice(0, 8).map(c => el('button', { class: 'btn sm ghost', type: 'button', title: icdText(c), onclick: () => { f.disease.value = c; f.disease.dataset.auto = '1'; if (icd) icd.refresh(); } }, c + (icdOf(c) ? ' ' + icdTitle(icdOf(c)).slice(0, 28) : '')))) : null,
         I.medicines.length ? el('div', { class: 'small' }, 'Medicines in the files (💊 = PSP): ', I.medicines.slice(0, 14).map(m => el('button', { class: 'btn sm' + (m.psp ? '' : ' ghost'), type: 'button', title: [m.provider, m.cov_end ? 'cover until ' + dmy(m.cov_end) : '', m.last ? 'last dispensed ' + dmy(m.last) : ''].filter(Boolean).join(' · '), onclick: () => useMed(m) }, (m.psp ? '💊 ' : '') + m.medicine))) : null,
         open.length ? el('div', { class: 'small', style: 'color:#8a5200' }, '⚠ Open PSP plan(s) for this member: ' + open.map(x => x.medicine).join(' · ')) : null));
@@ -7691,9 +7694,11 @@ function pspPlanDialog(plan, preset, then) {
   f.member.addEventListener('input', () => { if (/^\d{8,12}$/.test(f.member.value.replace(/\D/g, ''))) fill(); }); f.member.addEventListener('change', fill);
   if (!plan && p.member) setTimeout(fill, 0);
   if (p.medicine) setTimeout(() => setCode(null), 0);
-  if (plan && p.member) setTimeout(() => tkFill(String(p.member)).catch(() => null), 0);
+  if (plan && p.member) setTimeout(fill, 0);   // a saved plan with empty fields gets them from what is known (never replaces a value)
+  const icBtn = plan ? el('button', { class: 'btn sm', type: 'button', title: 'The i-CARE reader on the Chronic PC reads this card (read-only); the plan\'s empty name / policy holder / mobile are filled by themselves', onclick: async e => { e.target.disabled = true;
+    try { const r = await portalCall({ action: 'psp_icare_check', member: plan.member }); toast(r.queued ? 'The i-CARE reader reads card ' + plan.member + ' in about ' + Math.max(1, r.etaMin) + ' min – the empty fields of its plan(s) are filled by themselves' : 'Card ' + plan.member + ' is already waiting for the i-CARE reader'); } catch (x) { toast(x.message); e.target.disabled = false; } } }, '🔎 Read from i-CARE') : null;
   openDialog(plan ? 'PSP plan – ' + (p.member_name || p.member) : 'New PSP plan (monthly treatment)', [
-    el('div', { class: 'small muted' }, 'Type the card number – the member, policy holder, mobile, diagnosis and medicines are filled from i-CARE, the GlobeMed files, the tickets and earlier plans. One plan per member and medicine. “Days one approval lasts” decides the next due date (e.g. 28 caps once a day = 28; a box every 2 months = 60).'),
+    el('div', { class: 'row', style: 'gap:10px;align-items:flex-start' }, el('div', { class: 'small muted', style: 'flex:1' }, 'Type the card number – the member, policy holder, mobile, diagnosis and medicines are filled from i-CARE, the GlobeMed files, the tickets and earlier plans. One plan per member and medicine. “Days one approval lasts” decides the next due date (e.g. 28 caps once a day = 28; a box every 2 months = 60).'), icBtn),
     auto, grid],
     [plan ? el('button', { class: 'btn ghost', type: 'button', style: 'margin-right:auto;color:var(--bad)', title: 'Remove this plan from the register (with the reason – kept in the audit log)', onclick: () => { closeDialog(); pspRemoveDialog('plan', plan); } }, '🗑 Remove') : null,
      el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => {
@@ -7957,9 +7962,9 @@ function pspExport() {
 let PSP_VIEW = null; const pspRedraw = () => { if (PSP_VIEW) PSP_VIEW(); };
 function pspView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = pspMoneyOk();
-  const tabs = [['dash', '📊 Dashboard'], ['month', '🗓 Monthly cycle'], ['due', '⏰ Due & refills'], ['approvals', '📲 Approvals & tracking'], ['plans', '📋 Plans'], ['providers', '🏥 Providers & groups'], ...(mgr ? [['prices', '💲 Prices & offers'], ['saving', '💰 Saving'], ['audit', '🧾 Audit log']] : [])];
+  const tabs = [['dash', '📊 Dashboard'], ['month', '🗓 Monthly cycle'], ['next', '➡ Next month'], ['due', '⏰ Due & refills'], ['approvals', '📲 Approvals & tracking'], ['plans', '📋 Plans'], ['providers', '🏥 Providers & groups'], ...(mgr ? [['prices', '💲 Prices & offers'], ['saving', '💰 Saving'], ['audit', '🧾 Audit log']] : [])];
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'dash'; let q = r.params.get('q') || ''; let only = true; let days = 90, afilter = r.params.get('f') || 'all', showRemoved = false; let dfilter = r.params.get('d') || 'act', pfilter = r.params.get('p') || 'list', lim = 100; let pst = 'active', pprov = r.params.get('prov') || '', pmed = '', pflag = '', aprov = '', amon = '';
-  let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : pspToday().slice(0, 7);
+  let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : pspToday().slice(0, 7); const nextS = { month: '', group: 'week', only: 'all' };
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider, approval…', value: q, style: 'min-width:280px', oninput: () => { q = search.value; draw(); } });
   const match = (...xs) => !q.trim() || xs.join(' ').toLowerCase().includes(q.trim().toLowerCase());
@@ -7989,6 +7994,7 @@ function pspView(r) {
     let content;
     if (tab === 'dash') content = pspDashboard(days, d => { days = d; draw(); });
     else if (tab === 'month') content = pspMonthView(month, m => { month = m; draw(); }, tbl, tile, pill, tLink, match);
+    else if (tab === 'next') content = pspNextView(nextS, draw, match);
     else if (tab === 'due') {
       const DF = { act: ['🔔 To issue now', [...B.today, ...B.overdue, ...B.now]], today: ['🔴 Due today', B.today], overdue: ['⛔ Overdue', B.overdue], now: ['🟠 Within ' + C.leadDays + ' working days', B.now], month: ['🗓 Later this month', B.month],
         ending: ['⌛ Period ending / ended', [...B.ended, ...B.ending]], check: ['❓ Dates to check', [...B.nodate, ...B.check]], all: ['All active', act] };
@@ -8048,7 +8054,7 @@ function pspView(r) {
         .filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.why)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
       const SF = { active: '🟢 Active', paused: '⏸ Paused', ended: '⏹ Ended', stopped: '⛔ Stopped', all: 'All' };
       const FL = { '': ['Any', () => true], due: ['Due now / overdue', x => ['overdue', 'due'].includes(x.N.timing)], noappr: ['No approval yet', x => !x.N.count], ending: ['Period ended / ending this month', x => x.p.end_date && x.p.end_date.slice(0, 7) <= today.slice(0, 7)],
-        nocode: ['No GlobeMed item code', x => !(x.p.item_code && String(x.p.item_code).trim())], nomob: ['No mobile', x => !x.p.mobile], nodate: ['No start date', x => !x.p.start_date] };
+        nocode: ['No GlobeMed item code', x => !(x.p.item_code && String(x.p.item_code).trim())], nomob: ['No mobile', x => !x.p.mobile], noname: ['No name / policy holder', x => !String(x.p.member_name || '').trim() || !String(x.p.holder || '').trim()], nodate: ['No start date', x => !x.p.start_date] };
       const provs = [...pspProvNames(PSP.plans.map(p => p.provider)).values()].map(o => o.name).sort((a, b) => a.localeCompare(b)), meds = [...new Set(PSP.plans.map(p => pspBrand(p.medicine) || p.medicine))].sort();
       const inSt = x => pst === 'all' || x.p.status === pst;
       const base = rows.filter(x => (!pprov || pspProvKey(x.p.provider) === pspProvKey(pprov)) && (!pmed || (pspBrand(x.p.medicine) || x.p.medicine) === pmed) && (FL[pflag] || FL[''])[1](x) && match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider, x.p.holder, x.p.disease, x.p.item_code, x.p.mobile));
@@ -8062,7 +8068,8 @@ function pspView(r) {
       const ST = { active: 'p-ok', paused: 'p-due', ended: 'p-muted', stopped: 'p-over' };
       content = [el('div', { class: 'pspx-tbar' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Status' }, Object.entries(SF).map(([k, l]) => el('button', { type: 'button', class: k === pst ? 'on' : '', onclick: () => { pst = k; lim = 100; draw(); } }, l, el('span', { class: 'pspx-n' }, base.filter(x => k === 'all' || x.p.status === k).length)))),
           selP, selM, selF, (pprov || pmed || pflag) ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { pprov = pmed = pflag = ''; draw(); } }, '✕ Clear filters') : null,
-          el('span', { style: 'flex:1' }), el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPlanDialog(null) }, '+ New plan'),
+          el('span', { style: 'flex:1' }), mgr ? el('button', { class: 'btn sm', type: 'button', title: 'Read the plan members in i-CARE (read-only) and fill the empty name / policy holder / mobile', onclick: pspIcareDialog }, '🔎 i-CARE check') : null,
+          el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPlanDialog(null) }, '+ New plan'),
           el('label', { class: 'row small', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: showRemoved, onchange: e => { showRemoved = e.target.checked; draw(); } }), 'Removed (' + removed.length + ')')),
         pspT(['Member', 'Medicine', 'Provider', 'Approval period', 'Next approval', ['Approvals', 'num'], 'Status', ''], list.slice(0, lim).map(({ p, N }) => { const [wt, wc] = pspWhen(N, today);
           return el('tr', pspClick({}, () => pspPlanView(p)),
@@ -8585,6 +8592,136 @@ function pspMonthView(month, setMonth, tbl, tile, pill, tLink, match) {
         el('td', { class: 'small' }, i ? (i.communicated_at ? el('span', { style: 'color:#2f8a4f' }, '✓ confirmed') : i.wa_sent_at ? '⏳ sent, waiting' : el('span', { style: 'color:#8a5200' }, 'not sent')) : '—'),
         ...(mgr ? [el('td', { class: 'n' }, m ? fmtEgp(m.net) : '—'), el('td', { class: 'n' }, m && m.saving != null ? fmtEgp(m.saving) : '—')] : []),
         el('td', {}, x.kind === 'open' ? el('button', { class: 'btn sm primary', type: 'button', title: 'Issue the approval that closes this cycle', onclick: () => pspIssueDialog(p) }, '+ Approval (close)') : i ? el('button', { class: 'btn sm', type: 'button', onclick: () => pspWaDialog(i) }, 'WhatsApp') : null, i && i.ticket ? el('div', {}, tLink(i.ticket)) : null)); }))];
+}
+
+/* ---------------- PSP: next month (6 Dec 2026) ----------------
+   Once this month's cycle is done (approval issued → sent → delivered) the team prepares the next one: every approval to continue
+   in the coming month, when to ask for it (the lead time before the date), how this month's cycle went, and what has to be fixed
+   first – the approval period or the prescription ends before the date (renew / new Rx), the insurance cover ends (i-CARE), no
+   mobile, the provider's WhatsApp group not linked. Plans whose period ends before that month: renew or end. */
+const pspMonthAdd = (m, k) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + k, 1)).toISOString().slice(0, 7);
+const pspMonthName = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 1)).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const pspIsoDate = s => { s = String(s || '').trim(); let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) return m[0]; m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/.exec(s); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : ''; };
+// the approvals of a coming month and what each needs first (pure; tested). ctx.cover: Map card → i-CARE cover end (ISO); ctx.linked(provider) → true / false / null
+function pspNextMonth(month, today, ctx) {
+  ctx = ctx || {}; const C = pspCfg(); const cur = today.slice(0, 7); const last = pspAddDays(pspMonthAdd(month, 1) + '-01', -1);
+  const rows = pspCycles(month, today).filter(x => x.kind !== 'closed').map(x => {
+    const p = x.p, date = x.date, askBy = pspMinusWorkdays(date, C.leadDays, C.holidays), N = pspNext(p, today); const prev = pspIssuesOf(p)[0] || null;
+    let now;   // how the cycle before it went
+    if (prev && String(prev.issue_date).slice(0, 7) === cur) {
+      const T = pspTrack(prev);
+      now = prev.tracked === false ? ['✓ issued ' + dmy(prev.issue_date), 'ok'] : T.stage >= 4 ? ['📦 Delivered', 'ok'] : T.problem ? [(PSP_PSTATUS[T.status] || ['⚠ Problem'])[0], 'bad'] : T.stage === 3 ? ['✅ Contacted – not delivered yet', 'warn'] : T.stage >= 1 ? ['⏳ Sent – waiting for the provider', 'warn'] : ['📤 Issued – not sent to the provider', 'warn'];
+    } else if (N.due && N.due.slice(0, 7) <= cur) now = [N.due < today ? '⛔ This month not issued – overdue' : '● This month still to issue (' + dmy(N.due) + ')', 'bad'];
+    else now = [prev ? 'Last approval ' + dmy(prev.issue_date) : 'First approval', 'muted'];
+    const need = [];
+    if (p.end_date && date > p.end_date) need.push(['Approval period ends ' + dmy(p.end_date) + ' – renew (new decision)', 'bad']);
+    if (p.rx_until && date > p.rx_until) need.push(['Prescription ends ' + dmy(p.rx_until) + ' – a new Rx is needed', 'bad']);
+    const cov = ctx.cover && ctx.cover.get(String(p.member)); if (cov && cov < date) need.push(['Insurance cover ends ' + dmy(cov) + ' (i-CARE) – check the renewal', 'bad']);
+    if (!String(p.mobile || '').trim()) need.push(['No mobile – the member gets no WhatsApp', 'warn']);
+    if (!String(p.member_name || '').trim() || !String(p.holder || '').trim()) need.push(['Name / policy holder missing – 🔎 i-CARE check', 'warn']);
+    if (ctx.linked && p.provider && ctx.linked(p.provider) === false) need.push(['The provider\'s WhatsApp group is not linked', 'warn']);
+    const state = need.some(n => n[1] === 'bad') ? 'block' : need.length || now[1] === 'bad' || now[1] === 'warn' ? 'check' : 'ready';   // ready = this month's cycle done (delivered) and nothing to fix
+    const m = prev ? PSP.money.get(prev.id) : null;
+    return { p, date, askBy, now, need, state, kind: x.kind, week: Math.min(5, Math.ceil(+date.slice(8, 10) / 7)), net: m && m.net != null && m.net !== '' ? +m.net : null };
+  }).sort((a, b) => a.date.localeCompare(b.date) || String(a.p.member_name || '').localeCompare(String(b.p.member_name || '')));
+  const inR = new Set(rows.map(r => r.p.id));
+  // active plans that stop before / in that month because their approval period ends: renew to continue, or end the plan
+  const renew = PSP.plans.filter(p => p.status === 'active' && !inR.has(p.id) && p.end_date && p.end_date <= last).map(p => ({ p, N: pspNext(p, today) })).sort((a, b) => String(a.p.end_date).localeCompare(String(b.p.end_date)));
+  const other = PSP.plans.filter(p => p.status === 'active' && !inR.has(p.id) && !(p.end_date && p.end_date <= last)).length;   // a longer interval – no approval in that month
+  return { month, rows, renew, other, ready: rows.filter(r => r.state === 'ready').length, check: rows.filter(r => r.state === 'check').length, block: rows.filter(r => r.state === 'block').length };
+}
+// the i-CARE cover end of every plan member (read once, after an i-CARE check again)
+function pspIcareCover() {
+  if (PSP.icCover instanceof Map) return PSP.icCover; if (PSP.icCover === 'loading') return null; PSP.icCover = 'loading';
+  (async () => { const ids = [...new Set(PSP.plans.map(p => String(p.member)))]; const M = new Map();
+    for (let i = 0; i < ids.length; i += 200) { const { data } = await SB.from('member_icare').select('member,d').in('member', ids.slice(i, i + 200)); for (const r of data || []) { const e = pspIsoDate((r.d && r.d.cover && r.d.cover.expiry) || (r.d && r.d.admin && r.d.admin.expiry)); if (e) M.set(String(r.member), e); } }
+    PSP.icCover = M; pspRedraw(); })().catch(() => { PSP.icCover = new Map(); });
+  return null;
+}
+function pspNextView(S, redraw, match) {
+  const today = pspToday(), mgr = pspMoneyOk(), cur = today.slice(0, 7); const month = S.month || pspMonthAdd(cur, 1);
+  const cover = pspIcareCover(); if (!WA.st && !S.waAsked) { S.waAsked = true; waStatus().then(pspRedraw, () => null); }
+  const linked = WA.st ? pv => !!waGroupFor(WA.st, pv, '') : null;
+  const R = pspNextMonth(month, today, { cover, linked }); const rows = R.rows.filter(r => match(r.p.member, r.p.member_name, r.p.medicine, r.p.provider, r.p.holder));
+  const mName = pspMonthName(month), members = new Set(rows.map(r => r.p.member)).size;
+  const firstAsk = rows.map(r => r.askBy).filter(d => d >= today).sort()[0], late = rows.filter(r => r.askBy < today).length;
+  const nets = rows.filter(r => r.net != null), est = nets.reduce((s, r) => s + r.net, 0);
+  const ST = { ready: ['✓ Ready', 'p-ok'], check: ['● Check first', 'p-due'], block: ['⛔ Blocked', 'p-over'] };
+  const seg = (val, opts, set) => el('div', { class: 'pspx-seg', role: 'group' }, opts.map(([k, l, n]) => el('button', { type: 'button', class: k === val ? 'on' : '', onclick: () => { set(k); redraw(); } }, l, n != null ? el('span', { class: 'pspx-n' }, n) : null)));
+  const only = S.only || 'all'; const shown = rows.filter(r => only === 'all' || r.state === only);
+  const exp = () => xlsxDownload('PSP-next-month-' + month, [{ name: 'Next month', rows: rows.map(r => ({ 'Date': pspD(r.date), 'Ask by': pspD(r.askBy), 'Ready': ST[r.state][0].replace(/^\S+ /, ''), 'To fix first': r.need.map(n => n[0]).join(' · '), 'This month': r.now[0].replace(/^\S+ /, ''),
+    'Individual NBR': r.p.member, 'Individual Name': r.p.member_name || '', 'Policy Holder Name': r.p.holder || '', 'Mobile': r.p.mobile || '', 'Medicine Description': r.p.medicine, 'Item code': r.p.item_code || '', 'Disease': r.p.disease || '', 'Quantity': r.p.qty, 'Quantity Type': r.p.qty_type || '',
+    'Provider': r.p.provider || '', 'Approved until': pspD(r.p.end_date), ...(mgr ? { 'Last net (EGP)': r.net ?? '' } : {}) })) },
+    { name: 'Renew or end', rows: R.renew.map(({ p, N }) => ({ 'Individual NBR': p.member, 'Individual Name': p.member_name || '', 'Medicine Description': p.medicine, 'Provider': p.provider || '', 'Approved until': pspD(p.end_date), 'Last approval': N.last ? N.last.approval_no : '', 'Last date': N.last ? pspD(N.last.issue_date) : '' })) }]).catch(x => toast(x.message));
+  const groupOf = r => S.group === 'prov' ? (pspProv(r.p.provider) || '— no provider —') : 'Week ' + r.week + ' · ' + dmy(month + '-' + String((r.week - 1) * 7 + 1).padStart(2, '0')) + ' – ' + dmy(r.week === 5 ? pspAddDays(pspMonthAdd(month, 1) + '-01', -1) : month + '-' + String(r.week * 7).padStart(2, '0'));
+  const groups = new Map(); for (const r of shown) { const k = groupOf(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const keys = [...groups.keys()]; if (S.group === 'prov') keys.sort((a, b) => groups.get(b).length - groups.get(a).length || a.localeCompare(b));
+  const line = r => { const p = r.p;
+    return el('tr', pspClick({ class: r.state === 'block' ? 'alarm' : '' }, () => pspPlanView(p)),
+      el('td', {}, el('div', { class: 'pspx-main' }, dmy(r.date)), el('div', { class: 'pspx-sub' + (r.askBy < today ? ' bad' : '') }, (r.askBy <= today ? '● ask now' : 'ask by ' + dmy(r.askBy)))),
+      el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.member_name || '' }, p.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, p.member), p.holder ? el('div', { class: 'pspx-sub pspx-clamp', title: p.holder }, p.holder) : null),
+      el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.medicine }, p.medicine), el('div', { class: 'pspx-sub' }, (p.qty || '') + ' ' + (p.qty_type || '') + ' · every ' + (p.days_per_issue || pspCfg().defaultDays) + ' days')),
+      el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp', title: p.provider || '' }, pspProv(p.provider) || '—')),
+      el('td', {}, el('span', { class: 'pspx-flag ' + (r.now[1] === 'muted' ? '' : r.now[1]) }, r.now[0])),
+      el('td', {}, el('span', { class: 'pill ' + ST[r.state][1] }, ST[r.state][0]), r.need.map(([t, c]) => el('div', { class: 'pspx-flag ' + c }, '⚠ ' + t))),
+      ...(mgr ? [el('td', { class: 'num' }, r.net != null ? fmtEgp(r.net) : '—')] : []),
+      el('td', { class: 'pspx-act' }, r.askBy <= today ? el('button', { class: 'btn sm primary', type: 'button', onclick: e => { e.stopPropagation(); pspIssueDialog(p); } }, '+ Approval') : null,
+        pspMenu([['Open the plan', () => pspPlanView(p)], ['Edit plan', () => pspPlanDialog(p)], p.ticket ? ['Open ticket ' + p.ticket, () => { location.hash = '#/t/' + p.ticket; }] : null]))); };
+  const heads = ['Date', 'Member', 'Medicine', 'Provider', 'This month', 'Ready for next month', ...(mgr ? [['Last net', 'num']] : []), ''];
+  const body = []; for (const k of keys) { const L = groups.get(k); body.push(el('tr', { class: 'pspx-grp' }, el('td', { colspan: heads.length }, k, el('span', { class: 'pspx-n' }, L.length + ' approval(s)'), L.some(r => r.state !== 'ready') ? el('span', { class: 'small muted' }, ' · ' + L.filter(r => r.state !== 'ready').length + ' to check') : null))); body.push(...L.map(line)); }
+  return [
+    el('div', { class: 'pspx-kpis' },
+      pspxKpi('Approvals in ' + mName, rows.length, members + ' member(s) · ' + new Set(rows.map(r => pspProvKey(r.p.provider))).size + ' provider(s)', '', '🗓', () => { S.only = 'all'; redraw(); }),
+      pspxKpi('Ready', R.ready, 'this month delivered · nothing to fix', 'good', '✅', () => { S.only = 'ready'; redraw(); }),
+      pspxKpi('Check first', R.check, 'this month not delivered yet · no mobile · group', R.check ? 'warn' : '', '●', () => { S.only = 'check'; redraw(); }),
+      pspxKpi('Blocked', R.block, 'period / Rx / cover ends before', R.block ? 'bad' : '', '⛔', () => { S.only = 'block'; redraw(); }),
+      pspxKpi('First ask-by date', firstAsk ? dmy(firstAsk) : '—', late ? late + ' to ask now' : 'the lead time before each date', late ? 'warn' : '', '⏰'),
+      pspxKpi('Renew or end', R.renew.length, 'approval period ends by ' + dmy(pspAddDays(pspMonthAdd(month, 1) + '-01', -1)), R.renew.length ? 'warn' : '', '⌛', R.renew.length ? () => document.getElementById('psp-renew')?.scrollIntoView({ behavior: 'smooth' }) : null),
+      ...(mgr ? [pspxKpi('Expected net', fmtEgp(Math.round(est)), 'EGP · ' + nets.length + ' of ' + rows.length + ' from the last approval', '', '💳')] : [])),
+    el('div', { class: 'pspx-tbar' },
+      seg(month, [[pspMonthAdd(cur, 1), 'Next month · ' + pspMonthName(pspMonthAdd(cur, 1))], [pspMonthAdd(cur, 2), pspMonthName(pspMonthAdd(cur, 2))]], k => { S.month = k; }),
+      seg(only, [['all', 'All', rows.length], ['ready', '✓ Ready', R.ready], ['check', '● Check first', R.check], ['block', '⛔ Blocked', R.block]], k => { S.only = k; }),
+      seg(S.group || 'week', [['week', '📅 By week'], ['prov', '🏥 By provider']], k => { S.group = k; }),
+      el('span', { style: 'flex:1' }), el('button', { class: 'btn sm', type: 'button', onclick: exp }, '⬇ Excel – ' + mName)),
+    el('div', { class: 'pspx-pbox info' }, el('div', {}, el('b', {}, mName + ': '), 'the approvals that continue once this month\'s cycle is done. Ask by = ' + pspCfg().leadDays + ' working days before the date. ', el('b', {}, 'Ready'), ' = this month\'s medicine delivered and nothing to fix; ', el('b', {}, 'Check first'), ' = this month\'s approval still open / not delivered yet, or no mobile / WhatsApp group; ', el('b', {}, 'Blocked'), ' = the approval period, the prescription or the insurance cover (i-CARE) ends before the date.' + (cover ? '' : ' (reading the i-CARE cover dates…)') + (R.other ? ' ' + R.other + ' active plan(s) have no approval in ' + mName + ' (a longer interval).' : ''))),
+    pspT(heads, body, 'No approval in ' + mName + (only !== 'all' ? ' with this filter' : '') + '.'),
+    R.renew.length ? el('div', { id: 'psp-renew', style: 'margin-top:14px' }, el('div', { class: 'pspx-pbox warn' }, el('b', {}, '⌛ Renew or end – ' + R.renew.length + ' plan(s): '), 'the approval period ends by the end of ' + mName + ', so no approval is planned. Renew the period (a new decision) to continue, or end the plan.'),
+      pspT(['Member', 'Medicine', 'Provider', 'Approved until', 'Last approval', ''], R.renew.filter(x => match(x.p.member, x.p.member_name, x.p.medicine, x.p.provider)).map(({ p, N }) => el('tr', pspClick({}, () => pspPlanView(p)),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, p.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, p.member)), el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp', title: p.medicine }, p.medicine)),
+        el('td', { dir: 'auto' }, pspProv(p.provider) || '—'), el('td', {}, el('span', { class: 'pspx-flag ' + (p.end_date < today ? 'bad' : 'warn') }, dmy(p.end_date))),
+        el('td', {}, N.last ? el('div', { class: 'pspx-mono small' }, N.last.approval_no) : '—', N.last ? el('div', { class: 'pspx-sub' }, dmy(N.last.issue_date)) : null),
+        el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm', type: 'button', onclick: e => { e.stopPropagation(); pspPlanDialog(p); } }, 'Renew / edit'))))) ) : null];
+}
+
+// PSP › Plans › 🔎 i-CARE check: the Chronic PC reads the plan members in i-CARE (read-only) – only EMPTY plan fields are filled
+function pspIcareDialog() {
+  const body = el('div', { style: 'display:grid;gap:10px' }, el('p', { class: 'small muted' }, 'Reading…')); let scope = 'missing', timer = null, lastDone = -1, D = {};
+  const kv = (k, v) => el('div', { class: 'pspx-kv2' }, el('span', {}, k), el('b', {}, v));
+  const start = el('button', { class: 'btn primary', type: 'button', disabled: true, onclick: async e => { e.target.disabled = true;
+    try { const r = await portalCall({ action: 'psp_icare_check', scope }); toast(r.queued ? r.queued + ' member(s) sent to the i-CARE reader – about ' + r.etaMin + ' min' : 'Nothing to read – every member is waiting or was read lately'); await draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, '🔎 Start the i-CARE check');
+  const draw = async () => {
+    let S, M, A; try { [S, M, A] = await Promise.all([portalCall({ action: 'psp_icare_status' }), portalCall({ action: 'psp_icare_check', dry: true, scope: 'missing' }), portalCall({ action: 'psp_icare_check', dry: true, scope: 'all' })]); }
+    catch (x) { body.replaceChildren(el('div', { class: 'pspx-pbox bad' }, 'Could not read the i-CARE check: ' + x.message)); return; }
+    D = { missing: M, all: A }; const R = S.reader || {}; const age = R.at ? Date.now() - Date.parse(R.at) : null;
+    const rd = R.off ? ['switched off (Admin)', 'p-over'] : age == null ? ['never reported', 'p-over'] : age > 30 * 60000 ? ['not reporting since ' + fmtDate(R.at), 'p-over'] : R.state === 'ok' ? ['● ready', 'p-ok'] : [R.state + (R.detail ? ' – ' + R.detail : ''), 'p-due'];
+    const L = S.last, n = S.counts || {}; const total = L ? Object.values(n).reduce((s, x) => s + x, 0) : 0, fin = (n.done || 0) + (n.notfound || 0) + (n.error || 0), run = !!L && fin < total;
+    if (L && (n.done || 0) !== lastDone) { if (lastDone >= 0) { PSP.icCover = null; pspLoad(true).then(pspRedraw, () => null); } lastDone = n.done || 0; }
+    const pick = (k, label, X) => el('label', { style: 'display:flex;gap:10px;align-items:flex-start;cursor:pointer' }, el('input', { type: 'radio', name: 'pspic', style: 'width:auto;margin-top:3px', checked: scope === k, onchange: () => { scope = k; start.disabled = !D[k].toRead || !!R.off; } }),
+      el('span', {}, el('b', {}, label), el('div', { class: 'small muted' }, X.toRead + ' member(s) to read' + (X.waiting ? ' · ' + X.waiting + ' already waiting' : '') + (X.lately ? ' · ' + X.lately + ' read lately (skipped)' : '') + (X.toRead ? ' · about ' + Math.max(1, Math.ceil(X.toRead * 0.75)) + ' min' : ''))));
+    start.disabled = !D[scope].toRead || !!R.off;
+    body.replaceChildren(
+      el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'small' }, 'i-CARE reader (Chronic PC): '), el('span', { class: 'pill ' + rd[1] }, rd[0]), S.ticketsAhead ? el('span', { class: 'small muted' }, S.ticketsAhead + ' ticket read(s) go first') : null),
+      el('div', { class: 'pspx-sumline' }, el('span', {}, el('b', {}, M.members), ' member(s) with an active / paused plan'), el('span', {}, el('b', {}, M.missing), ' missing a name, policy holder or mobile'), el('span', {}, el('b', {}, M.never), ' never read in i-CARE')),
+      el('div', { style: 'display:grid;gap:8px' }, pick('missing', 'Missing data or never read in i-CARE', M), pick('all', 'Every plan member (a full re-check)', A)),
+      el('div', { class: 'pspx-pbox info' }, 'Read-only: the reader on the Chronic PC opens each member in i-CARE and changes nothing there. Open tickets are read first, then these members, one at a time. Only EMPTY plan fields are filled – member name, policy holder, mobile: nothing the team typed is changed, and every change is in the audit log. If i-CARE asks for the verification code, the reader waits until it is entered (Admin › i-CARE).'),
+      L ? el('div', { class: 'pspx-sec' }, el('h4', {}, 'Last check – ' + fmtDate(L.at) + ' by ' + (L.by || '') + (run ? ' · running' : ' · finished')),
+        el('div', { class: 'pspx-kvs' }, kv('Read', fin + ' of ' + total + (run ? ' · ' + ((n.queued || 0) + (n.taken || 0)) + ' waiting' : '')),
+          kv('Plans filled', (L.filled.plans || 0) + ' (name ' + (L.filled.member_name || 0) + ' · policy holder ' + (L.filled.holder || 0) + ' · mobile ' + (L.filled.mobile || 0) + ')'),
+          (S.notFound || []).length ? kv('Not found / not eligible in i-CARE', S.notFound.join(' · ')) : null, (S.failed || []).length ? kv('Could not be read', S.failed.join(' · ')) : null)) : null);
+    clearTimeout(timer); if (run) timer = setTimeout(() => { if (body.isConnected) draw(); }, 15000);
+  };
+  openDialog('🔎 i-CARE check of the PSP plans', [body], [el('button', { class: 'btn', type: 'button', onclick: () => { clearTimeout(timer); closeDialog(); } }, 'Close'), start], 'min(720px,calc(100vw - 24px))');
+  draw();
 }
 
 /* ---------------- WhatsApp – the team number as a linked device (5 Dec 2026) ----------------
@@ -9635,7 +9772,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06h';
+const APP_VERSION = '2026-12-06i';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
