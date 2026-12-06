@@ -954,5 +954,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/acceptInvite\(j\.code\)/.test(wb) && /call\('wa_joined'/.test(wb) && /for \(const j of r\.joins \|\| \[\]\) await joinOne\(j\);/.test(wb), 'the Chronic PC joins the group from the link and reports the group back');
   ok(/'Message the member'/.test(app) && /memberOff: \[\.\.\.off\]/.test(app) && /action: 'wa_join'/.test(app) && /\(C\.memberOff \|\| \[\]\)\.includes\(pspProvKey\(prov\)\)/.test(app), 'Providers & groups: a member-message switch and "Join by link" per provider; the send window follows the switch');
 }
+{
+  // a WhatsApp group just added shows in Providers & groups at once (the PC reads its list on a group event, every 2 min, and on ↻ Refresh)
+  const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  const P = load(app, ['pspProvKey', 'PSP_GENERIC', 'pspGroupGuess']);
+  const G = [{ id: '1@g.us', name: 'Sarwa life - wasfy psp approvals' }, { id: '2@g.us', name: 'Sarwa psp & (Cleopatra Heaven)' }, { id: '3@g.us', name: 'Sarwa Psp' }];
+  ok((P.pspGroupGuess('Cleopatra Heaven Hospital Pharmacy', G) || {}).id === '2@g.us' && (P.pspGroupGuess('Wasfy Pharmacy', G) || {}).id === '1@g.us', 'a provider finds its group by name ("Cleopatra Heaven Hospital Pharmacy" → "Sarwa psp & (Cleopatra Heaven)")');
+  ok(P.pspGroupGuess('El Ezaby Pharmacy', G) === null && P.pspGroupGuess('Sarwa Pharmacy', G) === null && P.pspGroupGuess('Cleopatra Hospital', [{ id: 'a@g.us', name: 'Cleopatra A' }, { id: 'b@g.us', name: 'Cleopatra B' }]) === null, 'no suggestion without a real name match, on generic words only, or when two groups match the same');
+  const pv = grab(app, 'pspProvidersView');
+  ok(/pspGroupGuess\(x\.o\.name, free\)/.test(pv) && /gn\(gu\.get\(x\)\.id\) === 1/.test(pv) && /s\.value = guess\.id; dirty = true;/.test(pv) && !/portalCall\(\{ action: 'wa_config'[^}]*\}\);[^']*guess/.test(pv) && /'💡 Use “'/.test(pv), 'a suggested group is only chosen when the admin presses it – saving stays the admin\'s 💾 Save');
+  ok(/action: 'wa_groups_refresh'/.test(pv) && /load\(\); askPc\(true\);/.test(pv) && /if \(!dirty\) draw\(st\);/.test(pv), 'the page asks the PC for its groups on open and on ↻ Refresh, and a later reload never wipes choices not saved yet');
+  const wn = srv.slice(srv.indexOf("case 'wa_next'"), srv.indexOf("case 'wa_joined'"));
+  ok(/case 'wa_groups_refresh'/.test(srv) && srv.indexOf("case 'wa_groups_refresh'") < srv.indexOf("if (!isTok) return { error: 'Bridge token required'") && /off: true, jobs: \[\], refreshGroups/.test(wn) && /joins: jOut, refreshGroups, wait/.test(wn) && /jobs: out, joins: jOut, refreshGroups/.test(wn) && /servedAt: nowIso\(\)/.test(wn), 'server: ↻ Refresh asks the PC once (also when sending is off); the PC gets it with its next poll');
+  ok(/GROUPS_MS = 2 \* 60000/.test(wb) && /client\.on\('group_join', groupsSoon\)/.test(wb) && /if \(r\.refreshGroups\) \{ await refreshGroups\(\); await report\(\); \}/.test(wb) && /if \(await refreshGroups\(\)\) await report\(\);/.test(wb) && /groupsAt: S\.groupsAt/.test(wb), 'the PC reads its groups when it is added to one, every 2 min and on request, and reports a change at once');
+}
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -1071,7 +1071,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const link = await getState('wa_link'); const age = link.at ? Date.now() - Date.parse(link.at) : null;
       const qr = await getState('wa_qr'); const showQr = isAdmin(who) && link.state === 'qr' && qr.at && Date.now() - Date.parse(qr.at) < 90000;
       const { data: q } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,ticket,chat_name,status,created_at,created_by_name,sent_at,error,auto').order('id', { ascending: false }).limit(isAdmin(who) || isSupervisor(who) ? 60 : 20);
-      return { ok: true, link: { state: age != null && age > 3 * 60000 ? 'offline' : link.state || 'never', phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length },
+      return { ok: true, link: { state: age != null && age > 3 * 60000 ? 'offline' : link.state || 'never', phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null },
         groups: (link.groups || []).map((g: any) => ({ id: g.id, name: g.name, allowed: allowedGroups.has(String(g.id)) })),
         config: { on: cfg.on === true, perHour: cfg.perHour, perDay: cfg.perDay, groupMap: cfg.groupMap || {}, testNumbers: isSupervisor(who) ? cfg.testNumbers || [] : [], setBy: cfg.setBy || '', setAt: cfg.setAt || '',
           followOn: cfg.followOn !== false, followHours: +cfg.followHours || 24, followMax: +cfg.followMax, memberOn: cfg.memberOn === true, memberTestOnly: cfg.memberTestOnly !== false, fromHour: +cfg.fromHour || 9, toHour: +cfg.toHour || 21,
@@ -1142,6 +1142,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
       await log({ direction: 'out', action: 'wa_member', ok: r === 'queued', actor, detail: { issue: iss.id, kind, result: r } });
       return r === 'queued' ? { ok: true } : { error: r, status: 400 };
     }
+    case 'wa_groups_refresh': {   // ↻ Refresh in PSP › Providers & groups: ask the Chronic PC to read its WhatsApp group list now (a group just added shows)
+      const gq = await getState('wa_groups_req'); if (gq.at && !gq.servedAt && Date.now() - Date.parse(gq.at) < 60000) return { ok: true, asked: gq.at };
+      const at = nowIso(); await setState('wa_groups_req', { at, by: actor });
+      const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
+      return { ok: true, asked: at, ready };
+    }
     case 'wa_join': {   // an admin pastes a provider group's invite link: the Chronic PC joins the group with the team number and links it to the provider
       if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
       const code = waInviteCode(body.link); if (!code) return { error: 'Paste the group invite link (https://chat.whatsapp.com/…)', status: 400 };
@@ -1181,13 +1187,15 @@ async function waAction(who: any, body: any, isTok: boolean) {
     case 'wa_state': {
       const groups = (Array.isArray(body.groups) ? body.groups : []).slice(0, 500).map((g: any) => ({ id: str(g.id, 80), name: str(g.name, 120) })).filter((g: any) => /@g\.us$/.test(g.id));
       const prev = await getState('wa_link'); const st = ['starting', 'qr', 'ready', 'error', 'stopped'].includes(body.state) ? body.state : 'error';
-      await setState('wa_link', { state: st, phone: str(body.phone, 20), name: str(body.name, 80), detail: str(body.detail, 300), pc: str(body.pc, 60), at: nowIso(), groups: groups.length ? groups : prev.groups || [], readyAt: st === 'ready' ? (prev.state === 'ready' ? prev.readyAt : nowIso()) : prev.readyAt || null });
+      await setState('wa_link', { state: st, phone: str(body.phone, 20), name: str(body.name, 80), detail: str(body.detail, 300), pc: str(body.pc, 60), at: nowIso(), groups: groups.length ? groups : prev.groups || [], groupsAt: /^\d{4}-\d\d-\d\dT/.test(String(body.groupsAt || '')) ? str(body.groupsAt, 30) : prev.groupsAt || null, readyAt: st === 'ready' ? (prev.state === 'ready' ? prev.readyAt : nowIso()) : prev.readyAt || null });
       if (st === 'qr' && body.qr) await setState('wa_qr', { qr: str(body.qr, 2000), at: nowIso() }); else if (st !== 'qr') await setState('wa_qr', {});
       if (st !== prev.state) await log({ direction: 'system', action: 'wa_state', ok: st === 'ready', detail: { from: prev.state || '', to: st, detail: str(body.detail, 200) } });
       return { ok: true, on: cfg.on === true };
     }
     case 'wa_next': {
-      if (cfg.on !== true) return { ok: true, off: true, jobs: [] };
+      const gq = await getState('wa_groups_req'); const refreshGroups = !!(gq.at && !gq.servedAt);
+      if (refreshGroups) await setState('wa_groups_req', { ...gq, servedAt: nowIso() });
+      if (cfg.on !== true) return { ok: true, off: true, jobs: [], refreshGroups };
       const fu = await getState('wa_follow'); if (!fu.at || Date.now() - Date.parse(fu.at) > 10 * 60000) { await setState('wa_follow', { at: nowIso() }); await waFollowUps(cfg, allowedGroups).catch((e) => log({ direction: 'out', action: 'wa_followup', ok: false, error: str(errMsg(e), 300) })); }
       const stale = new Date(Date.now() - 10 * 60000).toISOString();
       await db.from('wa_outbox').update({ status: 'failed', error: 'no answer from the PC after 3 tries' }).eq('status', 'sending').lt('taken_at', stale).gte('tries', 3);
@@ -1197,7 +1205,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const joins = jl.filter((x) => x.code && (x.state === 'waiting' || (x.state === 'taken' && Date.parse(x.takenAt) < jOld && (x.tries || 0) < 3))).slice(0, 2);
       if (joins.length) { for (const x of joins) Object.assign(x, { state: 'taken', takenAt: nowIso(), tries: (x.tries || 0) + 1 }); await setState('wa_joins', { list: jl }); }
       const jOut = joins.map((x) => ({ code: x.code }));
-      if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, wait: 'hourly limit' };
+      if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
       const { data } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll').or(`status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`).order('id').limit(1);
       const out: unknown[] = [];
       for (const r of (data || []) as any[]) {
@@ -1212,7 +1220,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
         if (u) out.push({ id: r.id, chat_id: r.chat_id, text: r.text, media, card: waCardOf(cfg, r), poll: r.poll && Array.isArray(r.poll.options) ? { q: str(r.poll.q, 250), options: r.poll.options.slice(0, 12).map((x: unknown) => str(x, 100)) } : null });
       }
-      return { ok: true, jobs: out, joins: jOut };
+      return { ok: true, jobs: out, joins: jOut, refreshGroups };
     }
     case 'wa_joined': {   // the PC joined (or could not join) a provider group from an invite link
       const jl = (((await getState('wa_joins')).list || []) as any[]); const x = jl.find((y) => y.code && y.code === str(body.code, 60) && y.state === 'taken'); if (!x) return { ok: true, ignored: true };

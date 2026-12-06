@@ -7457,17 +7457,30 @@ function pspPlanView(p, back) {
 }
 // Providers & WhatsApp groups: one line per provider (spellings merged), the group its approvals go to, and whether its approvals
 // message the member by themselves. A group the team number is not in yet: paste its invite link – the Chronic PC joins and links it.
+// a provider's WhatsApp group guessed by name ("Cleopatra Heaven Hospital Pharmacy" → "Sarwa psp & (Cleopatra Heaven)"), among the groups no provider uses yet.
+// Only a suggestion: the admin presses it, then Save. One clear best match or nothing – pure; tested
+const PSP_GENERIC = new Set(['pharmacy', 'pharmacies', 'pharma', 'hospital', 'hospitals', 'clinic', 'clinics', 'center', 'centre', 'group', 'groups', 'sarwa', 'life', 'psp', 'approval', 'approvals', 'the', 'and', 'for', 'branch',
+  'صيدلية', 'صيدليه', 'صيدليات', 'مستشفى', 'مستشفي', 'ثروة', 'ثروه']);
+function pspGroupGuess(prov, groups) {
+  const tk = x => new Set(pspProvKey(x).split(' ').filter(w => w.length > 2 && !PSP_GENERIC.has(w))); const p = tk(prov); if (!p.size) return null;
+  const sc = (groups || []).map(g => ({ g, n: [...tk(g.name)].filter(w => p.has(w)).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
+  return sc.length && (sc.length === 1 || sc[0].n > sc[1].n) ? sc[0].g : null;
+}
 function pspProvidersView(match) {
   const today = pspToday(), since = pspAddDays(today, -90); const isAdm = ME && ME.role === 'admin'; const mgr = isMgr();
   const M = pspProvNames([...PSP.plans.map(p => p.provider), ...PSP.issues.map(i => i.provider)]);
-  const box = el('div', {}, el('p', { class: 'small muted' }, 'Loading the WhatsApp groups…')); let timer = null;
+  const box = el('div', {}, el('p', { class: 'small muted' }, 'Loading the WhatsApp groups…')); let timer = null, dirty = false, shownIds = '';
   const JS = { waiting: ['⏳ joining…', 'p-due'], taken: ['⏳ joining…', 'p-due'], joined: ['✓ joined', 'p-ok'], failed: ['✗ could not join', 'p-over'] };
   const draw = st => {
+    dirty = false; shownIds = ((st && st.groups) || []).map(g => g.id + g.name).sort().join('|');
     const C = (st && st.config) || {}; const groups = [...((st && st.groups) || [])].sort((a, b) => String(a.name).localeCompare(String(b.name))), map = C.groupMap || {}, L = (st && st.link) || {};
     const offs = new Set(C.memberOff || []); const joins = (st && st.joins) || [];
     const gOf = o => { const k = Object.keys(map).find(x => pspProvKey(x) === o.key); return k ? map[k] : null; };
     const rows = [...M.values()].map(o => ({ o, plans: PSP.plans.filter(p => p.status === 'active' && pspProvKey(p.provider) === o.key).length, iss: PSP.issues.filter(i => pspProvKey(i.provider || (pspPlanOf(i) || {}).provider) === o.key), g: gOf(o), j: joins.filter(x => pspProvKey(x.provider) === o.key).pop() }))
       .filter(x => match(x.o.name, ...x.o.variants, x.g ? x.g.name : '')).sort((a, b) => b.plans - a.plans || b.iss.length - a.iss.length || a.o.name.localeCompare(b.o.name));
+    const used = new Set(Object.values(map).map(g => g && g.id)), free = groups.filter(g => !used.has(g.id));
+    // 💡 a group whose name matches one unlinked provider (a group that matches two is suggested to neither)
+    const gu = new Map(isAdm ? rows.filter(x => !x.g).map(x => [x, pspGroupGuess(x.o.name, free)]).filter(([, g]) => g) : []); const gn = id => [...gu.values()].filter(g => g.id === id).length;
     const sel = new Map(), msel = new Map(); const linked = rows.filter(x => x.g).length, memOn = rows.filter(x => !offs.has(x.o.key)).length;
     const save = el('button', { class: 'btn sm primary', type: 'button', disabled: !isAdm || !st, onclick: async e => {
       const out = { ...map }; for (const [o, s] of sel) { for (const k of Object.keys(out)) if (pspProvKey(k) === o.key) delete out[k]; if (s.value) out[o.name] = { id: s.value, name: (groups.find(g => g.id === s.value) || {}).name || (gOf(o) || {}).name || '' }; }
@@ -7477,26 +7490,33 @@ function pspProvidersView(match) {
       openDialog('Join the WhatsApp group of ' + o.name, [el('p', { class: 'small' }, 'Paste the group\'s invite link (in the group on the phone: group info › Invite via link › Copy link). The Chronic PC joins the group with the team number ' + (L.phone || '') + ' and links it to “' + o.name + '”. The group members see that the number joined.'),
         el('label', {}, 'Invite link', inp), el('p', { class: 'small muted' }, 'If the group needs its admin to approve new members, the provider has to approve the team number (or add it) – then choose the group in the list.')],
         [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => { if (!/chat\.whatsapp\.com\//.test(inp.value)) return toast('Paste the invite link (https://chat.whatsapp.com/…)'); ev.target.disabled = true;
-          try { const r = await portalCall({ action: 'wa_join', link: inp.value.trim(), provider: o.name }); closeDialog(); toast(r.note || 'Saved'); load(true); clearTimeout(timer); timer = setTimeout(() => { if (box.isConnected) load(true); }, 45000); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, '🔗 Join and link')]); };
+          try { const r = await portalCall({ action: 'wa_join', link: inp.value.trim(), provider: o.name }); closeDialog(); toast(r.note || 'Saved'); load(true); later(45000); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, '🔗 Join and link')]); };
     box.replaceChildren(
       el('div', { class: 'pspx-tbar' }, el('span', { class: 'pill ' + (L.state === 'ready' ? 'p-ok' : 'p-over') }, 'WhatsApp ' + ((WA_STATE[L.state] || [L.state || 'unknown'])[0]) + (L.phone ? ' · ' + L.phone : '')),
-        el('span', { class: 'small muted' }, groups.length + ' group(s) the team number is in · ' + linked + ' of ' + rows.length + ' provider(s) linked · member messages on for ' + memOn),
-        el('span', { style: 'flex:1' }), isAdm ? save : el('span', { class: 'small muted' }, 'Only an admin can change these.'), el('button', { class: 'btn sm', type: 'button', onclick: () => load(true) }, '↻ Refresh')),
-      el('div', { class: 'pspx-pbox info' }, el('div', {}, el('b', {}, 'WhatsApp group: '), 'choose the provider\'s group and press Save. A group appears in the list once the team number is in it – if it is not there, press “🔗 Join by link” and paste the group\'s invite link: the Chronic PC joins it and links it by itself.'),
+        el('span', { class: 'small muted', title: 'The Chronic PC reads its group list when a group is added, every 2 minutes, and when this page opens or ↻ Refresh is pressed' }, groups.length + ' group(s) the team number is in' + (L.groupsAt ? ' (list read ' + ageText(Math.max(0, Date.now() - Date.parse(L.groupsAt))) + ')' : '') + ' · ' + linked + ' of ' + rows.length + ' provider(s) linked · member messages on for ' + memOn),
+        el('span', { style: 'flex:1' }), isAdm ? save : el('span', { class: 'small muted' }, 'Only an admin can change these.'), el('button', { class: 'btn sm', type: 'button', title: 'Reload, and ask the Chronic PC to read its WhatsApp groups now (a group just added shows in a few seconds)', onclick: () => { load(true); askPc(false); } }, '↻ Refresh')),
+      el('div', { class: 'pspx-pbox info' }, el('div', {}, el('b', {}, 'WhatsApp group: '), 'choose the provider\'s group and press Save (💡 = a group whose name matches the provider). A group appears in the list a few seconds after the team number is added to it – if it is not there, press “🔗 Join by link” and paste the group\'s invite link: the Chronic PC joins it and links it by itself.'),
         el('div', {}, el('b', {}, 'Message the member: '), 'on = the member gets the WhatsApp messages of this provider\'s approvals (approval issued · contacted · delivered + rating). Off = nothing automatic; an agent can still send one by hand from the approval. Admin › WhatsApp & SMS switches member messages for everyone.'),
         el('div', {}, 'One provider written in different ways is one line – “Fix spelling” writes one name (audit log). Click a provider to see its approvals.')),
       pspT(['Provider', ['Active plans', 'num'], ['Approvals 90 d', 'num'], 'Last approval', 'WhatsApp group', 'Message the member', ''], rows.map(x => {
-        const cur = x.g ? x.g.id : ''; const s = el('select', { disabled: !isAdm, style: 'max-width:280px', 'aria-label': 'WhatsApp group of ' + x.o.name }, opt('', '— not linked —', cur), groups.map(g => opt(g.id, g.name, cur)), x.g && !groups.some(g => g.id === x.g.id) ? opt(x.g.id, x.g.name + ' (not seen now)', cur) : null); sel.set(x.o, s);
-        const ml = el('span', { class: 'small' }, offs.has(x.o.key) ? 'off' : 'on'); const mc = el('input', { type: 'checkbox', checked: !offs.has(x.o.key), disabled: !isAdm, 'aria-label': 'Message the member – ' + x.o.name, onchange: e => { ml.textContent = e.target.checked ? 'on' : 'off'; } }); msel.set(x.o, mc);
+        const cur = x.g ? x.g.id : ''; const s = el('select', { disabled: !isAdm, style: 'max-width:280px', 'aria-label': 'WhatsApp group of ' + x.o.name, onchange: () => { dirty = true; } }, opt('', '— not linked —', cur), groups.map(g => opt(g.id, g.name, cur)), x.g && !groups.some(g => g.id === x.g.id) ? opt(x.g.id, x.g.name + ' (not seen now)', cur) : null); sel.set(x.o, s);
+        const ml = el('span', { class: 'small' }, offs.has(x.o.key) ? 'off' : 'on'); const mc = el('input', { type: 'checkbox', checked: !offs.has(x.o.key), disabled: !isAdm, 'aria-label': 'Message the member – ' + x.o.name, onchange: e => { ml.textContent = e.target.checked ? 'on' : 'off'; dirty = true; } }); msel.set(x.o, mc);
+        const guess = gu.has(x) && gn(gu.get(x).id) === 1 ? gu.get(x) : null; const gNote = el('div', { class: 'pspx-sub' }, x.g ? '✓ approvals go to this group' : '⚠ not linked');
         const last = x.iss.map(i => String(i.issue_date)).sort().pop(); const js = x.j && JS[x.j.state];
         return el('tr', pspClick({ class: x.g ? '' : 'warnrow' }, () => pspDrill(x.o.name, x.iss, 'all approvals of this provider')), el('td', { dir: 'auto' }, el('div', { class: 'pspx-main' }, x.o.name), x.o.variants.length ? el('div', { class: 'pspx-sub' }, 'also written: ' + x.o.variants.join(' · ')) : null),
           el('td', { class: 'num' }, x.plans), el('td', { class: 'num' }, x.iss.filter(i => String(i.issue_date) >= since).length), el('td', {}, last ? dmy(last) : '—'),
-          el('td', {}, s, el('div', { class: 'pspx-sub' }, x.g ? '✓ approvals go to this group' : '⚠ not linked'), js && x.j.state !== 'joined' ? el('div', { class: 'pspx-sub' }, el('span', { class: 'pill ' + js[1] }, js[0]), x.j.error ? ' ' + x.j.error : '') : null),
+          el('td', {}, s, gNote, guess ? el('button', { class: 'btn sm ghost', type: 'button', title: 'The group name matches this provider – choose it, then press 💾 Save', onclick: e => { e.stopPropagation(); s.value = guess.id; dirty = true; gNote.textContent = 'chosen – press 💾 Save'; e.currentTarget.remove(); } }, '💡 Use “' + guess.name + '”') : null, js && x.j.state !== 'joined' ? el('div', { class: 'pspx-sub' }, el('span', { class: 'pill ' + js[1] }, js[0]), x.j.error ? ' ' + x.j.error : '') : null),
           el('td', {}, el('label', { class: 'row', style: 'gap:6px' }, mc, ml), el('div', { class: 'pspx-sub' }, offs.has(x.o.key) ? 'off – only by hand' : 'approval · contacted · delivered')),
           el('td', { class: 'pspx-act' }, isAdm ? el('button', { class: 'btn sm', type: 'button', title: 'Paste the group invite link – the team number joins and the group is linked', onclick: () => joinDlg(x.o) }, '🔗 Join by link') : null,
             mgr && x.o.variants.length ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => pspFixSpelling(x.o) }, 'Fix spelling') : null)); }), 'No providers yet.'));
   };
-  const load = f => waStatus(f).then(draw, e => { draw(null); box.prepend(el('div', { class: 'pspx-pbox warn' }, 'WhatsApp status not available: ' + e.message)); }); load(); return box;
+  const load = f => waStatus(f).then(draw, e => { draw(null); box.prepend(el('div', { class: 'pspx-pbox warn' }, 'WhatsApp status not available: ' + e.message)); });
+  // read again a bit later – without wiping choices not saved yet: then only say that new groups came
+  const later = ms => { clearTimeout(timer); timer = setTimeout(() => { if (!box.isConnected) return; waStatus(true).then(st => { if (!box.isConnected) return; const ids = (st.groups || []).map(g => g.id + g.name).sort().join('|');
+    if (!dirty) draw(st); else if (ids !== shownIds) toast('New WhatsApp group(s) found – press 💾 Save, then ↻ Refresh to see them'); }, () => { }); }, ms); };
+  // ask the Chronic PC to read its group list now (also when the page opens), then read again
+  const askPc = async quiet => { try { const r = await portalCall({ action: 'wa_groups_refresh' }); if (!quiet) toast(r.ready === false ? 'The Chronic PC WhatsApp is not ready – the list updates when it is back' : 'Asked the Chronic PC for its WhatsApp groups – a new group shows in a few seconds'); } catch (x) { if (!quiet) toast(x.message); return; } later(9000); };
+  load(); askPc(true); return box;
 }
 async function pspFixSpelling(o) {
   const want = s => s && pspProvKey(s) === o.key && String(s).trim() !== o.name;
@@ -9615,7 +9635,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06g';
+const APP_VERSION = '2026-12-06h';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

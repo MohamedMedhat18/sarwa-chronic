@@ -10,7 +10,7 @@
 //     or quote our message with a status word ("تم التواصل" / "تم التوصيل" / "لا يرد" …): only those leave this PC; everything
 //     else in the groups and chats is ignored and never stored
 //   - reports its state every minute (ready / QR needed / error) and the list of groups (names only) so an admin can link
-//     each provider to its group
+//     each provider to its group – a group the team number is added to shows within seconds (and on ↻ Refresh in Sarwa Chronic)
 // It sends nothing of its own: every message comes from the server's queue, and it stops sending when the admin switches WhatsApp off.
 // The session (WhatsApp's own login of this linked device) stays in %LOCALAPPDATA%\ChronicPortalBridge\wa-session on this PC.
 // 6 Dec 2026: when WhatsApp Web reloads itself the old page is dead ("detached Frame") – every send then failed. Now the bridge
@@ -31,7 +31,7 @@ const DATA = env.BRIDGE_DIR || join(env.LOCALAPPDATA || '.', 'ChronicPortalBridg
 const HEADLESS = env.HEADLESS !== '0';
 const PC = env.COMPUTERNAME || '';
 const CHROME = [env.CHROME_PATH, 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe', join(env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe')].find((p) => p && existsSync(p));
-const POLL_MS = 5000, BEAT_MS = 60000, GROUPS_MS = 10 * 60000;
+const POLL_MS = 5000, BEAT_MS = 60000, GROUPS_MS = 2 * 60000, GROUPS_SOON_MS = 15000;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const safe = (s) => String(s || '').replace(/\d{6,}/g, '#').slice(0, 200);   // no numbers in the log
@@ -61,7 +61,7 @@ if (!CHROME) { log('Google Chrome not found on this PC'); process.exit(10); }
 
 const S = { state: 'starting', phone: '', name: '', detail: '', groups: [], qr: '', lastSend: 0, sending: false, groupsAt: 0 };
 async function report(extra = {}) {
-  try { const r = await call('wa_state', { state: S.state, phone: S.phone, name: S.name, detail: S.detail, groups: S.groups, qr: S.state === 'qr' ? S.qr : '', ...extra }); S.on = r.on === true; }
+  try { const r = await call('wa_state', { state: S.state, phone: S.phone, name: S.name, detail: S.detail, groups: S.groups, groupsAt: S.groupsAt ? new Date(S.groupsAt).toISOString() : '', qr: S.state === 'qr' ? S.qr : '', ...extra }); S.on = r.on === true; }
   catch (e) { log('state report failed:', safe(e.message)); }
 }
 
@@ -88,10 +88,18 @@ client.on('ready', async () => {
 });
 client.on('disconnected', async (reason) => { S.state = 'stopped'; S.detail = 'WhatsApp disconnected this device (' + safe(reason) + ')'; log(S.detail); await report(); process.exit(5); });
 
+// the list of groups the team number is in; true when it changed (a group added / left / renamed)
 async function refreshGroups() {
-  try { const chats = await client.getChats(); S.groups = chats.filter((c) => c.isGroup).map((c) => ({ id: c.id._serialized, name: c.name || '' })); S.groupsAt = Date.now(); }
-  catch (e) { log('could not list groups:', safe(e.message)); if (DEAD.test(e.message || '')) await restart('the group list'); }
+  try {
+    const chats = await client.getChats(); const was = JSON.stringify(S.groups);
+    S.groups = chats.filter((c) => c.isGroup).map((c) => ({ id: c.id._serialized, name: c.name || '' })); S.groupsAt = Date.now(); S.groupsSoon = false;
+    const changed = JSON.stringify(S.groups) !== was; if (changed) log('group list changed:', S.groups.length, 'group(s)'); return changed;
+  }
+  catch (e) { log('could not list groups:', safe(e.message)); if (DEAD.test(e.message || '')) await restart('the group list'); return false; }
 }
+// the team number was added to a group (or a group changed): read the list again in a few seconds and tell Sarwa Chronic
+const groupsSoon = () => { S.groupsSoon = true; };
+client.on('group_join', groupsSoon); client.on('group_leave', groupsSoon); client.on('group_update', groupsSoon);
 // WhatsApp Web's page died: tell Sarwa Chronic, close Chrome cleanly, exit 6 – the launcher starts a fresh one (same saved link)
 let restarting = false;
 async function restart(where) {
@@ -104,6 +112,7 @@ async function restart(where) {
 // provider replies: only messages naming a PSP code / approval number (directly or in the message they answer) leave this PC
 client.on('message', async (msg) => {
   try {
+    if (String(msg.from || '').endsWith('@g.us') && !S.groups.some((g) => g.id === msg.from)) groupsSoon();   // a group not in the list yet
     if (!String(msg.from || '').endsWith('@g.us') || msg.fromMe) return;
     const text = String(msg.body || ''); if (!CONFIRM.test(text)) return;
     let quoted = ''; if (msg.hasQuotedMsg) { try { const q = await msg.getQuotedMessage(); if (q && q.fromMe) quoted = String(q.body || ''); } catch { } }
@@ -179,8 +188,10 @@ async function loop() {
   for (;;) {
     try {
       if (S.state === 'ready' && !S.sending) {
-        if (Date.now() - S.groupsAt > GROUPS_MS) await refreshGroups();
+        const age = Date.now() - S.groupsAt;
+        if (age > GROUPS_MS || (S.groupsSoon && age > GROUPS_SOON_MS)) { if (await refreshGroups()) await report(); }
         const r = await call('wa_next'); S.on = !r.off;
+        if (r.refreshGroups) { await refreshGroups(); await report(); }   // someone pressed ↻ Refresh in PSP › Providers & groups
         for (const j of r.joins || []) await joinOne(j);
         for (const job of r.jobs || []) { S.sending = true; try { await sendOne(job); } finally { S.sending = false; } }
       }
