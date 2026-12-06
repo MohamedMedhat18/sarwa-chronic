@@ -780,7 +780,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
 {
   const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
   const strip = (src) => src.replace(/(\w)\??: (?:string|unknown|any|number|boolean)(?=\s*[,)=])/g, '$1').replace(/: \[\w+, \w+\]\[\]/g, '');
-  const S = new Function(['CO_AR_SRV', 'WA_PSTATUS', 'waLocal', 'waStatusOfText', 'waOptStatus', 'waPollProvider', 'waMemberText', 'waMemberOk'].map((n) => strip(grab(srv, n))).join('\n') + '\nreturn { WA_PSTATUS, waStatusOfText, waOptStatus, waPollProvider, waMemberText, waMemberOk };')();
+  const S = new Function(['CO_AR_SRV', 'WA_PSTATUS', 'waLocal', 'waStatusOfText', 'waOptStatus', 'waPollProvider', 'WA_FOOTER', 'waWithFooter', 'waMemberText', 'waMemberOk'].map((n) => strip(grab(srv, n))).join('\n') + '\nreturn { WA_PSTATUS, waStatusOfText, waOptStatus, waPollProvider, waMemberText, waMemberOk };')();
   ok(S.waStatusOfText('تم التواصل مع العميل PSP-000007') === 'contacted' && S.waStatusOfText('تم توصيل الدواء') === 'delivered' && S.waStatusOfText('لم يتم التوصيل بعد، تم التواصل') === 'contacted' && S.waStatusOfText('لم نتمكن من الوصول للعميل') === 'no_answer' && S.waStatusOfText('الدواء غير متوفر') === 'unavailable' && S.waStatusOfText('العميل طلب التأجيل') === 'postponed' && S.waStatusOfText('ok') === 'contacted' && S.waStatusOfText('صباح الخير') === '', 'provider words → status (a negation like "لم يتم التوصيل" is not "delivered")');
   ok(S.WA_PSTATUS.every(([k, l]) => S.waOptStatus(l) === k) && S.WA_PSTATUS.length === 6, 'every poll option maps back to its status');
   const i = { id: 7, wa_code: 'PSP-000007', approval_no: '990000007', qty: 1, qty_type: 'Box', provider: 'Test Pharmacy', eob_path: 'hd/files/x.pdf' }, p = { member_name: 'TEST MEMBER', medicine: 'TESTMED PSP 1 mg', mobile: '01000000000' };
@@ -906,4 +906,35 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   ok(/dueToday/.test(hl) && /due today/.test(hl) && /i\.tracked !== false && !i\.communicated_at/.test(hl), 'daily health report: due today, periods ending; imported history is not counted as waiting for the provider');
 }
 
+// ---- 6 Dec 2026 (e): one provider however it is written, the contact note + the Sarwa Life card on member messages, WhatsApp Web reload ----
+{
+  const P = load(app, ['pspProvKey', 'pspProvNames']);
+  const M = P.pspProvNames(['Wasfy Pharmacy', 'wasfy Pharmacy', 'Wasfy  Pharmacy', 'Wasfy Pharmacy', 'el ezaby', 'El Ezaby', 'صيدلية مصر', '', null]);
+  const w = M.get(P.pspProvKey('wasfy pharmacy'));
+  ok(M.size === 3 && w.name === 'Wasfy Pharmacy' && w.n === 4 && w.variants.join() === 'wasfy Pharmacy' && M.get(P.pspProvKey('EL-EZABY')).name === 'El Ezaby' && M.has(P.pspProvKey('صيدلية مصر')), 'providers: "Wasfy Pharmacy" / "wasfy Pharmacy" / extra spaces are one provider, shown as the spelling used most (capitalised on a tie); Arabic names kept');
+  const T = load(app, ['PSP_PSTATUS', 'pspTrack', 'pspTrackStats']);
+  const st = T.pspTrackStats([{ provider: 'Wasfy Pharmacy' }, { provider: 'wasfy Pharmacy' }], (i) => i.provider.toLowerCase());
+  ok(st.providers.length === 1 && st.providers[0].n === 2 && T.pspTrackStats([{ provider: 'A' }, { provider: 'a' }]).providers.length === 2, 'provider performance counts one provider once when the register passes its name merger');
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  const strip = (src) => src.replace(/(\w)\??: (?:string|unknown|any|number|boolean)(?=\s*[,)=])/g, '$1').replace(/ as Record<string, string>/g, '');
+  const W = new Function(['CO_AR_SRV', 'WA_FOOTER', 'waWithFooter', 'waCardOf', 'waMemberText'].map((n) => strip(grab(srv, n))).join('\n') + '\nreturn { WA_FOOTER, waWithFooter, waCardOf, waMemberText };')();
+  const i = { id: 7, wa_code: 'PSP-000007', approval_no: '990000007', qty: 1, qty_type: 'Box', provider: 'Test Pharmacy' }, p = { member_name: 'TEST MEMBER', medicine: 'TESTMED PSP 1 mg' };
+  const t = W.waMemberText('approval', i, p, W.WA_FOOTER);
+  ok(/15185/.test(W.WA_FOOTER) && /29111672/.test(W.WA_FOOTER) && /Chronic@sarwa\.life/.test(W.WA_FOOTER) && /لا يتم الرد/.test(W.WA_FOOTER) && t.endsWith(W.WA_FOOTER) && /ثروة لايف للتأمين/.test(t)
+    && W.waWithFooter(t, W.WA_FOOTER) === t && W.waWithFooter('x', '') === 'x' && W.waWithFooter('x', '  ') === 'x' && W.waMemberText('delivered', i, p) === W.waMemberText('delivered', i, p, ''), 'member messages end with the contact note (call center 15185 / +20 10 29111672 / Chronic@sarwa.life, the number does not answer) – once; empty note = none');
+  ok(srv.split('waWithFooter(text, cfg.footer ?? WA_FOOTER)').length === 3 && /waMemberText\(kind, i, p, cfg\.footer \?\? WA_FOOTER\)/.test(srv) && /logoOn: b\('logoOn', true\)/.test(srv) && /str\(body\.footer, 700\)/.test(srv) && /footerChanged/.test(srv) && /picture card/.test(grab(srv, 'waHealthLine')), 'the note goes on ticket, test and PSP member messages; the admin setting is saved with an audit entry and shown in the daily health report');
+  ok(W.waCardOf({}, { kind: 'member', purpose: 'member_approval' }) === 'approval' && W.waCardOf({}, { kind: 'member', purpose: 'member_contacted' }) === 'contacted' && W.waCardOf({}, { kind: 'member', purpose: 'member_delivered' }) === 'delivered'
+    && W.waCardOf({}, { kind: 'member', purpose: 'member_rating', poll: { q: 'x' } }) === null && W.waCardOf({}, { kind: 'psp', purpose: 'approval' }) === null && W.waCardOf({}, { kind: 'ticket', purpose: 'ticket' }) === 'general' && W.waCardOf({ logoOn: false }, { kind: 'member', purpose: 'member_approval' }) === null
+    && /card: waCardOf\(cfg, r\)/.test(srv), 'the Sarwa Life card: on member, ticket and test messages (one per kind), never on a poll or a provider group, off when the admin switches it off');
+  const DEAD = new Function(wb.match(/^const DEAD = .*;$/m)[0] + '\nreturn DEAD;')();
+  ok(DEAD.test("Attempted to use detached Frame 'E6E7EA15FB83C106EFDC63AE#'.") && DEAD.test('Protocol error (Runtime.callFunctionOn): Session closed. Most likely the page has been closed.') && DEAD.test('Execution context was destroyed, most likely because of a navigation.')
+    && !DEAD.test('the team number is not in this group (or the group was removed)') && !DEAD.test('this number is not on WhatsApp') && !DEAD.test('the approval PDF could not be downloaded (404)'), 'real failure 6 Dec 2026: a dead WhatsApp Web page ("detached Frame") is told apart from a real "not in the group"');
+  ok(/process\.exit\(6\)/.test(wb) && /if \(DEAD\.test\(\(e && e\.message\) \|\| ''\)\) throw e;/.test(wb) && /retry: true[^\n]*\n[^\n]*restart\('a send'\)/.test(wb) && /client\.getState\(\)/.test(wb) && /client\.destroy\(\)/.test(wb), 'on a dead page the message goes back to the queue, Chrome is closed and the link restarts (exit 6); a minute check finds it too');
+  ok(/CAPTION_MAX = 1024/.test(wb) && /download first/.test(wb) && /\.\.\.\(warn \? \{ warn \} : \{\}\)/.test(wb) && /body\.warn/.test(srv), 'card + PDF: the PDF is read before anything is sent; a PDF failing after the card is a warning, never a second send');
+  ok(['approval', 'contacted', 'delivered', 'general'].every((k) => fs.existsSync(path.join(root, 'tools/portal-bridge/cards', k + '.png'))) && /cards\\\*\.png/.test(fs.readFileSync(path.join(root, 'tools/portal-bridge/Install-WaBridgeTask.ps1'), 'utf8')), 'the four cards are in the repo and the installer copies them to the PC');
+  ok(/\['providers', '🏥 Providers & groups'\]/.test(app) && /tab === 'providers'/.test(app) && /pspProvKey\(x\) && pspProvKey\(x\) === pspProvKey\(provider\)/.test(app) && /logoOn: lOn\.checked, footer: foot\.value/.test(app) && /\(not seen now\)/.test(grab(app, 'waLinkBox')), 'register: Providers & groups tab; a provider finds its group however written; Admin keeps a linked group not in the current list');
+}
+
+// real failure 6 Dec 2026: an invisible BOM (U+FEFF) pasted into the stylesheet made the browser drop the chart colours (black / invisible bars)
+ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + String.fromCharCode(92) + "ufeff' + rows"), 'no invisible BOM character in the app (the CSV export writes it as an escape)');
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

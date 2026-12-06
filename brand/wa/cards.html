@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- The Sarwa Life picture cards on top of the WhatsApp messages to members (6 Dec 2026).
+     Render one card per kind with headless Edge / Chrome at 1200x600:
+       msedge --headless=new --window-size=1200,600 --screenshot=approval.png "file:///.../brand/wa/cards.html?k=approval"
+     kinds: approval, contacted, delivered, general → tools/portal-bridge/cards/<kind>.png -->
+<html lang="ar"><head><meta charset="utf-8"><title>Sarwa Life card</title>
+<style>
+  :root { --green:#1d5c52; --green-2:#14453d; --gold:#c49a4a; --ink:#22302d; --muted:#66736f; }
+  * { box-sizing:border-box; margin:0; padding:0 }
+  html, body { width:1200px; height:600px; overflow:hidden; background:#fff; font-family:"Segoe UI", Tahoma, Arial, sans-serif; -webkit-font-smoothing:antialiased }
+  .card { position:relative; width:1200px; height:600px; background:linear-gradient(115deg, #ffffff 0%, #ffffff 58%, #f6f1e6 100%) }
+  .gold { position:absolute; inset:0 0 auto 0; height:10px; background:linear-gradient(90deg, var(--gold), #e2c27f 50%, var(--gold)) }
+  .ring { position:absolute; left:-140px; top:-120px; width:520px; height:520px; border-radius:50%; border:2px solid rgba(196,154,74,.18) }
+  .ring.b { left:-60px; top:-40px; width:360px; height:360px; border-color:rgba(29,92,82,.10) }
+  .logo { position:absolute; left:84px; top:142px; width:176px; height:228px; display:grid; place-items:center }
+  .logo img { width:176px; height:auto; image-rendering:auto }
+  .sep { position:absolute; left:330px; top:142px; width:2px; height:228px; background:linear-gradient(180deg, transparent, rgba(196,154,74,.7), transparent) }
+  .txt { position:absolute; left:380px; right:84px; top:140px; text-align:right }
+  .icon { display:inline-grid; place-items:center; width:84px; height:84px; border-radius:50%; background:var(--green); box-shadow:0 0 0 8px rgba(29,92,82,.10) }
+  .icon svg { width:44px; height:44px; stroke:#fff; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round }
+  h1 { margin-top:26px; font-size:54px; line-height:1.18; font-weight:700; color:var(--green-2); direction:rtl }
+  h2 { margin-top:14px; font-size:28px; font-weight:500; color:var(--muted); direction:ltr; letter-spacing:.2px }
+  .band { position:absolute; left:0; right:0; bottom:0; height:92px; background:linear-gradient(90deg, var(--green-2), var(--green)); color:#fff; display:flex; align-items:center; justify-content:space-between; padding:0 84px }
+  .band .en { font-size:23px; font-weight:600; letter-spacing:.6px; direction:ltr }
+  .band .en span { color:#e2c27f; font-weight:700 }
+  .band .ar { font-size:26px; font-weight:600; direction:rtl }
+  .band .ar b { color:#e2c27f; font-weight:700 }
+</style></head>
+<body><div class="card">
+  <div class="gold"></div><div class="ring"></div><div class="ring b"></div>
+  <div class="logo"><img src="../sarwa-life-logo.png" alt="Sarwa Life"></div>
+  <div class="sep"></div>
+  <div class="txt"><div class="icon" id="icon"></div><h1 id="ar"></h1><h2 id="en"></h2></div>
+  <div class="band"><div class="en"><span>Sarwa Life</span> · Chronic Medication Team</div><div class="ar">برنامج رعاية المرضى · <b>ثروة لايف للتأمين</b></div></div>
+</div>
+<script>
+  const K = {
+    approval: ['تم إصدار موافقة علاجكم الشهري', 'Your monthly treatment approval is ready', '<path d="M9 3h6a1 1 0 0 1 1 1v1h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a1 1 0 0 1 1-1z"/><path d="m8.5 13.5 2.5 2.5 4.5-5"/>'],
+    contacted: ['مقدم الخدمة تواصل معكم', 'Your provider has contacted you', '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 5 5L14 13l5 2v3a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2"/>'],
+    delivered: ['تم توصيل دوائكم بنجاح', 'Your medication has been delivered', '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/><path d="m8.5 5.5 9 5"/>'],
+    general: ['رسالة من فريق الأدوية المزمنة', 'A message from the Chronic Medication Team', '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14h4.5"/>'],
+  };
+  const k = new URLSearchParams(location.search).get('k') || 'general', c = K[k] || K.general;
+  document.getElementById('ar').textContent = c[0]; document.getElementById('en').textContent = c[1];
+  document.getElementById('icon').innerHTML = '<svg viewBox="0 0 24 24">' + c[2] + '</svg>';
+</script>
+</body></html>

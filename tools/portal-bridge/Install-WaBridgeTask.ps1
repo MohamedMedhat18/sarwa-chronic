@@ -9,6 +9,8 @@ $ErrorActionPreference = 'Stop'
 $base = Join-Path $env:LOCALAPPDATA 'ChronicPortalBridge'; $app = Join-Path $base 'wa'
 New-Item -ItemType Directory -Force $app | Out-Null
 foreach ($f in 'wa-bridge.mjs', 'Start-WaBridge.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $app $f) -Force }
+# the Sarwa Life picture cards on top of the member messages
+New-Item -ItemType Directory -Force (Join-Path $app 'cards') | Out-Null; Copy-Item (Join-Path $PSScriptRoot 'cards\*.png') (Join-Path $app 'cards') -Force
 if (-not (Test-Path (Join-Path $app 'node_modules\whatsapp-web.js'))) {
   $env:Path = (Join-Path $base 'node') + ";$env:Path"; $env:PUPPETEER_SKIP_DOWNLOAD = '1'; $env:NODE_USE_SYSTEM_CA = '1'
   Push-Location $app; try { if (-not (Test-Path package.json)) { '{ "name": "chronic-wa-link", "version": "1.0.0", "private": true, "type": "module" }' | Out-File -Encoding ascii package.json }; npm install --no-audit --no-fund whatsapp-web.js@1.34.8 } finally { Pop-Location }

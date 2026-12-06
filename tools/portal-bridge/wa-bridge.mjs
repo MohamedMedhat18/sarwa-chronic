@@ -13,9 +13,14 @@
 //     each provider to its group
 // It sends nothing of its own: every message comes from the server's queue, and it stops sending when the admin switches WhatsApp off.
 // The session (WhatsApp's own login of this linked device) stays in %LOCALAPPDATA%\ChronicPortalBridge\wa-session on this PC.
+// 6 Dec 2026: when WhatsApp Web reloads itself the old page is dead ("detached Frame") – every send then failed. Now the bridge
+// notices it (on a send, the group list or the minute check), puts the message back in the queue and restarts itself (exit 6 –
+// Start-WaBridge.ps1 starts it again with the saved link, no new QR). Messages to members carry the Sarwa Life picture card
+// (cards\*.png next to this file) with the message as its caption; the approval PDF follows as a document.
 import pkg from 'whatsapp-web.js';
 import { join, dirname } from 'node:path';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const { Client, LocalAuth, MessageMedia, Poll } = pkg;
 const env = process.env;
@@ -30,6 +35,12 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const safe = (s) => String(s || '').replace(/\d{6,}/g, '#').slice(0, 200);   // no numbers in the log
 const gap = () => 8000 + Math.floor(Math.random() * 12000);                    // 8–20 s between two messages
+// the page of WhatsApp Web is gone (it reloaded / Chrome closed it) – only a restart helps
+const DEAD = /detached Frame|Execution context was destroyed|Session closed|Target closed|Protocol error|page has been closed|Cannot find context|browser has disconnected/i;
+const CARDS = (() => { const dir = join(dirname(fileURLToPath(import.meta.url)), 'cards'), o = {};
+  for (const k of ['approval', 'contacted', 'delivered', 'general']) { try { const f = join(dir, k + '.png'); if (existsSync(f)) o[k] = readFileSync(f).toString('base64'); } catch { } }
+  return o; })();
+const CAPTION_MAX = 1024;
 const CONFIRM = /تم|تمام|done|contacted|delivered|✅|✔|وصل|استلم|اتسلم|يرد|متوفر|رفض|تأجيل|تاجيل|مقفول|مغلق|نتمكن/i, CODE = /PSP-?\s?\d{1,7}|\b\d{7,12}\b/i;
 
 async function call(action, body = {}) {
@@ -78,7 +89,15 @@ client.on('disconnected', async (reason) => { S.state = 'stopped'; S.detail = 'W
 
 async function refreshGroups() {
   try { const chats = await client.getChats(); S.groups = chats.filter((c) => c.isGroup).map((c) => ({ id: c.id._serialized, name: c.name || '' })); S.groupsAt = Date.now(); }
-  catch (e) { log('could not list groups:', safe(e.message)); }
+  catch (e) { log('could not list groups:', safe(e.message)); if (DEAD.test(e.message || '')) await restart('the group list'); }
+}
+// WhatsApp Web's page died: tell Sarwa Chronic, close Chrome cleanly, exit 6 – the launcher starts a fresh one (same saved link)
+let restarting = false;
+async function restart(where) {
+  if (restarting) return; restarting = true;
+  S.state = 'error'; S.detail = 'WhatsApp Web reloaded (' + where + ') – restarting the link'; log(S.detail); await report();
+  await Promise.race([client.destroy().catch(() => { }), sleep(15000)]);
+  process.exit(6);
 }
 
 // provider replies: only messages naming a PSP code / approval number (directly or in the message they answer) leave this PC
@@ -111,25 +130,33 @@ async function sendOne(job) {
   try {
     let chatId = job.chat_id;
     if (chatId.endsWith('@c.us')) { const n = await client.getNumberId(chatId.replace('@c.us', '')); if (!n) return call('wa_result', { id: job.id, ok: false, retry: false, error: 'this number is not on WhatsApp' }); chatId = n._serialized; }
-    else { try { await client.getChatById(chatId); } catch { return call('wa_result', { id: job.id, ok: false, retry: false, error: 'the team number is not in this group (or the group was removed)' }); } }
+    else { try { await client.getChatById(chatId); } catch (e) { if (DEAD.test((e && e.message) || '')) throw e; return call('wa_result', { id: job.id, ok: false, retry: false, error: 'the team number is not in this group (or the group was removed)' }); } }
     const wait = S.lastSend + gap() - Date.now(); if (wait > 0) await sleep(wait);
     // the content: a poll (the provider's choices / the member's rating), the approval PDF with the message as its caption, or text
-    let content = job.text, opts = {};
-    if (job.poll && Array.isArray(job.poll.options) && job.poll.options.length >= 2) content = new Poll(String(job.poll.q).slice(0, 250), job.poll.options.slice(0, 12).map((o) => String(o).slice(0, 100)), { allowMultipleAnswers: false });
-    else if (job.media && job.media.url) {
+    let content = job.text, opts = {}, pdf = null, warn = '';
+    const card = !job.poll && job.card && CARDS[job.card] && String(job.text || '').length <= CAPTION_MAX ? new MessageMedia('image/png', CARDS[job.card], 'Sarwa-Life.png') : null;
+    if (job.media && job.media.url) {   // download first: nothing is sent when the PDF cannot be read
       const r = await fetch(job.media.url, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error('the approval PDF could not be downloaded (' + r.status + ')');
       const buf = Buffer.from(await r.arrayBuffer()); if (!buf.length || buf.length > 15e6) throw new Error('the approval PDF is empty or too large');
-      content = new MessageMedia(job.media.mime || 'application/pdf', buf.toString('base64'), String(job.media.name || 'approval.pdf').replace(/[^\w.\- ]+/g, '_'));
-      opts = { caption: job.text, sendMediaAsDocument: true };
+      pdf = new MessageMedia(job.media.mime || 'application/pdf', buf.toString('base64'), String(job.media.name || 'approval.pdf').replace(/[^\w.\- ]+/g, '_'));
     }
+    if (job.poll && Array.isArray(job.poll.options) && job.poll.options.length >= 2) content = new Poll(String(job.poll.q).slice(0, 250), job.poll.options.slice(0, 12).map((o) => String(o).slice(0, 100)), { allowMultipleAnswers: false });
+    else if (card) { content = card; opts = { caption: job.text }; }                       // the Sarwa Life card with the message
+    else if (pdf) { content = pdf; opts = { caption: job.text, sendMediaAsDocument: true }; pdf = null; }
     try { const chat = await client.getChatById(chatId); await chat.sendStateTyping(); await sleep(1500 + Math.floor(Math.random() * 2500)); } catch { }
     const m = await client.sendMessage(chatId, content, opts);
     S.lastSend = Date.now();
-    await call('wa_result', { id: job.id, ok: true, msg_id: m && m.id ? m.id._serialized : '' });
-    log('sent message', job.id);
+    if (pdf) {   // the message went with the card: the approval PDF follows; a failure here is a warning, never a second message
+      try { await sleep(2000 + Math.floor(Math.random() * 2000)); await client.sendMessage(chatId, pdf, { sendMediaAsDocument: true }); }
+      catch (e) { warn = 'the message went, the approval PDF did not (' + safe(e.message) + ')'; log('pdf after the card failed', job.id, safe(e.message)); }
+    }
+    await call('wa_result', { id: job.id, ok: true, msg_id: m && m.id ? m.id._serialized : '', ...(warn ? { warn } : {}) });
+    log('sent message', job.id, card ? '(with the Sarwa Life card)' : '');
+    if (warn && DEAD.test(warn)) await restart('after a send');
   } catch (e) {
     log('send failed', job.id, safe(e.message));
     await call('wa_result', { id: job.id, ok: false, retry: true, error: safe(e.message) }).catch(() => { });
+    if (DEAD.test((e && e.message) || '')) await restart('a send');
   }
 }
 
@@ -145,7 +172,15 @@ async function loop() {
     await sleep(POLL_MS);
   }
 }
-setInterval(() => { report(); }, BEAT_MS);
+// every minute: is WhatsApp Web's page still alive? (a dead page answers with an error, or not at all 3 times in a row)
+S.probeFails = 0;
+setInterval(async () => {
+  if (S.state === 'ready' && !S.sending) {
+    try { await Promise.race([client.getState(), sleep(30000).then(() => { throw new Error('no answer from WhatsApp Web'); })]); S.probeFails = 0; }
+    catch (e) { const msg = (e && e.message) || ''; S.probeFails++; log('check:', safe(msg)); if (DEAD.test(msg) || S.probeFails >= 3) return restart('the minute check'); }
+  }
+  report();
+}, BEAT_MS);
 
 log('starting WhatsApp (team number) with Chrome', HEADLESS ? '(hidden)' : '(window)');
 await report();
