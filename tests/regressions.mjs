@@ -1006,4 +1006,85 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/plan \? \['member_name', 'holder', 'mobile', 'provider', 'wa_group'\]/.test(pd) && /action: 'psp_icare_check', member: plan\.member/.test(pd) && /if \(String\(f\[k\]\.value\)\.trim\(\) && !f\[k\]\.dataset\.auto\) return false;/.test(pd), 'a saved plan: only its empty fields are filled from what is known (not the dates / ticket), and "Read from i-CARE" asks the reader for its card');
   ok(/mgr \? el\('button', \{ class: 'btn sm', type: 'button', title: 'Read the plan members in i-CARE/.test(app) && /action: 'psp_icare_check', scope \}/.test(grab(app, 'pspIcareDialog')), 'PSP › Plans › 🔎 i-CARE check for Senior / Supervisor / Admin');
 }
+// ---- CHR-001517 (6 Dec 2026): a long Outlook thread was one wall of text in the ticket ----
+// Outlook keeps most emails as compressed RTF with the HTML inside; the ticket only got the plain text (about 950 lines, 20 earlier
+// emails, every banner and disclaimer). Now: the HTML is read from the RTF, and every earlier email is one row.
+{
+  const R = load(app, ['CODEPAGES', 'decodeBytes', 'RTF_DICT', 'rtfDecompress', 'RTF_CHARSET', 'RTF_SKIP', 'RTF_CHARS', 'rtfCp', 'rtfToHtml']);
+  ok(R.RTF_DICT.length === 207 && R.RTF_DICT.startsWith('{\\rtf1\\ansi\\mac\\deff0') && R.RTF_DICT.endsWith('\\tab\\tx'), 'the compressed-RTF dictionary is the 207 bytes of MS-OXRTFCP');
+  // a real LZFu compressor, to test the reader on its own output
+  const lzfu = (raw) => {
+    const dict = new Uint8Array(4096); for (let i = 0; i < 207; i++) dict[i] = R.RTF_DICT.charCodeAt(i);
+    let wp = 207, ip = 0, ctlAt = -1, bit = 8; const out = [];
+    const tok = (ref, bytes) => { if (bit === 8) { ctlAt = out.length; out.push(0); bit = 0; } if (ref) out[ctlAt] |= 1 << bit; bit++; out.push(...bytes); };
+    while (ip < raw.length) {
+      let best = 0, bo = 0;
+      for (let o = 0; o < 4096 && best < 17; o++) { if (o === wp) continue; let l = 0, w2 = wp, oo = o; const d2 = dict.slice(); while (l < 17 && ip + l < raw.length && d2[oo] === raw[ip + l]) { d2[w2] = raw[ip + l]; w2 = (w2 + 1) & 4095; oo = (oo + 1) & 4095; l++; } if (l > best) { best = l; bo = o; } }
+      if (best >= 2) { tok(true, [(bo >> 4) & 255, ((bo & 15) << 4) | (best - 2)]); for (let k = 0; k < best; k++) { dict[wp] = raw[ip++]; wp = (wp + 1) & 4095; } } else { tok(false, [raw[ip]]); dict[wp] = raw[ip++]; wp = (wp + 1) & 4095; }
+    }
+    tok(true, [(wp >> 4) & 255, (wp & 15) << 4]);
+    const b = Buffer.alloc(16 + out.length); b.writeUInt32LE(out.length + 12, 0); b.writeUInt32LE(raw.length, 4); b.writeUInt32LE(0x75465A4C, 8); Buffer.from(out).copy(b, 16); return new Uint8Array(b);
+  };
+  const rtf = '{\\rtf1\\ansi\\ansicpg1252\\fromhtml1 \\fbidis \\deff0{\\fonttbl\r\n{\\f0\\fswiss\\fcharset0 Arial;}\r\n{\\f2\\fnil\\fcharset178 Tahoma;}}\r\n{\\colortbl\\red0\\green0\\blue0;}\r\n\\uc1\\pard\\plain\\deftab360 \\f0\\fs24 \r\n'
+    + '{\\*\\htmltag19 <html>}{\\*\\htmltag241 <style>p.MsoNormal \\{margin:0cm;\\}</style>}{\\*\\htmltag50 <body>}\\htmlrtf \\lang1033 \\htmlrtf0 {\\*\\htmltag96 <div class=WordSection1>}\\htmlrtf {\\htmlrtf0 \r\n'
+    + '{\\*\\htmltag64 <p class=MsoNormal>}\\htmlrtf {\\htmlrtf0 Dear TEST team,{\\*\\htmltag84 &nbsp;}\\htmlrtf \\\'a0\\htmlrtf0  5 \\{net\\} \\\'e9t\\\'e9{\\*\\htmltag72 </p>}\\htmlrtf\\par}\r\n\\htmlrtf0 \r\n'
+    + '{\\*\\htmltag64 <p dir=RTL>}\\htmlrtf {\\f2 \\htmlrtf0 \\u1605?\\u1585?\\u1581?\\u1576?\\u1575? \\\'e3\\\'d1\\\'cd{\\*\\htmltag72 </p>}\\htmlrtf\\par}\r\n\\htmlrtf0 \r\n'
+    + '{\\*\\htmltag64 <a href="https://example.com/a?b=1&amp;c=2">}\\htmlrtf {\\field{\\*\\fldinst{HYPERLINK "https://example.com/a"}}{\\fldrslt\\cf1\\ul \\htmlrtf0 link\\htmlrtf }\\htmlrtf0 \\htmlrtf }\\htmlrtf0 {\\*\\htmltag72 </a>}'
+    + '{\\*\\htmltag64 <img src="cid:image001.png@01DD">}{\\*\\mhtmltag84 <img src="x">}\\htmlrtf {\\pict\\wmetafile8 0102030405}\\htmlrtf0 {\\*\\htmltag104 </div>}\\htmlrtf }\\htmlrtf0 {\\*\\htmltag58 </body>}{\\*\\htmltag27 </html>}}';
+  const raw = new Uint8Array(Buffer.from(rtf, 'latin1')), comp = lzfu(raw);
+  ok(comp.length < raw.length * 0.8 && Buffer.from(R.rtfDecompress(comp)).equals(Buffer.from(raw)), 'compressed RTF (LZFu) is read back byte for byte (' + raw.length + ' → ' + comp.length + ' → ' + raw.length + ')');
+  const mela = Buffer.alloc(16 + raw.length); mela.writeUInt32LE(raw.length + 12, 0); mela.writeUInt32LE(raw.length, 4); mela.writeUInt32LE(0x414C454D, 8); Buffer.from(raw).copy(mela, 16);
+  ok(Buffer.from(R.rtfDecompress(new Uint8Array(mela))).equals(Buffer.from(raw)) && R.rtfDecompress(new Uint8Array(8)).length === 0 && R.rtfDecompress(new Uint8Array(40)).length === 0, 'an uncompressed RTF body (MELA) is read; a broken one gives nothing (no crash)');
+  const html = R.rtfToHtml(R.rtfDecompress(comp), '1252');
+  ok(html === '<html><style>p.MsoNormal {margin:0cm;}</style><body><div class=WordSection1><p class=MsoNormal>Dear TEST team,&nbsp; 5 {net} été</p><p dir=RTL>مرحبا مرح</p><a href="https://example.com/a?b=1&amp;c=2">link</a><img src="cid:image001.png@01DD"></div></body></html>',
+    'the HTML inside the RTF comes back exactly: tags, styles, the pasted picture, Arabic (\\u and the font code page), no RTF-only text, no font table');
+  ok(R.rtfToHtml(new Uint8Array(Buffer.from('{\\rtf1\\ansi\\ansicpg1252 hello {\\b world}}', 'latin1'))) === '' && R.rtfToHtml(new Uint8Array(Buffer.from('{\\rtf1\\ansi\\fromtext \\deff0 hello <b>x</b>}', 'latin1'))) === '' && R.rtfToHtml(null) === '', 'a real RTF or plain-text body gives no HTML (the text view stays)');
+  const pm = grab(app, 'parseMsgAt');
+  ok(/const rt = html\.trim\(\) \? null : n\.raw\('10090102'\);/.test(pm) && /html = rtfToHtml\(rtfDecompress\(rt\), n\.cp\);/.test(pm) && /\} catch \{ html = ''; \}/.test(pm) && pm.indexOf("n.raw('10130102')") < pm.indexOf('rtfToHtml'), 'the Outlook reader uses the RTF only when the email has no HTML of its own, and a failure leaves the text');
+  const T = load(app, ['esc', 'pad', 'fmtDate', 'TH_FROM', 'TH_HDR', 'thName', 'thDate', 'thIni', 'textToThreadHtml', 'NOTICE', 'noticeOf', 'rcptShort'], "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\n".replace('const esc', 'const esc0'));
+  const hm = T.TH_HDR.exec('From: TEST Mona Adel <mona.test@example.com> Sent: Sunday, December 6, 2026 9:42 AMTo: TEST Team; TEST OtherCc: TEST ManagerSubject: RE: TEST');
+  ok(hm && T.thName(hm[1]) === 'TEST Mona Adel' && T.thDate(hm[2]) === '06/12/2026 09:42' && T.thIni('TEST Mona Adel') === 'TM', 'an earlier email\'s header block gives the sender and the date for its row');
+  ok(T.thName('"Desk, TEST" [mailto:desk.test@example.org]') === 'Desk, TEST' && T.thName('<only.test@example.com>') === 'only.test@example.com' && T.thDate('6/12/2026 10:00 AM') === '6/12/2026 10:00 AM' && T.thIni('') === '?', 'a sender given as an address only, and a numbers-only date (day/month unclear), are shown as written');
+  ok(T.TH_HDR.test('من: TEST تم الإرسال: 6 ديسمبر 2026 إلى: TEST الموضوع: TEST') && !T.TH_HDR.test('From: 01/12/2026 To: 31/12/2026 – the period of the TEST approval') && !T.TH_HDR.test('Dear team, From: x Sent: y To: z'), 'Arabic Outlook headers are found; a "From … To" period in the text is not a header');
+  const th = T.textToThreadHtml('Dear TEST team,\nplease confirm.\n\n\n\n\nThanks\n\nFrom: TEST A <a.test@example.com>\nSent: Thursday, December 3, 2026 4:15 PM\nTo: TEST Team\nSubject: RE: TEST\n\nEarlier <text> one\n\nFrom: TEST B\nDate: 2 December 2026\nTo: TEST A\nSubject: TEST\n\nEarlier text two\nFrom: 01/12 to 31/12');
+  ok((th.match(/class="sc-h"/g) || []).length === 2 && /^<div class="sc-txt"><p dir="auto" class="sc-p">Dear TEST team,\nplease confirm\.<\/p><p dir="auto" class="sc-p">Thanks<\/p><div class="sc-h"><p dir="auto" class="sc-p"><b>From:<\/b> TEST A &lt;a\.test@example\.com&gt;<br><b>Sent:<\/b>/.test(th) && /Earlier &lt;text&gt; one/.test(th) && /Earlier text two\nFrom: 01\/12 to 31\/12<\/p><\/div>$/.test(th),
+    'an email kept as text only is split into the new email and its earlier emails (header block + text), safely escaped');
+  ok(T.noticeOf('CAUTION: This email originated from outside the organization. Do not click links.') === '⚠ External-sender notice' && T.noticeOf('“This message and its content are confidential. If you receive this message in error, do not use it.”') === 'Confidentiality notice'
+    && T.noticeOf('Sanctions Disclaimer:') === 'Disclaimer' && T.noticeOf('Sanctions Disclaimer:\nThis quote is subject to sanctions screening.') === 'Disclaimer' && T.noticeOf('تنبيه: هذه الرسالة من خارج الشركة') === '⚠ External-sender notice', 'warning banners and disclaimers are recognised (English and Arabic)');
+  ok(T.noticeOf('Dear team, this message is to confirm the approval of TEST member.') === null && T.noticeOf('Warning: the approval expires on 31/12/2026') === null && T.noticeOf('External pharmacy TEST will deliver the medication tomorrow morning.') === null && T.noticeOf('Please note the disclaimer in the attached TEST file.') === null && T.noticeOf('x'.repeat(5000)) === null, 'normal sentences are never folded as a notice');
+  ok(T.rcptShort('TEST A <a@example.com>; TEST B; TEST C <c@example.com>; TEST D; TEST E') === 'TEST A, TEST B, TEST C +2' && T.rcptShort('Last, First <a@example.com>, b@example.com') === 'Last, First, b@example.com' && T.rcptShort('') === '' && T.rcptShort('<x.test@example.com>') === 'x.test@example.com', 'a long To / Cc list is shown short (first three + how many more)');
+  const od = grab(app, 'origDoc'), ft = grab(app, 'foldThread'), fn = grab(app, 'foldNotices'), orr = grab(app, 'origRecover'), of2 = grab(app, 'origFrame');
+  ok(/await origRecover\(m, t\)/.test(od) && /if \(!html\) html = textToThreadHtml\(m\.text \|\| ''\)/.test(od) && /foldNotices\(doc\); const quoted = foldThread\(doc\);/.test(od) && od.indexOf('cleanEmailHtml(html)') < od.indexOf('foldThread(doc)'), 'the Original view: HTML of the ticket, else HTML read from the kept Outlook file, else the text as a thread – always cleaned first');
+  ok(/if \(extrasInside\) doc\.body\.insertAdjacentHTML\('afterbegin', origHeader\(m, t\)\)/.test(od) && /ORIG_CSS/.test(od), 'on screen the frame starts with the email (the card above has From / To / date); the snapshot keeps the header block');
+  ok(/closest\('details:not\(\[open\]\)'\)\) \{ imgs\[i\]\.removeAttribute\('src'\); imgs\[i\]\.setAttribute\('data-lazy', '1'\); continue; \}/.test(od) && /img\[data-lazy\]\[data-path\]/.test(of2) && /addEventListener\('toggle'/.test(of2), 'the pictures of an earlier email are loaded only when that email is opened');
+  ok(/if \(!items\.length\) return collapseQuoted\(doc\) \? 1 : 0;/.test(ft) && /thFirst\(items\[0\]\.b\) \? items\.slice\(1\) : items/.test(ft) && /'Earlier in this conversation · '/.test(ft) && /span\('sc-n', it\.name \|\| 'Earlier email'\)/.test(ft) && !/innerHTML/.test(ft + fn),
+    'every earlier email is one row (sender · first words · date); a forward without a comment stays open; Gmail / Apple emails keep "Show quoted text"; rows are built as text, never as HTML');
+  ok(/det\.appendChild\(x\)/.test(fn) && !/\.remove\(\)/.test(fn) && /e\.closest\('details'\)/.test(fn), 'a notice is folded into a chip, never removed');
+  ok(/\^inbox\\\/\.\+\\\.msg\$/.test(orr) && /\^CHR-\\d\{6\}\$/.test(orr) && /'\/orig_' \+ String\(m\.id\)\.replace\(\/\\W\/g, ''\) \+ '\.html'/.test(orr) && /FS\.write\(p, new Blob\(\[html \|\| ORIG_NONE\], \{ type: 'text\/html' \}\)\)\.catch/.test(orr) && /if \(html\.startsWith\(ORIG_NONE\)\) html = '';/.test(orr) && !/FS\.write\(m\.key|remove|delete/.test(orr),
+    'an older email gets its formatting back from its kept Outlook file, saved beside the ticket once; the email file itself is only read');
+  ok(/rcptShort\(m\.to\)/.test(grab(app, 'msgCard')) && /'Cc: ' \+ rcptShort\(m\.cc\)/.test(grab(app, 'msgCard')) && /Make the snapshot again/.test(grab(app, 'origButtons')), 'the email card shows To and Cc in short (whole list in the tooltip); a snapshot can be made again');
+}
+// Outlook's own files (unsent TEST emails saved by Outlook on 6 Dec 2026): no HTML property at all, only compressed RTF
+{
+  const R = load(app, ['CODEPAGES', 'decodeBytes', 'RTF_DICT', 'rtfDecompress', 'RTF_CHARSET', 'RTF_SKIP', 'RTF_CHARS', 'rtfCp', 'rtfToHtml', 'rtfHtmlOk']);
+  const fx = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/outlook-rtf.json'), 'utf8'));
+  const dec = (k) => R.rtfToHtml(R.rtfDecompress(new Uint8Array(Buffer.from(fx[k].rtfCompressed, 'base64'))), '65001');
+  ok(dec('table') === '<html><body><p>Dear TEST team,</p><table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Benefit</th><th>Renewal</th></tr><tr><td>Chronic medication</td><td>TEST 12,000</td></tr></table><p>End of TEST.</p></body></html>',
+    'an email saved by Outlook itself: the HTML read from its RTF is exactly the HTML that was written');
+  ok(dec('arabicThenTable').includes('<p>مرحباً، هذه رسالة تجربة فقط – لا توجد بيانات أعضاء.</p><table border="1"') && dec('tableThenRtl').includes('</table><p dir="rtl">مرحباً، هذه رسالة تجربة فقط – لا توجد بيانات أعضاء.</p><p>End of TEST.</p>'), 'Arabic text of an Outlook file (code page 1256 font runs, UTF-8 email) comes back letter for letter');
+  ok(R.rtfHtmlOk(dec('table'), fx.table.body) && R.rtfHtmlOk(dec('arabicThenTable'), fx.arabicThenTable.body) && R.rtfHtmlOk(dec('tableThenRtl'), fx.tableThenRtl.body), 'a complete HTML is used');
+  ok(/أعضاء\.Benefit<\/th>/.test(dec('rtlThenTable')) && !R.rtfHtmlOk(dec('rtlThenTable'), fx.rtlThenTable.body) && !R.rtfHtmlOk(dec('wordRtlThenTable'), fx.wordRtlThenTable.body),
+    'Outlook\'s file lost table tags after a right-to-left paragraph: that HTML is not used – the email keeps the (complete) text view');
+  ok(!R.rtfHtmlOk('<p>short</p>', 'x'.repeat(1000)) && R.rtfHtmlOk('<p>hello</p>', 'hello') && !R.rtfHtmlOk('', 'x') && R.rtfHtmlOk('<table><tr><td>a<td>b</table>' + 'y'.repeat(700), 'ab' + 'y'.repeat(700) + ' <https://example.com/' + 'z'.repeat(900) + '>'), 'HTML with most of the text missing is not used; cells without a closing tag and long link addresses in the text are fine');
+  ok(/if \(!rtfHtmlOk\(html, n\.str\('1000'\)\)\) html = '';/.test(grab(app, 'parseMsgAt')), 'the Outlook reader checks the HTML against the email\'s own text before using it');
+}
+// the HTML read from the RTF is checked against Outlook's own plain text of the same email
+{
+  const R = load(app, ['rtfHtmlOk']);
+  const en = 'Dear TEST team please confirm the chronic medication limit before Thursday and send the updated members list with the renewal terms attached for review thanks again everyone';
+  const ar = 'مرحباً هذه رسالة تجربة فقط للتأكد من ظهور النص العربي بشكل صحيح داخل التذكرة بدون بيانات أعضاء حقيقية وشكراً لكم جميعاً على المتابعة المستمرة';
+  ok(R.rtfHtmlOk('<p>' + en.replace('chronic medication', '<b>chro</b>nic&nbsp;medication') + '</p><p dir=rtl>' + ar + '</p>', en + '\r\n\r\n' + ar), 'the same words in the HTML and in the plain text (even split by bold, with entities): the HTML is used');
+  ok(!R.rtfHtmlOk('<p>' + en + '</p><p dir=rtl>' + ar.replace(/[؀-ۿ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x600 + 0xC0)) + '</p>', en + '\r\n\r\n' + ar), 'Arabic read with the wrong code page (unreadable letters) is caught: the email keeps the text view');
+  ok(R.rtfHtmlOk('<p>' + [...ar].map((c) => (c === ' ' ? ' ' : '&#' + c.codePointAt(0) + ';')).join('') + '</p>', ar), 'Arabic written as numbered entities in the HTML is the same text');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

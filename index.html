@@ -724,6 +724,106 @@ function msgNode(cfb, idx, hdrSize, cp) {
   const str = id => { let b = raw(id + '001F'); if (b) return new TextDecoder('utf-16le').decode(b).replace(/\0+$/, ''); b = raw(id + '001E'); if (b) return decodeBytes(b, cp).replace(/\0+$/, ''); return ''; };
   return { kids, raw, props, str, cp };
 }
+/* ---- Outlook keeps most emails as compressed RTF with the email's HTML inside it (6 Dec 2026, after CHR-001517) ----
+   Such an email has no HTML property: until now only its plain text reached the ticket, so a long thread was one wall of
+   text. rtfDecompress (MS-OXRTFCP) + rtfToHtml (MS-OXRTFEX) give back the HTML Outlook shows – pure; tested. */
+const RTF_DICT = '\x7B\\rtf1\\ansi\\mac\\deff0\\deftab720\x7B\\fonttbl\x3B\x7D\x7B\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier\x7B\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx';
+function rtfDecompress(u8) {
+  if (!u8 || u8.length < 16) return new Uint8Array(0);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); const comp = dv.getUint32(0, true), raw = dv.getUint32(4, true), type = dv.getUint32(8, true);
+  if (type === 0x414C454D) return u8.subarray(16, Math.min(16 + raw, u8.length));   // "MELA": stored as it is
+  if (type !== 0x75465A4C || raw > 48 * 1048576) return new Uint8Array(0);           // "LZFu"
+  const dict = new Uint8Array(4096); for (let i = 0; i < RTF_DICT.length; i++) dict[i] = RTF_DICT.charCodeAt(i);
+  const end = Math.min(u8.length, comp + 4), out = new Uint8Array(raw); let wp = RTF_DICT.length, ip = 16, op = 0;
+  while (ip < end) {
+    const ctl = u8[ip++];
+    for (let b = 0; b < 8; b++) {
+      if (ctl & (1 << b)) {
+        if (ip + 1 >= end) return out.subarray(0, op);
+        const ref = (u8[ip] << 8) | u8[ip + 1]; ip += 2; let off = ref >> 4; const len = (ref & 15) + 2;
+        if (off === wp) return out.subarray(0, op);   // the end mark
+        for (let k = 0; k < len; k++) { const c = dict[off]; off = (off + 1) & 4095; if (op < raw) out[op++] = c; dict[wp] = c; wp = (wp + 1) & 4095; }
+      } else { if (ip >= end) return out.subarray(0, op); const c = u8[ip++]; if (op < raw) out[op++] = c; dict[wp] = c; wp = (wp + 1) & 4095; }
+    }
+  }
+  return out.subarray(0, op);
+}
+const RTF_CHARSET = { 0: 1252, 2: 1252, 77: 10000, 128: 932, 129: 949, 134: 936, 136: 950, 161: 1253, 162: 1254, 163: 1258, 177: 1255, 178: 1256, 186: 1257, 204: 1251, 222: 874, 238: 1250 };
+const RTF_SKIP = new Set(['colortbl', 'stylesheet', 'info', 'pict', 'object', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr', 'footerf', 'footnote', 'listtable', 'listoverridetable', 'generator', 'themedata', 'colorschememapping', 'datastore', 'latentstyles', 'xmlnstbl', 'rsidtbl', 'mmathPr']);
+const RTF_CHARS = { par: '\r\n', line: '\r\n', tab: '\t', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', bullet: '•', endash: '–', emdash: '—', emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', ltrmark: '\u200E', rtlmark: '\u200F', zwj: '\u200D', zwnj: '\u200C' };
+const rtfCp = cp => CODEPAGES[cp] || (cp >= 1250 && cp <= 1258 ? 'windows-' + cp : cp === 874 ? 'windows-874' : cp === 932 ? 'shift_jis' : cp === 936 ? 'gbk' : cp === 949 ? 'euc-kr' : cp === 950 ? 'big5' : cp === 10000 ? 'macintosh' : 'windows-1252');
+// the HTML that Outlook wrapped in RTF ("\fromhtml1"); '' for a real RTF or plain-text body
+function rtfToHtml(u8, cp0) {
+  const n = u8 ? u8.length : 0; if (n < 20) return '';
+  let head = ''; for (let i = 0; i < Math.min(n, 1200); i++) head += String.fromCharCode(u8[i]);
+  if (!/\\fromhtml1(?![0-9a-z])/.test(head)) return '';
+  const defCp = +((/\\ansicpg(\d+)/.exec(head) || [])[1]) || +cp0 || 1252; let defFont = +((/\\deff(\d+)/.exec(head) || [])[1]) || 0;
+  const fonts = {}, out = []; let pend = [], pendCp = 0, pendHigh = false;
+  const flush = () => { if (!pend.length) return; out.push(pendHigh ? decodeBytes(Uint8Array.from(pend), rtfCp(pendCp)) : String.fromCharCode.apply(null, pend)); pend = []; pendHigh = false; };
+  const put = (b, cp) => { if (b > 127) { if (pendHigh && cp !== pendCp) flush(); pendCp = cp; pendHigh = true; } pend.push(b); if (pend.length > 8000) flush(); };
+  const putStr = s => { flush(); out.push(s); };
+  // tag: inside {\*\htmltag …} (HTML markup) · rtf: \htmlrtf is on (RTF-only text, not part of the HTML) · skip: a group to ignore
+  let st = { tag: false, rtf: false, skip: false, ftbl: false, uc: 1, font: null }; const stack = [];
+  let i = 0, fresh = false, star = false, fnum = null, skipN = 0;
+  const cpNow = () => { const f = st.font == null ? defFont : st.font; return fonts[f] || defCp; };
+  const hex = c => c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1;
+  while (i < n) {
+    const c = u8[i];
+    if (c === 0x7B) { stack.push(st); st = { ...st }; fresh = true; star = false; skipN = 0; i++; continue; }
+    if (c === 0x7D) { if (stack.length) st = stack.pop(); fresh = false; skipN = 0; i++; continue; }
+    if (c === 13 || c === 10) { i++; continue; }
+    const emit = !st.skip && !st.ftbl && (st.tag || !st.rtf);
+    if (c !== 0x5C) { fresh = false; i++; if (skipN > 0) { skipN--; continue; } if (emit) put(c, cpNow()); continue; }
+    const d = u8[i + 1];
+    if (d === 0x27) {   // \'hh – one byte in the code page of the current font
+      const v = hex(u8[i + 2]) * 16 + hex(u8[i + 3]); i += 4; fresh = false; if (skipN > 0) { skipN--; continue; } if (emit && v >= 0) put(v, cpNow()); continue;
+    }
+    if (!((d >= 97 && d <= 122) || (d >= 65 && d <= 90))) {   // a control symbol
+      i += 2; if (d === 0x2A) { star = true; continue; }
+      fresh = false; if (skipN > 0) { skipN--; continue; } if (!emit) continue;
+      if (d === 0x5C || d === 0x7B || d === 0x7D) put(d, cpNow()); else if (d === 0x7E) putStr('\u00A0'); else if (d === 0x5F) putStr('\u2011'); else if (d === 13 || d === 10) putStr('\r\n');
+      continue;
+    }
+    let j = i + 1; while (j < n && ((u8[j] >= 97 && u8[j] <= 122) || (u8[j] >= 65 && u8[j] <= 90))) j++;
+    let word = ''; for (let k = i + 1; k < j; k++) word += String.fromCharCode(u8[k]);
+    let num = null; if (j < n && (u8[j] === 0x2D || (u8[j] >= 48 && u8[j] <= 57))) { let k = j, neg = false; if (u8[k] === 0x2D) { neg = true; k++; } let v = 0, any = false; while (k < n && u8[k] >= 48 && u8[k] <= 57) { v = v * 10 + u8[k] - 48; k++; any = true; } if (any) { num = neg ? -v : v; j = k; } }
+    if (j < n && u8[j] === 0x20) j++;   // one space ends the control word
+    i = j; skipN = 0;
+    if (fresh) {   // the first control word of a group says what the group is
+      fresh = false;
+      if (word === 'htmltag') { st.tag = true; continue; }
+      if (word === 'fonttbl') { st.ftbl = true; continue; }
+      if (star || word === 'mhtmltag' || RTF_SKIP.has(word)) { st.skip = true; continue; }
+    }
+    if (word === 'bin') { if (num > 0) i += num; continue; }
+    if (word === 'htmlrtf') { st.rtf = num !== 0; continue; }
+    if (word === 'uc') { st.uc = num == null ? 1 : Math.max(0, num); continue; }
+    if (word === 'f' && num != null) { if (st.ftbl) fnum = num; else st.font = num; continue; }
+    if (word === 'fcharset' && st.ftbl && fnum != null) { if (RTF_CHARSET[num]) fonts[fnum] = RTF_CHARSET[num]; continue; }
+    if (word === 'cpg' && st.ftbl && fnum != null) { if (num > 0) fonts[fnum] = num; continue; }
+    if (word === 'deff' && num != null) { defFont = num; continue; }
+    if (word === 'plain') { st.font = null; continue; }
+    if (word === 'u' && num != null) { if (emit) putStr(String.fromCharCode(num < 0 ? num + 65536 : num)); skipN = st.uc; continue; }
+    if (emit && RTF_CHARS[word]) putStr(RTF_CHARS[word]);
+  }
+  flush(); const html = out.join('');
+  return /<[a-z!]/i.test(html) ? html : '';
+}
+// Is the HTML read from the RTF safe to show? Outlook's own RTF sometimes loses table tags (seen with a right-to-left paragraph
+// directly before a table: "</th>" without its "<table><tr><th>") – then, or when a large part of the text is missing, the
+// email keeps the text view (which is complete). The words of Outlook's own plain text must also be in the HTML: a wrong
+// code page (unreadable Arabic) is caught the same way – pure; tested
+function rtfHtmlOk(html, bodyText) {
+  const h = String(html || ''); if (!h) return false;
+  const n = re => (h.match(re) || []).length;
+  if (n(/<\/t[dh]>/gi) > n(/<t[dh][\s>]/gi) || n(/<\/table>/gi) > n(/<table[\s>]/gi) || n(/<\/tr>/gi) > n(/<tr[\s>]/gi)) return false;
+  const chr = c => { try { return String.fromCodePoint(c); } catch { return ' '; } };
+  const txt = h.replace(/<(style|head|title)[\s\S]*?<\/\1>/gi, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, (x, c) => chr(parseInt(c, 16))).replace(/&#(\d+);/g, (x, c) => chr(+c)).replace(/&[a-z0-9]+;/gi, ' ');
+  const body = String(bodyText || '').replace(/<(https?|mailto):[^>]*>/gi, ' ');
+  const want = body.replace(/\s+/g, '').length; if (want >= 200 && txt.replace(/\s+/g, '').length < want * 0.6) return false;
+  const words = [...new Set(body.match(/\p{L}{4,}/gu) || [])].slice(0, 400); if (words.length < 20) return true;
+  return words.filter(w => txt.includes(w)).length >= words.length * 0.8;
+}
 function filetime(p) { if (!p) return null; const ms = (p.hi * 4294967296 + p.lo) / 10000 - 11644473600000; if (!(ms > 0)) return null; const d = new Date(ms); return isNaN(d) ? null : d.toISOString(); }
 function parseMsgAt(cfb, idx, hdrSize, depth, cp) {
   const n = msgNode(cfb, idx, hdrSize, cp); const th = parseHeaders(n.str('007D'));
@@ -733,6 +833,8 @@ function parseMsgAt(cfb, idx, hdrSize, depth, cp) {
   const date = filetime(n.props['0E060040']) || filetime(n.props['00390040']) || parseDate(th.date);
   const messageId = n.str('1035') || (th['message-id'] || '').trim();
   let html = ''; const h = n.raw('10130102'); if (h) html = decodeBytes(h, n.cp); else html = n.str('1013');
+  const rt = html.trim() ? null : n.raw('10090102');   // Outlook kept the email as RTF: its HTML is inside
+  if (rt) { try { html = rtfToHtml(rtfDecompress(rt), n.cp); if (!rtfHtmlOk(html, n.str('1000'))) html = ''; } catch { html = ''; } }
   let body = n.str('1000'); if (!body.trim() && html) body = htmlToText(html);
   if (!body.trim() && n.raw('10090102')) body = '(The email text is stored in RTF – open the email in Outlook to read it.)';
   const atts = [], forwarded = [];
@@ -2532,7 +2634,7 @@ function msgCard(m, t, fromNo) {
   return el('div', { class: 'msg in' },
     el('div', { class: 'mh' }, avatar(m.fromName || m.fromEmail), el('div', { style: 'min-width:0' },
       el('div', {}, el('span', { class: 'who', dir: 'auto' }, m.fromName || m.fromEmail), ' ', el('span', { class: 'muted small' }, '<' + (m.fromEmail || '') + '>'), m.initial ? null : el('span', { class: 'pill p-resp', style: 'margin-left:6px' }, m.internal ? 'Sarwa colleague' : 'reply'), m.threadBy ? el('span', { class: 'pill p-muted', title: 'How this email was linked to the ticket', style: 'margin-left:4px' }, 'linked by ' + m.threadBy) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null),
-      el('div', { class: 'small muted', dir: 'auto' }, (m.to ? 'To: ' + m.to + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
+      el('div', { class: 'small muted', dir: 'auto', title: [m.to ? 'To: ' + m.to : '', m.cc ? 'Cc: ' + m.cc : ''].filter(Boolean).join('\n') }, (m.to ? 'To: ' + rcptShort(m.to) + ' · ' : '') + (m.cc ? 'Cc: ' + rcptShort(m.cc) + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
       el('div', { class: 'small muted', dir: 'auto' }, m.subject))),
     (olFix(m), origOn(m) ? origFrame(m, t) : el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox)),
     (() => { const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); const pics = vis.filter(a => isPic(a) && (a.inline || m.portal || m.mcc)), files = vis.filter(a => !pics.includes(a));
@@ -2597,6 +2699,113 @@ function collapseQuoted(doc) {
   let n = q; while (n) { const nx = n.nextSibling; det.appendChild(n); n = nx; }
   return true;
 }
+/* ---- the conversation inside one email (6 Dec 2026, after CHR-001517) ----
+   A long Outlook thread carries every earlier email under the new one, each with its warning banner, signature and
+   disclaimer: in Outlook one endless page, in the ticket (text only) about 950 lines. Here the newest email is on top and
+   every earlier email is ONE row – sender · first words · date – that opens on a click; banners and disclaimers are a
+   small chip. Nothing is removed: every word is one click away. */
+const TH_FROM = /^[\s\u200E\u200F>*_-]*(?:From|De|Von|Da|من)\s*:/i;
+const TH_HDR = /^[\s\u200E\u200F>*_-]*(?:From|De|Von|Da|من)\s*:\s*([\s\S]{1,300}?)\s*(?:Sent|Date|Envoy[ée]|Gesendet|Inviato|تم الإرسال|تاريخ الإرسال|التاريخ)\s*:\s*([\s\S]{1,120}?)\s*(?:To|Cc|Subject|À|An|Objet|Betreff|إلى|الى|نسخة|الموضوع)\s*:/i;
+// pure (tested): the sender's name, the date as the ticket writes dates, the two letters of the round badge
+const thName = s => { const t = String(s || '').replace(/\x5Bmailto:[^\x5D]*\x5D/gi, ' '); const n = t.replace(/<[^>]*>/g, ' ').replace(/["'“”]/g, '').replace(/\s+/g, ' ').trim(); return (n || ((/<([^>]+)>/.exec(t) || [])[1] || '').trim()).slice(0, 60); };
+const thDate = s => { const t = String(s || '').replace(/[\u200E\u200F]/g, '').replace(/\s+/g, ' ').trim(); if (/[A-Za-z]{3,}/.test(t)) { const d = new Date(t.replace(/^[A-Za-z]{3,9},\s*/, '')); if (!isNaN(d) && d.getFullYear() > 2000 && d.getFullYear() < 2100) return fmtDate(d); } return t.slice(0, 40); };
+const thIni = s => (String(s || '').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join('').toUpperCase() || '?');
+// pure (tested): an email kept as text only → the same blocks the HTML of Outlook has (a header block, then its text)
+function textToThreadHtml(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n'), blocks = []; let cur = { head: null, body: [] };
+  const sent = /^[\s>]*(Sent|Date|تم الإرسال|تاريخ الإرسال|التاريخ)\s*:/i, any = /^[\s>]*(From|Sent|Date|To|Cc|Bcc|Subject|Importance|من|إلى|الى|نسخة|الموضوع|تم الإرسال|تاريخ الإرسال|التاريخ)\s*:/i;
+  for (let i = 0; i < lines.length; i++) {
+    if (TH_FROM.test(lines[i]) && lines.slice(i + 1, i + 4).some(l => sent.test(l))) {
+      const head = [lines[i]]; let j = i + 1; while (j < lines.length && j < i + 8 && any.test(lines[j])) head.push(lines[j++]);
+      blocks.push(cur); cur = { head, body: [] }; i = j - 1; continue;
+    }
+    cur.body.push(lines[i]);
+  }
+  blocks.push(cur);
+  const para = b => b.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().split(/\n\n/).filter(Boolean).map(p => '<p dir="auto" class="sc-p">' + esc(p) + '</p>').join('');
+  const headHtml = h => '<div class="sc-h"><p dir="auto" class="sc-p">' + h.map(l => { const k = l.indexOf(':'); return '<b>' + esc(l.slice(0, k + 1).replace(/^[\s>]+/, '')) + '</b> ' + esc(l.slice(k + 1).trim()); }).join('<br>') + '</p></div>';
+  return '<div class="sc-txt">' + blocks.map(b => (b.head ? headHtml(b.head) : '') + para(b.body)).join('') + '</div>';
+}
+// warning banners and disclaimers: [what it starts with, the chip, the longest text it may be]
+const NOTICE = [
+  [/^[\s"“'*\x5B\x28]*(caution|warning|external|attention|تنبيه|تحذير)(?![a-z])[\s\S]{0,200}?(outside|external|خارج)/i, '⚠ External-sender notice', 700],
+  [/^[\s"“'*\x5B\x28]*(sanctions disclaimer|disclaimer|confidentiality (notice|note)|إخلاء مسؤولية)\s*[:.\-–]?\s*$/i, 'Disclaimer', 80],
+  [/^[\s"“'*\x5B\x28]*(sanctions disclaimer|disclaimer|confidentiality (notice|note)|إخلاء مسؤولية)\s*[:\-–]\s*\S/i, 'Disclaimer', 2500],
+  [/^[\s"“'*\x5B\x28]*(this (e-?mail|message|communication)|the (information|contents?) (contained |transmitted )?(in|of) this (e-?mail|message))[\s\S]{0,260}?(confidential|privileged|intended (solely|only|recipient))/i, 'Confidentiality notice', 4000],
+  [/^[\s"“'*\x5B\x28]*(هذه الرسالة|هذا البريد)[\s\S]{0,200}?(سري|المرسل إليه)/, 'Confidentiality notice', 4000]];
+const noticeOf = tx => { const t = String(tx || ''); if (t.length < 10 || t.length > 4000) return null; const r = NOTICE.find(x => t.length <= x[2] && x[0].test(t)); return r ? r[1] : null; };   // pure; tested
+const thBlank = s => !String(s || '').replace(/[\s\u00A0\u200E\u200F]/g, '');
+function foldNotices(doc) {
+  const leaf = e => !e.querySelector('p,div,table,img,details'); let n = 0;
+  for (const e of [...doc.body.querySelectorAll('p,div,li,td')]) {
+    if (!e.isConnected || !leaf(e) || e.closest('details')) continue;
+    const label = noticeOf(e.textContent); if (!label) continue;
+    const take = [e];   // a heading alone ("Sanctions Disclaimer:") – its paragraph follows
+    if (label === 'Disclaimer' && e.tagName !== 'TD' && e.textContent.trim().length <= 80) { let s = e.nextElementSibling; while (s && thBlank(s.textContent) && leaf(s)) s = s.nextElementSibling; if (s && leaf(s) && s.textContent.length > 60 && s.textContent.length < 3000 && !TH_HDR.test(s.textContent)) take.push(s); }
+    let prev = e.previousSibling; while (prev && (prev.nodeType === 3 ? thBlank(prev.nodeValue) : prev.nodeType !== 1 || (thBlank(prev.textContent) && leaf(prev)))) prev = prev.previousSibling;
+    let det = prev && prev.nodeType === 1 && prev.matches('details.sc-fold') && e.tagName !== 'TD' ? prev : null;
+    if (det) det.firstChild.textContent = 'Notices and disclaimers';
+    else { det = doc.createElement('details'); det.className = 'sc-fold'; const sum = doc.createElement('summary'); sum.textContent = label; det.appendChild(sum);
+      if (e.tagName === 'TD' || e.tagName === 'LI') { while (e.firstChild) det.appendChild(e.firstChild); e.appendChild(det); n++; continue; }
+      e.parentNode.insertBefore(det, e); }
+    for (const x of take) det.appendChild(x); n++;
+  }
+  return n;
+}
+const thEmpty = n => n.nodeType === 3 ? thBlank(n.nodeValue) : n.nodeType !== 1 || /^(HR|BR|STYLE|TITLE|META)$/.test(n.tagName) || n.classList.contains('sc-fold') || (!n.querySelector('img') && thBlank(n.textContent));
+const thFirst = b => { for (let s = b.previousSibling; s; s = s.previousSibling) if (!thEmpty(s)) return false; return true; };
+// the header blocks of the earlier emails ("From: … Sent: … To: … Subject: …"), in the order of the page
+function threadHeads(doc) {
+  const out = [], seen = new Set(), w = doc.createTreeWalker(doc.body, 4); let nd;
+  while ((nd = w.nextNode())) {
+    if (!TH_FROM.test(nd.nodeValue)) continue;
+    let hit = null; for (let e = nd.parentElement, k = 0; e && e !== doc.body && k < 5; k++, e = e.parentElement) { const tx = e.textContent; if (tx.length > 2500) break; const mm = TH_HDR.exec(tx); if (mm) { hit = [e, mm]; break; } }
+    if (!hit || seen.has(hit[0]) || hit[0].closest('details.sc-fold')) continue; seen.add(hit[0]);
+    out.push({ h: hit[0], name: thName(hit[1][1]), date: thDate(hit[1][2]) });
+  }
+  return out;
+}
+// every earlier email becomes one row; returns how many. Emails written by Gmail / Apple Mail keep "Show quoted text".
+function foldThread(doc) {
+  const body = doc.body; if (!body) return 0;
+  const items = threadHeads(doc); if (!items.length) return collapseQuoted(doc) ? 1 : 0;
+  for (const it of items) { let b = it.h; while (b.parentElement && b.parentElement !== body && thFirst(b)) b = b.parentElement; it.b = b; }
+  // nothing written above the first header (forwarded without a comment): that email is the one to read – it stays as it is
+  const list = thFirst(items[0].b) ? items.slice(1) : items; if (!list.length) return 0;
+  const span = (cls, tx) => { const s = doc.createElement('span'); s.className = cls; s.textContent = tx; s.setAttribute('dir', 'auto'); return s; };
+  for (let k = list.length - 1; k >= 0; k--) {
+    const it = list[k], det = doc.createElement('details'), sum = doc.createElement('summary'), box = doc.createElement('div');
+    det.className = 'sc-th'; box.className = 'sc-body'; it.b.parentNode.insertBefore(det, it.b);
+    for (let p = det.previousSibling; p && thEmpty(p);) { const q = p.previousSibling; if (p.nodeType === 1 && p.tagName === 'HR') p.remove(); p = q; }
+    for (let nd = it.b; nd && !(nd.nodeType === 1 && nd.classList.contains('sc-th'));) { const nx = nd.nextSibling; box.appendChild(nd); nd = nx; }
+    let sn = '', last = null; const tw = doc.createTreeWalker(box, 4); for (let x; sn.length < 170 && (x = tw.nextNode());) { if (it.h.contains(x) || (x.parentElement && x.parentElement.closest('summary,.sc-fold,style'))) continue; sn += (x.parentElement !== last ? ' ' : '') + x.nodeValue; last = x.parentElement; }
+    sum.append(span('sc-av', thIni(it.name)), span('sc-n', it.name || 'Earlier email'), span('sc-s', sn.replace(/[\s\u00A0]+/g, ' ').trim().slice(0, 160)), span('sc-d', it.date)); det.append(sum, box);
+  }
+  const first = body.querySelector('details.sc-th'), lab = doc.createElement('div'); lab.className = 'sc-hist';
+  lab.textContent = 'Earlier in this conversation · ' + list.length + (list.length === 1 ? ' email' : ' emails'); first.parentNode.insertBefore(lab, first);
+  return list.length;
+}
+const ORIG_CSS = '.sc-txt{font:14px/1.55 "Segoe UI",Arial,Helvetica,sans-serif;color:#1f2430}.sc-p{white-space:pre-wrap;margin:0 0 10px}.sc-h .sc-p{color:#56607a;font-size:12.5px;line-height:1.5;border-bottom:1px solid #eef0f4;padding-bottom:8px}'
+  + '.sc-hist{font:600 11px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#6b7488;margin:18px 0 8px;padding-top:12px;border-top:1px solid #e3e6ec}'
+  + 'details.sc-th{border:1px solid #e3e6ec;border-radius:8px;margin:6px 0;background:#fff}details.sc-th>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;font:13px/1.3 "Segoe UI",Arial,sans-serif;color:#1f2430}'
+  + 'details.sc-th>summary::-webkit-details-marker{display:none}details.sc-th>summary:hover{background:#f5f7fa}details.sc-th[open]>summary{border-bottom:1px solid #e3e6ec;border-radius:8px 8px 0 0;background:#f7f9fc}'
+  + '.sc-av{flex:none;width:26px;height:26px;border-radius:50%;background:#dfe6f3;color:#2c4a7c;font:600 11px/26px "Segoe UI",Arial,sans-serif;text-align:center}.sc-n{flex:none;font-weight:600;white-space:nowrap;max-width:38%;overflow:hidden;text-overflow:ellipsis}'
+  + '.sc-s{flex:1;min-width:0;color:#6b7488;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sc-d{flex:none;color:#6b7488;font-size:12px;white-space:nowrap}details.sc-th[open]>summary .sc-s{visibility:hidden}.sc-body{padding:12px;overflow-x:auto}'
+  + 'details.sc-fold{margin:6px 0;font:12px/1.45 "Segoe UI",Arial,sans-serif;color:#6b7488}details.sc-fold>summary{cursor:pointer;display:inline-block;list-style:none;padding:2px 10px;border:1px solid #e3e6ec;border-radius:999px;background:#f7f9fc;color:#56607a}details.sc-fold>summary::-webkit-details-marker{display:none}details.sc-fold[open]>summary{margin-bottom:6px}';
+// an email imported before 6 Dec 2026 has no HTML in the ticket, but its Outlook file is still kept: read the HTML from the
+// file once and keep it beside the ticket's files (the email itself and its file are not changed)
+const ORIG_RAW = new Map(), ORIG_NONE = '<!-- no HTML in the Outlook file -->';
+async function origRecover(m, t) {
+  if (!m || !m.id || !m.key || !/^inbox\/.+\.msg$/i.test(m.key) || !t || !/^CHR-\d{6}$/.test(t.no || '')) return '';
+  if (ORIG_RAW.has(m.id)) return ORIG_RAW.get(m.id);
+  const p = HD + '/files/' + t.no + '/orig_' + String(m.id).replace(/\W/g, '') + '.html'; let html = '';
+  try { html = await FS.text(p); } catch { }
+  if (html.startsWith(ORIG_NONE)) html = '';   // read before: this email has no usable HTML – the file is not downloaded again
+  else if (!html) { try { const e = parseMsg(await (await FS.file(m.key)).arrayBuffer()); html = e.html && e.html.length < 3e6 ? e.html : ''; FS.write(p, new Blob([html || ORIG_NONE], { type: 'text/html' })).catch(() => { }); } catch { } }
+  ORIG_RAW.set(m.id, html); return html;
+}
+// "A <a@x>; B <b@x>; C; D; E" → "A, B, C +2" (the whole list is in the tooltip) – pure; tested
+function rcptShort(s, max = 3) { const str = String(s || ''); const l = str.split(str.includes(';') ? /;\s*/ : /,\s*(?![^<]*>)/).map(x => x.replace(/<[^>]*>/g, '').replace(/["']/g, '').trim() || x.replace(/[<>]/g, '').trim()).filter(Boolean); return l.length <= max ? l.join(', ') : l.slice(0, max).join(', ') + ' +' + (l.length - max); }
 function origHeader(m, t) {
   const r = (k, v) => v ? '<tr><td style="color:#56607a;padding:1px 10px 1px 0;vertical-align:top;white-space:nowrap"><b>' + k + ':</b></td><td dir="auto">' + esc(v) + '</td></tr>' : '';
   const pics = (m.atts || []).filter(a => a.path && a.inline && isPic(a) && !picHidden(a)).length;
@@ -2608,13 +2817,18 @@ function origHeader(m, t) {
 // extrasInside: the pasted pictures the email does not place go at the end of the document (the snapshot); the on-screen
 // frame shows them OUTSIDE instead (CHR-001729, 5 Dec 2026: an Outlook RTF email of 211 lines is taller than the frame's
 // 2400 px, so pictures added after the text were cut off and the agent saw no screenshot at all)
+// On screen the card above the frame already says who / when / to whom, so the frame starts with the email itself; the
+// snapshot (extrasInside) is a picture on its own and keeps the From / Sent / To / Cc / Subject block.
 async function origDoc(m, t, remote, extrasInside = true) {
-  let html = m.htmlPath ? await FS.text(m.htmlPath) : m.html ? String(m.html) : '<div dir="auto" style="white-space:pre-wrap;font:14px Arial,Helvetica,sans-serif">' + esc(m.text || '') + '</div>';
+  let html = m.htmlPath ? await FS.text(m.htmlPath) : m.html ? String(m.html) : await origRecover(m, t);
+  const rich = !!html; if (!html) html = textToThreadHtml(m.text || '');
   const doc = cleanEmailHtml(html);
+  foldNotices(doc); const quoted = foldThread(doc);
   const imgs = [...doc.querySelectorAll('img[src^="cid:" i], img[src^="CID:"]')];
   const atts = cidMatch(imgs.map(i => i.getAttribute('src')), m.atts);
   for (let i = 0; i < imgs.length; i++) {
     const a = atts[i]; if (!a || +a.size > 8 * 1048576) { imgs[i].setAttribute('alt', '[picture not saved]'); imgs[i].removeAttribute('src'); continue; }
+    if (imgs[i].closest('details:not([open])')) { imgs[i].removeAttribute('src'); imgs[i].setAttribute('data-lazy', '1'); continue; }   // in an earlier email: loaded when that email is opened
     try { imgs[i].setAttribute('src', await blobToDataUrl(await FS.file(a.path))); } catch { imgs[i].setAttribute('alt', '[picture not available yet]'); imgs[i].removeAttribute('src'); }
   }
   const placed = new Set(atts.filter(Boolean).map(a => a.path));
@@ -2625,13 +2839,12 @@ async function origDoc(m, t, remote, extrasInside = true) {
     doc.body.appendChild(box); }
   for (let i = 0; i < imgs.length; i++) if (atts[i] && atts[i].path) imgs[i].setAttribute('data-path', atts[i].path);
   let remoteN = 0; for (const im of doc.querySelectorAll('img[src]')) if (/^https?:/i.test(im.getAttribute('src'))) { remoteN++; if (!remote) { im.setAttribute('data-remote', im.getAttribute('src')); im.removeAttribute('src'); im.setAttribute('alt', '[outside picture – not loaded]'); } }
-  const quoted = collapseQuoted(doc);
-  doc.body.insertAdjacentHTML('afterbegin', origHeader(m, t));
+  if (extrasInside) doc.body.insertAdjacentHTML('afterbegin', origHeader(m, t));
   const csp = "default-src 'none'; img-src data:" + (remote ? ' https: http:' : '') + "; style-src 'unsafe-inline'; font-src data:";
-  const head = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + csp + '"><style>body{margin:12px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style>';
+  const head = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + csp + '"><style>body{margin:12px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}' + ORIG_CSS + '</style>';
   const styles = [...doc.querySelectorAll('style')].map(s => s.outerHTML).join('');   // the email's own styles (inside the frame only)
   doc.querySelectorAll('head style').forEach(s => s.remove());
-  return { srcdoc: '<!doctype html><html><head>' + head + styles + '</head><body' + (doc.body.getAttribute('dir') ? ' dir="' + esc(doc.body.getAttribute('dir')) + '"' : '') + '>' + doc.body.innerHTML + '</body></html>', remoteN, quoted, unplaced };
+  return { srcdoc: '<!doctype html><html><head>' + head + styles + '</head><body' + (doc.body.getAttribute('dir') ? ' dir="' + esc(doc.body.getAttribute('dir')) + '"' : '') + '>' + doc.body.innerHTML + '</body></html>', remoteN, quoted, unplaced, rich };
 }
 const ORIG_SANDBOX = 'allow-same-origin allow-popups allow-popups-to-escape-sandbox';   // no scripts, no forms
 function origFrame(m, t) {
@@ -2641,7 +2854,9 @@ function origFrame(m, t) {
       const d = await origDoc(m, t, remote, false);
       const fr = el('iframe', { sandbox: ORIG_SANDBOX, title: 'Original email', style: 'width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;height:240px' });
       const fit = () => { try { const h = fr.contentDocument.documentElement.scrollHeight; fr.style.height = Math.min(Math.max(h + 6, 80), 2400) + 'px'; } catch { } };
-      fr.addEventListener('load', () => { fit(); try { fr.contentDocument.addEventListener('toggle', fit, true); for (const im of fr.contentDocument.images) { im.addEventListener('load', fit);
+      const lazy = det => { for (const im of det.querySelectorAll ? det.querySelectorAll('img[data-lazy][data-path]') : []) { if (im.closest('details:not([open])')) continue; im.removeAttribute('data-lazy');
+        FS.file(im.getAttribute('data-path')).then(blobToDataUrl).then(u => { im.setAttribute('src', u); }, () => { im.setAttribute('alt', '[picture not available yet]'); }); } };
+      fr.addEventListener('load', () => { fit(); try { fr.contentDocument.addEventListener('toggle', ev => { fit(); lazy(ev.target); setTimeout(fit, 60); }, true); for (const im of fr.contentDocument.images) { im.addEventListener('load', fit);
         const p = im.getAttribute('data-path'); if (p) { im.style.cursor = 'zoom-in'; im.title = 'Click for full size'; im.addEventListener('click', async () => { try { window.open(await fileUrl(p), '_blank', 'noopener'); } catch { } }); } } } catch { } });
       fr.srcdoc = d.srcdoc;
       const strip = (d.unplaced || []).length ? el('div', { class: 'inpics', style: 'margin-top:8px;display:flex;flex-wrap:wrap;gap:8px' }, el('div', { class: 'small', style: 'width:100%;font-weight:600' }, '📎 ' + d.unplaced.length + ' picture(s) pasted in this email'), d.unplaced.map(inPic)) : null;
@@ -2658,6 +2873,7 @@ function origButtons(m, t) {
     s && s.state === 'done' ? el('span', { class: 'row', style: 'gap:4px;display:inline-flex' },
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => snapOpen(s) }, '🖼 Snapshot'),
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => snapDownload(s, t, m) }, '⬇'),
+      el('button', { class: 'btn sm ghost', type: 'button', title: 'Make the snapshot again (for example after the email got its Outlook formatting back)', onclick: e => { e.target.disabled = true; makeSnapshot(m, t, true).then(() => scheduleRender(), x => { toast(x.message || x); scheduleRender(); }); } }, '↻'),
       el('button', { class: 'btn sm ghost', type: 'button', title: 'Copy the snapshot as a picture (paste it anywhere)', onclick: () => snapCopy(s) }, 'Copy as image'),
       el('button', { class: 'btn sm ghost', type: 'button', title: 'Add the snapshot to the reply / forward box of this ticket', onclick: () => snapAttach(s, t, m) }, '📎 Attach to reply')) : null,
     s && s.state === 'failed' ? el('span', { class: 'small', style: 'color:#8a5200' }, 'Snapshot could not be made' + (s.error ? ': ' + s.error : '') + (s.tries >= 3 ? ' (stopped after 3 tries)' : ' – retried automatically'), ' ',
@@ -9772,7 +9988,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06i';
+const APP_VERSION = '2026-12-06j';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
