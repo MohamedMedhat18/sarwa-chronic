@@ -431,13 +431,14 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-t td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}
 .pspx-t tbody tr:last-child td{border-bottom:0}
 .pspx-t tbody tr:hover td{background:var(--surface-2)}
-.pspx-t .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pspx-t .num,.pspx-t td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pspx-t tr.alarm td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
 .pspx-code{font-weight:700;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;white-space:nowrap}
 .pspx-main{font-weight:600;color:var(--text)}
 .pspx-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
 .pspx-mono{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
 .pspx-clamp{max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:1600px){.pspx-clamp{max-width:380px}}
 .pspx-empty{text-align:center;color:var(--muted);padding:28px 12px!important}
 .pspx-menu{display:inline-block;vertical-align:middle}
 .pspx-menu>summary{list-style:none;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;border:1px solid var(--border);background:var(--surface);font-weight:800;line-height:1}
@@ -7920,14 +7921,15 @@ function pspExport() {
 
 let PSP_VIEW = null; const pspRedraw = () => { if (PSP_VIEW) PSP_VIEW(); };
 function pspView(r) {
-  const root = el('div', { class: 'panel pspx', style: 'max-width:1440px' }); const mgr = pspMoneyOk();
+  const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = pspMoneyOk();
   const tabs = [['dash', '📊 Dashboard'], ['month', '🗓 Monthly cycle'], ['due', '⏰ Due & refills'], ['approvals', '📲 Approvals & tracking'], ['plans', '📋 Plans'], ['providers', '🏥 Providers & groups'], ...(mgr ? [['prices', '💲 Prices & offers'], ['saving', '💰 Saving'], ['audit', '🧾 Audit log']] : [])];
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'dash'; let q = r.params.get('q') || ''; let only = true; let days = 90, afilter = r.params.get('f') || 'all', showRemoved = false; let dfilter = r.params.get('d') || 'act', pfilter = r.params.get('p') || 'list', lim = 100; let pst = 'active', pprov = r.params.get('prov') || '', pmed = '', pflag = '', aprov = '', amon = '';
   let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : pspToday().slice(0, 7);
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider, approval…', value: q, style: 'min-width:280px', oninput: () => { q = search.value; draw(); } });
   const match = (...xs) => !q.trim() || xs.join(' ').toLowerCase().includes(q.trim().toLowerCase());
-  const tbl = (heads, rows) => el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, heads.map(h => el('th', {}, h)))), el('tbody', {}, rows.length ? rows : el('tr', {}, el('td', { colspan: heads.length, class: 'muted' }, 'Nothing here.')))));
+  const NUMH = new Set(['Approvals', 'Original', 'Net', 'Saving']);
+  const tbl = (heads, rows) => el('div', { class: 'pspx-tw' }, el('table', { class: 'pspx-t' }, el('thead', {}, el('tr', {}, heads.map(h => el('th', { class: NUMH.has(h) ? 'num' : '' }, h)))), el('tbody', {}, rows.length ? rows : el('tr', {}, el('td', { colspan: heads.length, class: 'pspx-empty' }, 'Nothing here.')))));
   const tile = (l, v, sub, tone) => el('div', { style: 'border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:150px' + (tone ? ';border-left:4px solid ' + tone : '') }, el('div', { class: 'small muted' }, l), el('div', { style: 'font-size:22px;font-weight:700' }, v), sub ? el('div', { class: 'small muted' }, sub) : null);
   const tLink = no => no ? el('a', { href: '#/t/' + no }, no) : '';
   const pill = (txt, cls) => el('span', { class: 'pill ' + cls }, txt);
@@ -8540,11 +8542,11 @@ function pspMonthView(month, setMonth, tbl, tile, pill, tLink, match) {
       ...(mgr ? [tile('Original (Drug Eye)', fmtEgp(sum('original_price'))), tile('Net (risk net)', fmtEgp(sum('net'))), tile('Saving', fmtEgp(sum('saving')), '', '#2f8a4f')] : []),
       tile('Providers', byProv.size, [...byProv.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => k + ' ' + n).join(' · '))),
     tbl(['Cycle', 'Date', 'Member', 'Medicine', 'Disease', 'Qty', 'Provider', 'WhatsApp', ...(mgr ? ['Net', 'Saving'] : []), ''], L.map(x => { const i = x.issue; const m = i ? PSP.money.get(i.id) : null; const p = x.p;
-      return el('tr', {}, el('td', {}, stateOf(x), i ? el('div', { class: 'small muted' }, i.wa_code) : x.N && x.N.flag ? el('div', { class: 'small', style: 'color:#8a5200' }, PSP_FLAG[x.N.flag]) : null),
+      return el('tr', pspClick({ class: x.kind === 'open' && x.N && x.N.due && x.N.due < pspToday() ? 'alarm' : '' }, () => i ? pspIssueView(i) : pspPlanView(p)), el('td', {}, stateOf(x), i ? el('div', { class: 'small muted' }, i.wa_code) : x.N && x.N.flag ? el('div', { class: 'small', style: 'color:#8a5200' }, PSP_FLAG[x.N.flag]) : null),
         el('td', {}, dmy(x.date), x.kind === 'open' && x.N ? el('div', { class: 'small muted' }, 'ask by ' + dmy(x.N.askBy)) : null),
-        el('td', { dir: 'auto' }, el('b', {}, p.member_name || ''), el('div', { class: 'small muted' }, p.member + (p.holder ? ' · ' + p.holder : ''))), el('td', { dir: 'auto' }, p.medicine),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: p.member_name || '' }, p.member_name || ''), el('div', { class: 'pspx-sub pspx-mono' }, p.member), p.holder ? el('div', { class: 'pspx-sub pspx-clamp', title: p.holder }, p.holder) : null), el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp', title: p.medicine }, p.medicine)),
         el('td', { class: 'small' }, p.disease || '', p.disease ? el('div', { class: 'muted', dir: 'auto' }, icdTitle(icdOf(p.disease))) : null),
-        el('td', {}, ((i ? i.qty : p.qty) ?? '') + ' ' + ((i ? i.qty_type : p.qty_type) || '')), el('td', { dir: 'auto' }, (i ? i.provider : p.provider) || ''),
+        el('td', {}, ((i ? i.qty : p.qty) ?? '') + ' ' + ((i ? i.qty_type : p.qty_type) || '')), el('td', { dir: 'auto' }, pspProv(i ? i.provider || p.provider : p.provider) || ''),
         el('td', { class: 'small' }, i ? (i.communicated_at ? el('span', { style: 'color:#2f8a4f' }, '✓ confirmed') : i.wa_sent_at ? '⏳ sent, waiting' : el('span', { style: 'color:#8a5200' }, 'not sent')) : '—'),
         ...(mgr ? [el('td', { class: 'n' }, m ? fmtEgp(m.net) : '—'), el('td', { class: 'n' }, m && m.saving != null ? fmtEgp(m.saving) : '—')] : []),
         el('td', {}, x.kind === 'open' ? el('button', { class: 'btn sm primary', type: 'button', title: 'Issue the approval that closes this cycle', onclick: () => pspIssueDialog(p) }, '+ Approval (close)') : i ? el('button', { class: 'btn sm', type: 'button', onclick: () => pspWaDialog(i) }, 'WhatsApp') : null, i && i.ticket ? el('div', {}, tLink(i.ticket)) : null)); }))];
@@ -9598,7 +9600,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-06e';
+const APP_VERSION = '2026-12-06f';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
