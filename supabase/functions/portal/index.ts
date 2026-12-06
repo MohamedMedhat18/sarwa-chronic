@@ -1150,7 +1150,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       list.push({ code, provider, by: who.name, at: nowIso(), state: 'waiting', tries: 0 }); await setState('wa_joins', { list });
       await log({ direction: 'system', action: 'wa_join', ok: true, actor, detail: { provider } });   // the link itself is not logged
       const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
-      return { ok: true, note: ready ? 'The team number joins the group within a minute – it is then linked to ' + provider : 'Saved – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it joins when it is back' };
+      return { ok: true, note: ready ? 'The team number joins the group within a minute – it is then linked to ' + provider : 'Saved – the Chronic PC WhatsApp is not connected now (' + (link.state === 'ready' ? 'not reporting' : link.state || 'not linked') + '); it joins the group when it is back' };
     }
     case 'wa_direct': {   // an agent sends a WhatsApp message to the member of a ticket – from the same team number (the linked device)
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
