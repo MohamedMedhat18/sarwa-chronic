@@ -7106,10 +7106,12 @@ async function outboxWatch() {
   const missed = viewTickets('recipmiss');   // Reply All post-send check
   const attMiss = viewTickets('attmiss');   // attachment check (open tickets – as the view)
   const undone = viewTickets('portalundone');   // answered here with a decision, still open on the portal (7 Dec 2026)
+  let waDown = ''; try { waDown = waDownNote(await waStatus()); } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026)
   let box = document.getElementById('outboxAlert');
-  if (!stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length) { if (box) box.remove(); return; }
+  if (!stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown) { if (box) box.remove(); return; }
   if (!box) { box = el('div', { id: 'outboxAlert', class: 'banner', role: 'alert', style: 'margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap' }); const v = document.querySelector('.view'); if (v) v.before(box); }
   box.replaceChildren(
+    waDown ? el('a', { href: '#/psp', style: 'font-weight:600' }, '⚠ ' + waDown) : null,
     stuck.length ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the Outlook PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
     failed.length ? el('a', { href: '#/tickets?view=notsent&expect=' + failed.length, style: 'font-weight:600' }, '✕ ' + failed.length + ' repl' + (failed.length > 1 ? 'ies' : 'y') + ' not sent – open the ticket › Try again') : null,
     missed.length ? el('a', { href: '#/tickets?view=recipmiss&expect=' + missed.length, style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
@@ -7796,7 +7798,7 @@ function pspProvidersView(match) {
         [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async ev => { if (!/chat\.whatsapp\.com\//.test(inp.value)) return toast('Paste the invite link (https://chat.whatsapp.com/…)'); ev.target.disabled = true;
           try { const r = await portalCall({ action: 'wa_join', link: inp.value.trim(), provider: o.name }); closeDialog(); toast(r.note || 'Saved'); load(true); later(45000); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, '🔗 Join and link')]); };
     box.replaceChildren(
-      el('div', { class: 'pspx-tbar' }, el('span', { class: 'pill ' + (L.state === 'ready' ? 'p-ok' : 'p-over') }, 'WhatsApp ' + ((WA_STATE[L.state] || [L.state || 'unknown'])[0]) + (L.phone ? ' · ' + L.phone : '')),
+      el('div', { class: 'pspx-tbar' }, el('span', { class: 'pill ' + (L.state === 'ready' ? 'p-ok' : 'p-over'), title: waLinkInfo(L).text }, 'WhatsApp ' + (L.state === 'ready' || !waLinkInfo(L).since ? (WA_STATE[L.state] || [L.state || 'unknown'])[0] : 'not connected since ' + waLinkInfo(L).since) + (L.phone ? ' · ' + L.phone : '')),
         el('span', { class: 'small muted', title: 'The Chronic PC reads its group list when a group is added, every 2 minutes, and when this page opens or ↻ Refresh is pressed' }, groups.length + ' group(s) the team number is in' + (L.groupsAt ? ' (list read ' + ageText(Math.max(0, Date.now() - Date.parse(L.groupsAt))) + ')' : '') + ' · ' + linked + ' of ' + rows.length + ' provider(s) linked · member messages on for ' + memOn),
         el('span', { style: 'flex:1' }), isAdm ? save : el('span', { class: 'small muted' }, 'Only an admin can change these.'), el('button', { class: 'btn sm', type: 'button', title: 'Reload, and ask the Chronic PC to read its WhatsApp groups now (a group just added shows in a few seconds)', onclick: () => { load(true); askPc(false); } }, '↻ Refresh')),
       el('div', { class: 'pspx-pbox info' }, el('div', {}, el('b', {}, 'WhatsApp group: '), 'choose the provider\'s group and press Save (💡 = a group whose name matches the provider). A group appears in the list a few seconds after the team number is added to it – if it is not there, press “🔗 Join by link” and paste the group\'s invite link: the Chronic PC joins it and links it by itself.'),
@@ -7860,9 +7862,10 @@ function pspWaDialog(i) {
     el('label', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, pdf, '📎 Attach the approval PDF', i.eob_path ? el('span', { class: 'small muted' }, '(' + (i.eob_file || 'approval.pdf') + ')') : el('button', { class: 'btn sm', type: 'button', onclick: () => { closeDialog(); pspAttachPdf(i); } }, '⬆ Attach the PDF first')),
     el('label', { class: 'row', style: 'gap:6px' }, poll, '📊 Add the status poll – the provider chooses: تم التواصل · تم التوصيل · لم نتمكن من الوصول …'),
     el('label', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, mem, '👤 Tell the member too (the approval' + (i.eob_path ? ' + PDF' : '') + ')', memNote));
-  const direct = el('div', { class: 'small muted' }, 'Checking the team WhatsApp…'); const fromNo = el('b', {}, '…');
-  waStatus(true).then(S => {
-    const L = S.link || {}, C = S.config || {}; fromNo.textContent = L.phone || 'not linked yet'; const allowed = (S.groups || []).filter(g => g.allowed); const prov = String(i.provider || p.provider || '').trim(); const g0 = waGroupFor(S, prov, p.wa_group);
+  const direct = el('div', { class: 'small muted' }, 'Checking the team WhatsApp…'); const fromNo = el('b', {}, '…'); let mine = [];
+  portalCall({ action: 'wa_status', issue_id: i.id }).then(S => {
+    WA.st = S; WA.at = Date.now(); mine = S.mine || [];   // this approval's own messages (waiting / sent / failed)
+    const L = S.link || {}, C = S.config || {}, info = waLinkInfo(L); fromNo.textContent = L.phone || (info.never ? 'not linked yet' : '(shown when connected)'); const allowed = (S.groups || []).filter(g => g.allowed); const prov = String(i.provider || p.provider || '').trim(); const g0 = waGroupFor(S, prov, p.wa_group);
     memNote.textContent = C.memberOn ? (C.memberTestOnly ? '– member messages: test numbers only for now' : '– to ' + (p.mobile || 'no mobile on the plan')) : '– member messages are off (Admin › WhatsApp & SMS)';
     if (!C.memberOn) { mem.checked = false; mem.disabled = true; }
     else if ((C.memberOff || []).includes(pspProvKey(prov))) { mem.checked = false; memNote.textContent = '– off for this provider (PSP › Providers & groups) – tick to send this one anyway'; }
@@ -7882,24 +7885,38 @@ function pspWaDialog(i) {
     const sel = el('select', { style: 'max-width:100%' }, opt('', '— choose the provider\'s group —', g0 ? g0.id : ''), allowed.map(g => opt(g.id, g.name, g0 ? g0.id : '')));
     const state = el('div', { class: 'pspx-sendstate' }); const again = !!i.wa_sent_at;
     const stTxt = x => x.status === 'sent' ? '✓ sent – WhatsApp accepted it' : x.status === 'failed' ? '✗ ' + (x.error || 'failed') : x.status === 'cancelled' ? 'cancelled' : x.status === 'sending' ? 'sending from the team number…' : 'waiting for the Chronic PC…';
-    const btn = el('button', { class: 'btn primary', type: 'button', style: 'background:#1f9d55;border-color:#1f9d55', onclick: async () => {
+    const btn = el('button', { class: 'btn' + (info.ready ? ' primary' : ''), type: 'button', style: info.ready ? 'background:#1f9d55;border-color:#1f9d55' : '', onclick: async () => {
       if (!sel.value) return toast('Choose the provider\'s group'); if (again && !confirm('This approval was already sent to the group. Send it again?')) return;
+      if (!info.ready && !confirm(info.text + '.\n\nQueue this message? It goes out by itself when the link is back – do NOT also send it by hand.')) return;
       btn.disabled = true; state.replaceChildren('Queuing…');
       try {
-        const r = await portalCall({ action: 'wa_send', kind: 'psp', issue_id: i.id, chat_id: sel.value, text: txt.value, again, pdf: pdf.checked, poll: poll.checked, member: mem.checked }); WA.at = 0;
+        const r = await portalCall({ action: 'wa_send', kind: 'psp', issue_id: i.id, chat_id: sel.value, text: txt.value, again, pdf: pdf.checked, poll: poll.checked, member: mem.checked, queue: !info.ready }); WA.at = 0;
         const row = (icon, label, v) => el('div', {}, icon + ' ' + label + ': ', el('b', {}, v));
         const rMain = row('📤', 'Message' + (pdf.checked && i.eob_path ? ' + approval PDF' : ''), r.note || 'queued'), rPoll = r.poll_id ? row('📊', 'Status poll', 'queued') : null, rMem = row('👤', 'Member', r.member || '—');
         state.replaceChildren(...[rMain, rPoll, rMem].filter(Boolean));
         if (r.poll_id) waWaitSent(r.poll_id, x => { rPoll.lastChild.textContent = stTxt(x); });
         const d = await waWaitSent(r.id, x => { rMain.lastChild.textContent = stTxt(x); });
         if (d && d.status === 'sent') { await pspLoad(true); pspRedraw(); st.textContent = '✓ Sent to the group ' + fmtDate(d.sent_at) + ' (WhatsApp accepted it)'; toast(i.wa_code + ': sent to the group'); } else btn.disabled = false;
-      } catch (x) { state.replaceChildren('✗ ' + x.message); btn.disabled = false; } } }, again ? '📤 Send again' : '📤 Send to the group now');
-    direct.replaceChildren(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Team number ' + (L.phone || '') + ':'), el('span', { class: 'pill ' + ((WA_STATE[L.state] || [])[1] || 'p-muted') }, (WA_STATE[L.state] || [L.state])[0]), sel, btn), linkBox, state);
+      } catch (x) { state.replaceChildren('✗ ' + x.message); btn.disabled = false; } } }, !info.ready ? '🕓 Queue it – goes out when the link is back' : again ? '📤 Send again' : '📤 Send to the group now');
+    // not connected: said plainly, with what to do – and nothing is queued without the person choosing it
+    const downBox = info.ready ? null : el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, el('b', {}, info.text + '. '), 'Nothing can be sent from here right now. Either send it from the team phone (📋 Copy or 🟢 Open WhatsApp, then “I sent it by hand”) – or queue it and it goes out by itself when the link is back. Not both.');
+    // already waiting in the queue: shown with who and when, one press cancels it (e.g. it was sent by hand meanwhile)
+    const waiting = mine.filter(x => x.status === 'queued' || x.status === 'sending'), w0 = waiting[waiting.length - 1];
+    const waitBox = !waiting.length ? null : el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, el('b', {}, '⏳ ' + waiting.length + ' message' + (waiting.length > 1 ? 's' : '') + ' of this approval ' + (waiting.length > 1 ? 'are' : 'is') + ' already waiting to be sent'),
+      ' (queued ' + fmtDate(w0.created_at) + (w0.created_by_name ? ' by ' + w0.created_by_name : '') + ') – ' + (waiting.length > 1 ? 'they go' : 'it goes') + ' out by ' + (waiting.length > 1 ? 'themselves' : 'itself') + ' when the team WhatsApp is connected. ',
+      waiting.some(x => x.status === 'queued') ? el('button', { class: 'btn sm', type: 'button', onclick: async ev => { if (!confirm('Cancel the waiting message(s) of ' + i.wa_code + '? Nothing of them will be sent.')) return; ev.target.disabled = true; const n = await waCancelWaiting(mine); toast(n + ' waiting message(s) cancelled'); closeDialog(); pspWaDialog(i); } }, '✕ Cancel them') : null);
+    if (waiting.length) { btn.disabled = true; btn.title = 'Already waiting to be sent'; }
+    // an empty slot must be left out: replaceChildren writes a missing box as the word "null"
+    direct.replaceChildren(...[el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Team number ' + (L.phone || '') + ':'), el('span', { class: 'pill ' + info.cls, title: info.text }, info.label), sel, btn), downBox, waitBox, linkBox, state].filter(Boolean));
   }).catch(x => direct.replaceChildren('Team WhatsApp not available: ' + x.message));
   openDialog('WhatsApp – ' + i.wa_code + ' · ' + (p.provider || i.provider || ''), [
     el('div', { class: 'small muted' }, 'Sent from the team number ', fromNo, ' to the provider\'s WhatsApp group' + (p.wa_group ? ' (“' + p.wa_group + '”)' : '') + '. The provider answers by choosing in the poll (or replying “تم التواصل / تم التوصيل ' + i.wa_code + '”) – the register is updated at once; no answer in ' + 24 + ' h → an automatic follow-up in the group.'),
     txt, opts, direct, st],
-    [el('button', { class: 'btn ghost', type: 'button', title: 'Only when you sent it yourself from the phone', style: 'margin-right:auto', onclick: async ev => { if (!confirm('Did you send it yourself from the team phone? It is only recorded – nothing is sent.')) return; ev.target.disabled = true; try { await pspUpdate('psp_issue', i.id, { wa_sent_at: new Date().toISOString(), wa_sent_by: pspWho() + ' (sent by hand)' }); await pspLoad(true); closeDialog(); toast(i.wa_code + ': recorded as sent by hand'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'I sent it by hand'),
+    [el('button', { class: 'btn ghost', type: 'button', title: 'Only when you sent it yourself from the phone', style: 'margin-right:auto', onclick: async ev => { if (!confirm('Did you send it yourself from the team phone? It is only recorded – nothing is sent.')) return; ev.target.disabled = true; try {
+      // sent by hand while a copy waits in the queue: that copy is cancelled, so the group does not get it twice (PSP-000181, 7 Dec 2026);
+      // the poll and the member's message still go – the tracking needs them
+      const q = mine.filter(x => x.status === 'queued' && x.purpose === 'approval'); if (q.length && confirm('The approval message is still waiting to be sent from here. Cancel that copy, so the group does not get it twice? (The status poll and the message to the member still go out.)')) toast((await waCancelWaiting(mine, 'approval')) ? 'The waiting copy was cancelled' : 'The copy could not be cancelled – it may be going out now');
+      await pspUpdate('psp_issue', i.id, { wa_sent_at: new Date().toISOString(), wa_sent_by: pspWho() + ' (sent by hand)' }); await pspLoad(true); closeDialog(); toast(i.wa_code + ': recorded as sent by hand'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'I sent it by hand'),
      el('button', { class: 'btn', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(txt.value); toast('Copied – paste it in the group'); } catch { txt.select(); } } }, '📋 Copy'),
      el('button', { class: 'btn', type: 'button', title: 'Opens WhatsApp with the message – choose the provider\'s group', onclick: () => window.open('https://wa.me/?text=' + encodeURIComponent(txt.value), '_blank') }, '🟢 Open WhatsApp'),
      el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(700px,calc(100vw - 24px))');
@@ -9034,6 +9051,25 @@ function pspIcareDialog() {
 const WA = { st: null, at: 0 };
 async function waStatus(force) { if (force || !WA.st || Date.now() - WA.at > 20000) { WA.st = await portalCall({ action: 'wa_status' }); WA.at = Date.now(); } return WA.st; }
 const WA_STATE = { ready: ['● Connected', 'p-ok'], qr: ['QR – scan with the team phone', 'p-due'], starting: ['Starting…', 'p-muted'], offline: ['Offline (the Chronic PC is not reporting)', 'p-over'], error: ['Problem', 'p-over'], stopped: ['Unlinked', 'p-over'], never: ['Not linked yet', 'p-muted'] };
+// 7 Dec 2026: the team WhatsApp said plainly – connected, or not connected, since when and why (pure; tested)
+function waLinkInfo(L) {
+  L = L || {}; const st = WA_STATE[L.state] || [L.state || 'unknown', 'p-muted']; const ready = L.state === 'ready', never = !L.state || L.state === 'never';
+  const since = !ready && !never && L.since ? fmtDate(L.since) : ''; const why = String(L.why || st[0]).replace(/…$/, '');
+  return { ready, never, since, label: ready ? st[0] : never ? st[0] : '● Not connected', cls: ready ? st[1] : never ? 'p-muted' : 'p-over',
+    text: ready ? '' : never ? 'The team number is not linked yet' : 'The team WhatsApp is not connected' + (since ? ' since ' + since : '') + ' (' + why + ')' };
+}
+// the banner for everyone: sending is on and the link has been down for 5 minutes or more (a number never linked is not an outage)
+function waDownNote(S) {
+  const L = (S && S.link) || {}, C = (S && S.config) || {}, info = waLinkInfo(L); if (C.on !== true || info.ready || info.never || !(+L.downMin >= 5)) return '';
+  const w = ((S && S.recent) || []).filter(x => x.status === 'queued' || x.status === 'sending').length;
+  return info.text + ' – approvals do not reach the providers and their answers are not read' + (w ? '; ' + w + ' message(s) waiting' : '');
+}
+// messages of one approval still waiting in the queue are cancelled (only what has not started to go out; all of them, or one
+// kind – e.g. only the approval text); returns how many
+async function waCancelWaiting(rows, purpose) {
+  let n = 0; for (const x of (rows || []).filter(x => x.status === 'queued' && (!purpose || x.purpose === purpose))) { try { await portalCall({ action: 'wa_cancel', id: x.id }); n++; } catch { } }
+  WA.at = 0; return n;
+}
 // the provider's group: the admin's link for the provider, else the plan's group name
 function waGroupFor(st, provider, groupName) {
   const map = (st && st.config && st.config.groupMap) || {}; const k = Object.keys(map).find(x => pspProvKey(x) && pspProvKey(x) === pspProvKey(provider));
@@ -10076,7 +10112,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-07a';
+const APP_VERSION = '2026-12-07b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

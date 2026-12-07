@@ -1177,7 +1177,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/note\.length < 3/.test(ack) && /_portalAck: \{/.test(ack) && /emit\('note'/.test(ack), '"Leave as it is" needs a note and is kept in the ticket history');
   ok(!/queuePortal|portalCall|emit\(/.test(grab(app, 'portalPostSaved')) && /portalDecisionDialog\(t, t\.decision/.test(grab(app, 'portalPostSaved')), 'posting opens the decision for the agent to check – nothing is sent by itself');
   ok(/portalundone: \{ label: 'Portal – decision not on the portal'[^\n]*f: t => portalUnposted\(t\) \}/.test(app) && /ifN\('portalundone', 'Decision not on the portal'/.test(app), 'a list and a sidebar counter show every such ticket');
-  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
+  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length && !waDown\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
 }
 {
   // ---- 7 Dec 2026: the WhatsApp link signed in ("linked") and never got ready – 5 of 8 starts that day, silent for hours ----
@@ -1222,7 +1222,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   fs.writeFileSync(tmp, 'not json'); ok(W.readStuck(tmp) === 0, 'WhatsApp start: a damaged count file counts as none');
   fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
   // wired into the link
-  ok(/import \{ retryAttach, watchStart, readStuck, writeStuck, backoffSeconds \} from '\.\/wa-start\.mjs';/.test(wb) && /retryAttach\(client, \{ log, sleep \}\);/.test(wb), 'WhatsApp start: the link uses the retry');
+  ok(/import \{ retryAttach, watchStart, readStuck, writeStuck, backoffSeconds, votesToSend \} from '\.\/wa-start\.mjs';/.test(wb) && /retryAttach\(client, \{ log, sleep \}\);/.test(wb), 'WhatsApp start: the link uses the retry');
   ok(wb.indexOf('watchStart(client, { onStuck: stuckStart });') > wb.indexOf('await sleep(pauseS * 1000)') && wb.indexOf('watchStart(client, { onStuck: stuckStart });') < wb.indexOf('client.initialize()'), 'WhatsApp start: the watchdog starts after the pause and before WhatsApp Web is opened');
   const ss = wb.slice(wb.indexOf('async function stuckStart'), wb.indexOf('retryAttach(client'));
   ok(/if \(restarting\) return; restarting = true;/.test(ss) && /writeStuck\(STUCK_FILE, n\)/.test(ss) && /S\.state = 'error'; S\.detail = `WhatsApp Web did not finish starting/.test(ss) && /await report\(\);/.test(ss) && /process\.exit\(7\);/.test(ss), 'WhatsApp start: a start that does not finish is counted, shown in Sarwa Chronic and started afresh');
@@ -1230,6 +1230,79 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/'wa-bridge\.mjs', 'wa-start\.mjs', 'Start-WaBridge\.ps1'/.test(inst), 'WhatsApp start: the installer copies the new file');
   const ws = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-start.mjs'), 'utf8');
   ok(!/sendMessage|getChats|wa_next|wa_result|fetch\(/.test(ws), 'WhatsApp start: the start guard sends and reads nothing');
+}
+
+{
+  // ---- 7 Dec 2026: the WhatsApp dialog said "not linked yet / Starting… / Already on its way" while the link was down for hours;
+  //      PSP-000181 went to the group twice (by hand, then from the queue); answers given while the link was down were lost ----
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  const st = (x) => x.replace(/: (?:any|number|string)(?=[,)])/g, '');
+  const V = new Function(['WA_SILENT_MS', 'waLinkView', 'waDownSince', 'waDownWhy', 'waVoteKnown', 'waPollOpen', 'waAlertDue'].map((n) => st(grab(srv, n))).join('\n') + '\nreturn { WA_ALERT_MS, WA_LATE_MS, waLinkView, waDownSince, waDownWhy, waVoteKnown, waPollOpen, waAlertDue };')();
+  const now = Date.parse('2026-12-07T18:30:00Z'), iso = (min) => new Date(now - min * 60000).toISOString();
+  let v = V.waLinkView({ state: 'ready', at: iso(1) }, now);
+  ok(v.state === 'ready' && v.ready && v.since === null && v.downMin === 0, 'WhatsApp link: reporting "ready" within 3 minutes is connected');
+  v = V.waLinkView({ state: 'ready', at: iso(68) }, now);
+  ok(v.state === 'offline' && !v.ready && v.since === iso(68) && v.downMin === 68, 'WhatsApp link: a PC that stopped reporting is not connected since its last report (asleep 18:24–19:32)');
+  v = V.waLinkView({ state: 'starting', detail: 'linked – loading chats', at: iso(0.2), downSince: iso(30) }, now);
+  ok(v.state === 'starting' && !v.ready && v.since === iso(30) && v.downMin === 30, 'WhatsApp link: "starting" is not connected – since the first report that was not ready');
+  ok(V.waLinkView({}, now).state === 'never' && V.waLinkView({}, now).since === null && V.waLinkView({ state: 'error', at: iso(2) }, now).since === iso(2), 'WhatsApp link: never linked is not an outage; a problem without a start time counts from its report');
+  ok(V.waDownSince({ state: 'ready', at: iso(1) }, 'starting', now) === new Date(now).toISOString() && V.waDownSince({ state: 'ready', at: iso(120) }, 'starting', now) === iso(120) && V.waDownSince({ state: 'starting', at: iso(1), downSince: iso(40) }, 'error', now) === iso(40) && V.waDownSince({ state: 'starting', downSince: iso(40) }, 'ready', now) === null,
+    'WhatsApp link: "not connected since" starts when it leaves ready (or at the last report before the PC went silent), stays through the outage and ends with ready');
+  ok(V.waDownWhy({ state: 'offline' }, {}) === 'the Chronic PC is not reporting – off, asleep or no network' && V.waDownWhy({ state: 'starting' }, { detail: 'linked – loading chats' }) === 'starting – linked – loading chats' && V.waDownWhy({ state: 'never' }, {}) === 'not linked yet' && V.waDownWhy({ state: 'ready' }, {}) === '' && /QR/.test(V.waDownWhy({ state: 'qr' }, {})), 'WhatsApp link: the reason is said in plain words');
+  // nothing is queued silently while the link is down
+  const ws = srv.slice(srv.indexOf("case 'wa_send'"), srv.indexOf("case 'wa_track'"));
+  ok(/if \(!lv\.ready && body\.queue !== true\) return \{ error: 'The team WhatsApp is not connected \('/.test(ws) && /nothing was queued/.test(ws) && /status: 409, down: true \}/.test(ws) && ws.indexOf('nothing was queued') < ws.indexOf("waPut({ kind: 'test'") && ws.indexOf('nothing was queued') < ws.indexOf("waPut({ kind: 'psp', purpose: 'approval'"),
+    'server: while the team WhatsApp is not connected nothing is queued unless the person chose "Queue it" (test and approval messages)');
+  ok(/if \(prev && prev\.length && prev\[0\]\.status !== 'sent'\) return \{ error: waitingMsg\(prev\[0\]\), status: 409 \}/.test(ws) && /'Already waiting to be sent' \+ \(x && x\.created_at \? ' \(queued '/.test(ws) && !/Already on its way/.test(srv) && ws.indexOf("prev[0].status !== 'sent'") < ws.indexOf('body.again !== true) return'),
+    'server: an approval already waiting is never queued a second time – not even with "Send again" – and the message says who queued it and when');
+  const wst = srv.slice(srv.indexOf("case 'wa_status'"), srv.indexOf("case 'wa_send'"));
+  ok(/const lv = waLinkView\(link, Date\.now\(\)\)/.test(wst) && /link: \{ state: lv\.state, since: lv\.since, downMin: lv\.downMin, why: waDownWhy\(lv, link\)/.test(wst) && /eq\('issue_id', \+body\.issue_id\)/.test(wst) && /recent: q \|\| \[\], mine,/.test(wst), 'server: the status says since when and why the link is not connected, and lists the messages of one approval');
+  const wsa = srv.slice(srv.indexOf("case 'wa_state'"), srv.indexOf("case 'wa_next'"));
+  ok(/const keepNo = st === 'starting' \|\| st === 'error'/.test(wsa) && /phone: str\(body\.phone, 20\) \|\| \(keepNo \? prev\.phone \|\| '' : ''\)/.test(wsa) && /downSince,/.test(wsa) && /downMin: Math\.max\(0, Math\.round\(/.test(wsa), 'server: a start does not forget the team number; each outage is logged with its length');
+  // answers read again after a restart
+  ok(V.waVoteKnown('poll', { provider_status_at: iso(10) }, iso(10)) && V.waVoteKnown('poll', { provider_status_at: iso(5) }, iso(10)) && !V.waVoteKnown('poll', { provider_status_at: iso(20) }, iso(10)) && !V.waVoteKnown('poll', {}, iso(10)) && !V.waVoteKnown('poll', null, iso(10)) && V.waVoteKnown('member_rating', { feedback_at: iso(1), provider_status_at: null }, iso(2)) && !V.waVoteKnown('member_rating', { provider_status_at: iso(1) }, iso(2)),
+    'WhatsApp catch-up: an answer already in the register (the same vote, or a newer answer – also one a person set) is not applied again');
+  ok(V.waPollOpen({ purpose: 'poll' }, { status: 'issued', delivered_at: null }) && !V.waPollOpen({ purpose: 'poll' }, { status: 'issued', delivered_at: iso(1) }) && !V.waPollOpen({ purpose: 'poll' }, { status: 'cancelled' }) && !V.waPollOpen({ purpose: 'poll' }, undefined) && V.waPollOpen({ purpose: 'member_rating' }, { status: 'issued', delivered_at: iso(1), feedback_at: null }) && !V.waPollOpen({ purpose: 'member_rating' }, { status: 'issued', feedback_at: iso(1) }),
+    'WhatsApp catch-up: only polls still open are read again (not delivered yet / not rated yet, approval not cancelled)');
+  const wv = srv.slice(srv.indexOf("case 'wa_vote'"), srv.indexOf("case 'wa_inbound'")), wp = srv.slice(srv.indexOf("case 'wa_polls'"), srv.indexOf("case 'wa_vote'"));
+  ok(srv.indexOf("case 'wa_polls'") > srv.indexOf("if (!isTok) return { error: 'Bridge token required'") && /in\('purpose', \['poll', 'followup', 'member_rating'\]\)/.test(wp) && /WA_CATCHUP_DAYS \* DAY/.test(wp) && /filter\(\(r\) => waPollOpen\(r, byId\.get\(r\.issue_id\)\)\)/.test(wp) && /slice\(0, 60\)/.test(wp), 'server: only the Chronic PC can ask which polls to read again (ours, last 7 days, still open, at most 60)');
+  ok(/const late = body\.catchup === true;/.test(wv) && /if \(late && waVoteKnown\(r\.purpose,/.test(wv) && wv.indexOf('waVoteKnown(') < wv.indexOf("if (r.purpose === 'member_rating')") && /late && hoursLate \* 3600000 > WA_LATE_MS \? 'not messaged – the answer was read '/.test(wv) && /action: 'wa_catchup'/.test(wv) && V.WA_LATE_MS === 3 * 3600000,
+    'server: a late answer updates the register and is logged; the member is not messaged about an answer read more than 3 hours late');
+  ok(/quiet = ''\) \{/.test(grab(srv, 'waApplyStatus')) && /if \(quiet\) member = quiet;/.test(grab(srv, 'waApplyStatus')) && /else if \(p && p\.status !== 'removed'\) member = await waMember\(/.test(grab(srv, 'waApplyStatus')), 'server: a live answer still messages the member as before');
+  const { votesToSend } = await import(new URL('../tools/portal-bridge/wa-start.mjs', import.meta.url));
+  const vs = votesToSend([{ voter: 'b', selectedOptions: [{ name: 'تم التوصيل' }], interractedAtTs: 3000 }, { voter: 'a', selectedOptions: [{ name: ' تم التواصل ' }], interractedAtTs: 1000 }, { voter: 'c', selectedOptions: [], interractedAtTs: 2000 }, { voter: 'd', selectedOptions: [{ name: 'x' }] }, null]);
+  ok(vs.length === 2 && vs[0].option === 'تم التواصل' && vs[0].voter === 'a' && vs[0].at === new Date(1000).toISOString() && vs[1].option === 'تم التوصيل' && votesToSend(null).length === 0 && votesToSend(Array.from({ length: 9 }, (_, k) => ({ voter: 'v', selectedOptions: [{ name: 'o' + k }], interractedAtTs: 1000 + k }))).map((x) => x.option).join() === 'o4,o5,o6,o7,o8',
+    'WhatsApp catch-up: the votes of a poll go oldest first, each with its option and time; a vote taken back is left out; at most the last 5');
+  ok(/await refreshGroups\(\); await report\(\); catchUpPolls\(\);/.test(wb) && /const r = await call\('wa_polls'\)/.test(wb) && /votes = await client\.getPollVotes\(id\)/.test(wb) && /at: v\.at, catchup: true \}\)/.test(wb) && !/sendMessage/.test(wb.slice(wb.indexOf('async function catchUpPolls'), wb.indexOf('async function catchUpPolls') + 1400)), 'the PC reads the answers again after every start – reading only, marked "catchup"');
+  // one email per outage
+  const cfgOn = { on: true, fromHour: 9, toHour: 21 }, down = { state: 'starting', ready: false, since: iso(6), downMin: 6 };
+  ok(V.waAlertDue(down, cfgOn, {}, 12) && !V.waAlertDue(down, cfgOn, { since: iso(6) }, 12) && V.waAlertDue(down, cfgOn, { since: iso(600) }, 12) && !V.waAlertDue({ ...down, downMin: 4 }, cfgOn, {}, 12) && !V.waAlertDue(down, cfgOn, {}, 21) && !V.waAlertDue(down, cfgOn, {}, 8) && !V.waAlertDue(down, { ...cfgOn, on: false }, {}, 12) && !V.waAlertDue({ state: 'ready', ready: true, since: null, downMin: 0 }, cfgOn, {}, 12) && !V.waAlertDue({ state: 'never', ready: false, since: null, downMin: 0 }, cfgOn, {}, 12) && V.WA_ALERT_MS === 5 * 60000,
+    'WhatsApp alert: one per outage – after 5 minutes, only while sending is on and inside the sending hours');
+  const w4 = srv.slice(srv.indexOf('// 4c) the team WhatsApp not connected'), srv.indexOf('// 6) one request = one ticket'));
+  ok(/if \(waAlertDue\(wv, wcfg, await getState\('wa_alert'\), hr\)\)/.test(w4) && w4.indexOf("setState('wa_alert'") < w4.indexOf('internalMail(') && /action: 'wa_alert', ok: false/.test(w4) && /One email per outage/.test(w4) && /\} catch \(e\) \{/.test(w4), 'server: the alert goes to the admins by email, is logged, and a failure of it never stops the watch');
+  const wh = grab(srv, 'waHealthLine');
+  ok(/eq\('action', 'wa_state'\)/.test(wh) && /eq\('action', 'wa_catchup'\)/.test(wh) && /eq\('action', 'wa_alert'\)/.test(wh) && /not connected \$\{outs\.length \+ \(lv\.ready \? 0 : 1\)\} time\(s\), \$\{downMin\} min in total/.test(wh) && /read again after a restart/.test(wh) && /outage alert\(s\)/.test(wh), 'daily health report: how often and how long the link was not connected, answers read again, alerts');
+  // the app
+  const A = load(app, ['pad', 'fmtDate', 'WA_STATE', 'waLinkInfo', 'waDownNote']);
+  let li = A.waLinkInfo({ state: 'ready', phone: '0100000000' });
+  ok(li.ready && li.label === '● Connected' && li.cls === 'p-ok' && li.text === '', 'WhatsApp dialog: connected is shown as connected');
+  li = A.waLinkInfo({ state: 'starting', since: iso(30), why: 'starting – linked – loading chats', downMin: 30 });
+  ok(!li.ready && !li.never && li.label === '● Not connected' && li.cls === 'p-over' && li.text === 'The team WhatsApp is not connected since ' + A.fmtDate(iso(30)) + ' (starting – linked – loading chats)', 'WhatsApp dialog: "Starting…" for hours is shown as not connected – since when and why');
+  ok(A.waLinkInfo({ state: 'offline' }).text === 'The team WhatsApp is not connected (Offline (the Chronic PC is not reporting))' && A.waLinkInfo({ state: 'starting' }).text === 'The team WhatsApp is not connected (Starting)' && A.waLinkInfo({ state: 'never' }).never && A.waLinkInfo({ state: 'never' }).text === 'The team number is not linked yet' && A.waLinkInfo(null).never, 'WhatsApp dialog: it also reads an older server answer; "not linked yet" only when the number was never linked');
+  const S0 = { link: { state: 'starting', since: iso(30), why: 'starting', downMin: 30 }, config: { on: true }, recent: [{ status: 'queued' }, { status: 'sent' }, { status: 'sending' }] };
+  ok(/^The team WhatsApp is not connected since .* \(starting\) – approvals do not reach the providers and their answers are not read; 2 message\(s\) waiting$/.test(A.waDownNote(S0)) && A.waDownNote({ ...S0, link: { ...S0.link, downMin: 4 } }) === '' && A.waDownNote({ ...S0, config: { on: false } }) === '' && A.waDownNote({ ...S0, link: { state: 'ready' } }) === '' && A.waDownNote({ ...S0, link: { state: 'never' } }) === '' && A.waDownNote({ link: { state: 'offline' }, config: { on: true } }) === '' && A.waDownNote(null) === '',
+    'WhatsApp banner: shown when sending is on and the link has been down 5+ minutes – with what waits; not when off, never linked, or under 5 minutes');
+  const pd = grab(app, 'pspWaDialog');
+  ok(/portalCall\(\{ action: 'wa_status', issue_id: i\.id \}\)\.then\(S => \{/.test(pd) && /mine = S\.mine \|\| \[\];/.test(pd) && /fromNo\.textContent = L\.phone \|\| \(info\.never \? 'not linked yet' : '\(shown when connected\)'\)/.test(pd), 'WhatsApp dialog: it reads the link and this approval’s own messages; "not linked yet" no longer shows for a number that is linked');
+  ok(/if \(!info\.ready && !confirm\(info\.text \+ '\.\\n\\nQueue this message\?/.test(pd) && /member: mem\.checked, queue: !info\.ready \}\)/.test(pd) && /!info\.ready \? '🕓 Queue it – goes out when the link is back'/.test(pd) && /const downBox = info\.ready \? null :/.test(pd) && /Not both\./.test(pd), 'WhatsApp dialog: while not connected the green Send is gone – queueing is a separate, confirmed choice, with a plain warning');
+  ok(/const waiting = mine\.filter\(x => x\.status === 'queued' \|\| x\.status === 'sending'\)/.test(pd) && /already waiting to be sent/.test(pd) && /if \(waiting\.length\) \{ btn\.disabled = true;/.test(pd) && /const n = await waCancelWaiting\(mine\);/.test(pd) && /downBox, waitBox, linkBox, state\]/.test(pd), 'WhatsApp dialog: a message already waiting is shown with who and when, blocks a second one, and can be cancelled there');
+  ok(/const q = mine\.filter\(x => x\.status === 'queued' && x\.purpose === 'approval'\); if \(q\.length && confirm\(/.test(pd) && /await waCancelWaiting\(mine, 'approval'\)/.test(pd) && pd.indexOf('so the group does not get it twice?') < pd.indexOf("wa_sent_by: pspWho() + ' (sent by hand)'"), 'WhatsApp dialog: "I sent it by hand" offers to cancel the waiting copy of the approval text only – the poll and the member message still go');
+  const cw = grab(app, 'waCancelWaiting');
+  ok(/filter\(x => x\.status === 'queued' && \(!purpose \|\| x\.purpose === purpose\)\)/.test(cw) && /action: 'wa_cancel', id: x\.id/.test(cw) && /case 'wa_cancel'/.test(srv) && /eq\('status', 'queued'\)/.test(srv.slice(srv.indexOf("case 'wa_cancel'"), srv.indexOf("case 'wa_cancel'") + 500)), 'cancelling touches only messages that have not started to go out (the server checks again)');
+  const ow = grab(app, 'outboxWatch');
+  ok(/let waDown = ''; try \{ waDown = waDownNote\(await waStatus\(\)\); \} catch \{ \}/.test(ow) && /waDown \? el\('a', \{ href: '#\/psp'/.test(ow) && /&& !waDown\) \{ if \(box\) box\.remove\(\); return; \}/.test(ow), 'the banner on every page shows the WhatsApp outage (checked every 2 minutes; a failed check shows nothing)');
+  ok(/const APP_VERSION = '2026-12-07b';/.test(app), 'version 2026-12-07b');
+  ok(/direct\.replaceChildren\(\.\.\.\[el\('div', \{ class: 'row'[^\n]*, downBox, waitBox, linkBox, state\]\.filter\(Boolean\)\);/.test(pd) && !/, downBox, waitBox, linkBox, state\);/.test(pd), 'an empty box of the WhatsApp window is left out, not written as the word "null"');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

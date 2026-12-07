@@ -1067,7 +1067,39 @@ async function waMember(cfg: any, i: any, p: any, kind: string, by: { id?: strin
   return id ? 'queued' : 'already on its way';
 }
 // the provider's answer (poll vote, typed reply, or set by hand in the register) → the approval's status; contacted / delivered tell the member
-async function waApplyStatus(cfg: any, issueId: number, status: string, by: string, note: string, at: string, user?: { id: string; name: string }) {
+// ---- 7 Dec 2026: is the team WhatsApp really connected, and since when not ----
+// (that day the link was "starting" for hours: approvals were queued without anyone knowing, one was sent by hand AND by the queue)
+const WA_SILENT_MS = 3 * 60000, WA_ALERT_MS = 5 * 60000, WA_LATE_MS = 3 * 3600000, WA_CATCHUP_DAYS = 7;
+function waLinkView(link: any, now: number) {
+  const at = link && link.at ? Date.parse(link.at) : NaN; const silent = !isNaN(at) && now - at > WA_SILENT_MS;
+  const state = isNaN(at) ? 'never' : silent ? 'offline' : String(link.state || 'never'); const ready = state === 'ready';
+  // not connected since: the first report that was not "ready"; a PC that went silent while "ready" – its last report
+  const since = ready || state === 'never' ? null : silent && link.state === 'ready' ? link.at : link.downSince || link.at;
+  return { state, ready, since, downMin: since ? Math.max(0, Math.floor((now - Date.parse(since)) / 60000)) : 0 };
+}
+function waDownSince(prev: any, st: string, now: number) {
+  if (st === 'ready') return null; if (prev && prev.downSince) return prev.downSince;
+  const at = prev && prev.at ? Date.parse(prev.at) : NaN;
+  return prev && prev.state === 'ready' && !isNaN(at) && now - at > WA_SILENT_MS ? prev.at : new Date(now).toISOString();
+}
+function waDownWhy(v: any, link: any) {
+  const d = String((link && link.detail) || '').trim();
+  return v.state === 'ready' ? '' : v.state === 'offline' ? 'the Chronic PC is not reporting – off, asleep or no network' : v.state === 'qr' ? 'waiting for the QR to be scanned with the team phone'
+    : v.state === 'starting' ? 'starting' + (d ? ' – ' + d : '') : v.state === 'stopped' ? 'unlinked' + (d ? ' – ' + d : '') : v.state === 'never' ? 'not linked yet' : d || 'a problem on the Chronic PC';
+}
+// an answer read again after a restart: already in the register (the same vote, or a newer answer – also one a person set)?
+function waVoteKnown(purpose: string, issue: any, at: string) {
+  const have = issue ? (purpose === 'member_rating' ? issue.feedback_at : issue.provider_status_at) : null;
+  return !!have && Date.parse(have) >= Date.parse(at);
+}
+const waPollOpen = (row: any, issue: any) => !!issue && issue.status === 'issued' && (row.purpose === 'member_rating' ? !issue.feedback_at : !issue.delivered_at);
+// one email per outage: sending on, inside the sending hours, not connected for more than 5 minutes, not alerted for this outage yet
+function waAlertDue(v: any, cfg: any, alerted: any, hourCairo: number) {
+  if (!cfg || cfg.on !== true || v.ready || v.state === 'never' || !v.since) return false;
+  if (hourCairo < (+cfg.fromHour || 9) || hourCairo >= (+cfg.toHour || 21)) return false;
+  return v.downMin * 60000 >= WA_ALERT_MS && !(alerted && alerted.since === v.since);
+}
+async function waApplyStatus(cfg: any, issueId: number, status: string, by: string, note: string, at: string, user?: { id: string; name: string }, quiet = '') {
   const { data: i } = await db.from('psp_issue').select('*').eq('id', issueId).maybeSingle(); if (!i || i.status !== 'issued') return { ok: false, member: '' };
   const ch: Record<string, unknown> = { provider_status: status, provider_status_at: at, provider_status_by: by.slice(0, 120) };
   if ((status === 'contacted' || status === 'delivered') && !i.communicated_at) Object.assign(ch, { communicated_at: at, communicated_by: by.slice(0, 120), communicated_note: note.slice(0, 500) });
@@ -1076,7 +1108,8 @@ async function waApplyStatus(cfg: any, issueId: number, status: string, by: stri
   let member = '';
   if (status === 'contacted' || status === 'delivered') {
     const { data: p } = await db.from('psp_plan').select('*').eq('id', i.plan_id).maybeSingle();
-    if (p && p.status !== 'removed') member = await waMember(cfg, { ...i, ...ch }, p, status, user ? { id: user.id, name: user.name } : { name: 'Automatic – the provider answered' }, !user);
+    if (quiet) member = quiet;   // an old answer read after a restart: the register is updated, the member is not messaged hours later
+    else if (p && p.status !== 'removed') member = await waMember(cfg, { ...i, ...ch }, p, status, user ? { id: user.id, name: user.name } : { name: 'Automatic – the provider answered' }, !user);
   }
   await log({ direction: 'in', action: 'wa_track', ok: true, actor: user ? user.name : 'whatsapp', detail: { issue: i.id, status, was: i.provider_status || '', by: by.slice(0, 80), member } });
   return { ok: true, member };
@@ -1158,16 +1191,17 @@ async function waAction(who: any, body: any, isTok: boolean) {
   switch (body.action) {
     // ---------------- the app ----------------
     case 'wa_status': {
-      const link = await getState('wa_link'); const age = link.at ? Date.now() - Date.parse(link.at) : null;
+      const link = await getState('wa_link'); const lv = waLinkView(link, Date.now());
+      const mine = +body.issue_id ? ((await db.from('wa_outbox').select('id,purpose,status,created_at,created_by_name,sent_at,error,auto').eq('issue_id', +body.issue_id).order('id', { ascending: false }).limit(12)).data || []) : [];
       const qr = await getState('wa_qr'); const showQr = isAdmin(who) && link.state === 'qr' && qr.at && Date.now() - Date.parse(qr.at) < 90000;
       const { data: q } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,ticket,chat_name,status,created_at,created_by_name,sent_at,error,auto').order('id', { ascending: false }).limit(isAdmin(who) || isSupervisor(who) ? 60 : 20);
-      return { ok: true, link: { state: age != null && age > 3 * 60000 ? 'offline' : link.state || 'never', phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null },
+      return { ok: true, link: { state: lv.state, since: lv.since, downMin: lv.downMin, why: waDownWhy(lv, link), phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null },
         groups: (link.groups || []).map((g: any) => ({ id: g.id, name: g.name, allowed: allowedGroups.has(String(g.id)) })),
         config: { on: cfg.on === true, perHour: cfg.perHour, perDay: cfg.perDay, groupMap: cfg.groupMap || {}, testNumbers: isSupervisor(who) ? cfg.testNumbers || [] : [], setBy: cfg.setBy || '', setAt: cfg.setAt || '',
           followOn: cfg.followOn !== false, followHours: +cfg.followHours || 24, followMax: +cfg.followMax, memberOn: cfg.memberOn === true, memberTestOnly: cfg.memberTestOnly !== false, fromHour: +cfg.fromHour || 9, toHour: +cfg.toHour || 21,
           logoOn: cfg.logoOn !== false, footer: String(cfg.footer ?? WA_FOOTER), footerDefault: WA_FOOTER, memberOff: cfg.memberOff || [] },
         joins: isAdmin(who) ? (((await getState('wa_joins')).list || []) as any[]).slice(-20).map((x) => ({ provider: x.provider, state: x.state, at: x.at, by: x.by, group: x.group || '', error: x.error || '' })) : [],
-        options: WA_PSTATUS, qr: showQr ? qr.qr : '', recent: q || [], sentHour: await waSentLastHours(1) };
+        options: WA_PSTATUS, qr: showQr ? qr.qr : '', recent: q || [], mine, sentHour: await waSentLastHours(1) };
     }
     case 'wa_config': {
       if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
@@ -1192,6 +1226,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const text = str(body.text, 4000).trim(); if (!text) return { error: 'Empty message', status: 400 };
       if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
       if (await waSentLastHours(24) >= cfg.perDay) return { error: `Daily limit reached (${cfg.perDay} messages)`, status: 429 };
+      const lv = waLinkView(await getState('wa_link'), Date.now());
+      if (!lv.ready && body.queue !== true) return { error: 'The team WhatsApp is not connected (' + waDownWhy(lv, await getState('wa_link')) + (lv.since ? ', since ' + cairo(new Date(lv.since)) : '') + ') – nothing was queued. Send it from the team phone, or choose "Queue it" to let it go out by itself when the link is back.', status: 409, down: true };
       const by = { created_by: who.id, created_by_name: who.name };
       if (body.kind === 'test') {
         if (!isSupervisor(who)) return { error: 'Supervisor or Admin only', status: 403 };
@@ -1206,11 +1242,13 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (!text.includes(String(iss.wa_code)) || !text.includes(String(iss.approval_no))) return { error: 'The message must keep the tracking code ' + iss.wa_code + ' and the approval number', status: 400 };
       const chat = str(body.chat_id, 80); if (!allowedGroups.has(chat)) return { error: 'This WhatsApp group is not linked to a provider yet (Admin › WhatsApp & SMS)', status: 400 };
       const { data: p } = await db.from('psp_plan').select('*').eq('id', iss.plan_id).maybeSingle(); if (!p || p.status === 'removed') return { error: 'The plan of this approval was removed from the register', status: 400 };
-      const { data: prev } = await db.from('wa_outbox').select('id,status').eq('issue_id', iss.id).eq('purpose', 'approval').in('status', ['queued', 'sending', 'sent']).limit(1);
-      if (prev && prev.length && body.again !== true) return { error: prev[0].status === 'sent' ? 'Already sent to the group – use "Send again" to send it once more' : 'Already on its way', status: 409 };
+      const { data: prev } = await db.from('wa_outbox').select('id,status,created_at,created_by_name').eq('issue_id', iss.id).eq('purpose', 'approval').in('status', ['queued', 'sending', 'sent']).order('id', { ascending: false }).limit(1);
+      const waitingMsg = (x: any) => 'Already waiting to be sent' + (x && x.created_at ? ' (queued ' + cairo(new Date(x.created_at)) + (x.created_by_name ? ' by ' + x.created_by_name : '') + ')' : '') + ' – it goes out by itself when the team WhatsApp is connected. Cancel it in this window if you sent it by hand.';
+      if (prev && prev.length && prev[0].status !== 'sent') return { error: waitingMsg(prev[0]), status: 409 };   // also with "Send again": one waiting copy is enough
+      if (prev && prev.length && body.again !== true) return { error: 'Already sent to the group – use "Send again" to send it once more', status: 409 };
       const pdf = body.pdf !== false && !!iss.eob_path; const gname = allowedGroups.get(chat) || '';
       const id = await waPut({ kind: 'psp', purpose: 'approval', issue_id: iss.id, chat_id: chat, chat_name: gname, text, media_path: pdf ? iss.eob_path : null, media_name: pdf ? 'PSP-approval-' + iss.approval_no + '.pdf' : null, ...by });
-      if (!id) return { error: 'Already on its way', status: 409 };
+      if (!id) return { error: waitingMsg(null), status: 409 };
       const poll = body.poll === false ? null : waPollProvider(iss, p); const pollId = poll ? await waPut({ kind: 'psp', purpose: 'poll', issue_id: iss.id, chat_id: chat, chat_name: gname, text: poll.q, poll, ...by }) : 0;
       const member = body.member === false ? 'not asked' : await waMember(cfg, iss, p, 'approval', { id: who.id, name: who.name }, false, body.member === true);
       await log({ direction: 'out', action: 'wa_queue', ok: true, actor, detail: { id, kind: 'psp', issue: iss.id, group: gname, pdf, poll: !!pollId, member } });
@@ -1277,9 +1315,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
     case 'wa_state': {
       const groups = (Array.isArray(body.groups) ? body.groups : []).slice(0, 500).map((g: any) => ({ id: str(g.id, 80), name: str(g.name, 120) })).filter((g: any) => /@g\.us$/.test(g.id));
       const prev = await getState('wa_link'); const st = ['starting', 'qr', 'ready', 'error', 'stopped'].includes(body.state) ? body.state : 'error';
-      await setState('wa_link', { state: st, phone: str(body.phone, 20), name: str(body.name, 80), detail: str(body.detail, 300), pc: str(body.pc, 60), at: nowIso(), groups: groups.length ? groups : prev.groups || [], groupsAt: /^\d{4}-\d\d-\d\dT/.test(String(body.groupsAt || '')) ? str(body.groupsAt, 30) : prev.groupsAt || null, readyAt: st === 'ready' ? (prev.state === 'ready' ? prev.readyAt : nowIso()) : prev.readyAt || null });
+      // a start or a problem does not unlink the number: its number stays known (a new QR or "unlinked" clears it)
+      const keepNo = st === 'starting' || st === 'error'; const downSince = waDownSince(prev, st, Date.now());
+      const wasDown = st === 'ready' && prev.state !== 'ready' ? prev.downSince || prev.at || null : null;
+      await setState('wa_link', { state: st, phone: str(body.phone, 20) || (keepNo ? prev.phone || '' : ''), name: str(body.name, 80) || (keepNo ? prev.name || '' : ''), detail: str(body.detail, 300), pc: str(body.pc, 60), at: nowIso(), downSince, groups: groups.length ? groups : prev.groups || [], groupsAt: /^\d{4}-\d\d-\d\dT/.test(String(body.groupsAt || '')) ? str(body.groupsAt, 30) : prev.groupsAt || null, readyAt: st === 'ready' ? (prev.state === 'ready' ? prev.readyAt : nowIso()) : prev.readyAt || null });
       if (st === 'qr' && body.qr) await setState('wa_qr', { qr: str(body.qr, 2000), at: nowIso() }); else if (st !== 'qr') await setState('wa_qr', {});
-      if (st !== prev.state) await log({ direction: 'system', action: 'wa_state', ok: st === 'ready', detail: { from: prev.state || '', to: st, detail: str(body.detail, 200) } });
+      if (st !== prev.state) await log({ direction: 'system', action: 'wa_state', ok: st === 'ready', detail: { from: prev.state || '', to: st, detail: str(body.detail, 200), ...(wasDown ? { downMin: Math.max(0, Math.round((Date.now() - Date.parse(wasDown)) / 60000)) } : {}) } });
       return { ok: true, on: cfg.on === true };
     }
     case 'wa_next': {
@@ -1342,12 +1383,21 @@ async function waAction(who: any, body: any, isTok: boolean) {
       }
       return { ok: true };
     }
+    case 'wa_polls': {   // after a (re)start the PC reads the votes on our recent, still open polls again – answers given while it was down
+      const { data } = await db.from('wa_outbox').select('wa_msg_id,purpose,issue_id').eq('status', 'sent').in('purpose', ['poll', 'followup', 'member_rating']).not('wa_msg_id', 'is', null).gte('sent_at', new Date(Date.now() - WA_CATCHUP_DAYS * DAY).toISOString()).order('id', { ascending: false }).limit(150);
+      const ids = [...new Set(((data || []) as any[]).map((r) => r.issue_id).filter(Boolean))];
+      const is = ids.length ? ((await db.from('psp_issue').select('id,status,delivered_at,feedback_at').in('id', ids)).data || []) as any[] : [];
+      const byId = new Map(is.map((i) => [i.id, i]));
+      return { ok: true, polls: ((data || []) as any[]).filter((r) => waPollOpen(r, byId.get(r.issue_id))).map((r) => String(r.wa_msg_id)).slice(0, 60) };
+    }
     case 'wa_vote': {   // a vote on one of our polls: the provider's answer (its group) or the member's rating
       const pid = str(body.poll_id, 200); if (!pid) return { ok: true, matched: 0 };
       const { data: r } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id').eq('wa_msg_id', pid).eq('status', 'sent').maybeSingle();
       if (!r || !r.issue_id) return { ok: true, matched: 0, ignored: 'not one of our polls' };
       const opt = str(body.option, 200).trim(); if (!opt) return { ok: true, matched: 0, ignored: 'vote removed' };
       const at = body.at && !isNaN(Date.parse(body.at)) ? new Date(body.at).toISOString() : nowIso();
+      const late = body.catchup === true;   // read again after a restart: only what the register does not have yet
+      if (late && waVoteKnown(r.purpose, (await db.from('psp_issue').select('provider_status_at,feedback_at').eq('id', r.issue_id).maybeSingle()).data, at)) return { ok: true, matched: 0, ignored: 'already recorded' };
       if (r.purpose === 'member_rating') {
         const sc = (WA_RATING.find(([, l]) => l === opt) || [])[0]; if (!sc) return { ok: true, matched: 0, ignored: 'unknown option' };
         await db.from('psp_issue').update({ feedback: opt, feedback_score: sc, feedback_at: at }).eq('id', r.issue_id);
@@ -1355,8 +1405,11 @@ async function waAction(who: any, body: any, isTok: boolean) {
       }
       if (r.kind !== 'psp' || !['poll', 'followup'].includes(r.purpose) || !allowedGroups.has(String(r.chat_id))) return { ok: true, matched: 0, ignored: 'not a provider poll' };
       const st = waOptStatus(opt); if (!st) return { ok: true, matched: 0, ignored: 'unknown option' };
-      const x = await waApplyStatus(cfg, r.issue_id, st, 'WhatsApp – ' + (str(body.from, 60) || 'provider') + ' (group "' + allowedGroups.get(String(r.chat_id)) + '")', opt, at);
-      return { ok: true, matched: x.ok ? 1 : 0, status: st, member: x.member };
+      const hoursLate = late ? (Date.now() - Date.parse(at)) / 3600000 : 0;
+      const x = await waApplyStatus(cfg, r.issue_id, st, 'WhatsApp – ' + (str(body.from, 60) || 'provider') + ' (group "' + allowedGroups.get(String(r.chat_id)) + '")' + (late ? ' – read after a restart' : ''), opt, at, undefined,
+        late && hoursLate * 3600000 > WA_LATE_MS ? 'not messaged – the answer was read ' + Math.round(hoursLate) + ' h late' : '');
+      if (late && x.ok) await log({ direction: 'in', action: 'wa_catchup', ok: true, detail: { issue: r.issue_id, status: st, hoursLate: Math.round(hoursLate * 10) / 10, member: x.member } });
+      return { ok: true, matched: x.ok ? 1 : 0, status: st, member: x.member, late };
     }
     case 'wa_inbound': {   // a typed reply in a linked provider group that names a PSP code / approval number (directly or in the quoted message)
       const chat = str(body.chat_id, 80); if (!allowedGroups.has(chat)) return { ok: true, matched: 0, ignored: 'not a linked group' };
@@ -1382,7 +1435,11 @@ async function waHealthLine(now: number) {
   const { count: waiting } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending']);
   const { count: open } = await db.from('psp_issue').select('id', { count: 'exact', head: true }).eq('status', 'issued').eq('tracked', true).not('wa_sent_at', 'is', null).is('delivered_at', null).gte('issue_date', new Date(now - 45 * DAY).toISOString().slice(0, 10));
   const age = link.at ? now - Date.parse(link.at) : null; const st = !link.at ? 'never linked' : age! > 3 * 60000 ? 'not reporting since ' + cairo(new Date(link.at)) : link.state;
-  return `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded</p>`
+  const lv = waLinkView(link, now); const { data: ups } = await db.from('portal_sync_log').select('detail').eq('action', 'wa_state').gte('at', since).limit(500);
+  const outs = ((ups || []) as any[]).filter((r) => r.detail && r.detail.to === 'ready' && r.detail.downMin != null); const downMin = outs.reduce((a, r) => a + (+r.detail.downMin || 0), 0) + (lv.ready ? 0 : Math.min(lv.downMin, 1440));
+  const { count: caught } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_catchup').gte('at', since);
+  const { count: alerts } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_alert').eq('ok', false).not('detail', 'is', null).gte('at', since);
+  return `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded (${caught || 0} read again after a restart) · not connected ${outs.length + (lv.ready ? 0 : 1)} time(s), ${downMin} min in total${lv.ready ? '' : ' – <b>not connected now, since ' + cairo(new Date(lv.since || link.at)) + '</b>'} · ${alerts || 0} outage alert(s)</p>`
     + `<p>PSP WhatsApp tracking: follow-up ${cfg.followOn !== false && +cfg.followMax > 0 ? 'after ' + (+cfg.followHours || 24) + ' h, up to ' + cfg.followMax + ' (' + (+cfg.fromHour || 9) + ':00–' + (+cfg.toHour || 21) + ':00 Cairo)' : '<b>off</b>'} · Sarwa Life picture card ${cfg.logoOn !== false ? 'on' : '<b>off</b>'}${(cfg.memberOff || []).length ? ' · member messages off for ' + cfg.memberOff.length + ' provider(s)' : ''} · contact note ${String(cfg.footer ?? WA_FOOTER).trim() ? 'on' : '<b>off</b>'} · member messages ${cfg.memberOn === true ? (cfg.memberTestOnly !== false ? 'on – <b>test numbers only</b>' : '<b>on – every member</b>') : 'off'} · last 24 h: ${await cntP('followup')} follow-up(s), ${await cntP('member_%')} member message(s) · ${open || 0} approval(s) sent to a provider and not delivered yet (45 days)</p>`;
 }
 async function otpHealthLine(now: number) {
@@ -2373,6 +2430,17 @@ async function sweep(c: Cfg, force = false) {
       await internalMail(c, '', '[Portal] Portal vs Sarwa Chronic does not match', `<p>${what.replace(/</g, '&lt;')}.</p><p>Since ${String(rc.problem_since).slice(0, 16).replace('T', ' ')} UTC. The bridge reads them again every cycle; if this stays, check Settings &gt; Portal &gt; Portal health.</p>`).catch(() => {});
     }
   }
+  // 4c) the team WhatsApp not connected for more than 5 min (sending on, inside the sending hours): one email per outage
+  try {
+    const wcfg = await waCfg(); const wlink = await getState('wa_link'); const wv = waLinkView(wlink, now);
+    const hr = +new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false }).format(new Date(now)) % 24;
+    if (waAlertDue(wv, wcfg, await getState('wa_alert'), hr)) {
+      await setState('wa_alert', { since: wv.since, at: new Date(now).toISOString() });
+      const waiting = ((await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending'])).count) || 0; const why = waDownWhy(wv, wlink);
+      await log({ direction: 'system', action: 'wa_alert', ok: false, error: str(why, 300), detail: { since: wv.since, downMin: wv.downMin, waiting } });
+      await internalMail(c, '', '[WhatsApp] the team number is not connected', `<p><b>The team WhatsApp is not connected since ${cairo(new Date(wv.since))} (Cairo time)</b> – ${why.replace(/</g, '&lt;')}.</p><p>${waiting} message(s) are waiting; they go out by themselves when it is back. Until then no approval reaches a provider group and no provider answer is read.</p><p>Check the Chronic PC${wlink.pc ? ' (' + String(wlink.pc).replace(/</g, '&lt;') + ')' : ''}: switched on and awake, network, task ChronicWhatsApp running. One email per outage.</p>`).catch(() => {});
+    }
+  } catch (e) { await log({ direction: 'system', action: 'wa_alert', ok: false, error: str(errMsg(e), 300) }).catch(() => {}); }
   // 6) one request = one ticket: certain duplicates among new tickets are merged (every 5 min)
   (out as any).merged = await dedupe(now).catch((e) => { console.warn('dedupe', errMsg(e)); return 0; });
   if (out.retaken || out.timedOut || out.resynced || out.bridgeAlert || (out as any).merged || (out as any).resumed || (out as any).cleared) await setState('sweep', { at: new Date().toISOString(), ...out });

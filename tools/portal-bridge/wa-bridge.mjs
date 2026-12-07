@@ -22,7 +22,7 @@ import pkg from 'whatsapp-web.js';
 import { join, dirname } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { retryAttach, watchStart, readStuck, writeStuck, backoffSeconds } from './wa-start.mjs';
+import { retryAttach, watchStart, readStuck, writeStuck, backoffSeconds, votesToSend } from './wa-start.mjs';
 
 const { Client, LocalAuth, MessageMedia, Poll } = pkg;
 const env = process.env;
@@ -85,8 +85,26 @@ client.on('auth_failure', async (m) => { S.state = 'error'; S.detail = 'WhatsApp
 client.on('ready', async () => {
   const w = client.info && client.info.wid ? client.info.wid.user : ''; S.phone = /^20\d{10}$/.test(w) ? '0' + w.slice(2) : w; S.name = (client.info && client.info.pushname) || '';
   S.state = 'ready'; S.qr = ''; S.detail = ''; log('ready as the team number ending ' + String(S.phone).slice(-3)); writeStuck(STUCK_FILE, 0);
-  await refreshGroups(); await report();
+  await refreshGroups(); await report(); catchUpPolls();
 });
+// 7 Dec 2026: answers given while the link was down or starting were never recorded. After every start the votes on our recent,
+// still open polls (the server's list) are read again from WhatsApp Web's own list and passed on marked "catchup" – the server
+// keeps only what the register does not have yet. It reads our own polls only and sends nothing to WhatsApp.
+async function catchUpPolls() {
+  try {
+    const r = await call('wa_polls'); let polls = 0, fresh = 0;
+    for (const id of r.polls || []) {
+      let votes = []; try { votes = await client.getPollVotes(id); } catch (e) { if (DEAD.test((e && e.message) || '')) throw e; continue; }
+      polls++;
+      for (const v of votesToSend(votes)) {
+        let from = ''; if (/@g\.us/.test(id)) { try { const c = await client.getContactById(v.voter); from = c.pushname || c.name || ''; } catch { } }
+        const x = await call('wa_vote', { poll_id: id, option: v.option, from, at: v.at, catchup: true }); if (x.matched) fresh++;
+      }
+      await sleep(400);
+    }
+    log(`poll answers read again after the start: ${polls} poll(s), ${fresh} answer(s) the register did not have`);
+  } catch (e) { log('reading the poll answers again did not work:', safe((e && e.message) || e)); }
+}
 client.on('disconnected', async (reason) => { S.state = 'stopped'; S.detail = 'WhatsApp disconnected this device (' + safe(reason) + ')'; log(S.detail); await report(); process.exit(5); });
 
 // the list of groups the team number is in; true when it changed (a group added / left / renamed)

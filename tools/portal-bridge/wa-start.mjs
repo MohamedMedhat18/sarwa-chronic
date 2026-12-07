@@ -66,4 +66,10 @@ export function readStuck(file, now = Date.now()) {
 export function writeStuck(file, n, now = Date.now()) {
   try { writeFileSync(file, JSON.stringify({ stuck: Math.max(0, Math.floor(n) || 0), at: new Date(now).toISOString() })); return true; } catch { return false; }
 }
-export const backoffSeconds = (n) => START.backoffS[Math.max(0, Math.min(Math.floor(+n) || 0, START.backoffS.length - 1))];
+// 4. after a start: the votes on one of our polls, oldest first, each with the option chosen – at most the last 5 (a vote that was
+//    taken back has no option and is left out). The server decides which of them the register does not have yet.
+export function votesToSend(votes) {
+  return (Array.isArray(votes) ? votes : []).map((v) => ({ voter: v && v.voter, option: String(((((v && v.selectedOptions) || [])[0]) || {}).name || '').trim(), ts: +(v && v.interractedAtTs) || 0 }))
+    .filter((v) => v.option && v.ts > 0).sort((a, b) => a.ts - b.ts).slice(-5).map((v) => ({ voter: v.voter, option: v.option, at: new Date(v.ts).toISOString() }));
+}
+export const backoffSeconds =(n) => START.backoffS[Math.max(0, Math.min(Math.floor(+n) || 0, START.backoffS.length - 1))];
