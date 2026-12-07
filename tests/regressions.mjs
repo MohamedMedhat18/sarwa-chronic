@@ -1179,4 +1179,57 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/portalundone: \{ label: 'Portal – decision not on the portal'[^\n]*f: t => portalUnposted\(t\) \}/.test(app) && /ifN\('portalundone', 'Decision not on the portal'/.test(app), 'a list and a sidebar counter show every such ticket');
   ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
 }
+{
+  // ---- 7 Dec 2026: the WhatsApp link signed in ("linked") and never got ready – 5 of 8 starts that day, silent for hours ----
+  const W = await import(new URL('../tools/portal-bridge/wa-start.mjs', import.meta.url));
+  const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8'), inst = fs.readFileSync(path.join(root, 'tools/portal-bridge/Install-WaBridgeTask.ps1'), 'utf8');
+  // a stand-in for the library's client: its listener set-up checks hooks (page call WITH the hook's name), then hooks the lists (page call WITHOUT an argument)
+  class FakePage { evaluate(fn, ...rest) { return Promise.resolve(rest.length ? 'check' : 'last'); } }
+  const mk = (plan) => ({ pupPage: new FakePage(), n: 0, async attachEventListeners() {
+    const what = plan[this.n++] || 'ok'; await this.pupPage.evaluate(() => 1, 'onHook');
+    if (what === 'fail') throw new Error('Execution context was destroyed 201000000000');
+    if (what === 'exists') throw new Error("Failed to add page binding with name onX: window['onX'] already exists!");
+    await this.pupPage.evaluate(() => 1); if (what === 'failLast') throw new Error('stopped in the last step'); return 'attached'; } });
+  const run = async (plan) => { const logs = []; const c = W.retryAttach(mk(plan), { log: (m) => logs.push(m), sleep: async (ms) => { logs.push('pause ' + ms); } }); let res; try { res = await c.attachEventListeners(); } catch (e) { res = 'THREW ' + e.message; } return { c, logs, res }; };
+  let r = await run(['ok']);
+  ok(r.res === 'attached' && r.c.n === 1 && r.logs.length === 0, 'WhatsApp start: a listener set-up that works runs once and logs nothing');
+  r = await run(['fail', 'fail', 'ok']);
+  ok(r.res === 'attached' && r.c.n === 3, 'WhatsApp start: a listener set-up that stops with an error is run again until it works (it did on the 3rd try)');
+  ok(r.logs.filter((x) => /^listener set-up stopped \(try \d\): /.test(x)).length === 2 && r.logs.includes('pause 2000') && r.logs.includes('pause 5000') && r.logs.includes('listener set-up finished on try 3'), 'WhatsApp start: each failed try is in the log with its error, with a growing pause before the next');
+  ok(r.logs.every((x) => !/\d{6,}/.test(x)) && r.logs.some((x) => /destroyed #/.test(x)), 'WhatsApp start: no long number reaches the log');
+  ok(!Object.prototype.hasOwnProperty.call(r.c.pupPage, 'evaluate') && await r.c.pupPage.evaluate(() => 1) === 'last', 'WhatsApp start: the page object is left as it was');
+  r = await run(['fail', 'fail', 'fail', 'fail', 'fail', 'ok']);
+  ok(/^THREW Execution context/.test(r.res) && r.c.n === 5 && /try 5, not tried again/.test(r.logs[r.logs.length - 1]), 'WhatsApp start: after 5 tries the error goes on (the watchdog then restarts the link)');
+  r = await run(['failLast', 'ok']);
+  ok(r.res === 'THREW stopped in the last step' && r.c.n === 1 && /not tried again/.test(r.logs[0]), 'WhatsApp start: once the last step (hooking WhatsApp Web’s lists) has started it is never run twice – no reply can arrive twice');
+  r = await run(['exists', 'ok']);
+  ok(/^THREW Failed to add page binding/.test(r.res) && r.c.n === 1, 'WhatsApp start: a hook the browser says "already exists" is not tried again');
+  // the watchdog, with timers the test fires itself
+  const mkW = (o = {}) => { const timers = [], h = {}, stuck = []; const client = { on: (k, f) => { (h[k] = h[k] || []).push(f); } };
+    const w = W.watchStart(client, { onStuck: (why) => stuck.push(why), setTimer: (f, ms) => { const t = { f, ms, on: true }; timers.push(t); return t; }, clearTimer: (t) => { t.on = false; }, ...o });
+    return { w, stuck, timers, emit: (k) => (h[k] || []).forEach((f) => f()), fire: () => timers.filter((t) => t.on).forEach((t) => { t.on = false; t.f(); }), live: () => timers.filter((t) => t.on) }; };
+  let w = mkW(); ok(w.live().length === 1 && w.live()[0].ms === W.START.firstMs, 'WhatsApp start: the watchdog starts with the start');
+  w.fire(); ok(w.stuck.join() === 'no QR and no sign-in', 'WhatsApp start: no QR and no sign-in in time is reported');
+  w = mkW(); w.emit('authenticated'); ok(w.live().length === 1 && w.live()[0].ms === W.START.readyMs, 'WhatsApp start: signing in starts the wait for "ready"');
+  w.fire(); w.fire(); w.emit('authenticated'); w.fire(); ok(w.stuck.join() === 'signed in, but not ready', 'WhatsApp start: signed in but never ready is reported – once');
+  w = mkW(); w.emit('authenticated'); w.emit('ready'); w.fire(); ok(w.stuck.length === 0 && w.live().length === 0, 'WhatsApp start: a start that gets ready is left alone');
+  w = mkW(); w.emit('qr'); ok(w.live().length === 0, 'WhatsApp start: a QR on the screen waits for a person without a limit');
+  w.emit('qr'); w.emit('authenticated'); w.fire(); ok(w.stuck.join() === 'signed in, but not ready', 'WhatsApp start: after the QR was scanned the wait for "ready" counts again');
+  // failed starts in a row → a longer pause
+  ok([0, 1, 2, 3, 4, 9, -1, 'x'].map(W.backoffSeconds).join() === '0,0,120,300,900,900,0,0', 'WhatsApp start: the pause before the next start grows with failed starts in a row (0, 0, 2, 5, 15 min)');
+  const tmp = path.join(fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'wa-start-')), 'wa-start.json');
+  ok(W.readStuck(tmp) === 0 && W.writeStuck(tmp, 3) && W.readStuck(tmp) === 3 && W.readStuck(tmp, Date.now() + W.START.staleMs + 1000) === 0 && W.writeStuck(tmp, 0) && W.readStuck(tmp) === 0, 'WhatsApp start: the count of failed starts is kept between starts, forgotten after 6 hours, and cleared');
+  fs.writeFileSync(tmp, 'not json'); ok(W.readStuck(tmp) === 0, 'WhatsApp start: a damaged count file counts as none');
+  fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
+  // wired into the link
+  ok(/import \{ retryAttach, watchStart, readStuck, writeStuck, backoffSeconds \} from '\.\/wa-start\.mjs';/.test(wb) && /retryAttach\(client, \{ log, sleep \}\);/.test(wb), 'WhatsApp start: the link uses the retry');
+  ok(wb.indexOf('watchStart(client, { onStuck: stuckStart });') > wb.indexOf('await sleep(pauseS * 1000)') && wb.indexOf('watchStart(client, { onStuck: stuckStart });') < wb.indexOf('client.initialize()'), 'WhatsApp start: the watchdog starts after the pause and before WhatsApp Web is opened');
+  const ss = wb.slice(wb.indexOf('async function stuckStart'), wb.indexOf('retryAttach(client'));
+  ok(/if \(restarting\) return; restarting = true;/.test(ss) && /writeStuck\(STUCK_FILE, n\)/.test(ss) && /S\.state = 'error'; S\.detail = `WhatsApp Web did not finish starting/.test(ss) && /await report\(\);/.test(ss) && /process\.exit\(7\);/.test(ss), 'WhatsApp start: a start that does not finish is counted, shown in Sarwa Chronic and started afresh');
+  ok(/log\('ready as the team number ending '[^\n]*writeStuck\(STUCK_FILE, 0\);/.test(wb) && /next try at \$\{cairo\(Date\.now\(\) \+ pauseS \* 1000\)\}/.test(wb), 'WhatsApp start: "ready" clears the count; a pause says when the next try is');
+  ok(/'wa-bridge\.mjs', 'wa-start\.mjs', 'Start-WaBridge\.ps1'/.test(inst), 'WhatsApp start: the installer copies the new file');
+  const ws = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-start.mjs'), 'utf8');
+  ok(!/sendMessage|getChats|wa_next|wa_result|fetch\(/.test(ws), 'WhatsApp start: the start guard sends and reads nothing');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

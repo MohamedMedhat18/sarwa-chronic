@@ -8,7 +8,7 @@ param([Parameter(Mandatory)] [string] $SupabaseUrl)
 $ErrorActionPreference = 'Stop'
 $base = Join-Path $env:LOCALAPPDATA 'ChronicPortalBridge'; $app = Join-Path $base 'wa'
 New-Item -ItemType Directory -Force $app | Out-Null
-foreach ($f in 'wa-bridge.mjs', 'Start-WaBridge.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $app $f) -Force }
+foreach ($f in 'wa-bridge.mjs', 'wa-start.mjs', 'Start-WaBridge.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $app $f) -Force }
 # the Sarwa Life picture cards on top of the member messages
 New-Item -ItemType Directory -Force (Join-Path $app 'cards') | Out-Null; Copy-Item (Join-Path $PSScriptRoot 'cards\*.png') (Join-Path $app 'cards') -Force
 if (-not (Test-Path (Join-Path $app 'node_modules\whatsapp-web.js'))) {

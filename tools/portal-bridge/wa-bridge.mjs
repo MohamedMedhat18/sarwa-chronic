@@ -22,6 +22,7 @@ import pkg from 'whatsapp-web.js';
 import { join, dirname } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { retryAttach, watchStart, readStuck, writeStuck, backoffSeconds } from './wa-start.mjs';
 
 const { Client, LocalAuth, MessageMedia, Poll } = pkg;
 const env = process.env;
@@ -83,7 +84,7 @@ client.on('authenticated', () => { S.detail = 'linked – loading chats'; log('l
 client.on('auth_failure', async (m) => { S.state = 'error'; S.detail = 'WhatsApp refused the saved link (' + safe(m) + ') – scan a new QR'; log(S.detail); await report(); });
 client.on('ready', async () => {
   const w = client.info && client.info.wid ? client.info.wid.user : ''; S.phone = /^20\d{10}$/.test(w) ? '0' + w.slice(2) : w; S.name = (client.info && client.info.pushname) || '';
-  S.state = 'ready'; S.qr = ''; S.detail = ''; log('ready as the team number ending ' + String(S.phone).slice(-3));
+  S.state = 'ready'; S.qr = ''; S.detail = ''; log('ready as the team number ending ' + String(S.phone).slice(-3)); writeStuck(STUCK_FILE, 0);
   await refreshGroups(); await report();
 });
 client.on('disconnected', async (reason) => { S.state = 'stopped'; S.detail = 'WhatsApp disconnected this device (' + safe(reason) + ')'; log(S.detail); await report(); process.exit(5); });
@@ -102,6 +103,19 @@ const groupsSoon = () => { S.groupsSoon = true; };
 client.on('group_join', groupsSoon); client.on('group_leave', groupsSoon); client.on('group_update', groupsSoon);
 // WhatsApp Web's page died: tell Sarwa Chronic, close Chrome cleanly, exit 6 – the launcher starts a fresh one (same saved link)
 let restarting = false;
+// 7 Dec 2026: a start that signs in and never gets ready (5 of 8 starts that day – see wa-start.mjs). The library's listener set-up
+// is tried again when it stops with an error; a start that still does not finish is reported, counted (wa-start.json) and
+// started afresh (exit 7) – with a longer pause each time, so WhatsApp Web is not reloaded every minute.
+const STUCK_FILE = join(DATA, 'wa-start.json');
+const cairo = (ms) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit' });
+async function stuckStart(why) {
+  if (restarting) return; restarting = true;
+  const n = readStuck(STUCK_FILE) + 1; writeStuck(STUCK_FILE, n);
+  S.state = 'error'; S.detail = `WhatsApp Web did not finish starting (${why}) – restarting the link` + (n > 1 ? ` (${n} starts in a row)` : ''); log(S.detail); await report();
+  await Promise.race([client.destroy().catch(() => { }), sleep(15000)]);
+  process.exit(7);
+}
+retryAttach(client, { log, sleep });
 async function restart(where) {
   if (restarting) return; restarting = true;
   S.state = 'error'; S.detail = 'WhatsApp Web reloaded (' + where + ') – restarting the link'; log(S.detail); await report();
@@ -209,6 +223,12 @@ setInterval(async () => {
   report();
 }, BEAT_MS);
 
+const failedStarts = readStuck(STUCK_FILE), pauseS = backoffSeconds(failedStarts);
+if (pauseS) {
+  S.state = 'error'; S.detail = `WhatsApp Web did not finish starting ${failedStarts} times in a row – next try at ${cairo(Date.now() + pauseS * 1000)} (Cairo time)`; log(S.detail); await report();
+  await sleep(pauseS * 1000); S.state = 'starting'; S.detail = '';
+}
+watchStart(client, { onStuck: stuckStart });
 log('starting WhatsApp (team number) with Chrome', HEADLESS ? '(hidden)' : '(window)');
 await report();
 client.initialize().catch(async (e) => { S.state = 'error'; S.detail = 'could not start WhatsApp Web: ' + safe(e.message); log(S.detail); await report(); process.exit(5); });
