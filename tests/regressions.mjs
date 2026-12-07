@@ -1087,4 +1087,96 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!R.rtfHtmlOk('<p>' + en + '</p><p dir=rtl>' + ar.replace(/[؀-ۿ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x600 + 0xC0)) + '</p>', en + '\r\n\r\n' + ar), 'Arabic read with the wrong code page (unreadable letters) is caught: the email keeps the text view');
   ok(R.rtfHtmlOk('<p>' + [...ar].map((c) => (c === ' ' ? ' ' : '&#' + c.codePointAt(0) + ';')).join('') + '</p>', ar), 'Arabic written as numbered entities in the HTML is the same text');
 }
+// ---- 7 Dec 2026, CHR-001983 / portal request 38861: answered here (Approved), still Pending on the portal ----
+// The decision was saved on the email ticket, the portal got only a Message from the portal ticket, and that ticket was merged
+// while the Message was still on its way: the email ticket stayed "already on its way to the portal" and took no decision.
+{
+  const P = load(app, ['PORTAL_FINAL', 'portalBusy', 'PORTAL_DEC', 'portalUnposted', 'portalTwin', 'portalFollowMerge', 'LETTER_RX', 'isDecisionLetter']);
+  // the same order of events as the real case (test numbers)
+  const mk = () => {
+    const A = { no: 'CHR-900984', source: 'portal', member: '99999999', status: 'Open', created: '2026-12-06T18:11:00Z', portal: { requestId: '90001', statusCode: 3, statusName: 'Pending' }, portalSync: { jobId: 'pd_test1', state: 'retrying', decision: 'Message' } };
+    const B = { no: 'CHR-900983', source: 'email', member: '99999999', status: 'Resolved', decision: 'Approved', created: '2026-12-06T18:09:00Z' };
+    // the merge, as applyEv does it: the request and the state of that moment go to the ticket it is merged into
+    A.mergedInto = B.no; A.status = 'Closed'; B.portal = { ...A.portal }; B.portalLinked = true; B.portalSync = { ...A.portalSync };
+    return { A, B, T: new Map([[A.no, A], [B.no, B]]) };
+  };
+  const sent = { jobId: 'pd_test1', status: 'sent', statusCode: 3, statusName: 'Pending' };
+  const end = (A, d, st) => { A.portalSync = { ...A.portalSync, state: st, at: 'x' }; if (d.status === 'sent' && d.statusName) A.portal = { ...A.portal, statusCode: d.statusCode, statusName: d.statusName }; };
+  {
+    const { A, B, T } = mk();
+    ok(P.portalBusy(B), 'after the merge the email ticket shows the reply on its way (as before)');
+    end(A, sent, 'sent');   // the portal confirms – the event is written on the MERGED ticket
+    ok(P.portalBusy(B), 'the real fault: the confirmation on the merged ticket did not reach the ticket it was merged into');
+    P.portalFollowMerge(T, A, sent);
+    ok(!P.portalBusy(B) && B.portalSync.state === 'sent', 'now it does: the ticket is no longer "already on its way to the portal"');
+    ok(P.portalUnposted(B), 'and it is flagged: decision Approved here, the request still Pending on the portal');
+  }
+  {
+    const { A, B, T } = mk(); const ok5 = { jobId: 'pd_test1', status: 'sent', statusCode: 5, statusName: 'Approved' };
+    end(A, ok5, 'sent'); P.portalFollowMerge(T, A, ok5);
+    ok(B.portal.statusCode === 5 && B.portal.statusName === 'Approved' && !P.portalUnposted(B), 'a decision confirmed on the merged ticket: the portal status reaches the ticket it went into – nothing to flag');
+  }
+  {
+    const { A, B, T } = mk(); const dead = { jobId: 'pd_test1', status: 'dead', error: 'not confirmed' };
+    end(A, dead, 'dead'); P.portalFollowMerge(T, A, dead);
+    ok(B.portalSync.state === 'dead' && !P.portalBusy(B), 'a failure on the merged ticket reaches it too (Sync failed, not "on its way")');
+  }
+  {
+    const { A, B, T } = mk(); B.portalSync = { jobId: 'pd_other', state: 'queued', decision: 'Approved' };
+    end(A, sent, 'sent'); P.portalFollowMerge(T, A, sent);
+    ok(B.portalSync.jobId === 'pd_other' && B.portalSync.state === 'queued', 'a newer reply of the ticket itself is never overwritten by an older one of the merged ticket');
+  }
+  {
+    const { A, B, T } = mk(); const C = { no: 'CHR-900980', status: 'Resolved', decision: 'Approved', portal: { ...A.portal }, portalSync: { ...A.portalSync } }; B.mergedInto = C.no; T.set(C.no, C);
+    end(A, sent, 'sent'); P.portalFollowMerge(T, A, sent);
+    ok(C.portalSync.state === 'sent' && B.portalSync.state === 'sent', 'merged twice: every ticket in the chain is told');
+    const loop = { no: 'L1', mergedInto: 'L1', portalSync: { jobId: 'j', state: 'sent' }, portal: { requestId: '1' } }; P.portalFollowMerge(new Map([['L1', loop]]), loop, { jobId: 'j', status: 'sent' });
+    ok(true, 'a ticket merged into itself does not hang');
+  }
+  ok(/portalFollowMerge\(S\.tickets, t, d\)/.test(grab(app, 'applyEv')), 'the portal answer follows the merge when the events are applied');
+  // what is flagged, and what is not
+  const U = (o = {}) => ({ no: 'CHR-900001', status: 'Resolved', decision: 'Approved', portal: { requestId: '90002', statusCode: 3, statusName: 'Pending' }, portalSync: { jobId: 'j1', state: 'sent', decision: 'Message' }, ...o });
+  ok(P.portalUnposted(U()), 'answered + Approved here, Pending on the portal, only a Message confirmed: flagged');
+  ok(P.portalUnposted(U({ status: 'Closed', decision: 'Rejected', portalSync: null })), 'closed + Rejected here, never sent to the portal: flagged');
+  ok(P.portalUnposted(U({ decision: 'Partially approved', portal: { requestId: '9', statusCode: 6, statusName: 'Partially Approved Pending' } })), 'Partially approved here, still waiting on the portal: flagged');
+  for (const st of ['queued', 'sending', 'retrying']) ok(!P.portalUnposted(U({ portalSync: { jobId: 'j2', state: st, decision: 'Approved' } })), 'a decision on its way (' + st + ') is not flagged');
+  for (const st of ['conflict', 'error', 'dead']) ok(!P.portalUnposted(U({ portalSync: { jobId: 'j2', state: st, decision: 'Approved' } })), 'a failed decision (' + st + ') stays under Sync failed, not here');
+  for (const c of [4, 5, 7, 8]) ok(!P.portalUnposted(U({ portal: { requestId: '9', statusCode: c, statusName: 'x' } })), 'decided on the portal (status ' + c + '): not flagged');
+  ok(!P.portalUnposted(U({ status: 'Open' })) && !P.portalUnposted(U({ status: 'Pending' })), 'a ticket still being worked on is not flagged');
+  ok(!P.portalUnposted(U({ decision: 'Pending' })) && !P.portalUnposted(U({ decision: '' })), 'no final decision: not flagged');
+  ok(!P.portalUnposted(U({ mergedInto: 'CHR-900002' })) && !P.portalUnposted(U({ mcc: { requestNo: 'MCC-2026-00001' } })) && !P.portalUnposted(U({ portal: null })) && !P.portalUnposted(null), 'merged tickets, Call Center requests and tickets without a portal request are not flagged');
+  ok(!P.portalUnposted(U({ portalAck: { decision: 'Approved', statusCode: 3, note: 'checked' } })), 'a supervisor left it as it is (with a note): not flagged again');
+  ok(P.portalUnposted(U({ decision: 'Rejected', portalAck: { decision: 'Approved', statusCode: 3 } })) && P.portalUnposted(U({ portal: { requestId: '9', statusCode: 6, statusName: 'x' }, portalAck: { decision: 'Approved', statusCode: 3 } })), '…but a later change of the decision or of the portal status is flagged again');
+  ok(!P.portalUnposted(U({ portalSync: { jobId: 'j3', state: 'resolved', decision: 'Approved' } })) && P.portalUnposted(U({ portalSync: { jobId: 'j3', state: 'resolved', decision: 'Message' } })), 'a failed decision somebody checked and cleared is not flagged; a cleared message does not hide it');
+  // the same member's open portal request in another ticket (warned before a decision is saved on the email ticket)
+  const mail = { no: 'CHR-900010', member: '99999999', created: '2026-12-06T18:09:00Z' };
+  const pt = (no, o = {}) => ({ no, member: '99999999', created: '2026-12-06T18:11:00Z', portal: { requestId: 'r' + no, statusCode: 3, statusName: 'Pending' }, ...o });
+  ok(P.portalTwin(mail, [mail, pt('CHR-900011')]).no === 'CHR-900011', 'the same member has a Pending portal request in another ticket: found');
+  ok(P.portalTwin(mail, [mail, pt('CHR-900011'), pt('CHR-900012', { created: '2026-12-07T08:00:00Z' })]).no === 'CHR-900012', 'two of them: the newest');
+  ok(P.portalTwin(mail, [mail, pt('CHR-900011', { member: '88888888' }), pt('CHR-900012', { mergedInto: 'CHR-900001' }), pt('CHR-900013', { portal: { requestId: '5', statusCode: 5 } }), pt('CHR-900014', { mcc: {} }), { no: 'CHR-900015', member: '99999999' }]) === null, 'another member, a merged ticket, a decided request, a Call Center request, an email ticket: none of them');
+  ok(P.portalTwin({ ...mail, member: '' }, [pt('CHR-900011', { member: '' })]) === null && P.portalTwin({ ...mail, portal: { requestId: '7' } }, [pt('CHR-900011')]) === null, 'no card number, or the ticket already has its own portal request: no warning');
+  // the decision letter
+  ok(P.isDecisionLetter(String(letter)) && P.isDecisionLetter('Greetings, … please note that after the medical review the decision is as follows: 1- Approved medications TESTMED A'), 'the validation letter (Arabic and English) is recognised as a decision');
+  ok(!P.isDecisionLetter('… after the medical review the decision is as follows: 1- Missing requirements Kindly send …') && !P.isDecisionLetter('… تم اتخاذ القرار التالي: أولاً: المتطلبات الناقصة …بعد المراجعة الطبية تم اتخاذ القرار التالي') && !P.isDecisionLetter('Kindly send the lab results') && !P.isDecisionLetter(''), 'a letter that asks for documents, or an ordinary message, is not: it goes as a message as before');
+  const de = grab(app, 'decisionEmail');
+  ok(P.LETTER_RX.source.split('|').every((x) => de.includes(x)) && de.includes('Missing requirements') && de.includes('المتطلبات الناقصة'), 'the words checked are the ones the letter is written with');
+  // where it is asked / shown
+  const pa = grab(app, 'portalLetterAsk');
+  ok((app.match(/portalLetterAsk\(t, /g) || []).length === 3 && /!B\.inline\.length && portalLetterAsk\(t, htmlToPlain\(body\)/.test(app) && /chPortal && !B\.inline\.length && portalLetterAsk\(t, mPlain/.test(app), 'the reply box asks before a decision letter goes to the portal as a message (portal ticket, and email + portal ticket)');
+  ok(/portalBusy\(t\)/.test(pa) && /PORTAL_FINAL\.includes/.test(pa) && /confirm\(/.test(pa) && /portalDecisionDialog\(t, d, '', \{ text,/.test(pa), 'it is only asked when a decision can go, and the Decision dialog gets the letter as its text');
+  const pd = grab(app, 'portalDecisionDialog');
+  ok(/if \(opts\.text\) \{ msg\.value = opts\.text; edited = true; \}/.test(pd) && /const files = \(opts\.files \|\| \[\]\)\.slice\(\)/.test(pd) && /opts\.mail \|\| mailTarget\(t\)/.test(pd) && /opts\.html && own === String\(opts\.text \|\| ''\)\.trim\(\) \? opts\.html/.test(pd), 'the Decision dialog takes the letter, its files, its recipients and its formatted email from the reply box');
+  const dd = grab(app, 'decisionDialog');
+  ok(/const twin = portalTwin\(t, DB\.tickets\.values\(\)\)/.test(dd) && /emit\('merge', twin\.no, \{ into: t\.no \}\)/.test(dd) && /Save here only/.test(dd) && /portalDecisionDialog\(g, d, preset, \{ cardOk: true/.test(dd), 'a decision on an email ticket warns about the member\'s open portal request and offers to merge and decide once');
+  ok(/portalUnposted\(g\) && confirm\(/.test(grab(app, 'mergeDialog')), 'after a merge, a decision that is not on the portal is asked about at once');
+  const pp = grab(app, 'portalPanel');
+  ok(/const unposted = portalUnposted\(t\)/.test(pp) && /unposted \? portalUnpostedBox\(t\) :/.test(pp), 'the portal panel of the ticket says it');
+  const ub = grab(app, 'portalUnpostedBox');
+  ok(/portalPostSaved\(t\)/.test(ub) && /canClose\(\) \?/.test(ub) && /portalAckUnposted/.test(ub), 'one button posts the saved decision; only a supervisor can leave it as it is');
+  const ack = grab(app, 'portalAckUnposted');
+  ok(/note\.length < 3/.test(ack) && /_portalAck: \{/.test(ack) && /emit\('note'/.test(ack), '"Leave as it is" needs a note and is kept in the ticket history');
+  ok(!/queuePortal|portalCall|emit\(/.test(grab(app, 'portalPostSaved')) && /portalDecisionDialog\(t, t\.decision/.test(grab(app, 'portalPostSaved')), 'posting opens the decision for the agent to check – nothing is sent by itself');
+  ok(/portalundone: \{ label: 'Portal – decision not on the portal'[^\n]*f: t => portalUnposted\(t\) \}/.test(app) && /ifN\('portalundone', 'Decision not on the portal'/.test(app), 'a list and a sidebar counter show every such ticket');
+  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
