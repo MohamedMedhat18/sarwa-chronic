@@ -176,18 +176,26 @@ async function main(argv) {
   }
   // how to reach the mail server: by its name, or – where the company's inner name service gives an address this PC cannot
   // reach – by the address the public name service gives for the same name
-  async function routes() {
-    try { const r = readJson(ROUTEF); if (r.host === HOST && Date.now() - Date.parse(r.at) < 15 * 60000) return [r.resolve]; } catch { }
-    const list = [''];
+  async function routes(all) {
+    let last = null;
+    try { const r = readJson(ROUTEF); if (r.host === HOST) { last = r.resolve; if (!all && Date.now() - Date.parse(r.at) < 15 * 60000) return [r.resolve]; } } catch { }
+    const list = last === null || last === '' ? [''] : [last, ''];   // the way that worked last time stays the first one tried
     for (const s of ['1.1.1.1', '8.8.8.8']) { try { const rs = new Resolver({ timeout: 3000, tries: 1 }); rs.setServers([s]); for (const ip of await rs.resolve4(HOST)) { const v = `${HOST}:443:${ip}`; if (!list.includes(v)) list.push(v); } } catch { } }
     return list;
   }
   async function ews(body, timeoutS = 120) {
     let r = null;
-    if (route === null) { for (const via of await routes()) { r = await post(body, timeoutS, via); if (r.code !== '000') { route = via; try { writeFileSync(ROUTEF, JSON.stringify({ host: HOST, at: new Date().toISOString(), resolve: via })); } catch { } break; } }
-      if (route === null) { try { unlinkSync(ROUTEF); } catch { } throw new Error(WEB_DOWN + 'the mail server cannot be reached (network?)'); } }
+    if (route === null) {
+      // 8 Dec 2026 (c): at 11:59 one connection failed and the whole round was called "mail server down". Now the way that worked
+      // last is tried, then every way, then every way once more after a short wait - only then is the round given up.
+      // (the first request of a run only reads; a request that sends is never repeated)
+      for (let pass = 0; pass < 3 && route === null; pass++) {
+        if (pass) await new Promise((res) => setTimeout(res, 3000));
+        for (const via of await routes(pass > 0)) { r = await post(body, timeoutS, via); if (r.code !== '000') { route = via; try { writeFileSync(ROUTEF, JSON.stringify({ host: HOST, at: new Date().toISOString(), resolve: via })); } catch { } break; } }
+      }
+      if (route === null) throw new Error(WEB_DOWN + 'the mail server cannot be reached (network?)'); }
     else r = await post(body, timeoutS, route);
-    if (r.code === '000') { try { unlinkSync(ROUTEF); } catch { } throw new Error(WEB_DOWN + 'no answer from the mail server'); }
+    if (r.code === '000') throw new Error(WEB_DOWN + 'no answer from the mail server');
     if (r.code === '401' || r.code === '403') throw new Error(WEB_DOWN + `the mail server refused the Windows sign-in of this PC (${r.code})`);
     const x = parseXml(r.text); const f = all(x, 'Fault')[0];
     if (f) throw new Error('web mail: ' + (tx(f, 'faultstring') || 'fault').replace(/\s+/g, ' ').slice(0, 300));

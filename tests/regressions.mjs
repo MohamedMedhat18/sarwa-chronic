@@ -1409,4 +1409,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(a > 0 && a < b && b < c && c < d && src.indexOf("if (DRY) { console.log('DRY RUN: nothing was saved") < d, 'web link: what was read is written down before the helpdesk is asked for replies (a helpdesk hiccup no longer makes it fetch the same emails every round), and a look-only run still writes nothing');
 }
 
+// ---- 8 Dec 2026 (d): WEB ONLY – with both directions on the direct link, Outlook is never started ----
+{
+  const src = fs.readFileSync(path.join(root, 'tools/mail-bridge/mail-web.mjs'), 'utf8'), loop = fs.readFileSync(path.join(root, 'tools/mail-bridge/Chronic-Bridge-Loop.ps1'), 'utf8');
+  ok(/if \(\$left -eq 'all' -and \(Send-ByWeb\)\) \{[^\n]*\n\s*\$left = 'webdown'; \$script:via = 'web'/.test(loop) && /elseif \(\$left -eq 'webdown'\) \{[^\n]*Send-Health \$null @\{ state = \$\(if \(\$down -ge 60\) \{ 'run_stuck' \} else \{ 'ok' \}\)/.test(loop), 'mail loop (web only): a round the mail server did not answer is tried again in 20 s and the helpdesk is told – Outlook is not started');
+  // the only places that start the Outlook script: the admin chose Outlook, or the mail server refuses this user as sender
+  const starts = loop.split("Start-Process -FilePath 'powershell.exe' -ArgumentList $olArgs").length - 1, guard = loop.indexOf("elseif ($left -eq 'webdown')"), start = loop.indexOf("Start-Process -FilePath 'powershell.exe' -ArgumentList $olArgs");
+  ok(starts === 1 && guard > 0 && guard < start && /elseif \(\$left -eq 'webdown'\) \{[^\n]*\}\r?\n\s*elseif \(\$run -or \$left -ne 'none'\) \{/.test(loop), 'mail loop (web only): the web-down branch comes before the one place that starts the Outlook script');
+  ok(/function Send-ByWeb \{ return \(Use-Web\) -and \(\$script:mode\.send -eq 'web'\) -and \(-not \$script:sendDenied\) \}/.test(loop), 'mail loop: Outlook still sends the replies when the mail server refuses this Windows user as sender (the only route then)');
+  ok(/async function routes\(all\) \{/.test(src) && /const list = last === null \|\| last === '' \? \[''\] : \[last, ''\];/.test(src) && /for \(let pass = 0; pass < 3 && route === null; pass\+\+\) \{/.test(src) && /for \(const via of await routes\(pass > 0\)\)/.test(src), 'web link: the way that worked last is tried first, then every way, three passes – one failed connection is not "mail server down"');
+  ok(!/unlinkSync\(ROUTEF\)/.test(src), 'web link: the remembered way to the mail server is kept when a round fails');
+  // a request that sends is never repeated: the retry passes are only in the first request of a run (a read), SendItem goes once
+  const sendAt = src.lastIndexOf('<m:SendItem SaveItemToFolder="true">'), jrAt = src.lastIndexOf('jr[id] = new Date().toISOString(); saveJournal();', sendAt);
+  ok(sendAt > 0 && jrAt > 0 && jrAt < sendAt && (src.split('<m:SendItem ').length - 1) === 2 && /else r = await post\(body, timeoutS, route\);\r?\n\s*if \(r\.code === '000'\) throw new Error\(WEB_DOWN \+ 'no answer from the mail server'\);/.test(src), 'web link: a request after the first one is posted once – a send is never repeated; the journal is written before it');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

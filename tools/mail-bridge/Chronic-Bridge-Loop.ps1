@@ -20,6 +20,10 @@
   8 Dec 2026 (b): with emails in = direct link, the emails never wait for Outlook. A send that waits on Outlook's security
   question is not waited for: the following rounds go on reading the mailbox through the direct link (told not to send, so
   nothing is sent twice) while the helpdesk shows why the replies wait.
+  8 Dec 2026 (c): WEB ONLY. With emails in = direct link AND replies = direct link, Outlook is never started - not even when
+  the mail server cannot be reached for a moment (that brought Outlook and its question back at 11:59). Such a round is simply
+  tried again 20 seconds later and the helpdesk is told. Outlook is used only when the admin chose it, or when the mail server
+  refuses this Windows user as sender of the mailbox (then only for the replies).
 #>
 param([int]$EverySeconds = 20, [switch]$Check)   # -Check: print what the watch sees now, then stop (read only)
 $ErrorActionPreference = 'Continue'
@@ -83,7 +87,7 @@ $node      = Join-Path $env:LOCALAPPDATA 'ChronicPortalBridge\node\node.exe'
 $modeFile  = Join-Path $Home2 'mail-mode.json'
 $script:mode = @{ intake = 'outlook'; send = 'outlook' }
 try { $m0 = [IO.File]::ReadAllText($modeFile, $Utf8) | ConvertFrom-Json; if ($m0.intake -eq 'web') { $script:mode.intake = 'web'; if ($m0.send -eq 'web') { $script:mode.send = 'web' } } } catch { }
-$script:via = 'outlook'; $script:webNote = ''; $script:webFails = 0; $script:sendDenied = $false
+$script:via = 'outlook'; $script:webNote = ''; $script:webFails = 0; $script:sendDenied = $false; $script:webDownAt = $null
 function Use-Web { return ($script:mode.intake -eq 'web') -and (Test-Path $webScript) -and (Test-Path $node) }
 function Send-ByWeb { return (Use-Web) -and ($script:mode.send -eq 'web') -and (-not $script:sendDenied) }
 function Set-Mode($m) {   # the admin's choice, as the helpdesk answered it
@@ -151,12 +155,21 @@ try {
       $run = if ($busy) { Get-Process -Id $busy.ProcessId -ErrorAction SilentlyContinue } else { $null }
       # the direct link first (when the admin switched it on); Outlook only for what is left to it this round
       $left = 'all'
-      if (-not $run) { if (Use-Web) { $left = Invoke-WebRound } else { $script:via = 'outlook'; $script:webNote = $(if ($script:mode.intake -eq 'web') { 'the direct link is not installed on this PC' } else { '' }) } }
+      if (-not $run) {
+        if (Use-Web) {
+          $left = Invoke-WebRound
+          if ($left -eq 'all' -and (Send-ByWeb)) {   # web only: Outlook is not started; this round is tried again in 20 seconds
+            $left = 'webdown'; $script:via = 'web'; if (-not $script:webDownAt) { $script:webDownAt = Get-Date }
+            $script:webNote = 'the mail server could not be reached from this PC - trying again every 20 seconds (Outlook is not used)'
+          } else { $script:webDownAt = $null }
+        } else { $script:via = 'outlook'; $script:webNote = $(if ($script:mode.intake -eq 'web') { 'the direct link is not installed on this PC' } else { '' }) }
+      }
       elseif ((Use-Web) -and (($busy.CommandLine -match '-SendOnly') -or ((Get-Date) - $run.StartTime).TotalSeconds -gt 120)) {
         # Outlook is still busy (a send waiting for an answer at this PC, or a run that hangs): the emails do not wait with it
         $null = Invoke-WebRound -IntakeOnly; $left = 'watch'
       }
       if ($left -eq 'watch') { Send-Health $run }
+      elseif ($left -eq 'webdown') { $down = [int]((Get-Date) - $script:webDownAt).TotalSeconds; Send-Health $null @{ state = $(if ($down -ge 60) { 'run_stuck' } else { 'ok' }); detail = $(if ($down -ge 60) { $script:webNote } else { '' }); run_secs = $down } }
       elseif ($run -or $left -ne 'none') {
         if (-not $run) {
           $olArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$script`"", '-OverlapMinutes', '10'); if ($left -eq 'send') { $olArgs += '-SendOnly' }
