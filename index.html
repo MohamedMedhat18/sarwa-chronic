@@ -1285,9 +1285,9 @@ function applyEv(S, e) {
       for (const a of d.atts || []) {
         const i = e.type === 'att.fix' ? m.atts.findIndex(x => x.failed && x.name === a.name) : -1;
         if (i >= 0) m.atts[i] = a; else if (!m.atts.some(x => x.path && x.path === a.path)) m.atts.push(a);
-        if (m.attCheck && m.attCheck.missing) { const mi = m.attCheck.missing.findIndex(x => String(x.name).toLowerCase() === String(a.name).toLowerCase()); if (mi >= 0) m.attCheck = { ...m.attCheck, missing: m.attCheck.missing.filter((_, j) => j !== mi) }; }
+        if (m.attCheck && m.attCheck.missing) { const mi = m.attCheck.missing.findIndex(x => attKey(x.name) === attKey(a.name)); if (mi >= 0) m.attCheck = { ...m.attCheck, missing: m.attCheck.missing.filter((_, j) => j !== mi) }; }
       }
-      t.timeline.push({ ts: e.ts, by: e.by, text: (e.type === 'att.fix' ? 'Attachment saved again: ' : 'Attachment recovered from Outlook: ') + (d.atts || []).map(a => a.name).join(', ') });
+      t.timeline.push({ ts: e.ts, by: e.by, text: (e.type === 'att.fix' ? 'Attachment saved again: ' : d.source === 'retry' ? 'Attachment loaded again from the email: ' : 'Attachment recovered from Outlook: ') + (d.atts || []).map(a => a.name).join(', ') });
       t.updated = e.ts; break;
     }
     case 'msg.recips': { if (!t) return; const m = t.msgs.find(x => x.kind === 'in' && ((d.mid && normMid(x.mid) === normMid(d.mid)) || (d.key && x.key === d.key))); if (m) { if (d.to) m.to = d.to; if (d.cc != null) m.cc = d.cc; } break; }
@@ -1797,12 +1797,16 @@ const CLOUD_LINK = /https?:\/\/[^\s"'<>()]*(?:sharepoint\.com|1drv\.ms|onedrive\
 function cloudLinks(text, html) { return [...new Set((String(text || '') + ' ' + String(html || '').replace(/&amp;/g, '&')).match(CLOUD_LINK) || [])].map(u => u.replace(/[.,;]+$/, '')).slice(0, 10); }
 // automatic check after every import: the attachments Outlook lists for the email (sent by the Outlook PC) vs the files saved.
 // Attached emails (.msg / .eml) are opened as forwarded emails, so they are not counted.
+// 8 Dec 2026 (c): ONE way to compare two attachment names. The mail server gives a name exactly as the sender typed it (two
+// spaces in a row, a space at the end, invisible direction marks in Arabic names); the saved file has it tidied (one space). They
+// were compared letter by letter, so a file that WAS saved showed "Attachment missing". Spaces and invisible marks do not count.
+function attKey(n) { return String(n || '').normalize('NFC').replace(/[\s\p{Cf}]+/gu, '').toLowerCase(); }
 function attCheckOf(meta, saved) {
   const ol = Array.isArray(meta && meta.atts) ? meta.atts.filter(x => x && x.name && +x.type !== 5 && !/\.(msg|eml)$/i.test(x.name)) : null;
   if (!ol) return null;
-  const have = new Map(); for (const a of saved) if (!a.failed) { const k = String(a.name || '').toLowerCase(); have.set(k, (have.get(k) || 0) + 1); }
+  const have = new Map(); for (const a of saved) if (!a.failed) { const k = attKey(a.name); have.set(k, (have.get(k) || 0) + 1); }
   const missing = [];
-  for (const x of ol) { const k = String(x.name).toLowerCase(); if (have.get(k) > 0) have.set(k, have.get(k) - 1); else missing.push({ name: x.name, size: +x.size || 0, inline: !!x.inline }); }
+  for (const x of ol) { const k = attKey(x.name); if (have.get(k) > 0) have.set(k, have.get(k) - 1); else missing.push({ name: x.name, size: +x.size || 0, inline: !!x.inline }); }
   return { outlook: ol.length, saved: saved.filter(a => !a.failed).length, missing };
 }
 async function buildMsgIn(no, key, email, flat, atts, counted, meta) {
@@ -2093,7 +2097,7 @@ const VIEW_DEFS = {
   notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook – open the ticket and press Try again', f: t => replyFailed(t) },
   noreply: { label: 'Finished without a reply', desc: 'Answered or closed in the last 14 days although the last email on the ticket has no reply after it, and nobody said why. Open the ticket: reopen it to reply, or say why no reply email was needed', f: t => noReplyOpen(t) },
   recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open, answered or closed tickets. Send it again to them, or mark it reviewed; nothing is re-sent automatically', f: t => recipFlagged(t) },
-  attmiss: { label: 'Attachments missing', desc: 'An email has a file in Outlook that is not in the ticket, or a file that failed to save – open the ticket › Retry (the daily attachment check also recovers them from Outlook)', f: t => !t.mergedInto && openT(t) && attMissAt(t).length > 0 },
+  attmiss: { label: 'Attachments missing', desc: 'The original email has a file that is not in the ticket, or a file failed to save – open the ticket › Retry (nothing is deleted: the email is still in the Chronic mailbox)', f: t => !t.mergedInto && openT(t) && attMissAt(t).length > 0 },
   custresp: { label: 'Customer response', desc: 'Was pending (or closed) – the customer replied. Open, tagged customer_response, until an agent picks it up', f: t => !!t.custResp && openT(t) && !t.mergedInto },
   pendall: { label: 'Pending – all', desc: 'Every pending ticket (SLA paused)', f: t => !!pendingReasonOf(t) && !t.mergedInto },
   remind: { label: 'Pending – reminder due', desc: 'Waiting for the customer longer than the reminder rule – send the reminder (Reply All)', f: t => !t.mergedInto && /^remind/.test(pendingStage(t)) },
@@ -6882,7 +6886,16 @@ const recipFlagged = t => !!t && !t.mergedInto && recipMissAt(t).length > 0;
 function attProblems(m) {
   if (!m || m.kind !== 'in') return [];
   const out = (m.atts || []).filter(a => a.failed).map(a => ({ name: a.name, size: a.size, why: a.why || 'could not be saved', failed: true }));
-  for (const x of (m.attCheck && m.attCheck.missing) || []) if (!x.inline && !out.some(o => o.name === x.name)) out.push({ name: x.name, size: +x.size || 0, why: m.attCheck.why || 'in the email in Outlook, not saved in the ticket' });
+  // 8 Dec 2026 (c): a file listed as missing only because its name was written differently (see attKey) IS in the ticket – it is
+  // not shown as a problem. This also clears the warnings recorded before the fix; nothing in the ticket is changed. Each saved
+  // file answers for one listed file only, and two files with exactly the same name are still counted one by one.
+  const used = new Set(), have = (m.atts || []).filter(a => !a.failed);
+  for (const x of (m.attCheck && m.attCheck.missing) || []) {
+    if (x.inline) continue;
+    const k = attKey(x.name), lo = String(x.name).toLowerCase(), i = have.findIndex((a, j) => !used.has(j) && String(a.name || '').toLowerCase() !== lo && attKey(a.name) === k);
+    if (i >= 0) { used.add(i); continue; }
+    if (!out.some(o => attKey(o.name) === k)) out.push({ name: x.name, size: +x.size || 0, why: m.attCheck.why || 'in the original email, not saved in the ticket' });
+  }
   return out;
 }
 const attMissAt = t => t.msgs.filter(m => attProblems(m).length);
@@ -6891,7 +6904,7 @@ function attProblemBox(m, t) {
   return el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 10px 54px' },
     el('b', {}, '⚠ Attachment missing or failed to load: '), P.map(p => p.name + (p.size ? ' (' + fmtSize(p.size) + ')' : '') + ' – ' + p.why).join('; '),
     el('div', { style: 'margin-top:6px' }, m.key ? el('button', { class: 'btn sm', type: 'button', onclick: e => retryAtts(e.target, t, m) }, '↻ Retry – load it again from the email') : null,
-      el('span', { class: 'small muted', style: 'margin-left:8px' }, 'The daily attachment check also recovers it from Outlook. Nothing is deleted.')));
+      el('span', { class: 'small muted', style: 'margin-left:8px' }, 'Nothing is deleted – the email with its files is still in the Chronic mailbox.')));
 }
 // Retry: the original email (.msg kept in storage) is opened again and the missing files are saved from it
 async function retryAtts(btn, t, m) {
@@ -6902,7 +6915,7 @@ async function retryAtts(btn, t, m) {
     const all = flatten(email).atts.map(a => ({ ...a, ...classify(a) }));
     const want = attProblems(m); const fixed = [], added = [], still = [];
     for (const p of want) {
-      const a = all.find(x => String(x.name).toLowerCase() === String(p.name).toLowerCase() && !fixed.concat(added).some(y => y._src === x));
+      const a = all.find(x => attKey(x.name) === attKey(p.name) && !fixed.concat(added).some(y => y._src === x));
       if (!a) { still.push(p.name); continue; }
       const [rec] = await saveAtts(t.no, [a]); if (rec.failed || !rec.path) { still.push(p.name); continue; }
       (p.failed ? fixed : added).push({ ...rec, _src: a });
@@ -6910,7 +6923,7 @@ async function retryAtts(btn, t, m) {
     const strip = l => l.map(({ _src, ...r }) => r);
     if (fixed.length) await emit('att.fix', t.no, { msg: m.id, mid: m.mid || '', atts: strip(fixed) });
     if (added.length) await emit('att.add', t.no, { msg: m.id, mid: m.mid || '', atts: strip(added), source: 'retry' });
-    toast(fixed.length + added.length ? 'Saved: ' + fixed.concat(added).map(x => x.name).join(', ') + (still.length ? ' · still missing: ' + still.join(', ') : '') : 'Not in the saved email – the daily check takes it from Outlook (' + still.join(', ') + ')');
+    toast(fixed.length + added.length ? 'Saved: ' + fixed.concat(added).map(x => x.name).join(', ') + (still.length ? ' · still missing: ' + still.join(', ') : '') : 'Not in the saved email – it is still in the Chronic mailbox; tell the admin (' + still.join(', ') + ')');
   } catch (x) { toast('Retry failed: ' + x.message); }
   btn.disabled = false; btn.textContent = prev;
 }
@@ -10291,7 +10304,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-08b';
+const APP_VERSION = '2026-12-08c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

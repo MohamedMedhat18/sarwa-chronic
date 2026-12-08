@@ -1439,7 +1439,30 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const S = { processed: new Set(), ignored: new Map(), mids: new Set() }; const d = { key: 'inbox/x/a.msg', file: 'inbox/x/a.msg', mid: '<M@x.example>', why: 'set aside by A – Spam or advertising', setAsideBy: 'A' };
   ok(/case 'email\.ignored': S\.processed\.add\(d\.key\); if \(!d\.silent\) S\.ignored\.set\(d\.key, \{ \.\.\.d, ts: e\.ts \}\); if \(d\.mid\) S\.mids\.add\(String\(d\.mid\)\.toLowerCase\(\)\); break;/.test(app), 'fold: a set-aside email is handled, listed, and its message id is known (not imported again)');
   ok(/const \{ count: setAside \} = await db\.from\('events'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('type', 'email\.ignored'\)\.not\('d->>setAsideBy', 'is', null\)/.test(srv) && /email\(s\) set aside by a supervisor/.test(srv), 'daily health report: counts the emails set aside in the last 24 h');
-  ok(/const APP_VERSION = '2026-12-08b';/.test(app), 'version 2026-12-08b');
+  ok(/const APP_VERSION = '2026-12-08[b-z]';/.test(app), 'version 2026-12-08b or later');
+}
+
+// ---- 8 Dec 2026 (c): "Attachment missing" for a file that WAS saved – the mail server writes the name with two spaces, the saved file has one ----
+{
+  const src = app.slice(app.indexOf('function attKey(n) {'), app.indexOf('async function buildMsgIn(')) + '\n' + app.slice(app.indexOf('function attProblems(m) {'), app.indexOf('const attMissAt = '));
+  const { attKey, attCheckOf, attProblems } = new Function(src + '\nreturn { attKey, attCheckOf, attProblems };')();
+  const mark = String.fromCharCode(0x200F), nbsp = String.fromCharCode(0xA0);
+  ok(attKey('Scan  1 .JPEG') === attKey('scan 1.jpeg') && attKey(' a' + mark + nbsp + 'b.pdf ') === attKey('a b.pdf') && attKey('a.pdf') !== attKey('b.pdf'), 'attachment names: spaces and invisible marks do not count, different names stay different');
+  const chk = (exp, saved) => attCheckOf({ atts: exp.map(n => ({ name: n, size: 10 })) }, saved);
+  ok(chk(['x  y.jpeg', 'z .pdf'], [{ name: 'x y.jpeg' }, { name: 'z.pdf' }]).missing.length === 0, 'attachment check: a saved file whose name differs only by spaces is not "missing"');
+  ok(chk(['a.pdf', 'b.pdf'], [{ name: 'a.pdf' }]).missing.map(x => x.name).join() === 'b.pdf', 'attachment check: a file that really is not in the ticket is still reported');
+  ok(chk(['a.pdf', 'a.pdf'], [{ name: 'a.pdf' }]).missing.length === 1 && chk(['a.pdf'], [{ name: 'a.pdf', failed: true }]).missing.length === 1, 'attachment check: two files with one name are counted one by one; a file that failed to save does not count as saved');
+  // warnings recorded before the fix clear by themselves (nothing in the ticket is changed)
+  const m = (atts, missing) => ({ kind: 'in', atts, attCheck: { missing } });
+  ok(attProblems(m([{ name: 'x y.jpeg', path: 'p' }, { name: 'r.jpeg', path: 'q' }], [{ name: 'x  y.jpeg', size: 5 }, { name: 'r .jpeg', size: 6 }])).length === 0, 'ticket warning: a file recorded as missing only because of spaces in its name is not shown as a problem');
+  const real = attProblems(m([{ name: 'x y.jpeg', path: 'p' }], [{ name: 'other.pdf', size: 5 }]));
+  ok(real.length === 1 && real[0].name === 'other.pdf' && real[0].why === 'in the original email, not saved in the ticket', 'ticket warning: a file that really is missing is still shown');
+  ok(attProblems(m([{ name: 'a.pdf', path: 'p' }], [{ name: 'a.pdf', size: 5 }])).length === 1, 'ticket warning: the second of two files with exactly the same name is still shown');
+  ok(attProblems(m([{ name: 'x y.jpeg', path: 'p' }], [{ name: 'x  y.jpeg' }, { name: 'x   y.jpeg' }])).length === 1, 'ticket warning: one saved file answers for one listed file only');
+  ok(attProblems(m([{ name: 'x y.jpeg', failed: true, why: 'could not be saved' }], [{ name: 'x  y.jpeg' }])).length === 1 && attProblems(m([], [{ name: 'pic.png', inline: true }])).length === 0, 'ticket warning: a file that failed to save stays a problem (listed once); pictures inside the email text are not counted');
+  ok(/const mi = m\.attCheck\.missing\.findIndex\(x => attKey\(x\.name\) === attKey\(a\.name\)\);/.test(app) && /const a = all\.find\(x => attKey\(x\.name\) === attKey\(p\.name\) &&/.test(app), 'Retry and a recovered file use the same name comparison');
+  ok(!/daily attachment check also recovers|the daily check takes it from Outlook/.test(app), 'attachment warning: no promise of a daily Outlook check (mail is web only)');
+  ok(/const APP_VERSION = '2026-12-08c';/.test(app), 'version 2026-12-08c');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
