@@ -7218,7 +7218,7 @@ async function outboxWatch() {
   const { data: q5 } = await SB.from('outbox').select('id,ticket,created_at,sendAt:job->>sendAt').eq('status', 'queued').lt('created_at', since).limit(50);
   const data = (q5 || []).filter(x => !x.sendAt || Date.parse(x.sendAt) < Date.now() + CLOCK.off - 5 * 60000);   // a scheduled email is not stuck before its time
   // incoming: an email waiting more than 10 minutes to become a ticket, or one the importer marked done without filing it anywhere
-  const { data: mq } = await SB.from('mail_inbox').select('id,path,status,created_at,subject').or('status.eq.new,status.eq.claimed,status.eq.error').lt('created_at', since10).limit(50);
+  const { data: mq } = await SB.from('mail_inbox').select('id,path,status,created_at,subject,from_email,received_at,error').or('status.eq.new,status.eq.claimed,status.eq.error').lt('created_at', since10).limit(50);
   const { data: recent } = await SB.from('mail_inbox').select('path,subject').eq('status', 'done').gt('created_at', new Date(Date.now() + CLOCK.off - 2 * DAY).toISOString()).lt('created_at', since10).limit(1000);
   const lost = (recent || []).filter(r => !DB.processed.has(r.path));
   // the counts of the banner = the lists they open (the views' own rules – 1 Dec 2026)
@@ -7239,8 +7239,63 @@ async function outboxWatch() {
     missed.length ? el('a', { href: '#/tickets?view=recipmiss&expect=' + missed.length, style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
     undone.length ? el('a', { href: '#/tickets?view=portalundone&expect=' + undone.length, style: 'font-weight:600' }, '⚠ Portal: ' + undone.length + ' ticket(s) answered here with a decision, but still open on the portal – open › Post the decision') : null,
     attMiss.length ? el('a', { href: '#/tickets?view=attmiss&expect=' + attMiss.length, style: 'font-weight:600' }, '⚠ Attachments: ' + attMiss.length + ' open ticket(s) with a file missing or failed to load') : null,
-    waitIn.length ? el('span', {}, '⚠ ', el('b', {}, waitIn.length + ' email(s) not turned into tickets for 10+ min'), waitIn.some(x => x.status === 'error') ? ' (import error: ' + waitIn.filter(x => x.status === 'error').length + ')' : ' – keep this page open a minute; if it stays, tell the admin') : null,
+    // 8 Dec 2026 (b): the warning opens the list, where the email can be tried again or set aside (it used to be a text nobody could clear)
+    waitIn.length ? el('a', { href: '#', style: 'font-weight:600', onclick: e => { e.preventDefault(); mailWaitDialog(waitIn); } }, '⚠ ' + waitIn.length + ' email(s) not turned into tickets for 10+ min' + (waitIn.some(x => x.status === 'error') ? ' (import error: ' + waitIn.filter(x => x.status === 'error').length + ')' : '') + ' – open to try again or set aside') : null,
     lost.length ? el('span', {}, '⚠ ', el('b', {}, lost.length + ' email(s) received but not filed'), ' – tell the admin (', lost.slice(0, 3).map(x => x.subject || '(no subject)').join('; '), ')') : null);
+}
+// 8 Dec 2026 (b): an email that could not become a ticket left a warning nobody could clear – one email the antivirus blocked
+// stayed "import error" for hours. The warning now opens this list:
+//   Try again – puts the email back in the queue (anyone); the importer takes it at once.
+//   Set aside – supervisor / admin, reason required: the email is filed under "Emails not turned into tickets" with the name and
+//               the reason. Nothing is deleted: the email stays in the Chronic mailbox and its file stays where it is.
+const SET_ASIDE_REASONS = ['The antivirus blocks it / looks unsafe', 'Spam or advertising', 'Already handled in another ticket', 'Other'];
+const MAIL_WAITING = ['new', 'claimed', 'error'];
+function mailWaitDialog(rows) {
+  const refresh = () => { outboxWatch.at = 0; outboxWatch(); };
+  const stateOf = r => r.status === 'error' ? 'Import error: ' + (r.error || 'unknown') : r.status === 'claimed' ? 'A device took it and did not finish' : 'Waiting for a device to import it';
+  async function again(r, btn) {
+    btn.disabled = true;
+    const { error } = await SB.from('mail_inbox').update({ status: 'new', error: null, claimed_by: null, claimed_at: null }).eq('id', r.id).in('status', MAIL_WAITING);
+    if (error) { btn.disabled = false; return toast('Could not put it back: ' + error.message); }
+    rows = rows.filter(x => x.id !== r.id); toast('Put back in the queue – it is tried again now'); refresh(); rows.length ? mailWaitDialog(rows) : closeDialog(); runImporter();
+  }
+  function aside(r) {
+    const why = el('select', { style: 'width:100%' }, SET_ASIDE_REASONS.map(x => opt(x, x, SET_ASIDE_REASONS[0]))), note = el('input', { type: 'text', dir: 'auto', style: 'width:100%', placeholder: 'Short note (needed for “Other”)' });
+    openDialog('Set aside – no ticket', [
+      el('p', { class: 'small' }, 'This email will not become a ticket. It is listed under “Emails not turned into tickets” with your name and the reason. Nothing is deleted: it stays in the Chronic mailbox.'),
+      el('div', { class: 'small', dir: 'auto' }, el('b', {}, r.subject || '(no subject)'), ' · ' + (r.from_email || '—') + ' · ' + fmtDate(r.received_at || r.created_at)),
+      el('label', {}, 'Reason', why), el('label', {}, 'Note', note)],
+      [el('button', { class: 'btn', type: 'button', onclick: () => mailWaitDialog(rows) }, 'Back'),
+        el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+          const n = note.value.trim(), who = me() || 'Unknown'; if (why.value === 'Other' && !n) return toast('Write a short note for “Other”');
+          e.target.disabled = true;
+          try {
+            if (!canClose()) throw new Error('supervisor or admin only');
+            // only an email that still waits: one that became a ticket meanwhile, or that someone else set aside, is left as it is
+            const { data: row, error } = await SB.from('mail_inbox').select('id,status,meta').eq('id', r.id).maybeSingle();
+            if (error) throw new Error(error.message);
+            if (!row || !MAIL_WAITING.includes(row.status) || DB.processed.has(r.path)) toast('Already handled – nothing changed');
+            else {
+              const m = row.meta || {};
+              // filed first, then taken out of the queue: if the second step fails the email is still listed and the importer skips it
+              await emit('email.ignored', null, { key: r.path, file: r.path, mid: m.mid || '', why: 'set aside by ' + who + ' – ' + why.value + (n ? ': ' + n : ''), subject: r.subject || '', fromName: m.fromName || '', fromEmail: r.from_email || '', date: r.received_at || r.created_at, setAsideBy: who, setAsideWhy: why.value });
+              const u = await SB.from('mail_inbox').update({ status: 'done', error: ('set aside by ' + who + ': ' + why.value + (n ? ' – ' + n : '')).slice(0, 400) }).eq('id', r.id).in('status', MAIL_WAITING);
+              if (u.error) throw new Error(u.error.message);
+              toast('Set aside – listed under “Emails not turned into tickets”');
+            }
+            rows = rows.filter(x => x.id !== r.id); refresh(); rows.length ? mailWaitDialog(rows) : closeDialog();
+          } catch (x) { e.target.disabled = false; toast('Could not set it aside: ' + x.message); }
+        } }, 'Set aside – no ticket')]);
+  }
+  openDialog('Emails not turned into tickets yet', [
+    el('p', { class: 'small' }, 'These emails reached the helpdesk more than 10 minutes ago and are not a ticket yet. “Try again” puts one back in the queue. If it fails again – for example the antivirus blocks the file – a supervisor can set it aside; it is then listed under “Emails not turned into tickets”, and nothing is deleted.'),
+    el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, el('th', {}, 'Received'), el('th', {}, 'From / subject'), el('th', {}, 'State'), el('th', {}, ''))),
+      el('tbody', {}, rows.map(r => el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(r.received_at || r.created_at)),
+        el('td', { dir: 'auto' }, el('div', { style: 'font-weight:600' }, r.subject || '(no subject)'), el('div', { class: 'muted' }, r.from_email || '')),
+        el('td', {}, stateOf(r)),
+        el('td', { style: 'white-space:nowrap' }, el('button', { class: 'btn sm', type: 'button', onclick: e => again(r, e.target) }, 'Try again'), ' ',
+          canClose() ? el('button', { class: 'btn sm', type: 'button', onclick: () => aside(r) }, 'Set aside') : el('span', { class: 'muted', title: 'A supervisor or the admin can set an email aside' }, 'set aside: supervisor'))))))],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], '760px');
 }
 function decisionDialog(t, d, preset, cardDone, gate) {
   if (isPortal(t)) return portalDecisionDialog(t, d, preset);   // portal request: the decision goes back through the portal
@@ -10236,7 +10291,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-08a';
+const APP_VERSION = '2026-12-08b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

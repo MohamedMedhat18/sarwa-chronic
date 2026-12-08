@@ -540,10 +540,13 @@ async function healthHtml(now: number) {
   const mr = await getState('mcc_reconcile'); const mh = await mailHealth(); const ih = await getState('icare_health');
   const { count: icDone } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('status', 'done').gte('done_at', new Date(now - DAY).toISOString());
   const { count: icBad } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['error', 'notfound']).gte('done_at', new Date(now - DAY).toISOString());
+  // 8 Dec 2026 (b): emails a supervisor set aside (no ticket) – the app's "Set aside" on a failed import
+  const { count: setAside } = await db.from('events').select('id', { count: 'exact', head: true }).eq('type', 'email.ignored').not('d->>setAsideBy', 'is', null).gte('ts', new Date(now - DAY).toISOString());
   const html = `<h3 style="margin:12px 0 4px">Health (last 24 h)</h3>`
     + (mh ? `<p>Mail PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}`
       + ` · emails come in through <b>${mh.via === 'web' ? 'the mail server directly (no Outlook)' : 'Outlook'}</b>, replies go out through <b>${mh.send === 'web' ? 'the mail server directly' : 'Outlook'}</b>`
       + `${mh.mode.intake === 'web' && mh.via !== 'web' ? ' – <b>the direct link is switched on but not in use' + (mh.web ? ': ' + esc2(mh.web) : '') + '</b>' : ''}</p>`
+      + (setAside ? `<p><b>${setAside} email(s) set aside by a supervisor</b> (no ticket – listed under "Emails not turned into tickets" with the name and the reason)</p>` : '')
       + (mh.blocked.length ? `<p><b>${mh.blocked.length} email(s) held back by the antivirus of the mail PC in the last 7 days</b> (no ticket was made – read them in the mailbox): ${mh.blocked.slice(0, 8).map((x: any) => esc2(cairo(new Date(x.received || x.at)))).join(', ')}</p>` : '') : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')

@@ -1381,7 +1381,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const lag = Date\.parse\(e\.ts\) - Date\.parse\(at\), overtaken = !d\.initial && !d\.historical && !d\.resumed && lag > 5 \* 60000 && lag < 3 \* 864e5 && Date\.parse\(at\) <= ref && Date\.parse\(e\.ts\) > ref && ref > 0;/.test(app) && /\(Date\.parse\(at\) > ref \|\| overtaken\);/.test(app), 'an email handed over late (5 min – 3 days) and overtaken by our reply or the closing counts as new; an older one is history and stays quiet');
   const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261208100000_answered_means_answered.sql'), 'utf8');
   ok(/create or replace function public\.answered_due\(p_since timestamptz, p_days int default 3\)/.test(sql) && /_noReplyWhy/.test(sql) && /revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated;/.test(sql) && !/\b(delete|drop table|truncate)\b/i.test(sql), 'server: an Answered ticket closes by itself only when a reply follows the last email, or somebody said why none was needed');
-  ok(/const APP_VERSION = '2026-12-08a';/.test(app), 'version 2026-12-08a');
+  ok(/const APP_VERSION = '2026-12-08[a-z]';/.test(app), 'version 2026-12-08');
 }
 
 // ---- 8 Dec 2026 (b): the emails never wait for Outlook – a send that waits on Outlook's question is not waited for ----
@@ -1422,6 +1422,24 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   // a request that sends is never repeated: the retry passes are only in the first request of a run (a read), SendItem goes once
   const sendAt = src.lastIndexOf('<m:SendItem SaveItemToFolder="true">'), jrAt = src.lastIndexOf('jr[id] = new Date().toISOString(); saveJournal();', sendAt);
   ok(sendAt > 0 && jrAt > 0 && jrAt < sendAt && (src.split('<m:SendItem ').length - 1) === 2 && /else r = await post\(body, timeoutS, route\);\r?\n\s*if \(r\.code === '000'\) throw new Error\(WEB_DOWN \+ 'no answer from the mail server'\);/.test(src), 'web link: a request after the first one is posted once – a send is never repeated; the journal is written before it');
+}
+
+// ---- 8 Dec 2026 (b): an email that could not become a ticket – Try again / Set aside (the warning could not be cleared) ----
+{
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/onclick: e => \{ e\.preventDefault\(\); mailWaitDialog\(waitIn\); \}/.test(app) && /select\('id,path,status,created_at,subject,from_email,received_at,error'\)/.test(app), 'import warning: opens the list of the waiting emails');
+  const f = app.slice(app.indexOf('function mailWaitDialog(rows) {'), app.indexOf('function decisionDialog(t, d, preset, cardDone, gate) {'));
+  ok(f.length > 500 && /update\(\{ status: 'new', error: null, claimed_by: null, claimed_at: null \}\)\.eq\('id', r\.id\)\.in\('status', MAIL_WAITING\)/.test(f) && /runImporter\(\)/.test(f), 'import warning: Try again puts the email back in the queue and starts the importer');
+  ok(/if \(!canClose\(\)\) throw new Error\('supervisor or admin only'\)/.test(f) && /canClose\(\) \? el\('button', \{ class: 'btn sm', type: 'button', onclick: \(\) => aside\(r\) \}, 'Set aside'\)/.test(f), 'import warning: Set aside is for a supervisor or the admin');
+  ok(/if \(why\.value === 'Other' && !n\) return toast\(/.test(f) && /setAsideBy: who, setAsideWhy: why\.value/.test(f) && /why: 'set aside by ' \+ who \+ ' – ' \+ why\.value/.test(f), 'import warning: Set aside needs a reason and records who did it');
+  ok(/!MAIL_WAITING\.includes\(row\.status\) \|\| DB\.processed\.has\(r\.path\)\) toast\('Already handled/.test(f) && f.indexOf("await emit('email.ignored'") < f.indexOf("update({ status: 'done'") && f.indexOf("await emit('email.ignored'") > 0, 'import warning: only an email that still waits is set aside, and it is filed before it leaves the queue (never "received but not filed")');
+  ok(!/\.delete\(\)|storage\.from\([^)]*\)\.remove|from\('mail_inbox'\)\.delete/.test(f), 'import warning: nothing is deleted – not the row, not the file');
+  ok(/const SET_ASIDE_REASONS = \['The antivirus blocks it \/ looks unsafe', 'Spam or advertising', 'Already handled in another ticket', 'Other'\];/.test(app), 'import warning: the reasons offered');
+  // the fold: a set-aside email counts as handled and shows in "Emails not turned into tickets"
+  const S = { processed: new Set(), ignored: new Map(), mids: new Set() }; const d = { key: 'inbox/x/a.msg', file: 'inbox/x/a.msg', mid: '<M@x.example>', why: 'set aside by A – Spam or advertising', setAsideBy: 'A' };
+  ok(/case 'email\.ignored': S\.processed\.add\(d\.key\); if \(!d\.silent\) S\.ignored\.set\(d\.key, \{ \.\.\.d, ts: e\.ts \}\); if \(d\.mid\) S\.mids\.add\(String\(d\.mid\)\.toLowerCase\(\)\); break;/.test(app), 'fold: a set-aside email is handled, listed, and its message id is known (not imported again)');
+  ok(/const \{ count: setAside \} = await db\.from\('events'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('type', 'email\.ignored'\)\.not\('d->>setAsideBy', 'is', null\)/.test(srv) && /email\(s\) set aside by a supervisor/.test(srv), 'daily health report: counts the emails set aside in the last 24 h');
+  ok(/const APP_VERSION = '2026-12-08b';/.test(app), 'version 2026-12-08b');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
