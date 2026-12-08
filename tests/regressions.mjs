@@ -1399,4 +1399,14 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(later('2026-12-08T08:00:00Z', '2026-12-08T09:00:00Z').toISOString() === '2026-12-08T09:00:00.000Z' && later(null, undefined) === null && later('x', '2026-12-08T09:00:00Z').toISOString() === '2026-12-08T09:00:00.000Z' && /const later = \(a, b\) => \{ const x = \[a, b\]\.filter\(Boolean\)\.map\(\(v\) => new Date\(v\)\)\.filter\(\(d\) => !isNaN\(d\)\); return x\.length \? new Date\(Math\.max\(\.\.\.x\)\) : null; \};/.test(src), 'web link: the look-back never moves backwards');
 }
 
+// ---- 8 Dec 2026 (c): found on the first live round – the antivirus inspects this program's secure connections ----
+{
+  const src = fs.readFileSync(path.join(root, 'tools/mail-bridge/mail-web.mjs'), 'utf8'), loop = fs.readFileSync(path.join(root, 'tools/mail-bridge/Chronic-Bridge-Loop.ps1'), 'utf8');
+  ok(/tls\.setDefaultCACertificates\(\[\.\.\.new Set\(\[\.\.\.tls\.getCACertificates\('default'\), \.\.\.tls\.getCACertificates\('system'\)\]\)\]\)/.test(src) && /\$a = @\('--use-system-ca', /.test(loop), 'web link: trusts the authorities Windows trusts (the antivirus inspects with a certificate IT installed)');
+  ok(!/NODE_TLS_REJECT_UNAUTHORIZED|rejectUnauthorized|--insecure|[^-]-k\b|strict-ssl/.test(src) && !/NODE_TLS_REJECT_UNAUTHORIZED|ServerCertificateValidationCallback|SkipCertificateCheck/.test(loop), 'web link: certificate checking is never switched off');
+  ok(/const why = \(e\) => \{ const c = e && e\.cause/.test(src) && /const msg = why\(e\);/.test(src) && /const m = why\(e\);/.test(src), 'web link: the log says WHY a connection failed, not only "fetch failed"');
+  const a = src.indexOf('const persist = async () => {'), b = src.indexOf('if (!DRY) await persist();'), c = src.indexOf("action: 'outbox_list'"), d = src.lastIndexOf('await persist();');
+  ok(a > 0 && a < b && b < c && c < d && src.indexOf("if (DRY) { console.log('DRY RUN: nothing was saved") < d, 'web link: what was read is written down before the helpdesk is asked for replies (a helpdesk hiccup no longer makes it fetch the same emails every round), and a look-only run still writes nothing');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

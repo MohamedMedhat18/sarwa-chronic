@@ -26,6 +26,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
+import tls from 'node:tls';
 
 // ------------------------------------------------------------------ pure helpers (tested in tests/regressions.mjs) ----
 export const xesc = (s) => String(s ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -136,6 +137,11 @@ export const WEB_DOWN = 'WEBMAIL-DOWN: ';
 // ------------------------------------------------------------------ the run ----
 async function main(argv) {
   const flag = (n) => argv.includes('--' + n), opt = (n, d) => { const a = argv.find((x) => x.startsWith('--' + n + '=')); return a ? a.slice(n.length + 3) : d; };
+  // 8 Dec 2026: the antivirus of this PC inspects secure connections with a certificate that Windows trusts (IT installed it).
+  // Node brings its own list of authorities and does not know that certificate, so every connection to the helpdesk failed
+  // ("self-signed certificate in certificate chain"). This program now trusts what Windows trusts - exactly like Outlook, Chrome
+  // and PowerShell on this PC. Checking of certificates stays ON, and the antivirus goes on inspecting what leaves.
+  try { tls.setDefaultCACertificates([...new Set([...tls.getCACertificates('default'), ...tls.getCACertificates('system')])]); } catch { }
   const DRY = flag('dry-run'), DRAFT = flag('draft-only'), NOSEND = flag('no-send'), SENDONLY = flag('send-only');
   const MAILBOX = opt('mailbox', 'Chronic@sarwa.life'), EXCLUDE = opt('exclude', 'gmhis').split(',').filter(Boolean), HOST = opt('host', 'mail.contact.eg');
   const FIRST_H = 24, OVERLAP_MIN = +opt('overlap', 30), SWEEP_H = 48, SWEEP_EVERY_MIN = 5;
@@ -147,6 +153,7 @@ async function main(argv) {
   const stamp = () => { const d = new Date(); return `${localDay(d)} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
   const log = (m) => { const line = `${stamp()}  ${m}`; if (!DRY) { try { appendFileSync(LOGF, line + '\r\n'); } catch { } } console.log(line); };
   const cfg = readJson(join(HOME, 'bridge.json'));
+  const why = (e) => { const c = e && e.cause, m = String((e && e.message) || e); return c ? `${m} [${[c.code, c.message].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 160)}]` : m; };
   const bridge = async (body) => { const r = await fetch(cfg.url, { method: 'POST', headers: { 'x-bridge-token': cfg.token, 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`helpdesk ${r.status}: ${j.error || ''}`); return j; };
 
   // one run at a time (the loop starts the runs one after the other; this guards a run started by hand)
@@ -281,6 +288,25 @@ async function main(argv) {
     }
 
     // ================= 1) SAVE new emails to pending\, then upload =================
+    // what was read and saved is written down right after the mailbox was read and again at the end (8 Dec 2026): when the
+    // helpdesk could not be reached, the run used to stop before this and fetched the same emails again every round
+    const persist = async () => {
+      // keep 120 days of saved emails (needed to recognise an email already saved), 30 days of sent replies
+      const cut = now - 120 * 86400000, cut2 = now - 30 * 86400000, keep = {}, keepOut = {};
+      for (const [k, v] of Object.entries(saved)) if (Date.parse(v.t) >= cut) keep[k] = v;
+      for (const [k, v] of Object.entries(sentOut)) if (Date.parse(v.t) >= cut2) keepOut[k] = v;
+      const out = { lastRunUtc: (SENDONLY && lastRun ? lastRun : now).toISOString(), lastSentUtc: (SENDONLY && lastSent ? lastSent : now).toISOString(), lastSweepUtc: (sweep ? now : lastSweep || now).toISOString(), saved: keep, sentOut: keepOut, retry, blocked };
+      // this link's own record first (see the note where the state is read) ...
+      const mine = {}; for (const [k, v] of Object.entries(keep)) if (fresh.has(k) || (ws.saved && k in ws.saved)) mine[k] = v;
+      try { writeFileSync(WEBSAVED + '.tmp', JSON.stringify({ lastRunUtc: out.lastRunUtc, lastSentUtc: out.lastSentUtc, lastSweepUtc: out.lastSweepUtc, saved: mine, blocked })); renameSync(WEBSAVED + '.tmp', WEBSAVED); } catch (e) { log('Could not write web-saved.json: ' + String(e.message || e)); }
+      // ... then the shared state file, read again first: a run of the Outlook script may have ended meanwhile, and what it
+      // recorded (replies it sent, emails it saved, its retry counts when this run did not send) must not be written over
+      let f = {}; try { if (existsSync(STATE)) f = readJson(STATE); } catch { }
+      for (const [k, v] of Object.entries(f.saved || {})) if (!(k in out.saved) && Date.parse(entry(v).t) >= cut) out.saved[k] = entry(v);
+      for (const [k, v] of Object.entries(f.sentOut || {})) if (!(k in out.sentOut) && Date.parse(v && v.t) >= cut2) out.sentOut[k] = v;
+      if (NOSEND && f.retry) out.retry = f.retry;
+      for (let n = 0; ; n++) { try { writeFileSync(STATE + '.web-tmp', JSON.stringify(out)); renameSync(STATE + '.web-tmp', STATE); break; } catch (e) { if (n >= 4) throw e; await new Promise((r) => setTimeout(r, 400)); } }
+    };
     let count = 0, errors = 0, would = 0, knownN = 0, up = 0;
     const isMail = (n) => n.name === 'Message' && /^IPM\.Note/i.test(tx(n, 'ItemClass'));
     if (!SENDONLY) {
@@ -324,7 +350,7 @@ async function main(argv) {
           unlinkSync(file); try { unlinkSync(file + '.json'); } catch { }
           delete blocked[name]; up++; log(`Uploaded  [${meta.folder}]  ${name}  ${meta.subject}`);
         } catch (e) {
-          const msg = String(e.message || e);
+          const msg = why(e);
           // the antivirus of this PC refuses to let this email out ("(499) Request has been forbidden by antivirus"): it judged the
           // content dangerous. That is not worked around: after 3 refusals the file is set aside (blocked\) and the helpdesk is told.
           if (/\(499\)|forbidden by antivirus/i.test(msg)) {
@@ -342,6 +368,7 @@ async function main(argv) {
     }
 
     // ================= 2) SEND replies written in the helpdesk =================
+    if (!DRY) await persist();
     const jobs = ((await bridge({ action: 'outbox_list' })).jobs || []).filter(Boolean);
     if (NOSEND) { if (jobs.length) exit = 10; }
     else {
@@ -447,24 +474,10 @@ async function main(argv) {
     }
 
     if (DRY) { console.log('DRY RUN: nothing was saved, uploaded, sent or written.'); return 0; }
-    // keep 120 days of saved emails (needed to recognise an email already saved), 30 days of sent replies
-    const cut = now - 120 * 86400000, cut2 = now - 30 * 86400000, keep = {}, keepOut = {};
-    for (const [k, v] of Object.entries(saved)) if (Date.parse(v.t) >= cut) keep[k] = v;
-    for (const [k, v] of Object.entries(sentOut)) if (Date.parse(v.t) >= cut2) keepOut[k] = v;
-    const out = { lastRunUtc: (SENDONLY && lastRun ? lastRun : now).toISOString(), lastSentUtc: (SENDONLY && lastSent ? lastSent : now).toISOString(), lastSweepUtc: (sweep ? now : lastSweep || now).toISOString(), saved: keep, sentOut: keepOut, retry, blocked };
-    // this link's own record first (see the note where the state is read) ...
-    const mine = {}; for (const [k, v] of Object.entries(keep)) if (fresh.has(k) || (ws.saved && k in ws.saved)) mine[k] = v;
-    try { writeFileSync(WEBSAVED + '.tmp', JSON.stringify({ lastRunUtc: out.lastRunUtc, lastSentUtc: out.lastSentUtc, lastSweepUtc: out.lastSweepUtc, saved: mine, blocked })); renameSync(WEBSAVED + '.tmp', WEBSAVED); } catch (e) { log('Could not write web-saved.json: ' + String(e.message || e)); }
-    // ... then the shared state file, read again first: a run of the Outlook script may have ended meanwhile, and what it
-    // recorded (replies it sent, emails it saved, its retry counts when this run did not send) must not be written over
-    let f = {}; try { if (existsSync(STATE)) f = readJson(STATE); } catch { }
-    for (const [k, v] of Object.entries(f.saved || {})) if (!(k in out.saved) && Date.parse(entry(v).t) >= cut) out.saved[k] = entry(v);
-    for (const [k, v] of Object.entries(f.sentOut || {})) if (!(k in out.sentOut) && Date.parse(v && v.t) >= cut2) out.sentOut[k] = v;
-    if (NOSEND && f.retry) out.retry = f.retry;
-    for (let n = 0; ; n++) { try { writeFileSync(STATE + '.web-tmp', JSON.stringify(out)); renameSync(STATE + '.web-tmp', STATE); break; } catch (e) { if (n >= 4) throw e; await new Promise((r) => setTimeout(r, 400)); } }
+    await persist();
     return exit;
   } catch (e) {
-    const m = String(e.message || e);
+    const m = why(e);
     if (m.startsWith(WEB_DOWN)) { log('Web mail not usable now: ' + m.slice(WEB_DOWN.length)); return 3; }
     log('FAILED (web): ' + m); return 1;
   } finally { try { unlinkSync(LOCK); } catch { } }

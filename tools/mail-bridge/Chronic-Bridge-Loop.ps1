@@ -110,7 +110,7 @@ function Send-Health($run, $h0) {   # $h0: the state of a round that did not nee
 }
 # one round of the direct link. Returns what Outlook still has to do this round: 'none', 'send' (only the waiting replies) or 'all'
 function Invoke-WebRound([switch]$IntakeOnly) {
-  $a = @("`"$webScript`""); if ($IntakeOnly -or -not (Send-ByWeb)) { $a += '--no-send' }
+  $a = @('--use-system-ca', "`"$webScript`""); if ($IntakeOnly -or -not (Send-ByWeb)) { $a += '--no-send' }
   $w = Start-Process -FilePath $node -ArgumentList $a -WindowStyle Hidden -PassThru; $null = $w.Handle
   while (-not $w.WaitForExit(15000)) {
     $secs = [int]((Get-Date) - $w.StartTime).TotalSeconds
