@@ -521,7 +521,14 @@ async function errorKinds(now: number, recentMs: number) {
   return [...recent.values()].map((x) => ({ ...x, fresh: !before.has(x.kind) })).sort((a, b) => b.n - a.n);
 }
 // the Outlook PC's health as the mail bridge loop reports it (bridge action mail_health); older than 3 min = not reporting
-async function mailHealth() { const m = await getState('mail_health'); if (!m.at) return null; const age = (Date.now() - Date.parse(m.at)) / 60000; return { ...m, stale: age > 3, ageMin: Math.round(age) }; }
+// 8 Dec 2026: + the mode the admin chose for the mail link (mail_mode) and the emails the antivirus of that PC held back (7 days)
+const mailMode = (m: Record<string, any>) => ({ intake: m.intake === 'web' ? 'web' : 'outlook', send: m.send === 'web' ? 'web' : 'outlook', by: m.by || '', at: m.at || '' });
+async function mailHealth() {
+  const m = await getState('mail_health'), mode = mailMode(await getState('mail_mode')); const b = await getState('mail_blocked'); const wk = Date.now() - 7 * 86400000;
+  const blocked = (Array.isArray(b.list) ? b.list : []).filter((x: any) => Date.parse(x.at) > wk);
+  if (!m.at) return mode.intake === 'web' || blocked.length ? { state: 'unknown', stale: true, ageMin: 0, mode, blocked } : null;
+  const age = (Date.now() - Date.parse(m.at)) / 60000; return { ...m, stale: age > 3, ageMin: Math.round(age), mode, blocked };
+}
 async function healthHtml(now: number) {
   const kinds = await errorKinds(now, DAY); const esc2 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
   // the same text sent twice to one portal request within 30 minutes (e.g. Message, then Approved with the same letter)
@@ -534,7 +541,10 @@ async function healthHtml(now: number) {
   const { count: icDone } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('status', 'done').gte('done_at', new Date(now - DAY).toISOString());
   const { count: icBad } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['error', 'notfound']).gte('done_at', new Date(now - DAY).toISOString());
   const html = `<h3 style="margin:12px 0 4px">Health (last 24 h)</h3>`
-    + (mh ? `<p>Outlook PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}</p>` : '')
+    + (mh ? `<p>Mail PC (${esc2(mh.pc)}): <b>${mh.stale ? 'not reporting for ' + mh.ageMin + ' min' : esc2(mh.state)}</b>${mh.detail ? ' – ' + esc2(mh.detail) : ''}${mh.av ? ' · antivirus: ' + esc2(mh.av) : ''}`
+      + ` · emails come in through <b>${mh.via === 'web' ? 'the mail server directly (no Outlook)' : 'Outlook'}</b>, replies go out through <b>${mh.send === 'web' ? 'the mail server directly' : 'Outlook'}</b>`
+      + `${mh.mode.intake === 'web' && mh.via !== 'web' ? ' – <b>the direct link is switched on but not in use' + (mh.web ? ': ' + esc2(mh.web) : '') + '</b>' : ''}</p>`
+      + (mh.blocked.length ? `<p><b>${mh.blocked.length} email(s) held back by the antivirus of the mail PC in the last 7 days</b> (no ticket was made – read them in the mailbox): ${mh.blocked.slice(0, 8).map((x: any) => esc2(cairo(new Date(x.received || x.at)))).join(', ')}</p>` : '') : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -2144,7 +2154,7 @@ async function statusOf(c: Cfg) {
   for (const s of ['queued', 'sending', 'conflict', 'error', 'dead']) { const { count } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).eq('status', s); counts[s] = count || 0; }
   const { count: links } = await db.from('portal_links').select('request_id', { count: 'exact', head: true });
   const health = c.mode === 'browser' ? await getState('health') : null;
-  return { mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
+  return { mailLink: await mailHealth(), mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
     clientId: c.mode === 'live' ? c.clientId : '', hasSecret: !!c.clientSecret, intervalMin: c.intervalMin, group: c.group, alertTo: c.alertTo, since: c.since,
     cursor: cur.since || null, lastRun: cur.lastRun || null, lastOk: cur.lastOk || null, lastError: cur.lastError || null, last: cur.last || null, queue: counts, linked: links || 0, health,
     bridgeProblem: health ? bridgeProblem(c, health, Date.now()) : '', sweep: await getState('sweep'), timeoutMin: TIMEOUT_MIN, maxAttempts: MAX_ATTEMPTS,
@@ -3019,6 +3029,16 @@ Deno.serve(async (req) => {
         return json({ ok: true, signedIn: true, sample: (j.items || []).length });
       }
       case 'sync_now': { if (c.mode === 'off') return json({ error: 'The connection is off' }, 400); if (!serverReaches(c)) return json({ ok: true, browser: true, note: 'The Outlook bridge PC runs the sync in browser mode.' }); const out = await pushOut(c); const inn = await syncIn(c, true); return json({ ok: true, out, in: inn }); }
+      // Settings > Portal > Mail link (8 Dec 2026): how the mail PC reads and sends – through Outlook, or directly through the mail
+      // server (no Outlook, so no Outlook security question). The PC picks the choice up within a minute.
+      case 'mail_mode': {
+        const old = mailMode(await getState('mail_mode'));
+        const next = { intake: body.intake === 'web' ? 'web' : body.intake === 'outlook' ? 'outlook' : old.intake, send: body.send === 'web' ? 'web' : body.send === 'outlook' ? 'outlook' : old.send, by: actor, at: nowIso() };
+        if (next.send === 'web' && next.intake !== 'web') return json({ error: 'Replies can go through the mail server only when emails come in through it too.' }, 400);
+        await setState('mail_mode', next);
+        await log({ direction: 'system', action: 'mail_mode', actor, detail: { from: { intake: old.intake, send: old.send }, to: { intake: next.intake, send: next.send } } });
+        return json({ ok: true, ...(await statusOf(await config())) });
+      }
       case 'reset_cursor': { await setState('cursor', { since: typeof body.since === 'string' && body.since ? body.since : null }); await log({ direction: 'system', action: 'reset_cursor', actor, detail: { since: body.since || null } }); return json({ ok: true }); }
       case 'new_token': {   // for a scheduler (or the test script): shown once, only the SHA-256 is kept
         const tok = 'chp_' + [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, '0')).join('');

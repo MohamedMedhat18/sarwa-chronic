@@ -148,7 +148,7 @@ Deno.serve(async (req) => {
 
       case 'upload': {
         const day = /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : new Date().toISOString().slice(0, 10);
-        const path = `inbox/${day}/${safe(body.name) || rand(10) + '.msg'}`;
+        const path = `inbox/${day}/${safe(body.name) || rand(10) + '.msg'}`;   // .msg from Outlook, .eml from the direct mail link
         const { data: ex } = await db.from('mail_inbox').select('id').eq('path', path).maybeSingle();
         if (ex) return json({ ok: true, exists: true, path });
         const { data, error } = await db.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
@@ -196,9 +196,30 @@ Deno.serve(async (req) => {
         const st = states.includes(body.state) ? body.state : 'unknown';
         const { data: prev } = await db.from('portal_state').select('value').eq('key', 'mail_health').maybeSingle();
         const p = (prev?.value || {}) as Record<string, unknown>; const now = new Date().toISOString();
-        const v = { at: now, state: st, since: p.state === st ? (p.since || now) : now, detail: str(body.detail, 400), av: str(body.av, 200), pc: str(body.pc, 80), run_secs: Math.max(0, +body.run_secs || 0) };
+        // 8 Dec 2026: the direct link to the mail server (no Outlook). via = how emails came in this round, send = who sends the
+        // replies, web = why the direct link is not used when it should be ('' = fine)
+        const via = body.via === 'web' ? 'web' : 'outlook', send = body.send === 'web' ? 'web' : 'outlook';
+        const v = { at: now, state: st, since: p.state === st ? (p.since || now) : now, detail: str(body.detail, 400), av: str(body.av, 200), pc: str(body.pc, 80), run_secs: Math.max(0, +body.run_secs || 0), via, send, web: str(body.web, 200) };
         await db.from('portal_state').upsert({ key: 'mail_health', value: v, updated_at: now });
-        if (st !== p.state) await db.from('portal_sync_log').insert({ direction: 'system', action: 'mail_bridge', ok: st === 'ok', error: st === 'ok' ? null : `${st}: ${v.detail}`, detail: { from: p.state || null, to: st, pc: v.pc, av: v.av } });
+        if (st !== p.state || via !== (p.via || 'outlook') || send !== (p.send || 'outlook')) await db.from('portal_sync_log').insert({ direction: 'system', action: 'mail_bridge', ok: st === 'ok', error: st === 'ok' ? null : `${st}: ${v.detail}`, detail: { from: p.state || null, to: st, pc: v.pc, av: v.av, via, send, web: v.web } });
+        // the answer carries the mode the admin chose (Settings > Portal > Mail link); the PC follows it on its next round
+        const { data: mm } = await db.from('portal_state').select('value').eq('key', 'mail_mode').maybeSingle(); const mv = (mm?.value || {}) as Record<string, unknown>;
+        return json({ ok: true, mode: { intake: mv.intake === 'web' ? 'web' : 'outlook', send: mv.send === 'web' ? 'web' : 'outlook' } });
+      }
+
+      // an email the antivirus of the mail PC refused to let out (3 tries): it is set aside on that PC and no ticket is made.
+      // The helpdesk shows it, so a person reads it in the mailbox. Nothing is deleted anywhere.
+      case 'mail_blocked': {
+        const now = new Date().toISOString();
+        const { data: prev } = await db.from('portal_state').select('value').eq('key', 'mail_blocked').maybeSingle();
+        const list = (Array.isArray(prev?.value?.list) ? prev!.value.list : []) as Record<string, string>[];
+        const item = { name: str(body.name, 200), subject: str(body.subject, 300), from: str(body.from_email, 300), received: str(body.received_at, 40), at: now, pc: str(body.pc, 80), reason: 'antivirus' };
+        if (!item.name) return json({ error: 'no name' }, 400);
+        if (!list.some((x) => x.name === item.name)) {
+          list.unshift(item);
+          await db.from('portal_state').upsert({ key: 'mail_blocked', value: { list: list.slice(0, 30) }, updated_at: now });
+          await db.from('portal_sync_log').insert({ direction: 'system', action: 'mail_blocked', ok: false, error: 'the antivirus of the mail PC held back an email - no ticket was made', detail: { name: item.name, received: item.received, pc: item.pc } });
+        }
         return json({ ok: true });
       }
 

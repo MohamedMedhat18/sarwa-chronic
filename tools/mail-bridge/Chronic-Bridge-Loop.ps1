@@ -7,6 +7,16 @@
   (bridge action mail_health): security question open ("A program is trying to access email address information" - Outlook
   asks when the antivirus is out of date), Outlook closed / not responding, a run busy for long. The helpdesk banner then
   says WHY replies wait. Nothing here answers the security question: that stays a person's decision.
+
+  8 Dec 2026: the direct link to the mail server (mail-web.mjs, run with the Node already on this PC). It reads the mailbox
+  and sends the replies through the mail server itself, signed in as the Windows user of this PC - Outlook is not used, so
+  Outlook has nothing to ask. Which way is used is the admin's choice in the helpdesk (Settings > Portal > Mail link); the
+  choice arrives with the answer to the health report and is kept in mail-mode.json. Default: Outlook, exactly as before.
+    emails in  = direct link : every round runs mail-web.mjs. When it cannot reach the mail server (exit 3) or fails 3 rounds
+                               in a row, that round runs the Outlook script instead - nothing waits.
+    replies    = Outlook     : the Outlook script runs with -SendOnly, and only when a reply is waiting (exit 10).
+    replies    = direct link : mail-web.mjs sends them. If the mail server says this Windows user may not send as the mailbox
+                               (exit 4), sending goes back to Outlook until this loop is started again.
 #>
 param([int]$EverySeconds = 20, [switch]$Check)   # -Check: print what the watch sees now, then stop (read only)
 $ErrorActionPreference = 'Continue'
@@ -64,20 +74,61 @@ function Get-OutlookState($run) {
   if ($secs -gt 300) { return @{ state = 'run_stuck'; detail = "a mail run has been working for $([int]($secs / 60)) min"; run_secs = $secs } }
   return @{ state = 'ok'; detail = ''; run_secs = $secs }
 }
+# ---- the direct link to the mail server (8 Dec 2026) ----
+$webScript = Join-Path $Home2 'mail-web.mjs'
+$node      = Join-Path $env:LOCALAPPDATA 'ChronicPortalBridge\node\node.exe'
+$modeFile  = Join-Path $Home2 'mail-mode.json'
+$script:mode = @{ intake = 'outlook'; send = 'outlook' }
+try { $m0 = [IO.File]::ReadAllText($modeFile, $Utf8) | ConvertFrom-Json; if ($m0.intake -eq 'web') { $script:mode.intake = 'web'; if ($m0.send -eq 'web') { $script:mode.send = 'web' } } } catch { }
+$script:via = 'outlook'; $script:webNote = ''; $script:webFails = 0; $script:sendDenied = $false
+function Use-Web { return ($script:mode.intake -eq 'web') -and (Test-Path $webScript) -and (Test-Path $node) }
+function Send-ByWeb { return (Use-Web) -and ($script:mode.send -eq 'web') -and (-not $script:sendDenied) }
+function Set-Mode($m) {   # the admin's choice, as the helpdesk answered it
+  if (-not $m) { return }
+  $i = if ($m.intake -eq 'web') { 'web' } else { 'outlook' }; $sd = if ($i -eq 'web' -and $m.send -eq 'web') { 'web' } else { 'outlook' }
+  if ($i -eq $script:mode.intake -and $sd -eq $script:mode.send) { return }
+  $script:mode = @{ intake = $i; send = $sd }; $script:sendDenied = $false; $script:webFails = 0
+  try { [IO.File]::WriteAllText($modeFile, (@{ intake = $i; send = $sd; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress), $Utf8) } catch { }
+  Add-Content -Path $log -Encoding UTF8 -Value ('{0:yyyy-MM-dd HH:mm:ss}  Mail link mode set in the helpdesk: emails in = {1}, replies = {2}' -f (Get-Date), $i, $sd)
+}
 $script:lastState = ''; $script:lastSent = [datetime]::MinValue
-function Send-Health($run) {
+function Send-Health($run, $h0) {   # $h0: the state of a round that did not need Outlook (direct link)
   if (-not $Cfg) { return }
-  $h = Get-OutlookState $run
-  if ($h.state -eq $script:lastState -and ((Get-Date) - $script:lastSent).TotalSeconds -lt 60) { return }   # on change, else once a minute
+  $h = if ($h0) { $h0 } else { Get-OutlookState $run }
+  $key = $h.state + '|' + $script:via + '|' + $script:webNote
+  if ($key -eq $script:lastState -and ((Get-Date) - $script:lastSent).TotalSeconds -lt 60) { return }   # on change, else once a minute
   try {
-    $json = @{ action = 'mail_health'; state = $h.state; detail = $h.detail; av = (Get-AvText); pc = $env:COMPUTERNAME; run_secs = $h.run_secs } | ConvertTo-Json -Compress
-    Invoke-WebRequest -Method Post -Uri $Cfg.url -Headers @{ 'x-bridge-token' = $Cfg.token } -ContentType 'application/json; charset=utf-8' -Body $Utf8.GetBytes($json) -TimeoutSec 20 -UseBasicParsing | Out-Null
-    if ($h.state -ne $script:lastState) { Add-Content -Path $log -Encoding UTF8 -Value ('{0:yyyy-MM-dd HH:mm:ss}  Outlook state: {1}{2}' -f (Get-Date), $h.state, $(if ($h.detail) { ' - ' + $h.detail } else { '' })) }
-    $script:lastState = $h.state; $script:lastSent = Get-Date
+    $json = @{ action = 'mail_health'; state = $h.state; detail = $h.detail; av = (Get-AvText); pc = $env:COMPUTERNAME; run_secs = $h.run_secs; via = $script:via; send = $(if (Send-ByWeb) { 'web' } else { 'outlook' }); web = $script:webNote } | ConvertTo-Json -Compress
+    $r = Invoke-WebRequest -Method Post -Uri $Cfg.url -Headers @{ 'x-bridge-token' = $Cfg.token } -ContentType 'application/json; charset=utf-8' -Body $Utf8.GetBytes($json) -TimeoutSec 20 -UseBasicParsing
+    if ($key -ne $script:lastState) { Add-Content -Path $log -Encoding UTF8 -Value ('{0:yyyy-MM-dd HH:mm:ss}  Mail link state: {1}{2} (emails in: {3}{4})' -f (Get-Date), $h.state, $(if ($h.detail) { ' - ' + $h.detail } else { '' }), $script:via, $(if ($script:webNote) { '; direct link: ' + $script:webNote } else { '' })) }
+    $script:lastState = $key; $script:lastSent = Get-Date
+    try { Set-Mode (($r.Content | ConvertFrom-Json).mode) } catch { }
   } catch { }
 }
+# one round of the direct link. Returns what Outlook still has to do this round: 'none', 'send' (only the waiting replies) or 'all'
+function Invoke-WebRound {
+  $a = @("`"$webScript`""); if (-not (Send-ByWeb)) { $a += '--no-send' }
+  $w = Start-Process -FilePath $node -ArgumentList $a -WindowStyle Hidden -PassThru; $null = $w.Handle
+  while (-not $w.WaitForExit(15000)) {
+    $secs = [int]((Get-Date) - $w.StartTime).TotalSeconds
+    if ($secs -gt 1500) { try { $w.Kill() } catch { }; break }
+    if ($secs -gt 300) { Send-Health $null @{ state = 'run_stuck'; detail = "the direct mail link has been working for $([int]($secs / 60)) min"; run_secs = $secs } }
+  }
+  $code = -1; try { $w.WaitForExit(); $code = $w.ExitCode } catch { }
+  switch ($code) {
+    0  { $script:via = 'web'; $script:webNote = ''; $script:webFails = 0; return 'none' }
+    10 { $script:via = 'web'; $script:webNote = ''; $script:webFails = 0; return 'send' }
+    4  { $script:via = 'web'; $script:webFails = 0; $script:sendDenied = $true; $script:webNote = 'the mail server does not let this Windows user send as the mailbox - replies go through Outlook (IT: Send As)'; return 'send' }
+    3  { $script:via = 'outlook'; $script:webNote = 'the mail server cannot be reached directly from this PC - working through Outlook meanwhile'; return 'all' }
+    default {
+      $script:webFails++
+      if ($script:webFails -ge 3) { $script:via = 'outlook'; $script:webNote = "the direct link failed $($script:webFails) rounds in a row (see log.txt) - working through Outlook meanwhile"; return 'all' }
+      return 'none'
+    }
+  }
+}
 
-if ($Check) { $h = Get-OutlookState $null; 'state: ' + $h.state; 'detail: ' + $h.detail; 'antivirus: ' + (Get-AvText); return }
+if ($Check) { $h = Get-OutlookState $null; 'state: ' + $h.state; 'detail: ' + $h.detail; 'antivirus: ' + (Get-AvText); 'emails in: ' + $script:mode.intake + ' (direct link installed: ' + ((Test-Path $webScript) -and (Test-Path $node)) + ')'; 'replies: ' + $script:mode.send; return }
 $one = New-Object System.Threading.Mutex($false, 'Global\ChronicBridgeLoop')
 if (-not $one.WaitOne(0)) { return }   # already running
 try {
@@ -95,9 +146,17 @@ try {
       # a run already working (e.g. started by an earlier loop, still waiting on Outlook) is watched, not started twice
       $busy = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'Save-ChronicEmails\.ps1' } | Select-Object -First 1
       $run = if ($busy) { Get-Process -Id $busy.ProcessId -ErrorAction SilentlyContinue } else { $null }
-      if (-not $run) { $run = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$script`"", '-OverlapMinutes', '10') -WindowStyle Hidden -PassThru }
-      while (-not $run.WaitForExit(15000)) { Send-Health $run }
-      Send-Health $null
+      # the direct link first (when the admin switched it on); Outlook only for what is left to it this round
+      $left = 'all'
+      if (-not $run) { if (Use-Web) { $left = Invoke-WebRound } else { $script:via = 'outlook'; $script:webNote = $(if ($script:mode.intake -eq 'web') { 'the direct link is not installed on this PC' } else { '' }) } }
+      if ($run -or $left -ne 'none') {
+        if (-not $run) {
+          $olArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$script`"", '-OverlapMinutes', '10'); if ($left -eq 'send') { $olArgs += '-SendOnly' }
+          $run = Start-Process -FilePath 'powershell.exe' -ArgumentList $olArgs -WindowStyle Hidden -PassThru
+        }
+        while (-not $run.WaitForExit(15000)) { Send-Health $run }
+        Send-Health $null
+      } else { Send-Health $null @{ state = 'ok'; detail = ''; run_secs = 0 } }
       # keep the log small
       if ((Test-Path $log) -and (Get-Item $log).Length -gt 3MB) { $tail = Get-Content $log -Tail 4000 -Encoding UTF8; Set-Content -Path $log -Value $tail -Encoding UTF8 }
     } catch { Add-Content -Path $log -Encoding UTF8 -Value ('{0:yyyy-MM-dd HH:mm:ss}  Loop error: {1}' -f (Get-Date), $_.Exception.Message) }

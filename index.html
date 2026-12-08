@@ -116,7 +116,7 @@ body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="c
 .chip .x{border:0;background:none;color:inherit;cursor:pointer;padding:0 0 0 4px;font-size:13px}
 .bulk{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);border-radius:9px;padding:6px 10px}
 /* ---- ticket table ---- */
-.lt{--cols:104px 96px 156px 104px 70px}
+.lt{--cols:134px 86px 142px 100px 88px}
 .thead,.tr{display:grid;grid-template-columns:20px 26px minmax(0,1fr) auto;gap:12px;align-items:center}
 .thead .cols,.tr .cols{display:grid;grid-template-columns:var(--cols);gap:10px;align-items:center}
 .thead{padding:8px 14px;border:1px solid var(--border);border-bottom:0;border-radius:10px 10px 0 0;background:var(--surface-2);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
@@ -124,9 +124,11 @@ body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="c
 .thead .th:hover,.thead .th.on{color:var(--accent)} .thead span.th{cursor:default}
 .tl{padding:0 18px 28px}
 .tl>.tr:last-of-type{border-radius:0 0 10px 10px}
-.tr{position:relative;background:var(--surface);border:1px solid var(--border);border-top:0;padding:9px 14px 9px 14px;cursor:pointer;transition:background .12s}
-.tr::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--med)}
-.tr.pri-Low::before{background:var(--low)} .tr.pri-High::before{background:var(--high)} .tr.pri-Urgent::before{background:var(--urgent)}
+.tr{position:relative;background:var(--surface);border:1px solid var(--border);border-top:0;padding:10px 14px;cursor:pointer;transition:background .12s}
+/* 8 Dec 2026: a calmer list – the coloured edge marks only High / Urgent, the status is a small pill with whose turn it is under it,
+   the subject has the whole line, the ticket number leads the second line and the labels wrap instead of being cut */
+.tr::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:transparent}
+.tr.pri-High::before{background:var(--high)} .tr.pri-Urgent::before{background:var(--urgent)}
 .tr:hover{background:color-mix(in srgb,var(--surface-2) 55%,var(--surface))}
 .tr.sel{background:var(--accent-soft)}
 .tr .tmain{min-width:0}
@@ -135,25 +137,31 @@ body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="c
 .tr.fresh .subj{font-weight:700}
 .tr .subj:hover{color:var(--accent)}
 .newdot{width:8px;height:8px;border-radius:50%;background:var(--info);flex:none;box-shadow:0 0 0 3px var(--info-bg)}
-.tr .chips{display:flex;gap:4px;flex:0 100 auto;overflow:hidden;min-width:0}
+.tr .l2{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:3px;min-width:0}
+.tr .chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;line-height:19px;padding:0 7px;border-radius:5px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
 .chip i{width:7px;height:7px;border-radius:2px;display:inline-block}
 .chip.q{background:var(--surface-3);color:var(--text)} .chip.c-resp{background:var(--accent-soft);color:var(--accent)} .chip.c-ai{background:#f1ebfb;color:#6a3fb0}
 .chip.c-ok{background:var(--ok-bg);color:var(--ok)} .chip.c-bad{background:var(--bad-bg);color:var(--bad)} .chip.c-tag{background:transparent;border:1px solid var(--border)}
-.tr .meta{font-size:12px;color:var(--muted);display:flex;gap:2px 0;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr .meta{font-size:12px;color:var(--muted);display:flex;gap:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.tr .meta .no{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.01em}
 .tr .meta>span+span::before{content:"·";margin:0 7px;color:var(--border)}
 .tr .meta .mono{font-variant-numeric:tabular-nums}
 .csel{appearance:none;-webkit-appearance:none;border:1px solid transparent;background:transparent;font:inherit;font-size:12.5px;padding:3px 8px;border-radius:6px;width:100%;cursor:pointer;color:var(--text);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 .csel:hover,.csel:focus{border-color:var(--border);background:var(--surface);outline:none}
 .csel.muted{color:var(--muted)}
-.csel.st{font-weight:650;font-size:12px;border-radius:6px} .csel.st-Open{background:var(--info-bg);color:var(--info)} .csel.st-Pending,.csel.st-Waiting{background:var(--warn-bg);color:var(--warn)} .csel.st-Resolved{background:var(--ok-bg);color:var(--ok)} .csel.st-Closed{background:var(--surface-2);color:var(--muted)}
+.csel.st{font-weight:650;font-size:11.5px;border-radius:999px;padding:2px 10px;width:auto;max-width:100%;field-sizing:content}
+.c-st{display:grid;gap:2px;justify-items:start;min-width:0}
+.ball{font-size:11px;line-height:1.25;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding-left:3px}
+.ball.mine{color:var(--info);font-weight:650} .ball.warn{color:var(--warn);font-weight:650} .csel.st-Open{background:var(--info-bg);color:var(--info)} .csel.st-Pending,.csel.st-Waiting{background:var(--warn-bg);color:var(--warn)} .csel.st-Resolved{background:var(--ok-bg);color:var(--ok)} .csel.st-Closed{background:var(--surface-2);color:var(--muted)}
 .c-pr,.c-ag{display:flex;align-items:center;gap:6px;min-width:0}
 .pdot{width:9px;height:9px;border-radius:2px;flex:none;background:var(--med)} .pd-Low{background:var(--low)} .pd-High{background:var(--high)} .pd-Urgent{background:var(--urgent)}
 .av.noag{background:var(--surface-3)!important;color:var(--muted)}
 .sla{display:inline-block;font-size:11.5px;font-weight:650;padding:2px 8px;border-radius:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .sla.ok{background:var(--ok-bg);color:var(--ok)} .sla.warn{background:var(--warn-bg);color:var(--warn)} .sla.bad{background:var(--bad-bg);color:var(--bad)} .sla.mut{background:var(--surface-2);color:var(--muted)}
-.c-up{font-size:12px;color:var(--muted);white-space:nowrap;text-align:right}
-@media (max-width:1180px){.lt{--cols:110px 96px 150px 100px}.c-up,.thead .cols>.th:last-child{display:none}}
+.c-up{font-size:12px;color:var(--text);white-space:nowrap;text-align:right;display:grid;gap:1px;justify-items:end}
+.c-up small{font-size:11px;color:var(--muted)}
+@media (max-width:1180px){.lt{--cols:128px 82px 134px 96px}.c-up,.thead .cols>.th:last-child{display:none}}
 @media (max-width:760px){
   .thead{display:none}.tl{padding:0 10px 24px}.lhead{padding:12px 10px 0}
   .tr{grid-template-columns:20px minmax(0,1fr);border-top:1px solid var(--border);border-radius:10px!important;margin-bottom:8px}
@@ -1200,7 +1208,7 @@ function applyEv(S, e) {
       const created = d.createdAt || e.ts;
       S.tickets.set(d.no, {
         no: d.no, seq: d.seq || 0, source: d.source || 'email', subject: d.subject || '(no subject)', requester: d.requester || {}, member: d.member || '', memberName: d.memberName || '', lang: d.lang || 'AR',
-        status: d.status || 'Open', priority: d.priority || 'Medium', type: d.type || '', group: d.group || '', agent: d.agent || '', tags: d.tags || [],
+        status: d.status || 'Open', priority: d.priority || 'Medium', type: d.type || '', group: d.group || '', agent: d.agent || '', tags: d.tags || [], ...(d.folder ? { folder: d.folder } : {}),
         created, createdBy: e.by, updated: e.ts, msgs: [], timeline: [{ ts: e.ts, by: e.by, text: 'Ticket created' + (d.source === 'email' ? ' from email' : d.source === 'manual' ? ' manually' : d.source === 'portal' ? ' from the portal (Chronic Attach #' + ((d.portal && d.portal.requestId) || '') + ')' : '') }],
         history: [{ ts: created, status: d.status || 'Open' }], firstResponseAt: null, resolvedAt: null, closedAt: d.status === 'Closed' ? created : null, mergedInto: '', mergedFrom: [], lastIn: null, lastOut: null, ruleNames: d.ruleNames || [],
         fromKey: d.fromKey || '', intake: d.intake || null,   // the email that opened it; the "request without documents" check made at import
@@ -1219,7 +1227,7 @@ function applyEv(S, e) {
       if (!t) return;
       threadKeys(S, t.no, d);
       const at = d.date || e.ts; t.msgs.push({ kind: 'in', id: e.id, at, by: d.fromName || d.fromEmail, ...d });
-      if (!t.lastIn || at > t.lastIn) t.lastIn = at; t.updated = e.ts;
+      if (!d.automated && (!t.lastIn || at > t.lastIn)) t.lastIn = at; t.updated = e.ts;   // 8 Dec 2026: automatic mail no longer pulls an answered ticket back into Unresolved
       // the request arrived with its FIRST email: an older email of the conversation that reaches the helpdesk late (recovered,
       // synced late by Outlook, imported in another order) moves "created" back to it, so SLA and age are counted from the real start
       if (!d.automated && !t.historical && Date.parse(at) < Date.parse(t.created)) { t.created = at; if (t.history[0]) t.history[0].ts = at; }
@@ -1229,7 +1237,13 @@ function applyEv(S, e) {
       // 29 Nov 2026: only REAL new content reopens (reopenKind): never a status-only Call Center line (it reopened 32 closed
       // tickets), our own mailbox, or SMO HealPath on an answered / closed ticket (the SMO case shows it instead)
       const rk = reopenKind(d, t, S);
-      const newer = !!rk && !d.automated && !isAutoSubject(d.subject) && Date.parse(at) > Math.max(Date.parse(lastAgentOut(t) || 0) || 0, Date.parse(t.closedAt || t.resolvedAt || 0) || 0);
+      const ref = Math.max(Date.parse(lastAgentOut(t) || 0) || 0, Date.parse(t.closedAt || t.resolvedAt || 0) || 0);
+      // 8 Dec 2026: an email the mail PC handed over LATE (it waited behind Outlook's security question for minutes or hours) and
+      // that our reply / the closing overtook meanwhile: nobody had seen it when they answered, so it counts as new. Only a
+      // delay of 5 minutes to 3 days: an older email is a recovery of history and stays quiet, as before.
+      const lag = Date.parse(e.ts) - Date.parse(at), overtaken = !d.initial && !d.historical && !d.resumed && lag > 5 * 60000 && lag < 3 * 864e5 && Date.parse(at) <= ref && Date.parse(e.ts) > ref && ref > 0;
+      if (overtaken) { t.lateIn = { at: e.ts, received: at }; if (!t.lastIn || e.ts > t.lastIn) t.lastIn = e.ts; t.timeline.push({ ts: e.ts, by: 'System', text: 'This email was received ' + Math.round(lag / 60000) + ' min before it reached the helpdesk – it was not on the ticket when the last reply / decision was made' }); }
+      const newer = !!rk && !d.automated && !isAutoSubject(d.subject) && (Date.parse(at) > ref || overtaken);
       if (!d.initial && !d.historical && newer && ['Pending', 'Waiting on provider', 'Resolved', 'Closed'].includes(t.status)) {
         t.custResp = { at: e.ts, from: t.status, reason: t.pendingReason || (t.status === 'Waiting on provider' ? 'Awaiting third party (GlobeMed / i-CARE / provider)' : '') };
         if (!(t.tags || []).includes(CR_TAG)) t.tags = [...(t.tags || []), CR_TAG];
@@ -1891,6 +1905,7 @@ async function importFile(name, opts) {
   const f = await FS.file(name); const buf = await f.arrayBuffer();   // download problems: retried later
   try {
     email = /\.msg$/i.test(name) ? parseMsg(buf) : parseEml(new Uint8Array(buf));
+    if (!/\.msg$/i.test(name) && /^inbox\//.test(name) && opts.receivedAt) email.date = opts.receivedAt;   // .eml from the direct mail link: the time the mailbox received it
     if (!email.date) email.date = opts.receivedAt || new Date().toISOString();
     // the bridge sends the real addresses of To / Cc (the .msg itself only names them: "Portfolio Management; Local Med Life")
     const mm = opts.meta || {}; if (mm.toAddr) email.to = mm.toAddr; if (mm.ccAddr) email.cc = mm.ccAddr;
@@ -2026,6 +2041,46 @@ function queueOf(t) {
 // a reply through the portal counts only once the portal confirmed it (a ticket never shows "replied" while the portal is still open)
 const lastReplyAt = t => { let x = ''; for (const m of t.msgs) if (m.kind === 'out' && !m.auto && !(m.portal && m.state !== 'sent') && (m.at || '') > x) x = m.at; return x; };
 const needsReply = t => { const r = lastReplyAt(t); return !r || (!!t.lastIn && t.lastIn > r); };
+// 8 Dec 2026 – "Answered" must mean answered. In 14 days 23 tickets got a decision (→ Answered → closed by itself after 3 working
+// days) with no reply email ever sent. unanswered(t) = the last email on the ticket that has no reply of ours after it (a reply
+// that failed or was cancelled does not count). Not for portal / Call Center requests (answered through the portal), historical
+// imports, automatic mail, our own mailbox, SMO.
+function unanswered(t) {
+  if (!t || t.historical || isPortal(t) || t.mcc || t.source === 'callcenter' || t.source === 'portal') return null;
+  const own = String(((DB && DB.settings && DB.settings.general) || {}).mailbox || 'chronic@sarwa.life').toLowerCase();
+  let r = ''; for (const m of t.msgs) if (m.kind === 'out' && !m.auto && m.state !== 'error' && m.state !== 'cancelled' && (m.at || '') > r) r = m.at;
+  let last = null;
+  for (const m of t.msgs) { if (m.kind !== 'in' || m.automated || m.historical || m.noReopen || isAutoSubject(m.subject)) continue; const fe = String(m.fromEmail || '').toLowerCase(); if (fe === own || isSmoAddr(fe)) continue; if ((m.at || '') > r && (!last || m.at > last.at)) last = m; }
+  return last;
+}
+const noReplySaid = (t, u) => !!(t.noReplyAt && u && t.noReplyAt >= u.at);   // somebody already said why this email needs no reply
+// finished (Answered / Closed) in the last 14 days with no reply after the last email, and nobody said why
+const noReplyOpen = t => { if (!t || t.mergedInto || !isDone(t.status) || !(Date.now() - Date.parse(t.closedAt || t.resolvedAt || t.updated) < 14 * 864e5)) return false; const u = unanswered(t); return !!u && !noReplySaid(t, u); };
+const NO_REPLY_REASONS = ['Answered by phone', 'Answered by WhatsApp / SMS', 'Answered from Outlook or on another ticket', 'No answer needed (thanks / information only)', 'Duplicate of another ticket', 'Not for the Chronic team'];
+const noReplyFields = g => g && g.why ? { _noReplyWhy: g.why, _noReplyAt: new Date().toISOString(), _noReplyBy: me() } : {};
+// asked before a ticket is finished: is the last email answered? → null (stop) · {} (it is) · { why } (finished without a reply email, and why)
+function replyGate(t, what) {
+  const u = unanswered(t); if (!u || noReplySaid(t, u)) return Promise.resolve({});
+  return new Promise(res => {
+    const r = el('select', { style: 'width:100%' }, opt('', '— choose —', ''), NO_REPLY_REASONS.map(x => opt(x, x, ''))); const note = el('input', { type: 'text', placeholder: 'Note (optional)', style: 'width:100%' });
+    openDialog('⚠ No reply was sent – ' + t.no, [
+      el('p', {}, 'The last email on this ticket (', el('b', {}, u.fromName || u.fromEmail || 'the sender'), ', ' + fmtDate(u.at) + ') has no reply after it. ' + what + ' marks the ticket as answered – and the sender would get nothing.'),
+      el('label', {}, 'If it really needs no reply email, say why', r), el('label', {}, 'Note', note),
+      el('p', { class: 'small muted' }, 'The reason is kept on the ticket with your name.')],
+      [el('button', { class: 'btn primary', type: 'button', onclick: () => { closeDialog(); res(null); toast('Write the reply on the ticket, then save the decision'); } }, 'I will write the reply'),
+       el('button', { class: 'btn', type: 'button', onclick: () => { if (!r.value) { r.focus(); return toast('Choose why no reply email is needed'); } closeDialog(); res({ why: r.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }); } }, 'Finish without a reply'),
+       el('button', { class: 'btn ghost', type: 'button', onclick: () => { closeDialog(); res(null); } }, 'Cancel')]);
+  });
+}
+// on the ticket: finished without a reply and nobody said why – reply, or say why (shown for 14 days)
+function noReplyNote(t) {
+  if (!noReplyOpen(t)) return null; const u = unanswered(t);
+  return el('div', { class: 'slabox', role: 'alert', style: 'border-color:var(--warn);background:var(--warn-bg);display:grid;gap:6px' },
+    el('div', {}, el('b', {}, '⚠ ' + stName(t.status) + ' without a reply. '), 'The last email (' + (u.fromName || u.fromEmail || 'the sender') + ', ' + fmtDate(u.at) + ') has no reply after it.'),
+    el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
+      el('button', { class: 'btn sm primary', type: 'button', onclick: () => emit('update', t.no, { status: 'Open', _reopenedBy: me() }) }, 'Reopen to reply'),
+      el('button', { class: 'btn sm', type: 'button', onclick: async () => { const g = await replyGate(t, 'Leaving it ' + stName(t.status)); if (g && g.why) { await emit('update', t.no, noReplyFields(g)); toast(t.no + ': noted – ' + g.why); } } }, 'No reply email was needed…')));
+}
 const VIEW_DEFS = {
   unresolved: { label: 'Unresolved', desc: 'New or not replied yet – not in a team queue', f: t => openT(t) && !t.mergedInto && !queueOf(t) && needsReply(t) },
   awaiting: { label: 'Replied – awaiting', desc: 'We replied – waiting for the provider / member (not in a team queue)', f: t => openT(t) && !t.mergedInto && !queueOf(t) && !needsReply(t) },
@@ -2036,6 +2091,7 @@ const VIEW_DEFS = {
   today: { label: 'Due today', f: (t, s) => s.dueToday },
   responded: { label: 'Provider responded', f: t => openT(t) && t.lastIn && (!t.lastOut || t.lastIn > t.lastOut) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
   notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook – open the ticket and press Try again', f: t => replyFailed(t) },
+  noreply: { label: 'Finished without a reply', desc: 'Answered or closed in the last 14 days although the last email on the ticket has no reply after it, and nobody said why. Open the ticket: reopen it to reply, or say why no reply email was needed', f: t => noReplyOpen(t) },
   recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open, answered or closed tickets. Send it again to them, or mark it reviewed; nothing is re-sent automatically', f: t => recipFlagged(t) },
   attmiss: { label: 'Attachments missing', desc: 'An email has a file in Outlook that is not in the ticket, or a file that failed to save – open the ticket › Retry (the daily attachment check also recovers them from Outlook)', f: t => !t.mergedInto && openT(t) && attMissAt(t).length > 0 },
   custresp: { label: 'Customer response', desc: 'Was pending (or closed) – the customer replied. Open, tagged customer_response, until an agent picks it up', f: t => !!t.custResp && openT(t) && !t.mergedInto },
@@ -2187,7 +2243,8 @@ function folderPane(view) {
     ...DB.settings.groups.filter(g => g !== DB.settings.general.defaultGroup && !folders().some(fd => fd.group === g)).map(g => ({ key: 'g:' + g, name: g, color: '#6a3fb0', n: vc('g:' + g) }))];
   const mgr = isMgr();
   const problems = [ifN('notsent', 'Replies not sent', { icon: '✕', tone: 'bad', title: VIEW_DEFS.notsent.desc }), ifN('recipmiss', 'Reply All check failed', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.recipmiss.desc }),
-    ifN('attmiss', 'Attachments missing', { icon: '📎', tone: 'warn', title: VIEW_DEFS.attmiss.desc })].filter(Boolean);
+    ifN('attmiss', 'Attachments missing', { icon: '📎', tone: 'warn', title: VIEW_DEFS.attmiss.desc }),
+    ifN('noreply', 'No reply sent', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.noreply.desc })].filter(Boolean);
   return el('nav', { class: 'fpane', 'aria-label': 'Views and queues' },
     el('h4', {}, 'My work'),
     link('unresolved', 'Unresolved', vc('unresolved'), { icon: '●', title: VIEW_DEFS.unresolved.desc }),
@@ -2276,10 +2333,13 @@ const CLOSE_REASONS = ['Answered – nothing more to do', 'Duplicate request', '
 function closeTicketDialog(t, nos) {
   if (!canClose()) return toast('Only a Supervisor or Admin can close tickets – send the decision instead (the ticket closes by itself)');
   const list = nos || [t.no]; const r = el('select', { style: 'width:100%' }, CLOSE_REASONS.map(x => opt(x))); const note = el('input', { type: 'text', placeholder: 'Note (optional)', style: 'width:100%' });
-  openDialog('Close ' + (list.length > 1 ? list.length + ' tickets' : list[0]), [el('label', {}, 'Reason', r), el('label', {}, 'Note', note), el('p', { class: 'small muted' }, 'A closed ticket comes back only when the client sends something new – it reopens with the note "Reopened: client replied".')],
+  const un = list.filter(no => { const x = DB.tickets.get(no), u = x && unanswered(x); return !!u && !noReplySaid(x, u); });
+  openDialog('Close ' + (list.length > 1 ? list.length + ' tickets' : list[0]), [el('label', {}, 'Reason', r), el('label', {}, 'Note', note),
+    un.length ? el('p', { role: 'alert', style: 'background:var(--warn-bg);border-radius:6px;padding:6px 8px;color:#8a5200;margin:0' }, el('b', {}, '⚠ ' + (list.length > 1 ? un.length + ' of these have' : 'This ticket has') + ' an email with no reply after it.'), ' Closing means the sender gets no answer' + (list.length > 1 ? ' (' + un.slice(0, 5).join(', ') + (un.length > 5 ? '…' : '') + ')' : '') + '. The reason above is kept as why no reply was sent.') : null,
+    el('p', { class: 'small muted' }, 'A closed ticket comes back only when the client sends something new – it reopens with the note "Reopened: client replied".')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       e.target.disabled = true;
-      try { for (const no of list) await emit('update', no, { status: 'Closed', _closeReason: r.value + (note.value.trim() ? ' – ' + note.value.trim() : ''), _closedBy: me() }); closeDialog(); toast(list.length + ' ticket(s) closed'); if (list.length === 1) afterDone(list[0]); else { LIST.sel.clear(); scheduleRender(); } }
+      try { for (const no of list) await emit('update', no, { status: 'Closed', _closeReason: r.value + (note.value.trim() ? ' – ' + note.value.trim() : ''), _closedBy: me(), ...(un.includes(no) ? noReplyFields({ why: 'Closed: ' + r.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }) : {}) }); closeDialog(); toast(list.length + ' ticket(s) closed'); if (list.length === 1) afterDone(list[0]); else { LIST.sel.clear(); scheduleRender(); } }
       catch (x) { e.target.disabled = false; toast('Not closed: ' + (x.message || x)); }
     } }, 'Close')]);
 }
@@ -2319,11 +2379,29 @@ function ticketList(r) {
   }
   // compact inline editor that looks like a chip until you point at it
   function chipSel(t, field, values, labelNone, cls) {
-    return el('select', { class: 'csel ' + (cls || ''), 'aria-label': field + ' of ' + t.no, title: field[0].toUpperCase() + field.slice(1) + ' – change it here', onclick: e => e.stopPropagation(), onchange: async e => { try { await emit('update', t.no, { [field]: e.target.value }); toast(`${t.no}: ${field} → ${e.target.value || 'none'}`); } catch (x) { draw(); } } },
-      labelNone != null ? opt('', labelNone, t[field] || '') : null, values.map(v => opt(v, v, t[field])));
+    return el('select', { class: 'csel ' + (cls || ''), 'aria-label': field + ' of ' + t.no, title: field[0].toUpperCase() + field.slice(1) + ' – change it here', onclick: e => e.stopPropagation(), onchange: async e => { const v = e.target.value;
+      try {
+        // 8 Dec 2026: one click here used to set Pending without a reason, and "Answered" / Closed with nothing sent. The status
+        // chip now opens the same steps as the ticket page: Pending → the reason, Closed → the close reason, Answered → the reply check
+        if (field === 'status' && v !== t.status) {
+          if (v === 'Pending') { e.target.value = t.status; return pendingDialog(DB.tickets.get(t.no) || t); }
+          if (v === 'Closed') { e.target.value = t.status; return closeTicketDialog(DB.tickets.get(t.no) || t); }
+          if (v === 'Resolved') { const g = await replyGate(DB.tickets.get(t.no) || t, 'Setting it Answered'); if (!g) { e.target.value = t.status; return; } await emit('update', t.no, { status: v, ...noReplyFields(g) }); toast(`${t.no}: status → Answered`); return; }
+        }
+        await emit('update', t.no, { [field]: v }); toast(`${t.no}: ${field} → ${(field === 'status' ? stName(v) : v) || 'none'}`); } catch (x) { draw(); } } },
+      labelNone != null ? opt('', labelNone, t[field] || '') : null, values.map(v => opt(v, field === 'status' ? stName(v) : v, t[field])));
+  }
+  // whose turn it is, said in words under the status (8 Dec 2026)
+  function ball(t) {
+    if (t.mergedInto) return null;
+    if (isDone(t.status)) return noReplyOpen(t) ? el('span', { class: 'ball warn', title: VIEW_DEFS.noreply.desc }, '⚠ no reply sent') : t.status === 'Resolved' ? el('span', { class: 'ball', title: 'Closes by itself after ' + AUTO_CLOSE_DAYS + ' working days without a new email' }, 'awaiting close') : null;
+    if (DB.settings.paused.includes(t.status)) return el('span', { class: 'ball', title: t.pendingReason || 'SLA paused' }, t.pendingReason || 'on hold');
+    if (replyFailed(t)) return el('span', { class: 'ball warn', title: 'Our last reply could not be sent – open the ticket › Try again' }, 'Reply not sent');
+    if (t.custResp) return el('span', { class: 'ball mine', title: 'The customer wrote after it was ' + stName(t.custResp.from || 'Pending') }, 'Customer replied');
+    return needsReply(t) ? el('span', { class: 'ball mine', title: 'The last email has no reply of ours after it' }, 'Needs our reply') : el('span', { class: 'ball', title: 'We replied – waiting for the other side' }, 'Replied · waiting');
   }
   function slaChip(t, s) {
-    if (s.done) return el('span', { class: 'sla mut', title: t.status + ' ' + fmtDate(t.resolvedAt) }, t.status === 'Closed' ? 'Closed' : 'Resolved');
+    if (s.done) return el('span', { class: 'sla mut', title: stName(t.status) + ' ' + fmtDate(t.resolvedAt) }, t.status === 'Closed' ? 'Closed' : 'Answered');
     if (s.isPaused) return el('span', { class: 'sla mut', title: 'SLA paused while ' + t.status }, '⏸ Paused');
     const left = s.resDue - Date.now(), h = Math.abs(left) / 3600e3;
     const txt = h < 1 ? Math.max(1, Math.round(h * 60)) + ' min' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' d';
@@ -2349,14 +2427,14 @@ function ticketList(r) {
       cb,
       el('div', { class: 'avcell' }, avatar(t.requester.name || t.requester.email, true)),
       el('div', { class: 'tmain' },
-        el('div', { class: 'l1' }, fresh ? el('span', { class: 'newdot', title: 'Waiting for our reply' }) : null, el('a', { class: 'subj', href: '#/t/' + t.no, dir: 'auto', title: t.subject }, t.subject), chips.length ? el('span', { class: 'chips' }, chips) : null),
-        el('div', { class: 'meta' }, el('span', { dir: 'auto' }, t.requester.name || t.requester.email || '—'), el('span', { class: 'mono' }, t.no), member, t.mobile ? el('span', {}, '📱 ' + t.mobile) : null, el('span', { title: fmtDate(t.created) }, 'created ' + rel(t.created)))),
+        el('div', { class: 'l1' }, fresh ? el('span', { class: 'newdot', title: 'Waiting for our reply' }) : null, el('a', { class: 'subj', href: '#/t/' + t.no, dir: 'auto', title: t.subject }, t.subject)),
+        el('div', { class: 'l2' }, el('div', { class: 'meta' }, el('span', { class: 'no' }, t.no), el('span', { dir: 'auto' }, t.requester.name || t.requester.email || '—'), member, t.mobile ? el('span', {}, '📱 ' + t.mobile) : null), chips.length ? el('span', { class: 'chips' }, chips) : null)),
       el('div', { class: 'cols' },
-        el('div', { class: 'c-st' }, chipSel(t, 'status', DB.settings.statuses, null, 'st st-' + String(t.status).split(' ')[0])),
+        el('div', { class: 'c-st' }, chipSel(t, 'status', statusChoices(t.status), null, 'st st-' + String(t.status).split(' ')[0]), ball(t)),
         el('div', { class: 'c-pr' }, el('span', { class: 'pdot pd-' + t.priority, 'aria-hidden': 'true' }), chipSel(t, 'priority', DB.settings.priorities)),
         el('div', { class: 'c-ag' }, t.agent ? avatar(t.agent, true) : el('span', { class: 'av sm noag', title: 'Unassigned' }, '?'), chipSel(t, 'agent', agentsList(), 'Unassigned', t.agent ? '' : 'muted')),
         el('div', { class: 'c-sla' }, slaChip(t, s)),
-        el('div', { class: 'c-up', title: 'Last activity ' + fmtDate(t.updated) }, rel(t.updated))));
+        el('div', { class: 'c-up', title: 'Last activity ' + fmtDate(t.updated) + ' · opened ' + fmtDate(t.created) }, el('span', {}, rel(t.updated)), el('small', {}, 'opened ' + rel(t.created).replace(/ ago$/, '')))));
     return rowEl;
   }
   function drawHead() {
@@ -2400,6 +2478,10 @@ function ticketList(r) {
         const r = el('select', { style: 'width:100%' }, opt('', '— choose the reason —', ''), PENDING_REASONS.map(x => opt(x, 'Pending – ' + x)));
         return openDialog('⏸ Set ' + n + ' ticket(s) Pending', [el('label', {}, 'Pending reason', r), el('div', { class: 'small muted' }, 'No email is sent from here – use the ticket to email the request.')],
           [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async () => { if (!r.value) return r.focus(); for (const no of sel) await emit('update', no, { status: 'Pending', pendingReason: r.value }); closeDialog(); toast(`${n} ticket(s) Pending – ${r.value}`); LIST.sel.clear(); draw(); } }, 'Set Pending')]);
+      }
+      if (field === 'status' && isDone(v)) {   // never in bulk when an email has no reply after it: each of those is finished from its own ticket
+        const un = sel.filter(no => { const x = DB.tickets.get(no), u = x && unanswered(x); return !!u && !noReplySaid(x, u); });
+        if (un.length) return toast(un.length + ' of the selected tickets have an email with no reply after it (' + un.slice(0, 4).join(', ') + (un.length > 4 ? '…' : '') + ') – finish those from the ticket itself');
       }
       for (const no of sel) await emit('update', no, { [field]: v }); toast(`${n} ticket(s) updated`); LIST.sel.clear(); draw();
     };
@@ -2809,12 +2891,12 @@ const ORIG_CSS = '.sc-txt{font:14px/1.55 "Segoe UI",Arial,Helvetica,sans-serif;c
 // file once and keep it beside the ticket's files (the email itself and its file are not changed)
 const ORIG_RAW = new Map(), ORIG_NONE = '<!-- no HTML in the Outlook file -->';
 async function origRecover(m, t) {
-  if (!m || !m.id || !m.key || !/^inbox\/.+\.msg$/i.test(m.key) || !t || !/^CHR-\d{6}$/.test(t.no || '')) return '';
+  if (!m || !m.id || !m.key || !/^inbox\/.+\.(msg|eml)$/i.test(m.key) || !t || !/^CHR-\d{6}$/.test(t.no || '')) return '';
   if (ORIG_RAW.has(m.id)) return ORIG_RAW.get(m.id);
   const p = HD + '/files/' + t.no + '/orig_' + String(m.id).replace(/\W/g, '') + '.html'; let html = '';
   try { html = await FS.text(p); } catch { }
   if (html.startsWith(ORIG_NONE)) html = '';   // read before: this email has no usable HTML – the file is not downloaded again
-  else if (!html) { try { const e = parseMsg(await (await FS.file(m.key)).arrayBuffer()); html = e.html && e.html.length < 3e6 ? e.html : ''; FS.write(p, new Blob([html || ORIG_NONE], { type: 'text/html' })).catch(() => { }); } catch { } }
+  else if (!html) { try { const buf = await (await FS.file(m.key)).arrayBuffer(); const e = /\.msg$/i.test(m.key) ? parseMsg(buf) : parseEml(new Uint8Array(buf)); html = e.html && e.html.length < 3e6 ? e.html : ''; FS.write(p, new Blob([html || ORIG_NONE], { type: 'text/html' })).catch(() => { }); } catch { } }
   ORIG_RAW.set(m.id, html); return html;
 }
 // "A <a@x>; B <b@x>; C; D; E" → "A, B, C +2" (the whole list is in the tooltip) – pure; tested
@@ -4213,6 +4295,7 @@ function ticketView(r) {
       portalHistoryBox(t),
       icarePanel(t),
       smoPanel(t),
+      noReplyNote(t),
       decisionPanel(t),
       cyclePanel(t),
       el('h3', {}, 'Properties'),
@@ -4234,6 +4317,7 @@ function ticketView(r) {
         // Pending always goes through the reason dialog (mandatory reason → sub-folder, optional request email)
         const toPending = ch.status === 'Pending'; if (toPending) delete ch.status;
         if (!Object.keys(ch).length && !toPending) { toast('Nothing changed'); return; }
+        if (isDone(ch.status) && !isDone(t.status)) { const g = await replyGate(DB.tickets.get(no) || t, 'Setting it ' + stName(ch.status)); if (!g) return; Object.assign(ch, noReplyFields(g)); }
         if (Object.keys(ch).length) await emit('update', no, ch);
         if (ch.folder && !ch.agent) await queueAssignAfterMove([no]);
         if ('member' in ch) { CARDS.cache.delete(no); cardLearn(t, t.member, ch.member).catch(() => { }); }
@@ -6086,12 +6170,25 @@ var MAIL_HEALTH = null;
 function mailReason() {
   const m = MAIL_HEALTH, pc = (m && m.pc) || 'the Chronic PC';
   if (!m) return 'check that Outlook is open and connected on the Chronic PC';
-  if (m.stale) return 'the Outlook PC (' + pc + ') has not reported for ' + m.ageMin + ' min – it may be off, asleep or signed out';
+  if (m.stale) return 'the mail PC (' + pc + ') has not reported for ' + m.ageMin + ' min – it may be off, asleep or signed out';
+  // 8 Dec 2026: replies sent through the mail server itself – Outlook is not involved, so there is nothing to answer at the PC
+  if (m.send === 'web') return m.state === 'run_stuck' ? 'the mail link on ' + pc + ' is busy for ' + Math.round((m.run_secs || 0) / 60) + ' min – it goes on by itself' : 'the mail link on ' + pc + ' reports OK (through the mail server, no Outlook) – the replies should go out in a moment';
   if (m.state === 'security_prompt') return 'Outlook on ' + pc + ' is showing a security question ("A program is trying to access email address information") – someone at that PC must answer it; replies go out by themselves after that. Cause: ' + (m.av || 'the antivirus is out of date') + ' (IT)';
   if (m.state === 'outlook_closed') return 'Outlook is closed on ' + pc + ' – open Outlook; replies go out by themselves';
   if (m.state === 'not_responding') return 'Outlook is not responding on ' + pc + ' – wait a minute or restart Outlook';
   if (m.state === 'run_stuck') return 'the mail bridge on ' + pc + ' is busy for ' + Math.round((m.run_secs || 0) / 60) + ' min – ' + (m.detail || 'check Outlook on that PC');
   return 'Outlook on ' + pc + ' reports OK – the replies should go out in a moment';
+}
+// emails the antivirus of the mail PC held back in the last 7 days: no ticket was made, a person reads them in the mailbox
+function mailHeld() { return (MAIL_HEALTH && Array.isArray(MAIL_HEALTH.blocked) ? MAIL_HEALTH.blocked : []).filter(x => x && x.name && !heldSeen().includes(x.name)); }
+function heldSeen() { try { return JSON.parse(localStorage.getItem('hd.mailHeldSeen') || '[]'); } catch { return []; } }
+function heldDialog() {
+  const list = mailHeld();
+  openDialog('Emails held back by the antivirus', [
+    el('p', { class: 'small' }, 'The antivirus of the mail PC judged these emails unsafe and did not let them leave that PC, so no ticket was made. Nothing was deleted: each one is still in the Chronic mailbox. Read it there (Outlook or the web mail) and, if it is a real request, open a ticket with New ticket.'),
+    el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, el('th', {}, 'Received'), el('th', {}, 'From'), el('th', {}, 'Subject'))),
+      el('tbody', {}, list.map(x => el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(x.received || x.at)), el('td', {}, x.from || ''), el('td', {}, x.subject || '(no subject)')))))],
+    [el('button', { class: 'btn primary', type: 'button', onclick: () => { try { localStorage.setItem('hd.mailHeldSeen', JSON.stringify([...heldSeen(), ...list.map(x => x.name)].slice(-200))); } catch { } closeDialog(); outboxWatch(); } }, 'I read them in the mailbox'), el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')]);
 }
 function portalSyncLight(s) {
   if (s && s.infoDesk) MCC_WATCH_N = s.infoDesk.watching || 0;
@@ -6520,6 +6617,28 @@ function portalHealthBox(s) {
   })();
   return box;
 }
+// Settings › Portal › Mail link (8 Dec 2026): how the mail PC reads the Chronic mailbox and sends the replies – through Outlook
+// (as before), or directly through the mail server. The direct link does not use Outlook, so Outlook's security question
+// ("A program is trying to access…", shown when the antivirus of that PC is out of date) cannot stop the emails.
+function mailLinkCard(s, isAdm, run) {
+  const m = s.mailLink || null, mode = (m && m.mode) || { intake: 'outlook', send: 'outlook' };
+  const opt = (v, cur, txt) => el('option', { value: v, selected: v === cur }, txt);
+  const inSel = el('select', { disabled: !isAdm }, opt('outlook', mode.intake, 'Outlook (as before)'), opt('web', mode.intake, 'Mail server directly – no Outlook'));
+  const outSel = el('select', { disabled: !isAdm }, opt('outlook', mode.send, 'Outlook (as before)'), opt('web', mode.send, 'Mail server directly – no Outlook'));
+  const now = !m || m.state === 'unknown' ? 'the mail PC has not reported yet' : m.stale ? 'the mail PC (' + (m.pc || '?') + ') has not reported for ' + m.ageMin + ' min' :
+    'emails come in through ' + (m.via === 'web' ? 'the mail server directly' : 'Outlook') + ' · replies go out through ' + (m.send === 'web' ? 'the mail server directly' : 'Outlook') + (m.state && m.state !== 'ok' ? ' · ' + m.state.replace(/_/g, ' ') : '') + (m.pc ? ' · ' + m.pc : '');
+  const bad = !m || m.stale || (mode.intake === 'web' && m.via !== 'web') || (mode.send === 'web' && m.send !== 'web') || (m.state && m.state !== 'ok');
+  return el('div', { class: 'slabox', style: 'display:grid;gap:6px' },
+    el('div', {}, el('b', {}, 'Mail link (Chronic mailbox): '), el('span', { class: 'pill ' + (bad ? 'p-due' : 'p-ok') }, now)),
+    m && m.web ? el('div', { class: 'small', style: 'color:var(--bad);font-weight:600' }, '⚠ ' + m.web) : null,
+    m && m.av ? el('div', { class: 'small' }, 'Antivirus of that PC: ' + m.av + ' (IT) – this is what makes Outlook ask its security question') : null,
+    m && m.blocked && m.blocked.length ? el('div', { class: 'small' }, m.blocked.length + ' email(s) held back by the antivirus in the last 7 days – ', el('a', { href: '#', onclick: e => { e.preventDefault(); heldDialog(); } }, 'see which')) : null,
+    el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:end' }, el('label', { class: 'blk' }, 'Emails come in through', inSel), el('label', { class: 'blk' }, 'Replies go out through', outSel),
+      isAdm ? el('button', { class: 'btn', type: 'button', onclick: e => { if (outSel.value === 'web' && inSel.value !== 'web') { toast('Replies can go through the mail server only when emails come in through it too'); return; }
+        if (outSel.value === 'web' && mode.send !== 'web' && !confirm('Send replies directly through the mail server?\n\nDo this only after one test email was sent this way from the mail PC and arrived. If the mail server refuses, sending goes back to Outlook by itself and no reply is lost.')) return;
+        run(e.target, { action: 'mail_mode', intake: inSel.value, send: outSel.value }, () => 'Mail link saved – the mail PC follows within a minute'); } }, 'Save') : null),
+    el('div', { class: 'small muted' }, 'Directly = the mail PC talks to the mail server itself (the service behind the web mail), signed in as its Windows user. No password is stored and no security setting is changed. If the mail server cannot be reached, that round goes through Outlook by itself, so nothing waits.' + (mode.by ? ' Last changed by ' + mode.by + (mode.at ? ', ' + fmtDate(mode.at) : '') + '.' : '')));
+}
 // Settings › Portal: connection (admin), status, sync log
 function portalAdmin() {
   const isAdm = ME && ME.role === 'admin'; const box = el('div', { style: 'display:grid;gap:10px' }, el('p', { class: 'small muted' }, 'Checking the connection…')); const logBox = el('div');
@@ -6542,6 +6661,7 @@ function portalAdmin() {
     const run = async (btn, body, ok) => { btn.disabled = true; try { const r = await portalCall(body); toast(ok(r)); draw(await portalCall({ action: 'status' })); loadLog(); } catch (x) { toast(x.message); btn.disabled = false; } };
     const q = s.queue || {};
     box.replaceChildren(
+      mailLinkCard(s, isAdm, run),
       el('div', { class: 'slabox', style: 'display:grid;gap:4px' },
         el('div', {}, el('b', {}, 'Status: '), s.mode === 'off' ? el('span', { class: 'pill p-muted' }, 'Off') : s.mode === 'mock' ? el('span', { class: 'pill p-due' }, 'Mock portal (test requests only)') : s.mode === 'browser' ? el('span', { class: 'pill p-ok' }, 'Portal screens via the Outlook bridge PC') : el('span', { class: 'pill p-ok' }, 'Live API')),
         s.mode === 'browser' ? el('div', { class: 'small', style: s.health && s.health.ok === false ? 'color:var(--bad);font-weight:600' : '' }, 'Bridge PC: ' + (!s.health || !s.health.at ? 'no report yet – is the bridge running on the Outlook PC?' : (s.health.ok ? '✓ signed in, page OK' : '⚠ ' + (s.health.error || 'problem')) + ' · ' + rel(s.health.at) + (s.health.pc ? ' · ' + s.health.pc : ''))) : null,
@@ -7107,12 +7227,14 @@ async function outboxWatch() {
   const attMiss = viewTickets('attmiss');   // attachment check (open tickets – as the view)
   const undone = viewTickets('portalundone');   // answered here with a decision, still open on the portal (7 Dec 2026)
   let waDown = ''; try { waDown = waDownNote(await waStatus()); } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026)
+  const held = mailHeld();   // emails the antivirus of the mail PC did not let out (8 Dec 2026)
   let box = document.getElementById('outboxAlert');
-  if (!stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown) { if (box) box.remove(); return; }
+  if (!stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !held.length) { if (box) box.remove(); return; }
   if (!box) { box = el('div', { id: 'outboxAlert', class: 'banner', role: 'alert', style: 'margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap' }); const v = document.querySelector('.view'); if (v) v.before(box); }
   box.replaceChildren(
     waDown ? el('a', { href: '#/psp', style: 'font-weight:600' }, '⚠ ' + waDown) : null,
-    stuck.length ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the Outlook PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
+    held.length ? el('a', { href: '#', style: 'font-weight:600', onclick: e => { e.preventDefault(); heldDialog(); } }, '⚠ ' + held.length + ' email(s) held back by the antivirus of the mail PC – no ticket was made; open to see which') : null,
+    stuck.length ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the mail PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
     failed.length ? el('a', { href: '#/tickets?view=notsent&expect=' + failed.length, style: 'font-weight:600' }, '✕ ' + failed.length + ' repl' + (failed.length > 1 ? 'ies' : 'y') + ' not sent – open the ticket › Try again') : null,
     missed.length ? el('a', { href: '#/tickets?view=recipmiss&expect=' + missed.length, style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
     undone.length ? el('a', { href: '#/tickets?view=portalundone&expect=' + undone.length, style: 'font-weight:600' }, '⚠ Portal: ' + undone.length + ' ticket(s) answered here with a decision, but still open on the portal – open › Post the decision') : null,
@@ -7120,10 +7242,12 @@ async function outboxWatch() {
     waitIn.length ? el('span', {}, '⚠ ', el('b', {}, waitIn.length + ' email(s) not turned into tickets for 10+ min'), waitIn.some(x => x.status === 'error') ? ' (import error: ' + waitIn.filter(x => x.status === 'error').length + ')' : ' – keep this page open a minute; if it stays, tell the admin') : null,
     lost.length ? el('span', {}, '⚠ ', el('b', {}, lost.length + ' email(s) received but not filed'), ' – tell the admin (', lost.slice(0, 3).map(x => x.subject || '(no subject)').join('; '), ')') : null);
 }
-function decisionDialog(t, d, preset, cardDone) {
+function decisionDialog(t, d, preset, cardDone, gate) {
   if (isPortal(t)) return portalDecisionDialog(t, d, preset);   // portal request: the decision goes back through the portal
   if (d === 'Pending') return pendingDialog(t, preset, { decision: true });   // one Pending flow: reason → sub-folder, request email
   if (!cardDone) { const go = () => decisionDialog(DB.tickets.get(t.no), d, preset, true); cardGate(t, go).then(ok => { if (ok) go(); }); return; }   // verified member card first
+  // 8 Dec 2026: the decision makes the ticket "Answered" – first make sure the last email really has a reply (or the agent says why not)
+  if (!gate && DECISIONS[d] && isDone(DECISIONS[d].status)) { replyGate(t, 'Saving “' + d + '”').then(g => { if (g) decisionDialog(DB.tickets.get(t.no), d, preset, true, g); }); return; }
   const needs = d === 'Pending' || d === 'Rejected' || d === 'Partially approved';
   const list = d === 'Pending' ? PENDING_REASONS : REJECT_REASONS;
   const reason = el('select', { style: 'width:100%' }, needs ? (d === 'Partially approved' ? [opt('', '— no rejected items —', preset || '')] : []).concat(list.map(x => opt(x, x, preset || list[0]))) : []);
@@ -7139,7 +7263,7 @@ function decisionDialog(t, d, preset, cardDone) {
       if (d === 'Rejected' && !note.value.trim()) { note.focus(); return toast('Write the justification – e.g. which item is not covered and why'); }
       e.target.disabled = true;
       try {
-        const ch = { decision: d, _decisionReason: needs ? reason.value : '', _decisionNote: note.value.trim(), _decisionAt: new Date().toISOString(), _decisionBy: me() };
+        const ch = { decision: d, _decisionReason: needs ? reason.value : '', _decisionNote: note.value.trim(), _decisionAt: new Date().toISOString(), _decisionBy: me(), ...noReplyFields(gate) };
         if (t.status !== D.status) ch.status = D.status;
         await emit('update', t.no, ch); closeDialog(); toast(t.no + ': ' + d + (needs && reason.value ? ' – ' + reason.value : '')); if (isDone(D.status)) setTimeout(() => afterDone(t.no), 600);
       } catch (x) { e.target.disabled = false; }
@@ -10112,7 +10236,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-07b';
+const APP_VERSION = '2026-12-08a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
