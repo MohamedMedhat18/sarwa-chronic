@@ -17,6 +17,9 @@
     replies    = Outlook     : the Outlook script runs with -SendOnly, and only when a reply is waiting (exit 10).
     replies    = direct link : mail-web.mjs sends them. If the mail server says this Windows user may not send as the mailbox
                                (exit 4), sending goes back to Outlook until this loop is started again.
+  8 Dec 2026 (b): with emails in = direct link, the emails never wait for Outlook. A send that waits on Outlook's security
+  question is not waited for: the following rounds go on reading the mailbox through the direct link (told not to send, so
+  nothing is sent twice) while the helpdesk shows why the replies wait.
 #>
 param([int]$EverySeconds = 20, [switch]$Check)   # -Check: print what the watch sees now, then stop (read only)
 $ErrorActionPreference = 'Continue'
@@ -106,8 +109,8 @@ function Send-Health($run, $h0) {   # $h0: the state of a round that did not nee
   } catch { }
 }
 # one round of the direct link. Returns what Outlook still has to do this round: 'none', 'send' (only the waiting replies) or 'all'
-function Invoke-WebRound {
-  $a = @("`"$webScript`""); if (-not (Send-ByWeb)) { $a += '--no-send' }
+function Invoke-WebRound([switch]$IntakeOnly) {
+  $a = @("`"$webScript`""); if ($IntakeOnly -or -not (Send-ByWeb)) { $a += '--no-send' }
   $w = Start-Process -FilePath $node -ArgumentList $a -WindowStyle Hidden -PassThru; $null = $w.Handle
   while (-not $w.WaitForExit(15000)) {
     $secs = [int]((Get-Date) - $w.StartTime).TotalSeconds
@@ -149,13 +152,19 @@ try {
       # the direct link first (when the admin switched it on); Outlook only for what is left to it this round
       $left = 'all'
       if (-not $run) { if (Use-Web) { $left = Invoke-WebRound } else { $script:via = 'outlook'; $script:webNote = $(if ($script:mode.intake -eq 'web') { 'the direct link is not installed on this PC' } else { '' }) } }
-      if ($run -or $left -ne 'none') {
+      elseif ((Use-Web) -and (($busy.CommandLine -match '-SendOnly') -or ((Get-Date) - $run.StartTime).TotalSeconds -gt 120)) {
+        # Outlook is still busy (a send waiting for an answer at this PC, or a run that hangs): the emails do not wait with it
+        $null = Invoke-WebRound -IntakeOnly; $left = 'watch'
+      }
+      if ($left -eq 'watch') { Send-Health $run }
+      elseif ($run -or $left -ne 'none') {
         if (-not $run) {
           $olArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$script`"", '-OverlapMinutes', '10'); if ($left -eq 'send') { $olArgs += '-SendOnly' }
-          $run = Start-Process -FilePath 'powershell.exe' -ArgumentList $olArgs -WindowStyle Hidden -PassThru
+          $run = Start-Process -FilePath 'powershell.exe' -ArgumentList $olArgs -WindowStyle Hidden -PassThru; $null = $run.Handle
         }
-        while (-not $run.WaitForExit(15000)) { Send-Health $run }
-        Send-Health $null
+        if ($left -eq 'send') { if (-not $run.WaitForExit(15000)) { Send-Health $run } }   # replies only: not waited for longer
+        else { while (-not $run.WaitForExit(15000)) { Send-Health $run; if ((Use-Web) -and ((Get-Date) - $run.StartTime).TotalSeconds -gt 120) { break } } }
+        if ($run.HasExited) { Send-Health $null }
       } else { Send-Health $null @{ state = 'ok'; detail = ''; run_secs = 0 } }
       # keep the log small
       if ((Test-Path $log) -and (Get-Item $log).Length -gt 3MB) { $tail = Get-Content $log -Tail 4000 -Encoding UTF8; Set-Content -Path $log -Value $tail -Encoding UTF8 }

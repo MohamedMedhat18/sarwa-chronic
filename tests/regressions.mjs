@@ -1384,4 +1384,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const APP_VERSION = '2026-12-08a';/.test(app), 'version 2026-12-08a');
 }
 
+// ---- 8 Dec 2026 (b): the emails never wait for Outlook – a send that waits on Outlook's question is not waited for ----
+{
+  const src = fs.readFileSync(path.join(root, 'tools/mail-bridge/mail-web.mjs'), 'utf8'), loop = fs.readFileSync(path.join(root, 'tools/mail-bridge/Chronic-Bridge-Loop.ps1'), 'utf8');
+  ok(/function Invoke-WebRound\(\[switch\]\$IntakeOnly\)/.test(loop) && /if \(\$IntakeOnly -or -not \(Send-ByWeb\)\) \{ \$a \+= '--no-send' \}/.test(loop), 'mail loop: a round beside a busy Outlook is told not to send (nothing is sent twice)');
+  ok(/elseif \(\(Use-Web\) -and \(\(\$busy\.CommandLine -match '-SendOnly'\) -or \(\(Get-Date\) - \$run\.StartTime\)\.TotalSeconds -gt 120\)\) \{[\s\S]{0,220}\$null = Invoke-WebRound -IntakeOnly; \$left = 'watch'/.test(loop) && /if \(\$left -eq 'watch'\) \{ Send-Health \$run \}/.test(loop), 'mail loop: while Outlook is busy the direct link goes on reading the mailbox, and the helpdesk still hears why replies wait');
+  ok(/if \(\$left -eq 'send'\) \{ if \(-not \$run\.WaitForExit\(15000\)\) \{ Send-Health \$run \} \}/.test(loop) && /if \(\(Use-Web\) -and \(\(Get-Date\) - \$run\.StartTime\)\.TotalSeconds -gt 120\) \{ break \}/.test(loop) && /if \(\$run\.HasExited\) \{ Send-Health \$null \}/.test(loop), 'mail loop: a replies-only Outlook run is not waited for; a hanging full run is left after 2 minutes');
+  ok(!/Stop-Process|\.Kill\(\)[^\n]*\$run|taskkill/i.test(loop.replace(/try \{ \$w\.Kill\(\) \} catch \{ \}/, '')), 'mail loop: the Outlook run is never killed – only left to finish');
+  ok(/WEBSAVED = join\(HOME, 'web-saved\.json'\)/.test(src) && /Object\.entries\(\{ \.\.\.\(ws\.saved \|\| \{\}\), \.\.\.\(s\.saved \|\| \{\}\) \}\)/.test(src) && /lastRun = later\(s\.lastRunUtc, ws\.lastRunUtc\)/.test(src), 'web link: what it saved is also kept in its own file and read back (the Outlook script may write the state file from an older reading)');
+  ok(/const fresh = new Set\(\), remember = /.test(src) && /if \(fresh\.has\(k\) \|\| \(ws\.saved && k in ws\.saved\)\) mine\[k\] = v;/.test(src) && src.indexOf("renameSync(WEBSAVED + '.tmp', WEBSAVED)") < src.indexOf("renameSync(STATE + '.web-tmp', STATE)"), 'web link: its own record is written before the shared state file');
+  ok(/let f = \{\}; try \{ if \(existsSync\(STATE\)\) f = readJson\(STATE\); \} catch \{ \}/.test(src) && /for \(const \[k, v\] of Object\.entries\(f\.sentOut \|\| \{\}\)\) if \(!\(k in out\.sentOut\)/.test(src) && /if \(NOSEND && f\.retry\) out\.retry = f\.retry;/.test(src), 'web link: the state file is read again before it is written – replies Outlook sent meanwhile stay recorded (no double send)');
+  // the merge itself, on small data: Outlook's later record of a sent reply and of a saved email survives a web round that started earlier
+  const later = (a, b) => { const x = [a, b].filter(Boolean).map((v) => new Date(v)).filter((d) => !isNaN(d)); return x.length ? new Date(Math.max(...x)) : null; };
+  ok(later('2026-12-08T08:00:00Z', '2026-12-08T09:00:00Z').toISOString() === '2026-12-08T09:00:00.000Z' && later(null, undefined) === null && later('x', '2026-12-08T09:00:00Z').toISOString() === '2026-12-08T09:00:00.000Z' && /const later = \(a, b\) => \{ const x = \[a, b\]\.filter\(Boolean\)\.map\(\(v\) => new Date\(v\)\)\.filter\(\(d\) => !isNaN\(d\)\); return x\.length \? new Date\(Math\.max\(\.\.\.x\)\) : null; \};/.test(src), 'web link: the look-back never moves backwards');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

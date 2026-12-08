@@ -140,7 +140,7 @@ async function main(argv) {
   const MAILBOX = opt('mailbox', 'Chronic@sarwa.life'), EXCLUDE = opt('exclude', 'gmhis').split(',').filter(Boolean), HOST = opt('host', 'mail.contact.eg');
   const FIRST_H = 24, OVERLAP_MIN = +opt('overlap', 30), SWEEP_H = 48, SWEEP_EVERY_MIN = 5;
   const HOME = join(process.env.LOCALAPPDATA, 'ChronicIntake'), STATE = join(HOME, 'state.json'), LOGF = join(HOME, 'log.txt'), PENDING = join(HOME, 'pending'), BLOCKED = join(HOME, 'blocked');
-  const WEBTMP = join(HOME, 'web-tmp'), ROUTEF = join(HOME, 'web-route.json'), FOLDERF = join(HOME, 'web-folders.json'), JOURNAL = join(HOME, 'web-send-journal.json'), LOCK = join(HOME, 'web-run.lock');
+  const WEBTMP = join(HOME, 'web-tmp'), ROUTEF = join(HOME, 'web-route.json'), FOLDERF = join(HOME, 'web-folders.json'), JOURNAL = join(HOME, 'web-send-journal.json'), LOCK = join(HOME, 'web-run.lock'), WEBSAVED = join(HOME, 'web-saved.json');
   const CURL = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'curl.exe'), URL_EWS = `https://${HOST}/EWS/Exchange.asmx`, PC = os.hostname().toUpperCase();
   for (const d of [HOME, PENDING, WEBTMP]) mkdirSync(d, { recursive: true });
   const readJson = (f) => JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
@@ -247,16 +247,22 @@ async function main(argv) {
     }
     // ---- state: the same file as the Outlook version (last run, emails already saved, replies already sent) ----
     let s = {}; if (existsSync(STATE)) s = readJson(STATE);
-    const saved = {}; for (const [k, v] of Object.entries(s.saved || {})) saved[k] = typeof v === 'string' ? { t: v, mid: '' } : { t: v.t, mid: String(v.mid || '') };
-    const sentOut = { ...(s.sentOut || {}) }, retry = { ...(s.retry || {}) }, blocked = { ...(s.blocked || {}) };
-    const now = new Date(), lastRun = s.lastRunUtc ? new Date(s.lastRunUtc) : null, lastSweep = s.lastSweepUtc ? new Date(s.lastSweepUtc) : null, lastSent = s.lastSentUtc ? new Date(s.lastSentUtc) : null;
+    // 8 Dec 2026 (b): the Outlook script can be working at the same time (its send waits for a person to answer Outlook's question)
+    // and writes the state file from what it read when it started. What THIS link saved is therefore also kept in its own file
+    // and read back here, so an email is never taken twice and the look-back never moves backwards.
+    let ws = {}; try { if (existsSync(WEBSAVED)) ws = readJson(WEBSAVED); } catch { }
+    const entry = (v) => typeof v === 'string' ? { t: v, mid: '' } : { t: v.t, mid: String(v.mid || '') };
+    const saved = {}; for (const [k, v] of Object.entries({ ...(ws.saved || {}), ...(s.saved || {}) })) saved[k] = entry(v);
+    const sentOut = { ...(s.sentOut || {}) }, retry = { ...(s.retry || {}) }, blocked = { ...(ws.blocked || s.blocked || {}) };
+    const later = (a, b) => { const x = [a, b].filter(Boolean).map((v) => new Date(v)).filter((d) => !isNaN(d)); return x.length ? new Date(Math.max(...x)) : null; };
+    const now = new Date(), lastRun = later(s.lastRunUtc, ws.lastRunUtc), lastSweep = later(s.lastSweepUtc, ws.lastSweepUtc), lastSent = later(s.lastSentUtc, ws.lastSentUtc);
     let since = lastRun ? new Date(lastRun - OVERLAP_MIN * 60000) : new Date(now - FIRST_H * 3600000); const normalSince = since;
     const sweep = !SENDONLY && (DRY || !lastSweep || now - lastSweep >= SWEEP_EVERY_MIN * 60000);
     if (sweep) { const sw = new Date(now - SWEEP_H * 3600000); if (sw < since) since = sw; }
     let sentSince = lastSent ? new Date(lastSent - OVERLAP_MIN * 60000) : new Date(now - 4 * 86400000); if (DRY && sweep) sentSince = new Date(now - SWEEP_H * 3600000);
     const seenMid = new Set(Object.values(saved).map((v) => lc(v.mid)).filter(Boolean)), own = MAILBOX.toLowerCase();
     const known = (key, mid) => key in saved || (mid && seenMid.has(lc(mid)));
-    const remember = (key, mid, t) => { saved[key] = { t, mid: mid || '' }; if (mid) seenMid.add(lc(mid)); };
+    const fresh = new Set(), remember = (key, mid, t) => { saved[key] = { t, mid: mid || '' }; fresh.add(key); if (mid) seenMid.add(lc(mid)); };
 
     const folders = await getFolders();
 
@@ -446,7 +452,16 @@ async function main(argv) {
     for (const [k, v] of Object.entries(saved)) if (Date.parse(v.t) >= cut) keep[k] = v;
     for (const [k, v] of Object.entries(sentOut)) if (Date.parse(v.t) >= cut2) keepOut[k] = v;
     const out = { lastRunUtc: (SENDONLY && lastRun ? lastRun : now).toISOString(), lastSentUtc: (SENDONLY && lastSent ? lastSent : now).toISOString(), lastSweepUtc: (sweep ? now : lastSweep || now).toISOString(), saved: keep, sentOut: keepOut, retry, blocked };
-    writeFileSync(STATE + '.web-tmp', JSON.stringify(out)); renameSync(STATE + '.web-tmp', STATE);
+    // this link's own record first (see the note where the state is read) ...
+    const mine = {}; for (const [k, v] of Object.entries(keep)) if (fresh.has(k) || (ws.saved && k in ws.saved)) mine[k] = v;
+    try { writeFileSync(WEBSAVED + '.tmp', JSON.stringify({ lastRunUtc: out.lastRunUtc, lastSentUtc: out.lastSentUtc, lastSweepUtc: out.lastSweepUtc, saved: mine, blocked })); renameSync(WEBSAVED + '.tmp', WEBSAVED); } catch (e) { log('Could not write web-saved.json: ' + String(e.message || e)); }
+    // ... then the shared state file, read again first: a run of the Outlook script may have ended meanwhile, and what it
+    // recorded (replies it sent, emails it saved, its retry counts when this run did not send) must not be written over
+    let f = {}; try { if (existsSync(STATE)) f = readJson(STATE); } catch { }
+    for (const [k, v] of Object.entries(f.saved || {})) if (!(k in out.saved) && Date.parse(entry(v).t) >= cut) out.saved[k] = entry(v);
+    for (const [k, v] of Object.entries(f.sentOut || {})) if (!(k in out.sentOut) && Date.parse(v && v.t) >= cut2) out.sentOut[k] = v;
+    if (NOSEND && f.retry) out.retry = f.retry;
+    for (let n = 0; ; n++) { try { writeFileSync(STATE + '.web-tmp', JSON.stringify(out)); renameSync(STATE + '.web-tmp', STATE); break; } catch (e) { if (n >= 4) throw e; await new Promise((r) => setTimeout(r, 400)); } }
     return exit;
   } catch (e) {
     const m = String(e.message || e);
