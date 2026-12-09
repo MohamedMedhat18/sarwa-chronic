@@ -1381,7 +1381,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const lag = Date\.parse\(e\.ts\) - Date\.parse\(at\), overtaken = !d\.initial && !d\.historical && !d\.resumed && lag > 5 \* 60000 && lag < 3 \* 864e5 && Date\.parse\(at\) <= ref && Date\.parse\(e\.ts\) > ref && ref > 0;/.test(app) && /\(Date\.parse\(at\) > ref \|\| overtaken\);/.test(app), 'an email handed over late (5 min – 3 days) and overtaken by our reply or the closing counts as new; an older one is history and stays quiet');
   const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261208100000_answered_means_answered.sql'), 'utf8');
   ok(/create or replace function public\.answered_due\(p_since timestamptz, p_days int default 3\)/.test(sql) && /_noReplyWhy/.test(sql) && /revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated;/.test(sql) && !/\b(delete|drop table|truncate)\b/i.test(sql), 'server: an Answered ticket closes by itself only when a reply follows the last email, or somebody said why none was needed');
-  ok(/const APP_VERSION = '2026-12-08[a-z]';/.test(app), 'version 2026-12-08');
+  ok(/const APP_VERSION = '2026-12-(08[a-z]|09[a-z])';/.test(app), 'version 2026-12-08');
 }
 
 // ---- 8 Dec 2026 (b): the emails never wait for Outlook – a send that waits on Outlook's question is not waited for ----
@@ -1439,7 +1439,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const S = { processed: new Set(), ignored: new Map(), mids: new Set() }; const d = { key: 'inbox/x/a.msg', file: 'inbox/x/a.msg', mid: '<M@x.example>', why: 'set aside by A – Spam or advertising', setAsideBy: 'A' };
   ok(/case 'email\.ignored': S\.processed\.add\(d\.key\); if \(!d\.silent\) S\.ignored\.set\(d\.key, \{ \.\.\.d, ts: e\.ts \}\); if \(d\.mid\) S\.mids\.add\(String\(d\.mid\)\.toLowerCase\(\)\); break;/.test(app), 'fold: a set-aside email is handled, listed, and its message id is known (not imported again)');
   ok(/const \{ count: setAside \} = await db\.from\('events'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('type', 'email\.ignored'\)\.not\('d->>setAsideBy', 'is', null\)/.test(srv) && /email\(s\) set aside by a supervisor/.test(srv), 'daily health report: counts the emails set aside in the last 24 h');
-  ok(/const APP_VERSION = '2026-12-08[b-z]';/.test(app), 'version 2026-12-08b or later');
+  ok(/const APP_VERSION = '2026-12-(08[b-z]|09[a-z])';/.test(app), 'version 2026-12-08b or later');
 }
 
 // ---- 8 Dec 2026 (c): "Attachment missing" for a file that WAS saved – the mail server writes the name with two spaces, the saved file has one ----
@@ -1462,7 +1462,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(attProblems(m([{ name: 'x y.jpeg', failed: true, why: 'could not be saved' }], [{ name: 'x  y.jpeg' }])).length === 1 && attProblems(m([], [{ name: 'pic.png', inline: true }])).length === 0, 'ticket warning: a file that failed to save stays a problem (listed once); pictures inside the email text are not counted');
   ok(/const mi = m\.attCheck\.missing\.findIndex\(x => attKey\(x\.name\) === attKey\(a\.name\)\);/.test(app) && /const a = all\.find\(x => attKey\(x\.name\) === attKey\(p\.name\) &&/.test(app), 'Retry and a recovered file use the same name comparison');
   ok(!/daily attachment check also recovers|the daily check takes it from Outlook/.test(app), 'attachment warning: no promise of a daily Outlook check (mail is web only)');
-  ok(/const APP_VERSION = '2026-12-08c';/.test(app), 'version 2026-12-08c');
+  ok(/const APP_VERSION = '2026-12-(08c|09[a-z])';/.test(app), 'version 2026-12-08c or later');
 }
 
 // ---- 9 Dec 2026: lighter database load (the database was overloaded from 21:50 Cairo on 8 Dec) ----
@@ -1475,6 +1475,17 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(rl.length > 200 && !/\.range\(/.test(rl) && /q = q\.or\(`ts\.gt\."\$\{after\.ts\}",and\(ts\.eq\."\$\{after\.ts\}",id\.gt\."\$\{after\.id\}"\)`\)/.test(rl) && /\.order\('ts'\)\.order\('id'\)\.limit\(PAGE\)/.test(rl), 'reader list: pages continue from the last row (ts, id) instead of skipping rows – same rows, same order');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261209080000_mail_inbox_status_created.sql'), 'utf8');
   ok(/create index if not exists mail_inbox_status_created on public\.mail_inbox \(status, created_at\);/.test(mig) && !/\b(drop|delete|update|alter table)\b/i.test(mig.replace(/^--.*$/gm, '')), 'migration: only adds the mail list index (no data changed)');
+}
+
+// ---- 9 Dec 2026 (a): with the database down the team saw "Set up the helpdesk" (first-time admin form) ----
+{
+  const team = fs.readFileSync(path.join(root, 'supabase/functions/team/index.ts'), 'utf8');
+  ok(/if \(cErr \|\| typeof count !== 'number'\) return json\(\{ error: 'The helpdesk server is busy or cannot be reached – please try again in a minute\.', down: true \}, 503\);/.test(team) && /const hasUsers = count > 0;/.test(team) && team.indexOf("typeof count !== 'number'") < team.indexOf("if (action === 'bootstrap')"), 'team server: an unknown user count is "server busy", never "no users" – the first-time setup cannot be offered or started by an outage');
+  const f = app.slice(app.indexOf('async function showSetup(msg) {'), app.indexOf('async function signOut()'));
+  ok(/try \{ const s = await teamCall\(\{ action: 'status' \}\); hasUsers = !\(s && s\.hasUsers === false\); \} catch \(x\) \{ down = true; \}/.test(f) && /if \(down\) return serverDownCard\(\);/.test(f) && f.indexOf('if (down) return serverDownCard();') < f.indexOf("'Set up the helpdesk'"), 'app: only an explicit "no users yet" shows the setup form; a server that cannot be reached shows "server busy"');
+  const c = app.slice(app.indexOf('function serverDownCard() {'), app.indexOf('async function showSetup(msg) {'));
+  ok(/serverDownCard\.t = setTimeout\(again, 20000\);/.test(c) && /'Try now'/.test(c) && /clearTimeout\(serverDownCard\.t\)/.test(c) && !/signOut\(/.test(c), '"server busy" card: tries again every 20 s and on "Try now", keeps the session');
+  ok(/const APP_VERSION = '2026-12-09a';/.test(app), 'version 2026-12-09a');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

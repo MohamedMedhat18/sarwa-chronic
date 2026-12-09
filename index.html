@@ -10207,11 +10207,25 @@ function exportCsv(tickets) {
    Sign-in (team accounts) and start-up
    ===================================================================== */
 function authCard(...kids) { const card = el('div', { class: 'setup card', style: 'max-width:440px' }, el('div', { class: 'row', style: 'margin-bottom:6px' }, el('div', { class: 'logo', style: 'width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:var(--accent);color:#fff;font-weight:700' }, 'CH'), el('div', {}, el('b', { style: 'font-size:17px' }, 'Sarwa Chronic'), el('div', { class: 'small muted' }, 'Chronic medication helpdesk'))), ...kids); $('#view').replaceChildren(card); return card; }
+// the helpdesk server (database) cannot be reached: say so, keep the session, try again every 20 s (and on "Try now")
+function serverDownCard() {
+  clearTimeout(serverDownCard.t);
+  const again = () => { clearTimeout(serverDownCard.t); start().catch(() => serverDownCard()); };
+  authCard(el('h2', { style: 'margin:14px 0 4px' }, 'The helpdesk server is busy'),
+    el('p', { class: 'small' }, 'The helpdesk cannot reach its database right now. Nothing is lost – your tickets and emails are kept on the server. This page tries again by itself every 20 seconds.'),
+    el('p', { class: 'small muted' }, 'Last try: ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
+    el('button', { class: 'btn primary', type: 'button', style: 'width:100%;justify-content:center', onclick: again }, 'Try now'));
+  serverDownCard.t = setTimeout(again, 20000);
+}
 async function showSetup(msg) {
   setSync('err', 'Signed out'); STORE.connected = false;
   $('#meName').textContent = 'Sign in'; $('#meAv').textContent = '?';
   if (!SB) { authCard(el('p', { class: 'banner' }, 'Could not load the sign-in service. Check the internet connection and reload.')); return; }
-  let hasUsers = true; try { hasUsers = (await teamCall({ action: 'status' })).hasUsers; } catch { }
+  // 9 Dec 2026: only an explicit "no users yet" from the server shows the first-time setup; a server that cannot be reached
+  // shows a "server busy" card that tries again by itself (it used to offer "Set up the helpdesk" to the team)
+  let hasUsers = true, down = false;
+  try { const s = await teamCall({ action: 'status' }); hasUsers = !(s && s.hasUsers === false); } catch (x) { down = true; }
+  if (down) return serverDownCard();
   const email = el('input', { type: 'email', autocomplete: 'username', required: true, placeholder: 'name@sarwa.life', dir: 'ltr' });
   const pass = el('input', { type: 'password', autocomplete: hasUsers ? 'current-password' : 'new-password', required: true, minlength: 8 });
   const err = el('div', { class: 'small', style: 'color:var(--bad);min-height:1em', role: 'alert' }, msg || '');
@@ -10304,7 +10318,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-08c';
+const APP_VERSION = '2026-12-09a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

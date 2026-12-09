@@ -43,8 +43,11 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}));
     const action = body.action;
-    const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true });
-    const hasUsers = (count || 0) > 0;
+    // 9 Dec 2026: when the database could not be reached the count was empty and read as "no users yet" – the app then offered
+    // the first-time "Set up the helpdesk" form to the whole team. An unknown count is now "server busy", never "no users".
+    const { count, error: cErr } = await admin.from('profiles').select('id', { count: 'exact', head: true });
+    if (cErr || typeof count !== 'number') return json({ error: 'The helpdesk server is busy or cannot be reached – please try again in a minute.', down: true }, 503);
+    const hasUsers = count > 0;
 
     if (action === 'status') return json({ hasUsers });
 
