@@ -1500,4 +1500,12 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const APP_VERSION = '2026-12-09b';/.test(app), 'version 2026-12-09b');
 }
 
+// ---- 9 Dec 2026 (c): the portal sweep read every portal.status event ever written once a minute ----
+{
+  const ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/p_key: 'sweep_resync', p_secs: 290/.test(ps) && /\.eq\('type', 'portal\.status'\)\.gte\('ts', since3\)\.in\('d->>jobId', ids\)/.test(ps) && !/\.eq\('type', 'portal\.status'\)\.in\('d->>jobId', ids\)/.test(ps), 'portal sweep: the app-view resync reads only the last 3 days of portal.status events, once every 5 minutes');
+  const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261209200000_img_lib_learn_nightly.sql'), 'utf8');
+  ok(/cron\.schedule\('img_lib_learn', '20 2 \* \* \*'/.test(mg), 'picture-library learning runs once a night (02:20 UTC), not hourly');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

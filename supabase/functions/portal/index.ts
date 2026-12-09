@@ -2376,10 +2376,14 @@ async function sweep(c: Cfg, force = false) {
     await internalMail(c, failedNow[0].ticket, `[Portal] ${failedNow.length} repl${failedNow.length > 1 ? 'ies' : 'y'} not confirmed within ${TIMEOUT_MIN} min`, `<p>These replies were not confirmed by the portal and are now in the <b>Sync failed</b> queue:</p><ul>${rows}</ul><p>Nothing is lost: open the ticket and press <b>Try again</b> when the portal is reachable.</p>`).catch(() => {});
   }
   // 3) the app's view (latest portal.status event per job) must match the queue
-  const { data: recent } = await db.from('portal_outbox').select('id,ticket,status,error,http_code,attempts,sent_at,result').gte('created_at', new Date(now - 3 * 86400000).toISOString());
+  // 9 Dec 2026: this read every portal.status event ever written (filtered one by one by job) once a minute – on the slow
+  // disk ~40 s each time. Only the last 3 days can belong to these jobs, and once every 5 minutes is enough.
+  const { data: go3 } = force ? { data: true } : await db.rpc('portal_try_lock', { p_key: 'sweep_resync', p_secs: 290 });
+  const since3 = new Date(now - 3 * 86400000).toISOString();
+  const { data: recent } = go3 ? await db.from('portal_outbox').select('id,ticket,status,error,http_code,attempts,sent_at,result').gte('created_at', since3) : { data: [] };
   const ids = ((recent || []) as any[]).map((r) => r.id);
   if (ids.length) {
-    const { data: evs } = await db.from('events').select('d,ts').eq('type', 'portal.status').in('d->>jobId', ids).order('ts');
+    const { data: evs } = await db.from('events').select('d,ts').eq('type', 'portal.status').gte('ts', since3).in('d->>jobId', ids).order('ts');
     const lastEv: Record<string, string> = {}; for (const e of (evs || []) as any[]) lastEv[e.d.jobId] = e.d.status;
     const same = (o: string, e?: string) => o === 'queued' || o === 'sending' ? !e || ['retrying', 'requeued'].includes(e) : e === o;
     for (const r of (recent || []) as any[]) {
