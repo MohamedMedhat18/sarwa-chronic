@@ -1485,7 +1485,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/try \{ const s = await teamCall\(\{ action: 'status' \}\); hasUsers = !\(s && s\.hasUsers === false\); \} catch \(x\) \{ down = true; \}/.test(f) && /if \(down\) return serverDownCard\(\);/.test(f) && f.indexOf('if (down) return serverDownCard();') < f.indexOf("'Set up the helpdesk'"), 'app: only an explicit "no users yet" shows the setup form; a server that cannot be reached shows "server busy"');
   const c = app.slice(app.indexOf('function serverDownCard() {'), app.indexOf('async function showSetup(msg) {'));
   ok(/serverDownCard\.t = setTimeout\(again, 20000\);/.test(c) && /'Try now'/.test(c) && /clearTimeout\(serverDownCard\.t\)/.test(c) && !/signOut\(/.test(c), '"server busy" card: tries again every 20 s and on "Try now", keeps the session');
-  ok(/const APP_VERSION = '2026-12-09a';/.test(app), 'version 2026-12-09a');
+  ok(/const APP_VERSION = '2026-12-09[a-z]';/.test(app), 'version 2026-12-09a or later');
+}
+
+// ---- 9 Dec 2026 (b): a 224,000-line history upload in working hours took the database down; start-up hung on an empty page ----
+{
+  const h = fs.readFileSync(path.join(root, 'tools/mail-bridge/Sync-ChronicHistory.ps1'), 'utf8');
+  ok(/\[int\]\$BigUpload = 20000/.test(h) && /\$send\.Count -gt \$BigUpload -and -not \(\$hour -ge 22 -or \$hour -lt 6\)/.test(h) && /history_wait\.json/.test(h), 'history upload: more than 20,000 changed lines wait for the night (22:00-06:00), and the files are not re-read every 30 min meanwhile');
+  ok(/\[int\]\$BatchSize = 500/.test(h) && /\$i \+= \$BatchSize\)/.test(h) && /Start-Sleep -Seconds \$\(if \(\$secs -gt 4\) \{ 30 \} else \{ \$PauseSec \}\)/.test(h) && !/\$send\.GetRange\(\$i, \[Math\]::Min\(1000/.test(h), 'history upload: 500 lines a call with a pause after each (30 s when the server is slow)');
+  ok(/if \(\$slowRow -ge 3\) \{ Save-Progress; throw/.test(h) && /Bridge @\{ action = 'history_stats' \} 20/.test(h) && h.indexOf("action = 'history_stats' } 20") < h.indexOf('foreach ($f in $files)'), 'history upload: checks the server answers quickly before reading the files, stops after 3 slow calls');
+  ok(/function Save-Progress/.test(h) && /\$state\.hashes\[\$kk\] = \$newHashes\[\$kk\]/.test(h) && /\$try -le 3/.test(h), 'history upload: progress saved as it goes, so a stopped run never re-sends the same lines');
+  ok(/function start\(\) \{\s*if \(start\.running\) return start\.running;/.test(app) && /setTimeout\(\(\) => \{ if \(!\(ME && STORE\.connected\) && !\$\('#view form'\)\) serverDownCard\(\); \}, 15000\)/.test(app), 'app: one start-up at a time; after 15 s without an answer the "server busy" card shows (no empty page)');
+  ok(/if \(ME && STORE\.connected\) return; start\(\)/.test(app) && /clearTimeout\(serverDownCard\.t\); render\(true\); setSync\('ok', 'Synced'\)/.test(app), 'app: the busy card stops retrying once the helpdesk is connected');
+  ok(/const APP_VERSION = '2026-12-09b';/.test(app), 'version 2026-12-09b');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

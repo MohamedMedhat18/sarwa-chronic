@@ -8,7 +8,10 @@
 #>
 param(
   [string]$Folder = 'D:\SharePoint\OneDrive - Sarwa Life\Chronic Validations\All chronic Sarwa',
-  [switch]$Force
+  [switch]$Force,
+  [int]$BigUpload = 20000,   # more changed lines than this: uploaded only at night (22:00-06:00)
+  [int]$BatchSize = 500,     # lines per call
+  [int]$PauseSec = 3         # pause after each call (30 s when the server is slow)
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -18,8 +21,8 @@ $LogFile = Join-Path $Home2 'log.txt'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Cfg = [IO.File]::ReadAllText((Join-Path $Home2 'bridge.json'), $Utf8) | ConvertFrom-Json
 function Log($m) { $line = '{0:yyyy-MM-dd HH:mm:ss}  History: {1}' -f (Get-Date), $m; Add-Content -Path $LogFile -Value $line -Encoding UTF8; Write-Output $line }
-function Bridge($body) {
-  $r = Invoke-WebRequest -Method Post -Uri $Cfg.url -Headers @{ 'x-bridge-token' = $Cfg.token } -ContentType 'application/json; charset=utf-8' -Body $Utf8.GetBytes(($body | ConvertTo-Json -Depth 6 -Compress)) -TimeoutSec 180 -UseBasicParsing
+function Bridge($body, $timeout = 180) {
+  $r = Invoke-WebRequest -Method Post -Uri $Cfg.url -Headers @{ 'x-bridge-token' = $Cfg.token } -ContentType 'application/json; charset=utf-8' -Body $Utf8.GetBytes(($body | ConvertTo-Json -Depth 6 -Compress)) -TimeoutSec $timeout -UseBasicParsing
   $ms = New-Object IO.MemoryStream; $r.RawContentStream.Position = 0; $r.RawContentStream.CopyTo($ms); $Utf8.GetString($ms.ToArray()) | ConvertFrom-Json
 }
 $mutex = New-Object System.Threading.Mutex($false, 'Global\ChronicHistorySync')
@@ -35,6 +38,12 @@ try {
   # version 4: each member's monthly treatment cost is sent too)
   $cver = '4'; $csigWant = "$cver|$sig"
   if (-not $Force -and $state.sig -eq $sig -and $state.csig -eq $csigWant) { Log 'no file changed - nothing to do'; return }
+  # a big upload already found for these same files waits for the night - do not read all the files again every 30 minutes
+  $WaitFile = Join-Path $Home2 'history_wait.json'; $hour = (Get-Date).Hour; $night = ($hour -ge 22 -or $hour -lt 6)
+  if (-not $Force -and -not $night -and (Test-Path $WaitFile)) { try { $w = Get-Content $WaitFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($w.sig -eq $sig) { Log ("{0:N0} changed lines still wait for the night upload (22:00-06:00)" -f [int]$w.count); return } } catch { } }
+  # the helpdesk server must answer quickly before any upload starts (a busy database is not loaded further)
+  try { $t0 = Get-Date; $null = Bridge @{ action = 'history_stats' } 20; if (((Get-Date) - $t0).TotalSeconds -gt 10) { Log 'the helpdesk server is slow - nothing sent, tried again in 30 minutes'; return } }
+  catch { Log ('the helpdesk server is not answering - nothing sent, tried again in 30 minutes (' + $_.Exception.Message + ')'); return }
 
   $culture = [Globalization.CultureInfo]::InvariantCulture
   function D($s) { $s = "$s".Trim(); if (-not $s) { return $null }; try { return [datetime]::ParseExact($s, 'dd-MMM-yy', $culture).ToString('yyyy-MM-dd') } catch { return $null } }
@@ -87,24 +96,41 @@ try {
   }
 
   # upload only new / changed lines
-  $sha = [Security.Cryptography.SHA1]::Create(); $send = New-Object System.Collections.Generic.List[object]; $newHashes = @{}
+  $sha = [Security.Cryptography.SHA1]::Create(); $send = New-Object System.Collections.Generic.List[object]; $sendKeys = New-Object System.Collections.Generic.List[string]; $newHashes = @{}
   foreach ($k in $agg.Keys) {
     $v = $agg[$k]
     $row = [ordered]@{ member = $v.member; med_code = $v.med_code; med_desc = $v.med_desc; member_name = $v.member_name; principal_id = $v.principal_id; contract = $v.contract; policy_holder = $v.policy_holder; relation = $v.relation; gender = $v.gender; age = $v.age; diseases = @($v.diseases); status = $v.status; qty = $v.qty; qty_type = $v.qty_type; units_needed = $v.units_needed; units_taken = $v.units_taken; daily = $v.daily; monthly = $v.monthly; unit_price = $v.unit_price; cov_start = $v.cov_start; cov_end = $v.cov_end; provider = $v.provider; drc = $v.drc; first_dist = $v.first_dist; last_dist = $v.last_dist; months = $v.mset.Count }
     $js = $row | ConvertTo-Json -Depth 4 -Compress
     $hh = [Convert]::ToBase64String($sha.ComputeHash($Utf8.GetBytes($js))).Substring(0, 12)
     $newHashes[$k] = $hh
-    if ($Force -or $state.hashes[$k] -ne $hh) { $send.Add($row) }
+    if ($Force -or $state.hashes[$k] -ne $hh) { $send.Add($row); $sendKeys.Add($k) }
   }
-  Log ("{0:N0} member-medicines, {1:N0} new or changed - uploading" -f $agg.Count, $send.Count)
-  $done = 0
-  for ($i = 0; $i -lt $send.Count; $i += 1000) {
-    $batch = $send.GetRange($i, [Math]::Min(1000, $send.Count - $i))
-    $ok = $false
-    # short internet / DNS outages: retry up to 6 times over about 5 minutes before giving up
-    for ($try = 1; $try -le 6 -and -not $ok; $try++) { try { $res = Bridge @{ action = 'history_upsert'; rows = @($batch) }; if ($res.error) { throw $res.error }; $ok = $true } catch { if ($try -eq 6) { throw }; Start-Sleep -Seconds (10 * $try * $try / 2 + 5) } }
-    $done += $batch.Count
-    if (($i / 1000) % 20 -eq 0) { Log ("uploaded {0:N0} / {1:N0}" -f $done, $send.Count) }
+  # 9 Dec 2026: two uploads of ~220,000 lines in working hours (1,000 lines a call, no pause) used up the database disk's
+  # allowance and took the whole helpdesk down. Now: a big upload waits for the night, every upload is paced (500 lines,
+  # a pause after each call, longer when the server is slow), it stops when the server struggles, and the progress is
+  # saved as it goes, so a stopped run never sends the same lines again.
+  $hour = (Get-Date).Hour
+  if (Test-Path $WaitFile) { Remove-Item -LiteralPath $WaitFile -ErrorAction SilentlyContinue }
+  if (-not $Force -and $send.Count -gt $BigUpload -and -not ($hour -ge 22 -or $hour -lt 6)) {
+    Log ("{0:N0} member-medicines, {1:N0} new or changed - a big upload: waits for the night (22:00-06:00) so the helpdesk stays fast" -f $agg.Count, $send.Count)
+    [IO.File]::WriteAllText($WaitFile, ([pscustomobject]@{ sig = $sig; count = $send.Count; at = (Get-Date).ToString('o') } | ConvertTo-Json -Compress), $Utf8)
+    return
+  }
+  Log ("{0:N0} member-medicines, {1:N0} new or changed - uploading (paced)" -f $agg.Count, $send.Count)
+  $done = 0; $slowRow = 0
+  function Save-Progress { [IO.File]::WriteAllText($StateFile, ([pscustomobject]@{ sig = $state.sig; csig = $state.csig; at = (Get-Date).ToString('o'); hashes = $state.hashes } | ConvertTo-Json -Depth 3 -Compress), $Utf8) }
+  for ($i = 0; $i -lt $send.Count; $i += $BatchSize) {
+    $n = [Math]::Min($BatchSize, $send.Count - $i); $batch = $send.GetRange($i, $n)
+    $ok = $false; $t0 = Get-Date
+    # short internet / DNS outages: retry up to 3 times, then stop - the next run goes on from the saved progress
+    for ($try = 1; $try -le 3 -and -not $ok; $try++) { try { $res = Bridge @{ action = 'history_upsert'; rows = @($batch) } 60; if ($res.error) { throw $res.error }; $ok = $true } catch { if ($try -eq 3) { Save-Progress; throw ("server not answering - stopped after {0:N0} of {1:N0}; the rest goes in a later run" -f $done, $send.Count) }; Start-Sleep -Seconds (60 * $try) } }
+    for ($j = $i; $j -lt $i + $n; $j++) { $kk = $sendKeys[$j]; $state.hashes[$kk] = $newHashes[$kk] }
+    $done += $n
+    $secs = ((Get-Date) - $t0).TotalSeconds
+    if ($secs -gt 8) { $slowRow++ } else { $slowRow = 0 }
+    if ($slowRow -ge 3) { Save-Progress; throw ("the server is slow ({0:N0} s a call) - stopped after {1:N0} of {2:N0} to keep the helpdesk fast; the rest goes in a later run" -f $secs, $done, $send.Count) }
+    if ((($i / $BatchSize) % 20) -eq 19) { Save-Progress; Log ("uploaded {0:N0} / {1:N0}" -f $done, $send.Count) }
+    Start-Sleep -Seconds $(if ($secs -gt 4) { 30 } else { $PauseSec })
   }
   # contract dates (a few thousand lines): all of them each time the files change; the server keeps the newest per contract
   $csig = $state.csig

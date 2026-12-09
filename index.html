@@ -10210,7 +10210,7 @@ function authCard(...kids) { const card = el('div', { class: 'setup card', style
 // the helpdesk server (database) cannot be reached: say so, keep the session, try again every 20 s (and on "Try now")
 function serverDownCard() {
   clearTimeout(serverDownCard.t);
-  const again = () => { clearTimeout(serverDownCard.t); start().catch(() => serverDownCard()); };
+  const again = () => { clearTimeout(serverDownCard.t); if (ME && STORE.connected) return; start().catch(() => serverDownCard()); };
   authCard(el('h2', { style: 'margin:14px 0 4px' }, 'The helpdesk server is busy'),
     el('p', { class: 'small' }, 'The helpdesk cannot reach its database right now. Nothing is lost – your tickets and emails are kept on the server. This page tries again by itself every 20 seconds.'),
     el('p', { class: 'small muted' }, 'Last try: ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
@@ -10262,13 +10262,21 @@ async function connect() {
     try { for (const x of (await IDB.evAll(STORE.rootId)) || []) { STORE.events.set(x.n, x.e); STORE.maxSeq = Math.max(STORE.maxSeq, x.e.seq || 0); } } catch { }
     await loadEvents(); STORE.connected = true;
     DB = fold();
-    render(true); setSync('ok', 'Synced'); goLive(); poll();
+    clearTimeout(serverDownCard.t); render(true); setSync('ok', 'Synced'); goLive(); poll();
   } catch (e) {
     $('#view').replaceChildren(el('div', { class: 'setup card' }, el('h2', {}, 'Could not load the helpdesk'), el('p', {}, e.message), el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: connect }, 'Try again'), el('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out'))));
     setSync('err', 'Error');
   }
 }
-async function start() {
+// 9 Dec 2026 (b): with a very slow database start-up could hang for minutes on an empty page ("Not connected", "Set your
+// name"). One start-up runs at a time; after 15 s without an answer the "server busy" card shows (it keeps trying).
+function start() {
+  if (start.running) return start.running;
+  const wd = setTimeout(() => { if (!(ME && STORE.connected) && !$('#view form')) serverDownCard(); }, 15000);
+  start.running = startNow().finally(() => { clearTimeout(wd); start.running = null; });
+  return start.running;
+}
+async function startNow() {
   const { data: { session } } = await SB.auth.getSession();
   if (!session) return showSetup();
   const { data: prof, error } = await SB.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
@@ -10318,7 +10326,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-09a';
+const APP_VERSION = '2026-12-09b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
