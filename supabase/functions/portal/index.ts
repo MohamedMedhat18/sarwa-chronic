@@ -73,8 +73,20 @@ async function setState(key: string, value: unknown) { await db.from('portal_sta
 // mode: off | mock (built-in test portal) | live (ORDS HTTP, needs IT) | browser (local bridge PC drives the real portal UI, no IT)
 type Cfg = { mode: 'off' | 'mock' | 'live' | 'browser'; dryRun: boolean; baseUrl: string; tokenUrl: string; clientId: string; clientSecret: string; intervalMin: number; since: string; group: string; alertTo: string; mailbox: string };
 const serverReaches = (c: Cfg) => c.mode === 'mock' || c.mode === 'live';   // in browser mode the portal is reachable only from the bridge PC
-async function readSecret(name: string) { const { data } = await db.from('app_secrets').select('value').eq('name', name).maybeSingle(); try { return data ? JSON.parse(data.value) : null; } catch { return null; } }
-async function writeSecret(name: string, value: unknown, by?: string) { const { error } = await db.from('app_secrets').upsert({ name, value: JSON.stringify(value), updated_at: new Date().toISOString(), updated_by: by || null }); if (error) throw new Error(error.message); }
+// 9 Dec 2026: every call read the same settings / token from the database (about 26 000 reads in a working day, two per call).
+// A secret read is now kept for SECRET_TTL_MS in this server instance; a change made here is seen at once, a change made by
+// another instance within SECRET_TTL_MS. A copy is handed out, so nothing can change the kept value by mistake.
+const SECRET_TTL_MS = 20000;
+const SECRETS = new Map<string, { at: number; raw: string | null }>();
+async function readSecret(name: string) {
+  let s = SECRETS.get(name);
+  if (!s || Date.now() - s.at > SECRET_TTL_MS) {
+    const { data, error } = await db.from('app_secrets').select('value').eq('name', name).maybeSingle();
+    if (error) { if (!s) return null; } else { s = { at: Date.now(), raw: data ? String(data.value) : null }; SECRETS.set(name, s); }
+  }
+  try { return s && s.raw ? JSON.parse(s.raw) : null; } catch { return null; }
+}
+async function writeSecret(name: string, value: unknown, by?: string) { const raw = JSON.stringify(value); const { error } = await db.from('app_secrets').upsert({ name, value: raw, updated_at: new Date().toISOString(), updated_by: by || null }); if (error) throw new Error(error.message); SECRETS.set(name, { at: Date.now(), raw }); }
 async function config(): Promise<Cfg> {
   const c = { mode: 'off', dryRun: true, baseUrl: '', tokenUrl: '', clientId: '', clientSecret: '', intervalMin: 5, since: '', group: '', alertTo: '', mailbox: 'Chronic@sarwa.life', ...(await readSecret('portal') || {}) } as Cfg;
   if (c.mode === 'mock') { const m = await readSecret('portal_mock') || {}; c.baseUrl = SB_URL + '/functions/v1/portal-mock'; c.tokenUrl = c.baseUrl + '/oauth/token'; c.clientId = m.clientId || ''; c.clientSecret = m.clientSecret || ''; }

@@ -46,15 +46,21 @@ async function historyOf(member: string) {
 async function readerList(limit: number, days: number, only?: string) {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   // read ALL events of the period page by page (a single request stops at 1000 rows and then the newest tickets were never seen)
+  // 9 Dec 2026: page by page from where the last page ended (ts, id) – the old "skip the first N rows" made the database sort and
+  // walk the whole period again for every page (one of its heaviest queries). Same rows, same order.
   const data: Ev[] = [];
-  for (let from = 0; from < 100000; from += PAGE) {
-    let q = db.from('events').select('t,type,ts,atts:d->atts,text:d->>text,subject:d->>subject,member:d->>member,memberName:d->>memberName,fromEmail:d->>fromEmail,status:d->>status,items:d->data->items')
-      .in('type', ['ticket.create', 'msg.in', 'att.add', 'ai.read', 'ai.request', 'validation', 'merge', 'update']).not('t', 'is', null).order('ts').order('id').range(from, from + PAGE - 1);
+  let after: { ts: string; id: string } | null = null;
+  for (let n = 0; n < 100; n++) {
+    let q = db.from('events').select('id,t,type,ts,atts:d->atts,text:d->>text,subject:d->>subject,member:d->>member,memberName:d->>memberName,fromEmail:d->>fromEmail,status:d->>status,items:d->data->items')
+      .in('type', ['ticket.create', 'msg.in', 'att.add', 'ai.read', 'ai.request', 'validation', 'merge', 'update']).not('t', 'is', null).order('ts').order('id').limit(PAGE);
     if (only) q = q.eq('t', only); else q = q.gte('ts', since);
+    if (after) q = q.or(`ts.gt."${after.ts}",and(ts.eq."${after.ts}",id.gt."${after.id}")`);
     const { data: page, error } = await q;
     if (error) throw new Error(error.message);
-    data.push(...((page || []) as Ev[]));
-    if (!page || page.length < PAGE) break;
+    const rows = (page || []) as (Ev & { id: string })[];
+    for (const r of rows) { const { id: _id, ...e } = r; data.push(e as Ev); }
+    if (rows.length < PAGE) break;
+    const last = rows[rows.length - 1]; after = { ts: String(last.ts), id: String(last.id) };
   }
   type T0 = { no: string; subject: string; member: string; memberName: string; created: string; msgs: Ev[]; lastRead: string; readNoEye: boolean; lastReq: string; lastVal: string; lastIn: string; hasImage: boolean; closed: boolean };
   const T = new Map<string, T0>();
@@ -132,13 +138,21 @@ async function learnings(n: number) {
   return { recent: recent.slice(0, 300), rules: { names: top(names), classes: top(classes), doses: top(doses), decisions: top(decs), medicines: [...meds.values()].sort((a, b) => b.count - a.count).slice(0, 120) }, replies };
 }
 
+const TOKENS = new Map<string, { id: unknown; at: number; used: number }>();
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   const token = req.headers.get('x-bridge-token') || '';
   if (!token.startsWith('chb_')) return json({ error: 'Missing bridge token' }, 401);
-  const { data: tok } = await db.from('bridge_tokens').select('id').eq('token_hash', await sha256(token)).neq('label', 'setup').maybeSingle();
-  if (!tok) return json({ error: 'Invalid bridge token' }, 401);
-  db.from('bridge_tokens').update({ last_used: new Date().toISOString() }).eq('id', tok.id).then(() => {});
+  // 9 Dec 2026: the token check and "last used" were a read and a write on every call (about 1 800 each in a working day).
+  // A valid token is now remembered for 60 s in this server instance (a removed token stops working within a minute) and
+  // "last used" is written at most every 5 minutes. A wrong token is never remembered.
+  const hash = await sha256(token); let tok = TOKENS.get(hash);
+  if (!tok || Date.now() - tok.at > 60000) {
+    const { data } = await db.from('bridge_tokens').select('id').eq('token_hash', hash).neq('label', 'setup').maybeSingle();
+    if (!data) { TOKENS.delete(hash); return json({ error: 'Invalid bridge token' }, 401); }
+    tok = { id: data.id, at: Date.now(), used: tok && tok.id === data.id ? tok.used : 0 }; TOKENS.set(hash, tok);
+  }
+  if (Date.now() - tok.used > 5 * 60000) { tok.used = Date.now(); db.from('bridge_tokens').update({ last_used: new Date().toISOString() }).eq('id', tok.id).then(() => {}); }
 
   try {
     const body = await req.json().catch(() => ({}));

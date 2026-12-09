@@ -1465,4 +1465,16 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const APP_VERSION = '2026-12-08c';/.test(app), 'version 2026-12-08c');
 }
 
+// ---- 9 Dec 2026: lighter database load (the database was overloaded from 21:50 Cairo on 8 Dec) ----
+{
+  const portal = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), bridge = fs.readFileSync(path.join(root, 'supabase/functions/bridge/index.ts'), 'utf8');
+  ok(/const SECRET_TTL_MS = 20000;/.test(portal) && /if \(!s \|\| Date\.now\(\) - s\.at > SECRET_TTL_MS\)/.test(portal) && /SECRETS\.set\(name, \{ at: Date\.now\(\), raw \}\); \}/.test(portal), 'portal server: a secret is read from the database at most every 20 s; a change made here is seen at once');
+  ok(/try \{ return s && s\.raw \? JSON\.parse\(s\.raw\) : null; \} catch \{ return null; \}/.test(portal), 'portal server: every caller gets its own copy of a kept secret');
+  ok(/if \(!data\) \{ TOKENS\.delete\(hash\); return json\(\{ error: 'Invalid bridge token' \}, 401\); \}/.test(bridge) && /Date\.now\(\) - tok\.at > 60000/.test(bridge) && /if \(Date\.now\(\) - tok\.used > 5 \* 60000\)/.test(bridge), 'bridge server: a valid token is kept 60 s, a wrong one never; "last used" at most every 5 min');
+  const rl = bridge.slice(bridge.indexOf('async function readerList('), bridge.indexOf('const T = new Map<string, T0>();'));
+  ok(rl.length > 200 && !/\.range\(/.test(rl) && /q = q\.or\(`ts\.gt\."\$\{after\.ts\}",and\(ts\.eq\."\$\{after\.ts\}",id\.gt\."\$\{after\.id\}"\)`\)/.test(rl) && /\.order\('ts'\)\.order\('id'\)\.limit\(PAGE\)/.test(rl), 'reader list: pages continue from the last row (ts, id) instead of skipping rows – same rows, same order');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261209080000_mail_inbox_status_created.sql'), 'utf8');
+  ok(/create index if not exists mail_inbox_status_created on public\.mail_inbox \(status, created_at\);/.test(mig) && !/\b(drop|delete|update|alter table)\b/i.test(mig.replace(/^--.*$/gm, '')), 'migration: only adds the mail list index (no data changed)');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
