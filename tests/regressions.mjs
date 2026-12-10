@@ -638,7 +638,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   const ar = NA.notEligibleReplyHtml(tk, 'AR'), en = NA.notEligibleReplyHtml(tk, 'EN');
   ok(/الرجاء التكرم بإعادة إرسال الطلب لشركة التأمين الخاصة بسيادتكم/.test(ar) && /المتابعة مع جلوب ميد/.test(ar) && /approvals@globemedegypt\.com/.test(ar) && /CHR-000001/.test(ar), 'Arabic reply: resend to your insurer, or GlobeMed Approvals by email, with the ticket');
   ok(/resend the request to your insurance company/.test(en) && /GlobeMed Approvals Department &lt;<a href="mailto:approvals@globemedegypt.com">/.test(en), 'English reply too');
-  ok(grab(app, 'replyCannedList').includes("'★ Not a Sarwa Life member (عربي)'") && app.includes('useNotEligibleReply(t, lg)') && !/notEligibleReplyHtml[^\n]*queueReply/.test(app), 'the reply is first in the reply list and a button puts it in the reply box – never sent by itself');
+  ok(grab(app, 'replySuggestions').includes("title: '★ Not a Sarwa Life member', lang: 'AR'") && app.includes('useNotEligibleReply(t, lg)') && !/notEligibleReplyHtml[^\n]*queueReply/.test(app), 'the reply is first in the reply list and a button puts it in the reply box – never sent by itself');
 }
 
 // ---- PSP register (5 Dec 2026): due dates, working days, offers, import, WhatsApp tracking; money only for Senior+ ----
@@ -1381,7 +1381,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const lag = Date\.parse\(e\.ts\) - Date\.parse\(at\), overtaken = !d\.initial && !d\.historical && !d\.resumed && lag > 5 \* 60000 && lag < 3 \* 864e5 && Date\.parse\(at\) <= ref && Date\.parse\(e\.ts\) > ref && ref > 0;/.test(app) && /\(Date\.parse\(at\) > ref \|\| overtaken\);/.test(app), 'an email handed over late (5 min – 3 days) and overtaken by our reply or the closing counts as new; an older one is history and stays quiet');
   const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261208100000_answered_means_answered.sql'), 'utf8');
   ok(/create or replace function public\.answered_due\(p_since timestamptz, p_days int default 3\)/.test(sql) && /_noReplyWhy/.test(sql) && /revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated;/.test(sql) && !/\b(delete|drop table|truncate)\b/i.test(sql), 'server: an Answered ticket closes by itself only when a reply follows the last email, or somebody said why none was needed');
-  ok(/const APP_VERSION = '2026-12-(08[a-z]|09[a-z])';/.test(app), 'version 2026-12-08');
+  ok(/const APP_VERSION = '2026-12-(08[a-z]|09[a-z]|1\d[a-z])';/.test(app), 'version 2026-12-08');
 }
 
 // ---- 8 Dec 2026 (b): the emails never wait for Outlook – a send that waits on Outlook's question is not waited for ----
@@ -1439,7 +1439,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const S = { processed: new Set(), ignored: new Map(), mids: new Set() }; const d = { key: 'inbox/x/a.msg', file: 'inbox/x/a.msg', mid: '<M@x.example>', why: 'set aside by A – Spam or advertising', setAsideBy: 'A' };
   ok(/case 'email\.ignored': S\.processed\.add\(d\.key\); if \(!d\.silent\) S\.ignored\.set\(d\.key, \{ \.\.\.d, ts: e\.ts \}\); if \(d\.mid\) S\.mids\.add\(String\(d\.mid\)\.toLowerCase\(\)\); break;/.test(app), 'fold: a set-aside email is handled, listed, and its message id is known (not imported again)');
   ok(/const \{ count: setAside \} = await db\.from\('events'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('type', 'email\.ignored'\)\.not\('d->>setAsideBy', 'is', null\)/.test(srv) && /email\(s\) set aside by a supervisor/.test(srv), 'daily health report: counts the emails set aside in the last 24 h');
-  ok(/const APP_VERSION = '2026-12-(08[b-z]|09[a-z])';/.test(app), 'version 2026-12-08b or later');
+  ok(/const APP_VERSION = '2026-12-(08[b-z]|09[a-z]|1\d[a-z])';/.test(app), 'version 2026-12-08b or later');
 }
 
 // ---- 8 Dec 2026 (c): "Attachment missing" for a file that WAS saved – the mail server writes the name with two spaces, the saved file has one ----
@@ -1462,7 +1462,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(attProblems(m([{ name: 'x y.jpeg', failed: true, why: 'could not be saved' }], [{ name: 'x  y.jpeg' }])).length === 1 && attProblems(m([], [{ name: 'pic.png', inline: true }])).length === 0, 'ticket warning: a file that failed to save stays a problem (listed once); pictures inside the email text are not counted');
   ok(/const mi = m\.attCheck\.missing\.findIndex\(x => attKey\(x\.name\) === attKey\(a\.name\)\);/.test(app) && /const a = all\.find\(x => attKey\(x\.name\) === attKey\(p\.name\) &&/.test(app), 'Retry and a recovered file use the same name comparison');
   ok(!/daily attachment check also recovers|the daily check takes it from Outlook/.test(app), 'attachment warning: no promise of a daily Outlook check (mail is web only)');
-  ok(/const APP_VERSION = '2026-12-(08c|09[a-z])';/.test(app), 'version 2026-12-08c or later');
+  ok(/const APP_VERSION = '2026-12-(08c|09[a-z]|1\d[a-z])';/.test(app), 'version 2026-12-08c or later');
 }
 
 // ---- 9 Dec 2026: lighter database load (the database was overloaded from 21:50 Cairo on 8 Dec) ----
@@ -1485,7 +1485,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/try \{ const s = await teamCall\(\{ action: 'status' \}\); hasUsers = !\(s && s\.hasUsers === false\); \} catch \(x\) \{ down = true; \}/.test(f) && /if \(down\) return serverDownCard\(\);/.test(f) && f.indexOf('if (down) return serverDownCard();') < f.indexOf("'Set up the helpdesk'"), 'app: only an explicit "no users yet" shows the setup form; a server that cannot be reached shows "server busy"');
   const c = app.slice(app.indexOf('function serverDownCard() {'), app.indexOf('async function showSetup(msg) {'));
   ok(/serverDownCard\.t = setTimeout\(again, 20000\);/.test(c) && /'Try now'/.test(c) && /clearTimeout\(serverDownCard\.t\)/.test(c) && !/signOut\(/.test(c), '"server busy" card: tries again every 20 s and on "Try now", keeps the session');
-  ok(/const APP_VERSION = '2026-12-09[a-z]';/.test(app), 'version 2026-12-09a or later');
+  ok(/const APP_VERSION = '2026-12-(09|1\d)[a-z]';/.test(app), 'version 2026-12-09a or later');
 }
 
 // ---- 9 Dec 2026 (b): a 224,000-line history upload in working hours took the database down; start-up hung on an empty page ----
@@ -1497,7 +1497,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/function Save-Progress/.test(h) && /\$state\.hashes\[\$kk\] = \$newHashes\[\$kk\]/.test(h) && /\$try -le 3/.test(h), 'history upload: progress saved as it goes, so a stopped run never re-sends the same lines');
   ok(/function start\(\) \{\s*if \(start\.running\) return start\.running;/.test(app) && /setTimeout\(\(\) => \{ if \(!\(ME && STORE\.connected\) && !\$\('#view form'\)\) serverDownCard\(\); \}, 15000\)/.test(app), 'app: one start-up at a time; after 15 s without an answer the "server busy" card shows (no empty page)');
   ok(/if \(ME && STORE\.connected\) return; start\(\)/.test(app) && /clearTimeout\(serverDownCard\.t\); render\(true\); setSync\('ok', 'Synced'\)/.test(app), 'app: the busy card stops retrying once the helpdesk is connected');
-  ok(/const APP_VERSION = '2026-12-09b';/.test(app), 'version 2026-12-09b');
+  ok(/const APP_VERSION = '2026-12-(09b|09[c-z]|1\d[a-z])';/.test(app), 'version 2026-12-09b or later');
 }
 
 // ---- 9 Dec 2026 (c): the portal sweep read every portal.status event ever written once a minute ----
@@ -1506,6 +1506,30 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/p_key: 'sweep_resync', p_secs: 290/.test(ps) && /\.eq\('type', 'portal\.status'\)\.gte\('ts', since3\)\.in\('d->>jobId', ids\)/.test(ps) && !/\.eq\('type', 'portal\.status'\)\.in\('d->>jobId', ids\)/.test(ps), 'portal sweep: the app-view resync reads only the last 3 days of portal.status events, once every 5 minutes');
   const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261209200000_img_lib_learn_nightly.sql'), 'utf8');
   ok(/cron\.schedule\('img_lib_learn', '20 2 \* \* \*'/.test(mg), 'picture-library learning runs once a night (02:20 UTC), not hourly');
+}
+
+// ---- 10 Dec 2026: reply templates – one professional wording per topic, Arabic + English, organized picker ----
+{
+  const lib = app.slice(app.indexOf('const CANNED_LIB = ['), app.indexOf('// the 8 templates the app shipped before 10 Dec'));
+  const ids = [...lib.matchAll(/\{ id: '([\w.]+)', cat: '(\w+)'/g)];
+  const cats = [...app.slice(app.indexOf('const CANNED_CATS = ['), app.indexOf('const CANNED_LIB = [')).matchAll(/\['(\w+)', '/g)].map(m => m[1]);
+  ok(ids.length >= 35 && new Set(ids.map(m => m[1])).size === ids.length, 'templates: at least 35 topics, each id unique (' + ids.length + ')');
+  ok(ids.every(m => cats.includes(m[2])) && ['ack', 'approve', 'docs', 'dispense', 'decline', 'route'].every(c => ids.some(m => m[2] === c)), 'templates: every topic is in a known group, and every group has topics');
+  const blocks = lib.split(/\n  \{ id: /).slice(1);
+  ok(blocks.length === ids.length && blocks.every(b => /\n    ar: '<p>[^]*?\n    en: '<p>/.test(b) && /t: \['(?:[^'\\]|\\.)+', '(?:[^'\\]|\\.)+'\]/.test(b)), 'templates: every topic has an English and an Arabic title and an Arabic and an English text');
+  ok(!/ثروا|ساروا|ثروة لتأمينات/.test(lib) && /' \+ CO_AR \+ '/.test(lib) && /' \+ GM_APPROVALS \+ '/.test(lib), 'templates: the company name only from CO_AR / CO_EN (never misspelt), GlobeMed address from its constant');
+  ok(!/<script|on\w+=|javascript:/i.test(lib), 'templates: plain text and lists only (no scripts or handlers)');
+  const ch = app.slice(app.indexOf('function cannedHtml('), app.indexOf('function cannedItems('));
+  ok(/if \(portal\) return body;/.test(ch) && /السادة \/ شريكنا الموقر/.test(ch) && /Dear Esteemed Partner/.test(ch) && /c\.ref && t && t\.member/.test(ch), 'templates: portal gets the text only; email gets the greeting, plus the member line when the ticket has a card');
+  ok(!/Kind regards|وتفضلوا بقبول|Medical Approval Team/.test(lib + ch), 'templates: no closing or signature inside (the reply box adds the signature at send)');
+  ok(/CANNED_OLD_TITLES\.includes\(x\.title\)/.test(app) && /for \(const s of replySuggestions\(t\)\)/.test(app), 'picker: the 8 old built-ins are hidden (replaced), the ★ suggestions for the ticket come first');
+  ok(/cannedPicker\(\{ t: \(\) => DB\.tickets\.get\(no\), portal: \(\) => isPortal\(DB\.tickets\.get\(no\)\)/.test(app) && /cannedPicker\(\{ lang: \(\) => ce\.dir === 'ltr' \? 'EN' : 'AR', onPick: html => \{ insertAtCaret\(html\); changed\(\); \} \}\)/.test(app), 'picker: in the reply box (portal-aware) and in New email');
+  ok(!/'Insert canned response'|'Insert template'|PORTAL_CANNED|replyCannedList/.test(app), 'picker: the old flat dropdowns and lists are gone');
+  const pk = app.slice(app.indexOf('function openCannedPicker('), app.indexOf('const REJECT_AR = '));
+  ok(/d\.close\(\); onPick\(fill\(x\.html\), x\)/.test(pk) && /fillPlaceholders\(h, t\)/.test(pk) && !/queueReply|queuePortal|emit\(/.test(pk), 'picker: only inserts into the editor – never sends anything');
+  ok(/\{ once: true \}\);   \/\/ #dlg2 is shared/.test(pk) && /norm = s =>/.test(pk), 'picker: Arabic search ignores alef/taa-marbuta forms; the shared dialog is cleaned up on close');
+  ok(/save\('canned', list\.map\(c => \(\{ title: c\.title, cat: c\.cat \|\| 'team', lang: c\.lang \|\| '', html: sanitize\(c\.html\) \}\)\)\)/.test(app), 'settings: team templates keep their topic and language (saved through the audited settings save)');
+  ok(/const APP_VERSION = '2026-12-10a';/.test(app), 'version 2026-12-10a');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -354,6 +354,23 @@ table.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 #meAv.av{flex:none}
 dialog{border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text);width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 24px);box-shadow:0 20px 60px rgba(0,0,0,.35)}
 dialog::backdrop{background:rgba(10,15,20,.5)}
+.cpk-btn{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}
+.cpk-btn:hover{border-color:var(--accent)}
+.cpk-lang{display:flex;gap:4px}
+.cpk-body{display:grid;grid-template-columns:minmax(220px,340px) 1fr;gap:12px;min-height:0}
+.cpk-list{max-height:min(56vh,520px);overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px}
+.cpk-cat{position:sticky;top:0;background:var(--surface-2);color:var(--muted);font-size:11.5px;font-weight:650;letter-spacing:.03em;padding:6px 8px;border-radius:6px;margin-top:4px}
+.cpk-item{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:start;border:0;background:none;color:var(--text);font:inherit;padding:7px 10px;border-radius:7px;cursor:pointer}
+.cpk-item:hover{background:var(--surface-2)}
+.cpk-item.sel{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.cpk-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.cpk-tag{font-size:10.5px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:0 6px;align-self:center}
+.cpk-prev{max-height:min(56vh,520px);overflow:auto;padding:12px 14px;line-height:1.6}
+.cpk-prev p{margin:0 0 8px}
+.cpk-admin details{border:1px solid var(--border);border-radius:10px;padding:6px 10px;margin-bottom:6px}
+.cpk-admin summary{cursor:pointer;font-weight:600}
+.cpk-adm-row{padding:8px 0;border-top:1px solid var(--border)}
+@media (max-width:700px){.cpk-body{grid-template-columns:1fr}.cpk-prev{max-height:30vh}}
 .dh{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-weight:650;font-size:16px}
 .db{padding:14px 18px;display:grid;gap:10px}
 .db label{display:grid;gap:3px;font-size:13px}
@@ -1101,16 +1118,7 @@ const DEFAULTS = {
       + '</td></tr></table>'
       + '<p style="margin:16px 0 0;font-size:11px;color:#9aa3a3">Request reference for follow-up: {{ticket.no}}</p></div>'
   },
-  canned: [
-    { title: 'Missing documents (AR)', html: '<p dir="rtl"><b>السادة / شريكنا الموقر</b><br>تحية طيبة وبعد،،،</p><p dir="rtl">بالإشارة إلى طلب الموافقة على الأدوية الشهرية المقدم للعضو / {{member.name}} – رقم الكارت {{member.no}} (رقم التذكرة {{ticket.no}})، نحيط سيادتكم علماً بأنه بعد المراجعة الطبية تم اتخاذ القرار التالي:</p><p dir="rtl"><b>المتطلبات الناقصة</b><br>برجاء التكرم بإرسال ما يلي لاستكمال المراجعة:</p><ul dir="rtl"><li>…</li></ul>' },
-    { title: 'Missing documents (EN)', html: '<p><b>Dear Esteemed Partner,</b><br>Greetings,</p><p>Regarding the submitted request for monthly medication approval for member {{member.name}} – card No. {{member.no}} (ticket No. {{ticket.no}}), please note that after the medical review the decision is as follows:</p><p><b>Missing requirements</b><br>Kindly send the following to complete the review:</p><ul><li>…</li></ul>' },
-    { title: 'Approved medications (AR)', html: '<p dir="rtl"><b>السادة / شريكنا الموقر</b><br>تحية طيبة وبعد،،،</p><p dir="rtl">بالإشارة إلى طلب الموافقة على الأدوية الشهرية المقدم للعضو / {{member.name}} – رقم الكارت {{member.no}} (رقم التذكرة {{ticket.no}})، نحيط سيادتكم علماً بأنه بعد المراجعة الطبية تم اتخاذ القرار التالي:</p><p dir="rtl"><b>الأدوية المعتمدة</b><br>يمكن صرف الأدوية التالية وفقاً للجدول التالي:</p><table dir="rtl"><tr><th>م</th><th>الصنف</th><th>الجرعة</th><th>الكمية الشهرية</th><th>من</th><th>إلى</th></tr><tr><td>1</td><td></td><td></td><td></td><td></td><td></td></tr></table>' },
-    { title: 'Unreadable item (AR)', html: '<p dir="rtl">الصنف رقم (…) بالنموذج (صورة السطر مرفقة): الصنف غير واضح، برجاء توضيح الصنف المطلوب للمتابعة وعمل اللازم.</p>' },
-    { title: 'No claim form (AR)', html: '<p dir="rtl">برجاء إعادة إرسال النموذج الطبي الموضح فيه الأدوية بالجرعات اليومية، وذلك للمراجعة وعمل اللازم.</p>' },
-    { title: 'Member data mismatch (AR)', html: '<p dir="rtl">برجاء التأكد من بيانات العضو، حيث إن الاسم / رقم الكارت المدون على النموذج لا يطابق كارت التأمين المرفق.</p>' },
-    { title: 'PSP – approval issued (AR)', html: '<p dir="rtl"><b>السادة / شريكنا الموقر</b><br>تحية طيبة وبعد،،،</p><p dir="rtl">الرجاء التكرم بالعلم بأنه تم إصدار موافقة بجرعات الشهر الحالي، وسيتم التواصل مع سيادتكم من قبل مقدم الخدمة.</p>' },
-    { title: 'Acute medicine (AR)', html: '<p dir="rtl">الصنف (…): يصرف كعلاج حاد (Acute) بموافقة منفصلة من الصيدلية / الفرع.</p>' }
-  ]
+  canned: []   // the team's own templates (Settings › Canned responses); the standard ones are CANNED_LIB
 };
 let DB = null; // folded state
 
@@ -4040,6 +4048,7 @@ function ticketView(r) {
   // Info Desk: the decision the portal requires on every Call Center reply (Team Status)
   const mccDec = el('select', { 'aria-label': 'Call Center decision' }, opt('', '— decision (required by the portal) —'), MCC_DECISIONS.map(x => opt(x, x)));   // email + portal ticket: which channels this reply goes to (email: decided on first draw)
   const ce = el('div', { class: 'ce', contenteditable: 'true', 'data-ph': 'Write your reply…', role: 'textbox', 'aria-multiline': 'true', dir: 'auto' });
+  const insertAtCaret = caretKeeper(ce);
   // Info Desk: the Call Center's Team Comment holds 1000 bytes – counted while typing, with "Shorten" (26 Nov 2026, CHR-000917)
   const mccCount = el('span', { class: 'small', 'aria-live': 'polite', style: 'margin-left:auto' });
   const drawMccCount = () => {
@@ -4113,7 +4122,7 @@ function ticketView(r) {
     el('button', { type: 'button', title: 'Bulleted list', onclick: () => cmd('insertUnorderedList') }, '• List'), el('button', { type: 'button', title: 'Numbered list', onclick: () => cmd('insertOrderedList') }, '1. List'),
     el('button', { type: 'button', title: 'Right-to-left', onclick: () => { ce.dir = ce.dir === 'rtl' ? 'ltr' : 'rtl'; } }, '⇄ RTL'),
     // portal tickets get short texts: the portal wraps them in its own greeting and closing (no letter, no second greeting)
-    el('select', { 'aria-label': 'Insert canned response', style: 'margin-left:auto', onchange: e => { const list = replyCannedList(DB.tickets.get(no)); const c = list[+e.target.value]; e.target.value = ''; if (!c) return; ce.focus(); document.execCommand('insertHTML', false, sanitize(fillPlaceholders(c.html, DB.tickets.get(no)))); } }, opt('', isPortal(DB.tickets.get(no)) ? 'Insert portal text…' : 'Insert canned response…'), replyCannedList(DB.tickets.get(no)).map((c, i) => opt(String(i), c.title))),
+    cannedPicker({ t: () => DB.tickets.get(no), portal: () => isPortal(DB.tickets.get(no)), lang: () => DB.tickets.get(no).lang, onPick: html => insertAtCaret(html) }),
     el('button', { type: 'button', onclick: () => fileIn.click() }, '📎 Attach'));
   // "Then set Pending – <reason>": the reply itself is the request to the customer, the reason files it in its Pending sub-folder
   const afterSel = el('select', { 'aria-label': 'Status after sending' }, opt('', 'Keep status'),
@@ -4984,11 +4993,21 @@ function adminView(r) {
     },
     canned() {
       const list = clone(S.canned || []); const box = el('div');
+      const catSel = c => el('select', { 'aria-label': 'Topic', onchange: e => c.cat = e.target.value }, CANNED_CATS.map(([k, en]) => opt(k, en, c.cat || 'team')));
+      const langSel = c => el('select', { 'aria-label': 'Language', onchange: e => c.lang = e.target.value }, opt('', 'Language: auto', c.lang || ''), opt('AR', 'عربي', c.lang || ''), opt('EN', 'English', c.lang || ''));
       const draw = () => box.replaceChildren(...list.map((c, i) => { const ed = el('div', { class: 'ce card', contenteditable: 'true', dir: 'auto', html: sanitize(c.html), style: 'min-height:90px', oninput: e => c.html = e.target.innerHTML });
-        return el('div', { class: 'rule' }, el('div', { class: 'row' }, el('input', { type: 'text', value: c.title, style: 'flex:1', 'aria-label': 'Title', onchange: e => c.title = e.target.value }), el('button', { class: 'btn sm danger', type: 'button', onclick: () => { list.splice(i, 1); draw(); } }, 'Delete')), ed); }));
+        const old = CANNED_OLD_TITLES.includes(c.title);
+        return el('div', { class: 'rule' }, el('div', { class: 'row' }, el('input', { type: 'text', value: c.title, style: 'flex:1', 'aria-label': 'Title', onchange: e => c.title = e.target.value }), catSel(c), langSel(c), el('button', { class: 'btn sm danger', type: 'button', onclick: () => { list.splice(i, 1); draw(); } }, 'Delete')),
+          old ? el('p', { class: 'small', style: 'margin:0;color:var(--warn)' }, 'Old built-in template – replaced by the standard library above and hidden from the reply box. Rename it to show it again, or delete it.') : null, ed); }));
       draw();
-      return [el('h2', {}, 'Canned responses'), el('p', { class: 'small muted' }, 'Placeholders: {{ticket.no}} {{ticket.subject}} {{requester.name}} {{member.no}} {{member.name}} {{agent.name}}'), box,
-        el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => { list.push({ title: 'New response', html: '' }); draw(); } }, '+ Add'), el('button', { class: 'btn primary', type: 'button', onclick: () => save('canned', list.map(c => ({ title: c.title, html: sanitize(c.html) }))) }, 'Save'))];
+      const libList = el('div', { class: 'cpk-admin' }, CANNED_CATS.filter(([k]) => k !== 'team').map(([k, en, ar]) => { const g = CANNED_LIB.filter(c => c.cat === k);
+        return el('details', {}, el('summary', {}, en + ' · ' + ar + ' (' + g.length + ')'), g.map(c => el('div', { class: 'cpk-adm-row' }, el('b', {}, c.t[0]), ' · ', el('span', { dir: 'rtl' }, c.t[1]),
+          el('div', { class: 'g2' }, el('div', { class: 'card small', dir: 'rtl', html: sanitize(cannedHtml(c, 'AR', true)) }), el('div', { class: 'card small', html: sanitize(cannedHtml(c, 'EN', true)) }))))); }));
+      return [el('h2', {}, 'Reply templates'),
+        el('p', { class: 'small muted' }, 'The reply box shows these as “📋 Templates”: search, Arabic / English, grouped by topic, with a preview. Email gets the greeting (and the member reference line); the signature is added at send. Portal gets the text only.'),
+        el('h3', {}, 'Standard library (' + CANNED_LIB.length + ' topics × Arabic + English)'), libList,
+        el('h3', {}, 'Team templates'), el('p', { class: 'small muted' }, 'Your own extra templates, shown in the picker under their topic. Placeholders: {{ticket.no}} {{ticket.subject}} {{requester.name}} {{member.no}} {{member.name}} {{agent.name}}'), box,
+        el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => { list.push({ title: 'New template', cat: 'team', lang: '', html: '' }); draw(); } }, '+ Add'), el('button', { class: 'btn primary', type: 'button', onclick: () => save('canned', list.map(c => ({ title: c.title, cat: c.cat || 'team', lang: c.lang || '', html: sanitize(c.html) }))) }, 'Save'))];
     },
     rules() {
       const list = clone(S.rules || []); const box = el('div');
@@ -5262,16 +5281,24 @@ async function xlsxDownload(name, sheets) {   // sheets: [{ name, rows: [ {col: 
 const ROLE_LABEL = { admin: 'Admin', supervisor: 'Supervisor', senior: 'Senior', assessor: 'Agent', agent: 'Agent' };
 const canEOB = () => !!ME;   // agents are the assessors: any team member uploads the EOB
 const isPSP = t => (t.tags || []).some(x => /^\s*psp\s*$/i.test(x));
-// the reply box's list: when a limit is exhausted, its reply comes first (★) – then the usual canned responses
-function replyCannedList(t) {
-  const base0 = isPortal(t) ? PORTAL_CANNED : cannedList();
-  const base = t && notEligible(t) ? [{ title: '★ Not a Sarwa Life member (عربي)', html: notEligibleReplyHtml(t, 'AR') }, { title: '★ Not a Sarwa Life member (English)', html: notEligibleReplyHtml(t, 'EN') }, ...base0] : base0;
-  const c = t && t.icare; if (!c || !(c.limits || []).length) return base;
+// ★ replies that fit THIS ticket (limit used up, not a Sarwa Life member) – first in the template picker
+function replySuggestions(t) {
+  const out = []; if (!t) return out;
+  if (notEligible(t)) out.push({ title: '★ Not a Sarwa Life member', lang: 'AR', html: notEligibleReplyHtml(t, 'AR') }, { title: '★ Not a Sarwa Life member', lang: 'EN', html: notEligibleReplyHtml(t, 'EN') });
+  const c = t.icare; if (!c || !(c.limits || []).length) return out;
   const CL = chronicLimit(c.limits), amlEx = !!(CL.aml && CL.aml.balance != null && +CL.aml.balance <= 0), chEx = !amlEx && CL.effective != null && CL.effective <= 0;
-  if (!amlEx && !chEx) return base; const k = amlEx ? 'aml' : 'chronic', name = amlEx ? 'AML exhausted' : 'Chronic & Pre-existing limit exhausted';
-  return [{ title: '★ ' + name + ' (عربي)', html: limitReplyHtml(t, k, 'AR') }, { title: '★ ' + name + ' (English)', html: limitReplyHtml(t, k, 'EN') }, ...base];
+  if (!amlEx && !chEx) return out; const k = amlEx ? 'aml' : 'chronic', name = amlEx ? 'AML exhausted' : 'Chronic & Pre-existing limit exhausted';
+  out.push({ title: '★ ' + name, lang: 'AR', html: limitReplyHtml(t, k, 'AR') }, { title: '★ ' + name, lang: 'EN', html: limitReplyHtml(t, k, 'EN') });
+  return out;
 }
-const cannedList = () => { const L = DB.settings.canned || []; return [...L, ...DEFAULTS.canned.filter(d => /^PSP/.test(d.title) && !L.some(x => x.title === d.title))]; };
+// the caret of a reply editor survives the template dialog: the template goes where the agent was typing (else at the end)
+function caretKeeper(ce) {
+  let r = null; const save = () => { const s = getSelection(); if (s.rangeCount && ce.contains(s.anchorNode)) r = s.getRangeAt(0).cloneRange(); };
+  for (const ev of ['keyup', 'mouseup', 'input', 'blur']) ce.addEventListener(ev, save);
+  return html => { ce.focus(); const s = getSelection(); s.removeAllRanges();
+    if (r && ce.contains(r.startContainer)) s.addRange(r); else { const x = document.createRange(); x.selectNodeContents(ce); x.collapse(false); s.addRange(x); }
+    document.execCommand('insertHTML', false, html); save(); };
+}
 const PSP_REPLY_AR = '<p dir="rtl"><b>السادة / شريكنا الموقر</b><br>تحية طيبة وبعد،،،</p><p dir="rtl">الرجاء التكرم بالعلم بأنه تم إصدار موافقة بجرعات الشهر الحالي، وسيتم التواصل مع سيادتكم من قبل مقدم الخدمة.</p>';
 const num = s => { const v = parseFloat(String(s || '').replace(/,/g, '')); return isNaN(v) ? null : v; };
 function parseEOB(lines) {
@@ -6235,16 +6262,219 @@ const PORTAL_TEMPLATES = {
   }
 };
 const PORTAL_STATUS_OF = { Approved: 5, 'Partially approved': 7, Rejected: 8, Pending: 3 };
-// short texts for portal replies (the portal adds "Dears, greetings from Sarwa Life" and the closing line itself)
-const PORTAL_CANNED = [
-  { title: 'Missing documents (AR)', html: '<p>برجاء إرسال ما يلي لاستكمال مراجعة الطلب:</p><ul><li>…</li></ul>' },
-  { title: 'Missing documents (EN)', html: '<p>Kindly send the following to complete the review of your request:</p><ul><li>…</li></ul>' },
-  { title: 'Unreadable prescription (AR)', html: '<p>برجاء إرسال صورة أوضح للروشتة حيث تعذرت قراءة بعض الأصناف.</p>' },
-  { title: 'Lab results needed (AR)', html: '<p>برجاء إرسال نتيجة التحاليل الحديثة (خلال آخر 6 شهور) لاستكمال المراجعة.</p>' },
-  { title: 'Member data mismatch (AR)', html: '<p>برجاء التأكد من رقم الكارت واسم العضو حيث توجد بيانات غير مطابقة.</p>' },
-  { title: 'Acute medicine (AR)', html: '<p>الأصناف التالية تُصرف كعلاج حاد وليست ضمن العلاج المزمن:</p><ul><li>…</li></ul>' },
-  { title: 'Request received (AR)', html: '<p>تم استلام طلبكم وجاري المراجعة، وسيتم الرد عليكم في أقرب وقت.</p>' }
+/* ---- Reply templates (10 Dec 2026). Built from the ~3,300 replies the team sent Aug–Dec 2026: the same answers were written
+   many ways (e.g. "monthly treatment added" in 8+ wordings, the company name misspelt). One professional wording per topic,
+   Arabic and English, grouped by what the reply does. Email gets the greeting (+ the member reference line when the ticket
+   has a card); the signature, closing and ticket reference are added by the reply box. Portal gets the text only – the
+   portal adds its own greeting and closing. (…) marks what the agent fills in. Nothing is ever sent automatically. ---- */
+const CANNED_CATS = [
+  ['ack', 'Received & follow-up', 'الاستلام والمتابعة'],
+  ['approve', 'Approval', 'الموافقات'],
+  ['docs', 'Missing documents', 'مستندات مطلوبة'],
+  ['dispense', 'Dispensing & pharmacy', 'الصرف والصيدلية'],
+  ['decline', 'Not covered & limits', 'عدم التغطية والحدود'],
+  ['route', 'Eligibility & routing', 'الأهلية وتوجيه الطلب'],
+  ['team', 'Team templates', 'قوالب الفريق']
 ];
+const CANNED_LIB = [
+  // ---- received & follow-up ----
+  { id: 'ack.received', cat: 'ack', t: ['Request received – under review', 'تم استلام الطلب – قيد المراجعة'],
+    ar: '<p>نفيد سيادتكم باستلام طلبكم، وهو قيد المراجعة حالياً، وسيتم موافاتكم بالرد في أقرب وقت ممكن.</p>',
+    en: '<p>We confirm receipt of your request. It is currently under review, and we will get back to you as soon as possible.</p>' },
+  { id: 'ack.docs', cat: 'ack', t: ['Documents received – completing the review', 'تم استلام المستندات – جارٍ استكمال المراجعة'],
+    ar: '<p>نفيد سيادتكم باستلام المستندات المرسلة، وجارٍ استكمال المراجعة الطبية، وسيتم موافاتكم بالقرار فور الانتهاء.</p>',
+    en: '<p>We confirm receipt of the documents you sent. The medical review is being completed, and we will inform you of the decision shortly.</p>' },
+  { id: 'ack.reminder', cat: 'ack', ref: 1, t: ['Reminder – documents still awaited', 'تذكير بالمستندات المطلوبة'],
+    ar: '<p>نود التذكير بأننا ما زلنا في انتظار المستندات التالية لاستكمال مراجعة الطلب:</p><ul><li>(…)</li></ul><p>وسيتم استكمال المراجعة فور استلامها.</p>',
+    en: '<p>Kind reminder: we are still awaiting the following documents to complete the review of this request:</p><ul><li>(…)</li></ul><p>The review will be completed as soon as we receive them.</p>' },
+  { id: 'ack.clarify', cat: 'ack', t: ['Please clarify the request', 'برجاء توضيح المطلوب'],
+    ar: '<p>برجاء التكرم بتوضيح المطلوب تحديداً، مع موافاتنا بالمرفقات الطبية الداعمة، حتى نتمكن من اتخاذ اللازم.</p>',
+    en: '<p>Kindly clarify exactly what is required and share the supporting medical documents, so that we can proceed.</p>' },
+  // ---- approval ----
+  { id: 'ap.contract', cat: 'approve', ref: 1, t: ['Monthly treatment added – until contract end', 'إضافة العلاج الشهري حتى نهاية التعاقد'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تمت إضافة العلاج الشهري اعتباراً من (…) وحتى نهاية التعاقد، ويمكن للعضو التوجه للصرف من الصيدلية.</p>',
+    en: '<p>Please be informed that the monthly treatment has been added starting (…) until the end of the contract, and the member may proceed to the pharmacy for dispensing.</p>' },
+  { id: 'ap.months', cat: 'approve', ref: 1, t: ['Monthly treatment added – for a set period', 'إضافة العلاج الشهري لمدة محددة'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تمت إضافة العلاج الشهري اعتباراً من (…) ولمدة (…) أشهر، ويمكن للعضو التوجه للصرف من الصيدلية.</p>',
+    en: '<p>Please be informed that the monthly treatment has been added starting (…) for (…) months, and the member may proceed to the pharmacy for dispensing.</p>' },
+  { id: 'ap.partial', cat: 'approve', ref: 1, t: ['Added – with notes on some items', 'إضافة العلاج مع ملاحظات على بعض الأصناف'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تمت إضافة العلاج الشهري اعتباراً من (…) وحتى نهاية التعاقد، مع مراعاة ما يلي بشأن الأصناف التالية:</p><ul><li>(الصنف): غير مغطى تأمينياً.</li><li>(الصنف): يُصرف كعلاج حاد بموافقة منفصلة من الصيدلية / الفرع.</li></ul>',
+    en: '<p>Please be informed that the monthly treatment has been added starting (…) until the end of the contract, with the following notes on these items:</p><ul><li>(item): not covered by the policy.</li><li>(item): dispensed as acute treatment with a separate approval from the pharmacy / branch.</li></ul>' },
+  { id: 'ap.attached', cat: 'approve', t: ['Approval attached', 'مرفق الموافقة'],
+    ar: '<p>مرفق لسيادتكم الموافقة الطبية الخاصة بالطلب.</p>',
+    en: '<p>Please find the medical approval for this request attached.</p>' },
+  { id: 'ap.already', cat: 'approve', ref: 1, t: ['Already registered on the system', 'العلاج مسجل بالفعل على النظام'],
+    ar: '<p>نحيط سيادتكم علماً بأن العلاج الشهري مسجل بالفعل على النظام ومتاح للصرف، ويمكن للعضو التوجه للصرف مباشرة من الصيدلية.</p>',
+    en: '<p>Please be informed that the monthly treatment is already registered on the system and available for dispensing; the member may proceed directly to the pharmacy.</p>' },
+  { id: 'ap.updated', cat: 'approve', ref: 1, t: ['Doses / dispensing date updated', 'تعديل الجرعات / تاريخ الصرف'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تم تعديل (الجرعات / تاريخ الصرف) وفقاً للنموذج الطبي المرسل، والعلاج متاح للصرف حالياً على النظام.</p>',
+    en: '<p>Please be informed that the (doses / dispensing date) have been updated according to the medical form received, and the treatment is now available for dispensing on the system.</p>' },
+  { id: 'ap.renewed', cat: 'approve', ref: 1, t: ['Renewed for the new contract', 'تجديد العلاج للتعاقد الجديد'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تم تجديد العلاج الشهري اعتباراً من (…) وحتى نهاية التعاقد.</p>',
+    en: '<p>Please be informed that the monthly treatment has been renewed starting (…) until the end of the contract.</p>' },
+  { id: 'ap.exception', cat: 'approve', ref: 1, t: ['Approved on an exceptional basis', 'موافقة بصفة استثنائية'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تمت الموافقة على الصنف (…) بصفة استثنائية لمدة (…) أشهر، علماً بأنه لا يُصرف عادةً بشكل شهري.</p>',
+    en: '<p>Please be informed that (…) has been approved on an exceptional basis for (…) months; please note that it is not usually dispensed on a monthly basis.</p>' },
+  { id: 'ap.psp', cat: 'approve', t: ['PSP – approval issued', 'برنامج دعم المرضى (PSP) – تم إصدار الموافقة'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تم إصدار موافقة بجرعات الشهر الحالي ضمن برنامج دعم المرضى (PSP)، وسيتم التواصل مع سيادتكم من قِبل مقدم الخدمة لترتيب الاستلام.</p>',
+    en: '<p>Please be informed that the approval for this month\'s doses has been issued under the Patient Support Program (PSP), and the service provider will contact you to arrange delivery.</p>' },
+  { id: 'ap.pspInfo', cat: 'approve', t: ['PSP – item covered under the program', 'برنامج دعم المرضى (PSP) – الصنف ضمن البرنامج'],
+    ar: '<p>نحيط سيادتكم علماً بأن الصنف المطلوب مُدرج ضمن برنامج دعم المرضى (PSP)، ويتم إصدار الموافقة من خلالنا شهرياً لدى الصيدليات المعتمدة، وسيتم التواصل مع العضو.</p>',
+    en: '<p>Please be informed that the requested item is covered under the Patient Support Program (PSP). The approval is issued by our side each month at the designated pharmacies, and the member will be contacted.</p>' },
+  // ---- missing documents ----
+  { id: 'dc.list', cat: 'docs', ref: 1, t: ['Missing documents – list', 'مستندات مطلوبة – قائمة'],
+    ar: '<p>لاستكمال مراجعة الطلب، برجاء التكرم بإرسال ما يلي:</p><ul><li>(…)</li></ul><p>وسيتم استكمال المراجعة فور استلامها.</p>',
+    en: '<p>To complete the review of this request, kindly send the following:</p><ul><li>(…)</li></ul><p>The review will be completed as soon as we receive them.</p>' },
+  { id: 'dc.form', cat: 'docs', t: ['Medical form with daily doses', 'النموذج الطبي بالجرعات اليومية'],
+    ar: '<p>برجاء إرسال النموذج الطبي (الروشتة) موضحاً به الأدوية والجرعات اليومية واسم العضو ورقم الكارت، وذلك لاستكمال المراجعة.</p>',
+    en: '<p>Kindly send the medical form (prescription) showing the medications with their daily doses, the member\'s name and card number, to complete the review.</p>' },
+  { id: 'dc.clear', cat: 'docs', t: ['Clearer / complete copy', 'صورة أوضح وكاملة'],
+    ar: '<p>برجاء إرسال صورة أوضح وكاملة للنموذج الطبي، حيث تعذرت قراءة بعض الأصناف أو البيانات.</p>',
+    en: '<p>Kindly send a clearer and complete copy of the medical form, as some items or details could not be read.</p>' },
+  { id: 'dc.card', cat: 'docs', t: ['Medical card copy', 'صورة الكارنيه الطبي'],
+    ar: '<p>برجاء إرسال صورة من الكارنيه الطبي (كارت التأمين) الخاص بالعضو، حتى نتمكن من اتخاذ اللازم.</p>',
+    en: '<p>Kindly send a copy of the member\'s medical (insurance) card so that we can proceed.</p>' },
+  { id: 'dc.labs', cat: 'docs', t: ['Recent lab results', 'نتائج تحاليل حديثة'],
+    ar: '<p>برجاء إرسال نتائج التحاليل الحديثة التالية (خلال آخر 6 أشهر)، وذلك لتوضيح الداعي الطبي للأصناف المطلوبة:</p><ul><li>(السكر التراكمي HbA1c / دهون الدم Lipid profile / صورة دم كاملة CBC / فيتامين د)</li></ul>',
+    en: '<p>Kindly send the following recent lab results (within the last 6 months) to confirm the medical need for the requested items:</p><ul><li>(HbA1c / lipid profile / CBC / vitamin D)</li></ul>' },
+  { id: 'dc.report', cat: 'docs', t: ['Medical report / imaging', 'تقرير طبي / أشعة'],
+    ar: '<p>برجاء إرسال تقرير طبي حديث من الطبيب المعالج يوضح التشخيص وخطة العلاج (أو تقرير الأشعة / الإيكو …)، وذلك لاستكمال المراجعة.</p>',
+    en: '<p>Kindly send a recent medical report from the treating physician stating the diagnosis and treatment plan (or the imaging / echo report …) to complete the review.</p>' },
+  { id: 'dc.history', cat: 'docs', t: ['Previous prescriptions – medical need', 'ما يثبت المتابعة السابقة على العلاج'],
+    ar: '<p>برجاء إرسال ما يفيد المتابعة السابقة على العلاج (روشتات أو بروتوكولات سابقة)، لتوضيح الداعي الطبي للصنف المطلوب.</p>',
+    en: '<p>Kindly send evidence of previous follow-up on this treatment (earlier prescriptions or protocols) to clarify the medical need for the requested item.</p>' },
+  { id: 'dc.specialist', cat: 'docs', t: ['Specialist report – repeated dispensing', 'تقرير طبيب متخصص لتكرار الصرف'],
+    ar: '<p>نظراً لتكرار صرف الصنف (…)، برجاء إعادة الكشف لدى طبيب متخصص وإرسال تقرير طبي يفيد بأن الحالة مزمنة وتستدعي الصرف بشكل شهري.</p>',
+    en: '<p>As (…) has been dispensed repeatedly, kindly arrange a re-examination by a specialist and send a medical report confirming that the condition is chronic and requires monthly dispensing.</p>' },
+  { id: 'dc.none', cat: 'docs', t: ['No medical documents attached', 'لا توجد مرفقات طبية'],
+    ar: '<p>نحيط سيادتكم علماً بأنه لم تُرفق أي مستندات طبية بالطلب؛ برجاء إرسال تقرير طبي شامل يوضح التاريخ المرضي والتشخيص، مع النموذج الطبي، حتى نتمكن من المراجعة.</p>',
+    en: '<p>Please note that no medical documents were attached to this request. Kindly send a comprehensive medical report showing the medical history and diagnosis, together with the medical form, so that we can review it.</p>' },
+  // ---- dispensing & pharmacy ----
+  { id: 'ds.pharmacy', cat: 'dispense', t: ['Choose pharmacy and branch', 'تحديد الصيدلية والفرع'],
+    ar: '<p>برجاء تحديد الصيدلية والفرع المطلوب الصرف منهما، حتى نتمكن من إصدار الموافقة.</p>',
+    en: '<p>Kindly specify the pharmacy and branch for dispensing so that we can issue the approval.</p>' },
+  { id: 'ds.dispensed', cat: 'dispense', ref: 1, t: ['Already dispensed this month', 'تم صرف جرعات الشهر بالفعل'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تم صرف جرعات الشهر الحالي بالفعل؛ برجاء التواصل معنا قرب انتهاء الجرعات لصرف جرعات الشهر التالي.</p>',
+    en: '<p>Please be informed that this month\'s doses have already been dispensed. Kindly contact us near the end of the supply to arrange the next month\'s doses.</p>' },
+  { id: 'ds.multi', cat: 'dispense', ref: 1, t: ['Several months already dispensed', 'تم صرف جرعات عدة أشهر'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تم صرف جرعات (…) أشهر بالفعل بتاريخ (…)؛ برجاء إعادة التواصل معنا قرب انتهاء الجرعات لصرف جرعات الشهر التالي.</p>',
+    en: '<p>Please be informed that a (…)-month supply was already dispensed on (…). Kindly contact us near the end of the supply to arrange the next month\'s doses.</p>' },
+  { id: 'ds.acute', cat: 'dispense', t: ['Acute medicine – separate approval', 'علاج حاد بموافقة منفصلة'],
+    ar: '<p>الأصناف التالية تُصرف كعلاج حاد (Acute) بموافقة منفصلة من الصيدلية / الفرع، وليست ضمن العلاج الشهري:</p><ul><li>(…)</li></ul>',
+    en: '<p>The following items are dispensed as acute treatment with a separate approval from the pharmacy / branch, and are not part of the monthly treatment:</p><ul><li>(…)</li></ul>' },
+  { id: 'ds.form', cat: 'dispense', t: ['Not monthly – dispense with the form', 'لا يُتابع شهرياً – الصرف بالنموذج'],
+    ar: '<p>نحيط سيادتكم علماً بأن الأصناف المطلوبة لا تُتابع بشكل شهري، ويمكن صرفها مباشرة بالنموذج الطبي من الصيدلية.</p>',
+    en: '<p>Please note that the requested items are not followed up on a monthly basis and can be dispensed directly at the pharmacy with the medical form.</p>' },
+  { id: 'ds.oneMonth', cat: 'dispense', t: ['Prescribed for one month only', 'موصوف لمدة شهر واحد فقط'],
+    ar: '<p>نحيط سيادتكم علماً بأن الصنف (…) موصوف لمدة شهر واحد فقط، وقد تم صرفه بالفعل هذا الشهر.</p>',
+    en: '<p>Please note that (…) is prescribed for one month only and has already been dispensed this month.</p>' },
+  // ---- not covered & limits ----
+  { id: 'dl.notCovered', cat: 'decline', ref: 1, t: ['Item not covered by the policy', 'صنف غير مغطى تأمينياً'],
+    ar: '<p>نحيط سيادتكم علماً بأن الصنف (…) غير مغطى تأمينياً وفقاً لشروط الوثيقة (مكملات غذائية / مستحضرات تجميل / منشطات / عيوب خلقية …).</p>',
+    en: '<p>Please be informed that (…) is not covered under the terms of the policy (food supplement / cosmetic / stimulant / congenital condition …).</p>' },
+  { id: 'dl.necessity', cat: 'decline', ref: 1, t: ['No medical need per the results', 'لا يوجد داعٍ طبي وفقاً للنتائج'],
+    ar: '<p>بعد المراجعة الطبية، نحيط سيادتكم علماً بعدم وجود داعٍ طبي لصرف الصنف (…) وفقاً لنتائج التحاليل المرسلة (…).</p>',
+    en: '<p>After the medical review, please be informed that there is no medical need for (…) based on the lab results provided (…).</p>' },
+  { id: 'dl.chronic', cat: 'decline', ref: 1, t: ['Chronic & pre-existing limit used up', 'استنفاذ حد الأمراض المزمنة والسابقة'],
+    ar: '<p>نحيط سيادتكم علماً بأن المخصص المالي الخاص بالأمراض المزمنة والسابقة عن التعاقد تم استنفاذه، ولذلك نعتذر عن التغطية التأمينية للأدوية الشهرية المطلوبة.</p>',
+    en: '<p>Please be informed that the financial limit for chronic and pre-existing conditions has been fully used; we therefore regret that the requested monthly medications cannot be covered.</p>' },
+  { id: 'dl.annual', cat: 'decline', ref: 1, t: ['Annual limit used up', 'استنفاذ الحد السنوي'],
+    ar: '<p>نحيط سيادتكم علماً بأن المخصص المالي السنوي تم استنفاذه، ولذلك نعتذر عن التغطية التأمينية للطلب.</p>',
+    en: '<p>Please be informed that the annual financial limit has been fully used; we therefore regret that the request cannot be covered.</p>' },
+  { id: 'dl.protocol', cat: 'decline', ref: 1, t: ['Protocol not followed monthly', 'البروتوكول لا يُتابع شهرياً'],
+    ar: '<p>نحيط سيادتكم علماً بأن البروتوكول العلاجي الموضح لا تتم متابعته بشكل شهري، ولذلك نعتذر عن تقديم الخدمة المطلوبة ضمن العلاج الشهري.</p>',
+    en: '<p>Please be informed that the stated treatment protocol is not followed up on a monthly basis; we therefore regret that the requested service cannot be provided as monthly treatment.</p>' },
+  { id: 'dl.copay', cat: 'decline', ref: 1, t: ['Member\'s share – confirm before issuing', 'تحمّل العضو – تأكيد قبل الإصدار'],
+    ar: '<p>نحيط سيادتكم علماً بأنه في حال إصدار الموافقة سيتحمل العضو مبلغاً تقريبياً قدره (…) جنيه؛ برجاء إفادتنا بالموافقة على ذلك قبل إصدار الموافقة.</p>',
+    en: '<p>Please note that if the approval is issued, the member will bear approximately EGP (…). Kindly confirm your agreement before we issue the approval.</p>' },
+  // ---- eligibility & routing ----
+  { id: 'rt.notMember', cat: 'route', ref: 1, t: ['Not a Sarwa Life member', 'العضو غير مسجل لدى ثروة لايف'],
+    ar: '<p>نحيط سيادتكم علماً بأن العضو غير مسجل لدى ' + CO_AR + ' (' + CO_EN + ').</p><p>برجاء إعادة إرسال الطلب لشركة التأمين الخاصة بالعضو، أو المتابعة مع جلوب ميد على البريد الإلكتروني: <span dir="ltr">' + GM_APPROVALS + '</span></p>',
+    en: '<p>Please be informed that this member is not insured with ' + CO_EN + '.</p><p>Kindly resend the request to the member\'s insurance company, or follow up with GlobeMed at ' + GM_APPROVALS + '.</p>' },
+  { id: 'rt.globemed', cat: 'route', t: ['Contact GlobeMed for the approval', 'التواصل مع جلوب ميد لإصدار الموافقة'],
+    ar: '<p>برجاء إعادة مراسلة شركة جلوب ميد لإصدار الموافقة على البريد الإلكتروني: <span dir="ltr">' + GM_APPROVALS + '</span></p>',
+    en: '<p>Kindly contact GlobeMed to issue this approval at ' + GM_APPROVALS + '.</p>' },
+  { id: 'rt.mismatch', cat: 'route', t: ['Member data mismatch', 'عدم تطابق بيانات العضو'],
+    ar: '<p>برجاء التأكد من بيانات العضو، حيث إن الاسم / رقم الكارت المدون على النموذج الطبي لا يطابق كارت التأمين المرفق.</p>',
+    en: '<p>Kindly verify the member\'s details, as the name / card number on the medical form does not match the attached insurance card.</p>' },
+  { id: 'rt.monthlyOnly', cat: 'route', t: ['This mailbox is for monthly medication only', 'البريد مخصص للعلاج الشهري فقط'],
+    ar: '<p>نحيط سيادتكم علماً بأن هذا البريد الإلكتروني مخصص لطلبات العلاج الشهري (الأمراض المزمنة) فقط؛ ولباقي الموافقات الطبية برجاء التواصل عبر القنوات المخصصة لها أو الخط الساخن 15185.</p>',
+    en: '<p>Please note that this mailbox handles monthly (chronic) medication requests only. For other medical approvals, kindly use the dedicated channels or call our hotline 15185.</p>' },
+  { id: 'rt.oneMember', cat: 'route', t: ['One request per member', 'طلب منفصل لكل عضو'],
+    ar: '<p>حرصاً على سلامة المرضى وتجنباً لأي أخطاء، برجاء إرسال طلب منفصل لكل عضو في رسالة مستقلة.</p>',
+    en: '<p>To ensure patient safety and avoid errors, kindly send a separate request for each member in a separate email.</p>' },
+  { id: 'rt.cancelled', cat: 'route', t: ['Request cancelled', 'تم إلغاء الطلب'],
+    ar: '<p>نحيط سيادتكم علماً بأنه تم إلغاء الطلب بناءً على طلب سيادتكم.</p>',
+    en: '<p>Please be informed that the request has been cancelled as requested.</p>' }
+];
+// the 8 templates the app shipped before 10 Dec – replaced by the library (still listed in Settings, hidden from the picker)
+const CANNED_OLD_TITLES = ['Missing documents (AR)', 'Missing documents (EN)', 'Approved medications (AR)', 'Unreadable item (AR)', 'No claim form (AR)', 'Member data mismatch (AR)', 'PSP – approval issued (AR)', 'Acute medicine (AR)'];
+// one template as it goes into the reply box. portal: the text only. email: greeting (+ reference line when the ticket has a card).
+function cannedHtml(c, lang, portal, t) {
+  const AR = lang !== 'EN'; const body = String(AR ? c.ar : c.en).replace(/<(p|ul|ol)>/g, AR ? '<$1 dir="rtl">' : '<$1>');
+  if (portal) return body;
+  const greet = AR ? '<p dir="rtl"><b>السادة / شريكنا الموقر،</b><br>تحية طيبة وبعد،،،</p>' : '<p><b>Dear Esteemed Partner,</b><br>Greetings,</p>';
+  const ref = c.ref && t && t.member ? (AR ? '<p dir="rtl">بالإشارة إلى الطلب المقدم للعضو / {{member.name}} – رقم الكارت {{member.no}} (رقم التذكرة {{ticket.no}})،</p>' : '<p>Regarding the request submitted for member {{member.name}} – card No. {{member.no}} (ticket No. {{ticket.no}}):</p>') : '';
+  return greet + ref + body;
+}
+// everything the picker offers for a ticket: ★ suggestions for this ticket, the library (both languages), the team's own templates
+function cannedItems(t, portal) {
+  const out = [];
+  for (const s of replySuggestions(t)) out.push({ key: 's:' + s.title, cat: 'suggest', lang: s.lang, title: s.title, html: s.html });
+  for (const c of CANNED_LIB) for (const lang of ['AR', 'EN']) out.push({ key: c.id + ':' + lang, cat: c.cat, lang, title: lang === 'AR' ? c.t[1] : c.t[0], html: cannedHtml(c, lang, portal, t) });
+  for (const [i, x] of (DB.settings.canned || []).entries()) {
+    if (!x || !x.html || CANNED_OLD_TITLES.includes(x.title)) continue;
+    out.push({ key: 'team:' + i, cat: CANNED_CATS.some(c => c[0] === x.cat) ? x.cat : 'team', lang: x.lang === 'EN' || x.lang === 'AR' ? x.lang : (isAr(htmlToPlain(x.html)) ? 'AR' : 'EN'), title: x.title || 'Template', html: x.html, team: true });
+  }
+  return out;
+}
+// the reply box's template picker: search, Arabic / English, grouped by topic, preview before inserting
+function cannedPicker({ t, portal, lang, onPick }) {
+  return el('button', { type: 'button', class: 'cpk-btn', style: 'margin-left:auto', 'aria-haspopup': 'dialog', title: 'Insert a reply template', onclick: () => openCannedPicker({ t: t && t(), portal: portal && portal(), lang: lang && lang(), onPick }) }, '📋 Templates');
+}
+function openCannedPicker({ t, portal, lang, onPick }) {
+  const d = $('#dlg2'); const all = cannedItems(t, portal);
+  let L = lang === 'EN' ? 'EN' : 'AR', q = '', sel = null;
+  const search = el('input', { type: 'search', placeholder: 'Search templates… / ابحث', 'aria-label': 'Search templates', dir: 'auto', style: 'flex:1;min-width:0' });
+  const langBtns = el('div', { class: 'cpk-lang', role: 'group', 'aria-label': 'Language' });
+  const list = el('div', { class: 'cpk-list', role: 'listbox', 'aria-label': 'Templates' });
+  const prev = el('div', { class: 'cpk-prev card', 'aria-live': 'polite' });
+  const insertBtn = el('button', { class: 'btn primary', type: 'button', disabled: true, onclick: () => pick(sel) }, 'Insert');
+  const norm = s => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const shown = () => all.filter(x => x.lang === L && (!q || norm(x.title + ' ' + htmlToPlain(x.html)).includes(norm(q))));
+  const fill = h => sanitize(t ? fillPlaceholders(h, t) : h);
+  function show(x) {
+    sel = x; insertBtn.disabled = !x;
+    for (const b of list.querySelectorAll('.cpk-item')) { const on = !!x && b.dataset.key === x.key; b.classList.toggle('sel', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); if (on) b.scrollIntoView({ block: 'nearest' }); }
+    prev.dir = x && x.lang === 'AR' ? 'rtl' : 'ltr';
+    prev.replaceChildren(x ? el('div', { html: fill(x.html) }) : el('p', { class: 'muted small' }, 'Choose a template to see it here before inserting.'));
+  }
+  function draw() {
+    langBtns.replaceChildren(...[['AR', 'عربي'], ['EN', 'English']].map(([k, l]) => el('button', { type: 'button', class: 'btn sm' + (k === L ? ' primary' : ''), 'aria-pressed': k === L ? 'true' : 'false', onclick: () => { L = k; draw(); } }, l)));
+    const xs = shown(); const cats = [['suggest', '★ Suggested for this ticket', '★ مقترح لهذه التذكرة'], ...CANNED_CATS];
+    list.dir = L === 'AR' ? 'rtl' : 'ltr';
+    list.replaceChildren(...(xs.length ? cats.map(([c, en, ar]) => { const g = xs.filter(x => x.cat === c); if (!g.length) return null;
+      return el('div', { class: 'cpk-grp' }, el('div', { class: 'cpk-cat' }, L === 'AR' ? ar : en, el('span', { class: 'muted' }, ' ' + g.length)),
+        g.map(x => el('button', { type: 'button', class: 'cpk-item', role: 'option', 'data-key': x.key, onclick: () => show(x), ondblclick: () => pick(x) }, x.title, x.team ? el('span', { class: 'cpk-tag' }, 'team') : null))); }).filter(Boolean)
+      : [el('p', { class: 'muted small', style: 'padding:8px' }, 'No template matches “' + q + '”.')]));
+    show(xs.find(x => sel && x.key === sel.key) || null);
+  }
+  function pick(x) { if (!x) return; d.close(); onPick(fill(x.html), x); }
+  search.addEventListener('input', () => { q = search.value.trim(); draw(); });
+  d.onkeydown = e => {
+    const xs = shown(); if (!xs.length) return; const i = sel ? xs.findIndex(x => x.key === sel.key) : -1;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); show(xs[Math.max(0, Math.min(xs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))] || xs[0]); }
+    else if (e.key === 'Enter' && sel && e.target.tagName !== 'BUTTON') { e.preventDefault(); pick(sel); }
+  };
+  d.addEventListener('close', () => { d.onkeydown = null; d.style.width = ''; }, { once: true });   // #dlg2 is shared with other dialogs
+  d.style.width = 'min(920px,calc(100vw - 24px))';
+  d.replaceChildren(el('div', { class: 'dh' }, el('span', {}, 'Reply templates' + (portal ? ' – portal text' : '')), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Close', onclick: () => d.close() }, '×')),
+    el('div', { class: 'db' }, el('div', { class: 'row' }, search, langBtns),
+      el('div', { class: 'cpk-body' }, list, prev),
+      el('p', { class: 'small muted', style: 'margin:0' }, portal ? 'Portal: the portal adds its own greeting and closing – only the text is inserted. ' : 'Email: the greeting is included; your signature and the ticket reference are added when you send. ', 'Fill in every (…) before sending. Double-click or Enter inserts.')),
+    el('div', { class: 'df' }, el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancel'), insertBtn));
+  draw(); if (!d.open) d.showModal(); setTimeout(() => search.focus(), 30);
+}
 const REJECT_AR = { 'Not covered – item excluded by the policy': 'الصنف غير مغطى تأمينياً', 'Not medically justified': 'غير مبرر طبياً', 'Policy inactive / expired': 'الوثيقة غير سارية', 'Annual or chronic limit exhausted': 'تم استنفاد الحد السنوي / حد الأمراض المزمنة', 'Duplicate request': 'طلب مكرر', Other: 'أخرى' };
 // the agent's part of the message (what fills #comment#)
 function portalText(t, kind, { reason = '', note = '', list = '' } = {}) {
@@ -9998,6 +10228,7 @@ async function newEmailDialog() {
   const To = nmRecipInput('To', known, changed), Cc = nmRecipInput('Cc', known, changed), Bcc = nmRecipInput('Bcc', known, changed);
   const subj = el('input', { type: 'text', 'aria-label': 'Subject', dir: 'auto', maxlength: 250, style: 'width:100%', oninput: changed });
   const ce = el('div', { class: 'ce', contenteditable: 'true', 'data-ph': 'Write your email… (the signature and the ticket number are added automatically)', role: 'textbox', 'aria-multiline': 'true', dir: 'auto', style: 'min-height:190px' });
+  const insertAtCaret = caretKeeper(ce);
   const member = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'e.g. 50048941', oninput: changed });
   const link = el('input', { type: 'text', placeholder: 'CHR-000123', oninput: changed });
   const groupSel = el('select', { onchange: changed }, opt('', '—', G.defaultGroup), S.groups.map(v => opt(v, v, G.defaultGroup)));
@@ -10044,7 +10275,7 @@ async function newEmailDialog() {
     el('button', { type: 'button', title: 'Bold', onclick: () => cmd('bold') }, 'B'), el('button', { type: 'button', title: 'Italic', onclick: () => cmd('italic'), style: 'font-style:italic' }, 'I'), el('button', { type: 'button', title: 'Underline', onclick: () => cmd('underline'), style: 'text-decoration:underline' }, 'U'),
     el('button', { type: 'button', title: 'Bulleted list', onclick: () => cmd('insertUnorderedList') }, '• List'), el('button', { type: 'button', title: 'Numbered list', onclick: () => cmd('insertOrderedList') }, '1. List'),
     el('button', { type: 'button', title: 'Right-to-left (Arabic)', onclick: () => { ce.dir = ce.dir === 'rtl' ? 'ltr' : 'rtl'; changed(); } }, '⇄ RTL'),
-    el('select', { 'aria-label': 'Insert template', style: 'margin-left:auto', onchange: e => { const c = cannedList()[+e.target.value]; e.target.value = ''; if (!c) return; ce.focus(); document.execCommand('insertHTML', false, sanitize(c.html)); changed(); } }, opt('', 'Insert template…'), cannedList().map((c, i) => opt(String(i), c.title))),
+    cannedPicker({ lang: () => ce.dir === 'ltr' ? 'EN' : 'AR', onPick: html => { insertAtCaret(html); changed(); } }),
     el('button', { type: 'button', onclick: () => fileIn.click() }, '📎 Attach'));
   // ---- who receives it, shown before sending ----
   const recipLine = el('div', { class: 'small', style: 'padding:4px 12px 0;overflow-wrap:anywhere', 'aria-live': 'polite' });
@@ -10326,7 +10557,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-09b';
+const APP_VERSION = '2026-12-10a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
