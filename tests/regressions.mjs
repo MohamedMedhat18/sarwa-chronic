@@ -1651,4 +1651,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/'hd\/portal\/' \|\| new\.id/.test(mig) && /`\$\{HD\}\/portal\/\$\{id\}\/\$\{safeName\(f\.name\)\}`/.test(app2) && /const HD = 'hd';/.test(app2), 'the app uploads reply files where the guard expects them');
   ok(/refused\.add\(t\.no\)/.test(grab(app2, 'cycleHousekeeping')), 'a refused automatic close is not retried in the same session');
 }
+
+// 12 Dec 2026: the bridge's "a reply has been waiting 10 minutes" alarm forgets replies that left the queue
+{
+  const br = fs.readFileSync(path.join(root, 'tools/portal-bridge/bridge.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  const i = br.indexOf('async function outboundNow'), body = br.slice(i, br.indexOf('\n}\n', i));
+  const prune = body.indexOf("for (const id of Object.keys(firstSeen)) if (!jobs.some((j) => j.id === id)) delete firstSeen[id];");
+  ok(prune > body.indexOf("call('bridge_peek'") && prune < body.indexOf('for (const j of jobs)'), 'the bridge forgets replies that are no longer waiting before it counts their age');
+  // the same logic on its own: a left-over entry is dropped, a reply still waiting keeps its first-seen time
+  const firstSeen = { old: 1, still: 2 }; const jobs = [{ id: 'still' }, { id: 'new' }];
+  for (const id of Object.keys(firstSeen)) if (!jobs.some((j) => j.id === id)) delete firstSeen[id];
+  for (const j of jobs) firstSeen[j.id] ||= 99;
+  ok(!('old' in firstSeen) && firstSeen.still === 2 && firstSeen.new === 99, 'a gone reply is forgotten, a waiting one keeps its age');
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/async function bridgePeek[\s\S]{0,300}\.order\('created_at'\)/.test(srv), 'the peek gives the oldest waiting replies first (so the oldest is always counted)');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

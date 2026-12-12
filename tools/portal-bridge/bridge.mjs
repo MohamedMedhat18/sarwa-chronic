@@ -709,6 +709,10 @@ const firstSeen = {};               // job id -> when the bridge first saw it qu
 async function outboundNow(page) {
   if (Object.keys(state._results || {}).length) await flushResults();
   const jobs = (await call('bridge_peek', { limit: 5 })).jobs || [];
+  // 12 Dec 2026: forget replies that are no longer waiting (sent from another path, cancelled, resolved, or only previewed):
+  // one such left-over raised "a reply has been waiting ... 10 minutes" every 8 s from 11 Dec 20:00 although nothing waited.
+  // The peek returns the OLDEST waiting replies first, so the real oldest one is always still counted.
+  for (const id of Object.keys(firstSeen)) if (!jobs.some((j) => j.id === id)) delete firstSeen[id];
   for (const j of jobs) {
     firstSeen[j.id] ||= Date.now(); alive();
     await renewIfOld(page, SESSION_LATEST_MS);   // before the reply is taken: never start one in the session's last minutes
