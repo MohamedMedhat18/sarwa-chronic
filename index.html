@@ -1891,7 +1891,10 @@ async function buildMsgIn(no, key, email, flat, atts, counted, meta) {
    3) Outlook conversation ID        4) same subject with the same correspondent (within 45 days) */
 const normSubj = s => normDigits(String(s || '')).replace(/\[?\s*CHR\s*-?\s*\d{6}\s*\]?/gi, ' ').replace(/^\s*((re|fw|fwd|aw|tr|رد|إعادة توجيه|اعادة توجيه|توجيه)\s*[:：]\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const emailsIn = s => String(s || '').toLowerCase().match(/[\w.+'-]+@[\w-]+(\.[\w-]+)+/g) || [];
-function findThread(email, meta, text, dir) {
+// a reply / forward by its subject ("RE:", "FW:", "Fwd:", "AW:", "WG:", "رد:", "إعادة توجيه:", "تحويل:")
+const isReplySubj = s => /^\s*(re|fw|fwd|aw|wg|sv|vs|tr|رد|إعادة توجيه|تحويل)\s*[:：]/i.test(String(s || ''));
+// live = a new email arriving now (not one the team sent, not the history import)
+function findThread(email, meta, text, dir, live) {
   const hop = (no, how) => { let t = DB.tickets.get(no), g = 0; while (t && t.mergedInto && g++ < 10) t = DB.tickets.get(t.mergedInto); return t ? { t, how } : null; };
   const m = normDigits(email.subject).match(TICKET_RE) || normDigits(text).match(TICKET_RE);
   if (m) { const r = hop('CHR-' + m[1], 'ticket number'); if (r) return r; }
@@ -1911,6 +1914,10 @@ function findThread(email, meta, text, dir) {
       if (![...people].some(p => theirs.has(p))) continue;
       if (!best || t.created > best.created) best = t;
     }
+    // 12 Dec 2026 (decided with the admin): a NEW email (no RE: / FW:, not a reply to one of our emails) from the same sender
+    // with the same subject becomes its own ticket, like Freshdesk – with a note to the open one, so an agent can merge it.
+    // Before it was added inside the open ticket: 42 emails in 30 days, 41 with attachments, some of them new requests.
+    if (best && live && !isReplySubj(email.subject)) return { hint: best };
     if (best) return { t: best, how: 'same subject' };
   }
   return null;
@@ -1999,7 +2006,8 @@ async function importFile(name, opts) {
   }
   if (mid && DB.mids.has(mid) && !opts.force) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'duplicate email', silent: true }); return; }
   const text = flat.bodies.join('\n'); const meta = opts.meta || {};
-  const th = findThread(email, meta, text, opts.dir);
+  let th = findThread(email, meta, text, opts.dir, !opts.historical && opts.dir !== 'out');
+  const sameAs = th && th.hint ? th.hint.no : ''; if (sameAs) th = null;
   if (opts.dir === 'out') {   // sent from Outlook by the team: join the ticket of its conversation
     if (!th) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'sent from Outlook – not part of any ticket', silent: true }); return; }
     // 12 Dec 2026: it is the helpdesk's own reply only when its Message-ID is that reply's, or (a reply sent before the Message-ID
@@ -2048,7 +2056,12 @@ async function importFile(name, opts) {
   await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(opts.fromIgnored ? { fromIgnored: true } : {}), ...(intake ? { intake } : {}) });
   const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
   await emit('msg.in', no, d); await autoEOB(no, atts, d.atts);
-  if (!opts.historical && !opts.noAck && !isAutomatedMail(email)) await maybeAutoAck(no, email);
+  if (sameAs) {   // a new email with the subject of an open ticket from the same sender: both tickets say so
+    await emit('note', no, { auto: true, html: `New email with the same subject and sender as <b>${esc(sameAs)}</b> (still open). It was kept as its own ticket because it is not a reply. If it is the same request, merge this ticket into ${esc(sameAs)}.` }).catch(() => { });
+    await emit('note', sameAs, { auto: true, html: `A new email with the same subject from the same sender became <b>${esc(no)}</b> (it is not a reply, so it was not added here). If it is the same request, merge ${esc(no)} into this ticket.` }).catch(() => { });
+  }
+  // no automatic acknowledgement for it: the sender already has an open ticket on this subject (no extra email to the client)
+  if (!sameAs && !opts.historical && !opts.noAck && !isAutomatedMail(email)) await maybeAutoAck(no, email);
 }
 /* Automatic acknowledgement: tells the sender the ticket number right away (sent by Outlook like any reply) */
 function ackEligible(email, A) {
@@ -10718,7 +10731,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-12c';
+const APP_VERSION = '2026-12-12d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

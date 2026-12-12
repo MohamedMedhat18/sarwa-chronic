@@ -1721,4 +1721,30 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     ok(/job\.attempt > 1 \|\| FINAL\.has\(curCode\)/.test(br) && /if \(job\.attempt > 1\) \{ const hit = tl0\.find\(mine\)/.test(br), 'the bridge checks for an earlier saved copy from the 2nd try on (portal and Call Center)');
   }
 }
+
+// 12 Dec 2026 (decided with the admin): a NEW email with the subject of an open ticket from the same sender = its own ticket + notes
+{
+  const T0 = Date.parse('2026-12-10T09:00:00.000Z');
+  const open = { no: 'CHR-000500', subject: 'Monthly medicines – member card', status: 'Open', created: new Date(T0).toISOString(), requester: { email: 'hr@client.example' }, msgs: [] };
+  const db = { tickets: new Map([[open.no, open]]), midTicket: new Map([['<ours@x>'.replace(/^<|>$/g, ''), open.no]]), convTicket: new Map() };
+  globalThis.__DB = db;   // findThread reads the global DB
+  const G = load(app, ['normDigits', 'TICKET_RE', 'normMid', 'DAY', 'normSubj', 'emailsIn', 'isReplySubj', 'findThread'], 'const DB = globalThis.__DB;');
+  const base = { fromEmail: 'hr@client.example', date: new Date(T0 + 2 * 86400000).toISOString() };
+  const r1 = G.findThread({ ...base, subject: 'Monthly medicines – member card' }, {}, '', 'in', true);
+  ok(r1 && r1.hint && r1.hint.no === 'CHR-000500' && !r1.t, 'a new email (no RE:) with the same subject and sender: not added to the open ticket, only a hint to it');
+  const r2 = G.findThread({ ...base, subject: 'RE: Monthly medicines – member card' }, {}, '', 'in', true);
+  ok(r2 && r2.t === open && r2.how === 'same subject', 'a reply (RE:) with the same subject still joins the open ticket');
+  ok(G.findThread({ ...base, subject: 'رد: Monthly medicines – member card' }, {}, '', 'in', true).t === open && G.findThread({ ...base, subject: 'FW: Monthly medicines – member card' }, {}, '', 'in', true).t === open, 'Arabic reply prefix and forwards join too');
+  ok(G.findThread({ ...base, subject: 'Monthly medicines – member card', inReplyTo: '<ours@x>' }, {}, '', 'in', true).t === open, 'a reply to one of our emails (reply chain) joins, whatever its subject');
+  ok(G.findThread({ ...base, subject: 'Monthly medicines – member card CHR-000500' }, {}, '', 'in', true).t === open, 'the ticket number in the subject: joins');
+  ok(G.findThread({ ...base, subject: 'Monthly medicines – member card' }, {}, '', 'in', false).t === open, 'not a live email (history import / recovery): joins as before');
+  ok(G.findThread({ ...base, subject: 'Monthly medicines – member card' }, { to: 'hr@client.example' }, '', 'out', false).t === open, 'an email the team sent from Outlook: joins as before');
+  ok(G.findThread({ fromEmail: 'other@else.example', date: base.date, subject: 'Monthly medicines – member card' }, {}, '', 'in', true) === null, 'another sender with the same subject: a new ticket, no hint');
+  const imp = grab(app, 'importFile');
+  ok(/let th = findThread\(email, meta, text, opts\.dir, !opts\.historical && opts\.dir !== 'out'\);/.test(imp) && /const sameAs = th && th\.hint \? th\.hint\.no : ''; if \(sameAs\) th = null;/.test(imp), 'the import passes "live" and turns a hint into a new ticket');
+  const cr = app.slice(app.indexOf('if (sameAs) {   // a new email'), app.indexOf('if (sameAs) {   // a new email') + 900);
+  ok(/emit\('note', no, \{ auto: true/.test(cr) && /emit\('note', sameAs, \{ auto: true/.test(cr) && /merge this ticket into/.test(cr), 'both tickets get an internal note pointing to the other (suggesting a merge)');
+  ok(/if \(!sameAs && !opts\.historical && !opts\.noAck && !isAutomatedMail\(email\)\) await maybeAutoAck/.test(imp), 'no automatic acknowledgement email for such a ticket (the sender already has an open one)');
+  delete globalThis.__DB;
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
