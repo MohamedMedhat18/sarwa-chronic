@@ -563,6 +563,7 @@ async function healthHtml(now: number) {
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await waHealthLine(now).catch((e) => '<p>WhatsApp: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const ar = await getState('aml_report'); const { count: mi } = await db.from('member_icare').select('member', { count: 'exact', head: true }); return `<p>AML report: ${ar.to ? 'monthly to ' + esc2(String(ar.to).split(';').length) + ' internal address(es), threshold ' + (+ar.threshold || 10) + '%' + (ar.lastMonth ? ', last sent for ' + esc2(ar.lastMonth) + ' (' + (ar.lastRows ?? '?') + ' members)' : '') : '<b>no address set yet</b> (Needs attention › AML report › Settings)'} · ${mi || 0} member(s) with an i-CARE read${ar.lastError ? ' · last error: ' + esc2(ar.lastError) : ''}</p>`; })()
     + await (async () => { const dc = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) }; const { data: dr } = await db.from('events').select('d').eq('type', 'docreq').gte('ts', new Date(now - DAY).toISOString()).limit(500);
@@ -994,6 +995,28 @@ async function pspHealthLine(now: number) {
     + await (async () => { const P = (plans || []) as any[]; const nm = P.filter((p) => pspBlank(p.mobile)).length, nn = P.filter((p) => pspBlank(p.member_name) || pspBlank(p.holder)).length; const st = await getState('psp_icare'); const f = st.filled || {};
         return `<p>PSP plans missing data: ${nm} without a mobile · ${nn} without a name / policy holder${st.at ? ` · last i-CARE check ${cairo(new Date(st.at))} by ${String(st.by || '').replace(/</g, '&lt;')}: ${st.queued || 0} member(s) asked, ${f.plans || 0} plan(s) filled (empty fields only)` : ' · no i-CARE check run yet (PSP › Plans › 🔎 i-CARE check)'}</p>`; })()
     + `<p>i-CARE "Adherent not eligible" (not a Sarwa Life member): ${ne || 0} in 24 h – each ticket shows a ready reply (resend to their insurer / GlobeMed Approvals); nothing is sent automatically</p>`;
+}
+// 12 Dec 2026 – Chronic delivery (phases 1–2) in the daily health report: this month's cases by step, cases waiting at a pharmacy
+// for more than 48 h, missing items, and the pharmacy portal (on / off, sign-ins, codes, code requests waiting, wrong codes). Counts only.
+async function dlvHealthLine(now: number) {
+  const month = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-').slice(0, 7) + '-01';
+  const { data: cs, error } = await db.from('dlv_case').select('stage,stage_at').eq('cycle', month); if (error) throw new Error(error.message);
+  const C = (cs || []) as any[]; const n = (L: string[]) => C.filter((c) => L.includes(c.stage)).length;
+  const stuck = C.filter((c) => ['at_provider', 'received', 'preparing'].includes(c.stage) && now - Date.parse(c.stage_at) > 48 * 36e5).length;
+  const { data: setEv } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
+  const on = !!(((setEv && setEv[0] && (setEv[0] as any).d && (setEv[0] as any).d.value) || {}) as any).on;
+  const since = new Date(now - DAY).toISOString();
+  const { count: act } = await db.from('dlv_provider').select('id', { count: 'exact', head: true }).eq('active', true);
+  const { count: ins } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).eq('what', 'portal sign-in').gte('at', since);
+  const { data: codes } = await db.from('dlv_portal_code').select('code_hash,closed,used_at,tries,created_at,requested_at').gte('requested_at', new Date(now - 3 * DAY).toISOString());
+  const K = (codes || []) as any[];
+  const waiting = K.filter((r) => !r.code_hash && !r.closed).length, made = K.filter((r) => r.code_hash && r.created_at >= since).length;
+  const wrong = K.filter((r) => r.code_hash && r.created_at >= since).reduce((a, r) => a + Math.max(0, (r.tries || 0) - (r.used_at ? 1 : 0)), 0);
+  return `<p>Chronic delivery (${month.slice(0, 7)}): ${C.length} case(s) · ${n(['prepared', 'offered', 'no_reply', 'call_list'])} to contact · ${n(['agreed'])} need details · `
+    + `${n(['details_confirmed', 'at_provider', 'received', 'preparing', 'ready'])} on the way to / at the pharmacy · <b>${n(['item_missing'])} item missing</b> · <b>${n(['delivery_failed'])} delivery failed</b> · `
+    + `${n(['delivered', 'rated', 'closed'])} delivered · ${n(['not_needed'])} not needed${stuck ? ` · <b>${stuck} waiting at the pharmacy for more than 48 h</b>` : ''}</p>`
+    + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made} code(s) created · `
+    + `${waiting ? `<b>${waiting} code request(s) waiting</b>` : 'no code request waiting'}${wrong ? ` · <b>${wrong} wrong code(s) typed</b>` : ''} – nothing is sent to a pharmacy automatically</p>`;
 }
 // ---- WhatsApp – the team number as a LINKED DEVICE on the Chronic PC (wa-bridge.mjs, 5–6 Dec 2026) ----
 // The team scanned a QR once (Admin › WhatsApp & SMS). An agent presses "Send to the group" on a PSP approval; the server checks it

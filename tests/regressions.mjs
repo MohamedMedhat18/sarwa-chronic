@@ -1785,4 +1785,63 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/\n  return \{ el: root, update: /.test(grab(app, 'dlvView')) && /\n  return \{ el: root, update: /.test(grab(app, 'pspView')) && /delivery: dlvView/.test(app), 'the Delivery page returns the app\'s page shape { el, update }');
   ok(/no delete policy/.test(mig) && !/for delete/.test(mig) && /security definer/.test(mig.slice(mig.indexOf('dlv_case_log()'))), 'no delete on the delivery tables; the history is written by the database only');
 }
+
+// 12 Dec 2026: Chronic delivery, phase 2 – the pharmacy portal (provider.html + the server function `provider`)
+{
+  const { stripTypeScriptTypes } = await import('node:module');
+  const fnSrc = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  const js = stripTypeScriptTypes(fnSrc).replace(/^export /gm, '');
+  const V = load(js, ['VISIBLE', 'ADDRESS_FROM', 'BULK_TO', 'provKey', 'normPhone', 'maskPhone', 'firstName', 'view', 'stats']);
+  const P = load(app, ['pspProvKey', 'dlvpNormPhone', 'dlvpCodeText', 'DLV_MOVES']);
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261214090000_provider_portal.sql'), 'utf8');
+  const page = fs.readFileSync(path.join(root, 'provider.html'), 'utf8');
+  for (const t of ['Pharmacy  A', 'صيدلية العزبي - فرع 1', 'El-Ezaby (Nasr City)', '  seif   ']) ok(V.provKey(t) === P.pspProvKey(t), 'the server matches provider names like the app: ' + t);
+  ok(mig.includes("'[^a-z0-9؀-ۿ]+'"), 'the database matches provider names the same way (dlv_prov_key)');
+  ok(V.normPhone('01012345678') === '01012345678' && V.normPhone('+20 101 234 5678') === '01012345678' && V.normPhone('٠١٠١٢٣٤٥٦٧٨') === '01012345678' && V.normPhone('0201012345678') === '' && V.normPhone('0123') === '' && V.normPhone('01312345678') === '',
+    'mobile numbers: +20 / Arabic digits accepted, anything not 01[0125]xxxxxxxx refused');
+  ok(['01012345678', '+201012345678', '١٠١٢٣٤٥٦٧٨'].every(x => P.dlvpNormPhone(x) === V.normPhone(x)), 'the team screen checks numbers like the server');
+  ok(V.maskPhone('01012345678') === '010•••••678' && V.firstName('  Test Member Name ') === 'Test', 'the pharmacy sees the first name and a masked number');
+  const C = { id: 1, cycle: '2027-01-01', stage: 'preparing', stage_at: 'x', member_name: 'Test Member', mobile: '01012345678', items: [{ medicine: 'Test med', qty: 1, qty_type: 'Box', due: '2027-01-05', plan_id: 9 }],
+    destination: 'home', address: 'Test street 1', map_link: 'https://maps.example/x', receiver: 'Test R', receiver_phone: '01111111111', missing: [], rating: null, note: 'team only', holder: 'Test holder', member: 'TST-1' };
+  const before = V.view(C, { delivers: true }), atReady = V.view({ ...C, stage: 'ready' }, { delivers: true }), noDel = V.view({ ...C, stage: 'ready' }, { delivers: false });
+  ok(!('address' in before) && !('full_phone' in before) && before.phone === '010•••••678', 'before "Ready": no address, no full number');
+  ok(atReady.address === 'Test street 1' && atReady.full_phone === '01012345678', 'from "Ready" on, a delivering pharmacy sees the address and number');
+  ok(!('address' in noDel), 'a pharmacy that does not deliver never sees the address');
+  ok(!JSON.stringify(atReady).includes('TST-1') && !JSON.stringify(atReady).includes('Test holder') && !JSON.stringify(atReady).includes('team only') && !('due' in atReady.items[0]), 'the pharmacy never gets the card number, the policy holder or the team note');
+  ok(!V.VISIBLE.some(x => ['prepared', 'offered', 'no_reply', 'call_list', 'agreed', 'not_needed', 'details_confirmed'].includes(x)), 'cases before "Sent to the provider" are not shown to the pharmacy');
+  // the moves of the portal: allowed by the database, and inside the pharmacy list of dlv_provider_step
+  const stepAllowed = (mig.match(/array\['received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivered', 'delivery_failed'\]/) || [''])[0].match(/'([a-z_]+)'/g).map(x => x.slice(1, -1));
+  const NEXT = new Function(page.match(/const NEXT = \{[\s\S]*?\};/)[0] + ' return NEXT;')();
+  const pageMoves = Object.entries(NEXT).flatMap(([a, L]) => L.map(m => [a, m[0]]));
+  ok(pageMoves.length > 10 && pageMoves.every(([a, b]) => (P.DLV_MOVES[a] || []).includes(b) && stepAllowed.includes(b)), 'every button of the portal is a move the database allows a pharmacy');
+  ok(V.BULK_TO.every(x => stepAllowed.includes(x)) && !V.BULK_TO.includes('delivered'), 'select-many moves are pharmacy moves (never "delivered")');
+  ok(/revoke all on function public\.dlv_provider_step[^;]+from public, anon, authenticated/.test(mig) && /grant execute on function public\.dlv_provider_step[^;]+to service_role/.test(mig), 'only the server function can make a pharmacy step');
+  ok(!/policy[^;]+on public\.dlv_portal_(code|session)/.test(mig) && !/for delete/.test(mig), 'codes and sessions: no access except the server; no delete anywhere');
+  ok(/not \(dlv_prov_key\(c\.provider\) = any \(pv\.match_keys\)\)/.test(mig) && /from dlv_provider where id = p_provider and active/.test(mig), 'a step checks the case belongs to that pharmacy and the pharmacy is active');
+  ok(/current_setting\('dlv\.actor', true\)/.test(mig) && /perform set_config\('dlv\.actor', ''/.test(mig), 'the history names the pharmacy for a portal step');
+  // the server: hashes only, same answer for every number, kill switch, limits
+  ok(/code_hash: await sha256\(phone \+ ':' \+ code\)/.test(fnSrc) && /token_hash: await sha256\(token\)/.test(fnSrc) && !/code:\s*code[,}]/.test(fnSrc.slice(fnSrc.indexOf("a === 'request_code'"))), 'codes and tokens are stored as hashes only');
+  ok(/the same answer for every number/.test(fnSrc) && fnSrc.indexOf("if (!(await portalOn()))") < fnSrc.indexOf("a === 'request_code'"), 'request_code gives one answer for every number; the portal switch is checked first');
+  ok(/c15 \|\| 0\) >= 3/.test(fnSrc) && /tries >= MAX_TRIES/.test(fnSrc) && /CODE_MIN = 30/.test(fnSrc), 'limits: 3 requests / 15 min per number, 5 wrong tries lock a code, codes last 30 min');
+  ok(!/wa_outbox|sendMail|smtp|fetch\(/.test(fnSrc), 'the portal server sends nothing (no WhatsApp, email or outside call)');
+  ok(/\['admin', 'supervisor', 'senior'\]\.includes\(me\.role\)/.test(fnSrc), 'only a Supervisor / Senior / Admin uses the team actions');
+  const S2 = V.stats([{ id: 1, cycle: '2027-01-01', slot_date: '2027-01-05', rating: 4, stage: 'delivered' }, { id: 2, cycle: '2027-01-01', slot_date: '2027-01-04', rating: null, stage: 'ready' }],
+    [{ case_id: 1, to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { case_id: 1, to_stage: 'ready', at: '2027-01-02T14:00:00Z' }, { case_id: 1, to_stage: 'delivered', at: '2027-01-05T10:00:00Z' },
+     { case_id: 2, to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { case_id: 2, to_stage: 'item_missing', at: '2027-01-02T09:00:00Z' }, { case_id: 2, to_stage: 'ready', at: '2027-01-03T08:00:00Z' }], '2027-01-06');
+  ok(S2.cases === 2 && S2.delivered === 1 && S2.onTimePct === 100 && S2.missingPct === 50 && S2.rating === 4 && S2.prepH === 15, 'the pharmacy numbers: preparing hours, on time, missing items, rating');
+  // the page: no member data in the address bar, nothing written as HTML, the live project only
+  ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(page) && !/[?&](phone|code|token)=/.test(page), 'the portal writes no HTML from data and puts nothing in the address bar');
+  ok(page.match(/url: '([^']+)'/)[1] === app.match(/const SUPA = \{ url: '([^']+)'/)[1], 'the portal talks to the same project as the app');
+  ok(/<meta name="robots" content="noindex, nofollow">/.test(page) && /<meta name="referrer" content="no-referrer">/.test(page), 'the portal is not indexed and sends no referrer');
+  const txt = P.dlvpCodeText('123456', '2027-01-01T10:30:00Z', 'https://example.test/provider.html');
+  ok(/123456/.test(txt) && /12:30/.test(txt) && /ثروة لايف للتأمين/.test(txt) && !/ساروا/.test(txt), 'the code message: code, Cairo time, the company name');
+  const adm = grab(app, 'dlvPortalAdmin');
+  ok(/isAdm \? el\('button'/.test(adm) && /save\('dlvPortal'/.test(adm) && /if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvpCodeDialog')), 'the portal switch is Admin only; codes are created by a Supervisor / Senior / Admin');
+  ok(/\['dlvportal', 'Pharmacy portal'\]/.test(app) && /dlvportal\(\) \{ return dlvPortalAdmin\(save\); \}/.test(app), 'Admin › Pharmacy portal is listed');
+  const dlvpBlock = app.slice(app.indexOf('const DLVP_URL = () =>'), app.indexOf('function pspAdmin(save) {'));
+  ok(!/[^v]pspT\(/.test(dlvpBlock.replace(/const dlvpT = [^\n]+/, '')) && /dlvpT\(\['Pharmacy'/.test(dlvpBlock), 'the Admin screen builds table rows (a list of cells is not a row – the cells ran together)');
+  ok(/host\.replaceChildren\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\)/.test(dlvpBlock), 'no empty part reaches the screen as the word "null"');
+  const portalFn = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/await dlvHealthLine\(now\)/.test(portalFn) && /Pharmacy portal: <b>/.test(portalFn), 'the daily health report has the Chronic delivery and pharmacy portal lines');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

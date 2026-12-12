@@ -4913,13 +4913,14 @@ function pspReport(from, to) {
 /* ---------------- Admin ---------------- */
 function adminView(r) {
   const sec = r.arg || 'general'; const S = DB.settings;
-  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['presence', 'Availability & returns'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
+  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['presence', 'Availability & returns'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['dlvportal', 'Pharmacy portal'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
   const panel = el('div', { class: 'panel' });
   const save = async (section, value) => { if (!ME || ME.role !== 'admin') return toast('Only an admin can change team settings'); await emit('settings', null, { section, value }); toast('Saved for the whole team'); };
   const lines = arr => arr.join('\n'); const unlines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
   const b = {
     portal() { return portalAdmin(); },
     psp() { return pspAdmin(save); },
+    dlvportal() { return dlvPortalAdmin(save); },
     icare() { return [el('h2', {}, 'i-CARE reader'), el('p', { class: 'small' }, 'The reader on the Chronic PC reads members from i-CARE (read-only). When i-CARE asks for a verification code (OTP), a red banner appears for everyone and a Supervisor / Admin enters the code there – encrypted for the reader only, used once, never saved.'), icareAdmin()]; },
     docreq() {   // requests without a card number / documents: Off / Suggest only / Automatic (kept on the server, admin only)
       const host = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
@@ -8927,7 +8928,7 @@ function dlvView(r) {
   const tabs = [['board', '🗂 Cases'], ['calls', '☎ To contact'], ['providers', '🏥 Providers'], ['reasons', '✖ Not needed']];
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'board'; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
   let q = '', group = r.params.get('g') || 'all', prov = '', mine = false;
-  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
+  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), reqBox = el('div');
   const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider…', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
   const match = c => !q.trim() || [c.member, c.member_name, c.provider, c.holder, c.mobile, c.agent, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(q.trim().toLowerCase());
@@ -8979,6 +8980,8 @@ function dlvView(r) {
   async function load() {
     body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
     try { await dlvLoad(month, true); draw(); } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the cases: ' + x.message)); }
+    // pharmacies waiting for a portal sign-in code (Supervisor / Senior / Admin)
+    if (mgr) dlvpCall({ action: 'team_requests' }).then(r => { const n = (r.rows || []).filter(x => !x.has_code && !x.closed).length; reqBox.replaceChildren(...(n ? [el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 8px' }, n + ' pharmacy sign-in code request(s) waiting – ', el('a', { href: '#/admin/dlvportal' }, 'Admin › Pharmacy portal'))] : [])); }, () => reqBox.replaceChildren());
   }
   DLV_VIEW = draw;
   root.append(el('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' },
@@ -8986,7 +8989,7 @@ function dlvView(r) {
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('label', { class: 'row', style: 'gap:6px' }, 'Month ', mIn),
       mgr ? el('button', { class: 'btn primary', type: 'button', onclick: () => dlvPrepareDialog(month, load) }, '＋ Prepare cycle') : null,
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
-      el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), body);
+      el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), reqBox, body);
   load();
   return { el: root, update: () => { } };   // the app's page shape (render() puts .el on the screen)
 }
@@ -9289,6 +9292,137 @@ function pspFilesDialog(i) {
     [i.ticket ? el('a', { class: 'btn', href: '#/t/' + i.ticket, onclick: closeDialog }, 'Open ticket ' + i.ticket) : null, el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')]);
 }
 // Admin › PSP: working-day holidays, lead time, provider confirmation time, default days per approval
+/* ---- Chronic Delivery, phase 2 (12 Dec 2026): the pharmacy portal – Admin › Pharmacy portal ----
+   provider.html is a separate page: a pharmacy signs in with its phone and a one-time code and sees only its own cases (the server
+   function `provider` checks every call). Phase 2 sends nothing automatically: the pharmacy asks for a code on the portal, a
+   Supervisor / Senior / Admin creates it here and sends it by hand. The portal on / off switch is Admin only (team settings, kept in
+   the history); pharmacies, codes and signed-out devices are written to the portal log (dlv_admin_log). */
+// a table from rows of cells (pspT takes finished <tr> rows)
+const dlvpT = (heads, rows, empty) => pspT(heads, rows.map(r => el('tr', {}, r.map(c => el('td', {}, c)))), empty);
+const DLVP_URL = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'provider.html';
+async function dlvpCall(body) {
+  const { data, error } = await SB.functions.invoke('provider', { body });
+  if (error) { let msg = error.message; try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch { } throw new Error(msg); }
+  if (data && data.error) throw new Error(data.error);
+  return data;
+}
+const dlvpNormPhone = s => {   // the same rule as the server: 01xxxxxxxxx
+  let d = String(s || '').replace(/[٠-٩]/g, c => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
+  if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('1')) d = '0' + d;
+  return /^01[0125]\d{8}$/.test(d) ? d : '';
+};
+// the text the team member sends by hand (WhatsApp / SMS) – the code, its time limit and the link; no member data
+function dlvpCodeText(code, expIso, url) {
+  const t = new Date(expIso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' });
+  return `كود الدخول لبوابة صيدليات ثروة لايف للتأمين: ${code}\nصالح حتى ${t} ولمرة واحدة.\nالرابط: ${url}`;
+}
+function dlvpCodeDialog(p, phone, requestId, after) {
+  if (!isMgr()) return toast('Only a Supervisor / Senior / Admin creates codes');
+  dlvpCall({ action: 'team_code', provider_id: p.id, phone, request_id: requestId || undefined }).then(r => {
+    const text = dlvpCodeText(r.code, r.expires_at, DLVP_URL());
+    openDialog('Sign-in code – ' + p.name, [
+      el('div', { style: 'font-size:30px;letter-spacing:8px;text-align:center;font-weight:600;margin:8px 0' }, r.code),
+      el('p', { class: 'small' }, 'For ' + phone + ' · valid until ' + new Date(r.expires_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ', once. Send it yourself (WhatsApp or SMS) to this number only – it is not shown again.'),
+      el('textarea', { rows: 4, readonly: true, style: 'width:100%', dir: 'rtl' }, text)],
+      [el('button', { class: 'btn primary', type: 'button', onclick: () => { try { navigator.clipboard.writeText(text); toast('Copied'); } catch { } } }, 'Copy the message'),
+       el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); if (after) after(); } }, 'Done')], 'min(460px, calc(100vw - 24px))');
+  }, x => toast('Not created: ' + x.message));
+}
+function dlvpEditDialog(p, after) {
+  if (!isMgr()) return toast('Only a Supervisor / Senior / Admin changes pharmacies');
+  const cur = p || { name: '', match_keys: [], phones: [], delivers: true, active: false, note: '' };
+  const name = el('input', { type: 'text', value: cur.name, placeholder: 'Pharmacy name shown on the portal' });
+  const keys = new Set(cur.match_keys || []);
+  const box = el('div', { class: 'small muted' }, 'Loading the provider names of the PSP register…');
+  const phones = el('textarea', { rows: 3, placeholder: 'One mobile per line: 01xxxxxxxxx' }, (cur.phones || []).join('\n'));
+  const delivers = el('input', { type: 'checkbox', checked: cur.delivers !== false }), active = el('input', { type: 'checkbox', checked: !!cur.active });
+  const note = el('input', { type: 'text', value: cur.note || '' });
+  pspLoad().then(() => {
+    const M = pspProvNames([...PSP.plans.map(x => x.provider), ...PSP.issues.map(x => x.provider)]);
+    const all = [...M.values()].sort((a, b) => a.name.localeCompare(b.name));
+    for (const k of keys) if (!M.has(k)) all.unshift({ key: k, name: k, variants: [] });
+    const q = el('input', { type: 'search', placeholder: 'Filter the names…' });
+    const list = el('div', { style: 'max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px' });
+    const drawList = () => list.replaceChildren(...all.filter(o => keys.has(o.key) || !q.value.trim() || o.name.toLowerCase().includes(q.value.trim().toLowerCase())).slice(0, 200).map(o =>
+      el('label', { class: 'row', style: 'gap:6px' }, el('input', { type: 'checkbox', checked: keys.has(o.key), onchange: e => { e.target.checked ? keys.add(o.key) : keys.delete(o.key); } }), o.name)));
+    q.oninput = drawList; drawList(); box.replaceChildren(q, list);
+  }, x => { box.textContent = 'Could not load the PSP register: ' + x.message; });
+  openDialog(p ? 'Pharmacy – ' + p.name : 'Add a pharmacy', [
+    el('label', {}, 'Name', name), el('label', {}, 'Its name(s) in the PSP register – the portal shows the cases of these names only'), box,
+    el('label', {}, 'Mobile numbers allowed to sign in', phones),
+    el('label', { class: 'row', style: 'gap:6px' }, delivers, 'The pharmacy delivers (it sees the address and phone from “Ready” on)'),
+    el('label', { class: 'row', style: 'gap:6px' }, active, 'Active – may sign in (off stops every open session at once)'),
+    el('label', {}, 'Note (team only)', note)],
+    [el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      const ph = phones.value.split(/[\n,]+/).map(x => x.trim()).filter(Boolean); const bad = ph.filter(x => !dlvpNormPhone(x));
+      if (!name.value.trim()) return toast('Write the name'); if (!keys.size) return toast('Choose at least one name from the PSP register');
+      if (bad.length) return toast('Not a mobile number: ' + bad[0]);
+      const row = { name: name.value.trim(), match_keys: [...keys], phones: [...new Set(ph.map(dlvpNormPhone))], delivers: delivers.checked, active: active.checked, note: note.value.trim() || null };
+      e.target.disabled = true;
+      const { error } = p ? await SB.from('dlv_provider').update(row).eq('id', p.id) : await SB.from('dlv_provider').insert(row);
+      e.target.disabled = false;
+      if (error) return toast('Not saved: ' + (/dlv_provider_name/.test(error.message) ? 'a pharmacy with this name exists' : error.message));
+      closeDialog(); toast('Saved'); if (after) after();
+    } }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel')], 'min(560px, calc(100vw - 24px))');
+}
+function dlvpDevicesDialog(p) {
+  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
+  const load = () => dlvpCall({ action: 'team_sessions', provider_id: p.id }).then(r => {
+    const open = r.rows.filter(s => !s.revoked_at && new Date(s.expires_at) > new Date());
+    body.replaceChildren(r.rows.length ? dlvpT(['Number', 'Signed in', 'Last used', 'Browser', ''], r.rows.map(s => [s.phone, fmtDate(s.created_at), fmtDate(s.last_at), String(s.agent || '').slice(0, 40),
+      s.revoked_at ? 'signed out ' + fmtDate(s.revoked_at) + (s.revoked_by ? ' by ' + s.revoked_by : '') : new Date(s.expires_at) <= new Date() ? 'expired'
+        : el('button', { class: 'btn sm', type: 'button', onclick: () => out(s.id) }, 'Sign out')]), '') : el('p', { class: 'muted' }, 'No device has signed in yet.'),
+      open.length ? el('button', { class: 'btn', type: 'button', style: 'margin-top:8px', onclick: () => out(null) }, 'Sign out all ' + open.length + ' device(s)') : null);
+  }, x => body.replaceChildren(el('p', { style: 'color:var(--bad)' }, x.message)));
+  const out = id => { if (!confirm(id ? 'Sign this device out?' : 'Sign out every device of ' + p.name + '?')) return; dlvpCall({ action: 'team_signout', provider_id: p.id, session_id: id || undefined }).then(() => { toast('Signed out'); load(); }, x => toast(x.message)); };
+  openDialog('Devices – ' + p.name, body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(720px, calc(100vw - 24px))');
+  load();
+}
+function dlvPortalAdmin(save) {
+  const S = DB.settings.dlvPortal || {}; const isAdm = ME && ME.role === 'admin'; const mgr = isMgr();
+  const host = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
+  const url = DLVP_URL();
+  const load = async () => {
+    try {
+      const [{ data: provs, error: e1 }, { data: logs }, req] = await Promise.all([SB.from('dlv_provider').select('*').order('name'), SB.from('dlv_admin_log').select('*').order('at', { ascending: false }).limit(40),
+        mgr ? dlvpCall({ action: 'team_requests' }).catch(x => ({ error: x.message, rows: [] })) : Promise.resolve({ rows: [] })]);
+      if (e1) throw new Error(e1.message);
+      const P = provs || [], byId = new Map(P.map(p => [p.id, p])), byPhone = new Map(P.flatMap(p => (p.phones || []).map(n => [n, p])));
+      const now = Date.now();
+      const waiting = (req.rows || []).filter(r => !r.has_code && !r.closed);
+      const codes = (req.rows || []).filter(r => r.has_code).slice(0, 15);
+      const codeState = r => r.used_at ? ['used ' + fmtDate(r.used_at), 'p-ok'] : r.closed ? [r.tries >= 5 ? 'locked – too many wrong tries' : 'replaced', 'p-muted'] : new Date(r.expires_at).getTime() < now ? ['expired', 'p-muted'] : ['waiting for the pharmacy', 'p-due'];
+      host.replaceChildren(...[
+        req.error ? el('div', { class: 'pspx-pbox warn' }, 'Code requests could not be read: ' + req.error) : null,
+        el('h3', {}, 'Code requests from the portal' + (waiting.length ? ' (' + waiting.length + ')' : '')),
+        waiting.length ? dlvpT(['Asked', 'Number', 'Pharmacy', ''], waiting.map(r => { const p = byId.get(r.provider_id) || byPhone.get(r.phone);
+          return [fmtDate(r.requested_at), r.phone, p ? p.name + (p.active ? '' : ' (off)') : el('span', { class: 'pill p-over' }, 'not a registered number'),
+            el('div', { class: 'row', style: 'gap:6px' }, p && p.active && mgr ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => dlvpCodeDialog(p, r.phone, r.id, load) }, 'Create code') : null,
+              mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpCall({ action: 'team_dismiss', request_id: r.id }).then(load, x => toast(x.message)) }, 'Dismiss') : null)];
+        }), '') : el('p', { class: 'small muted' }, 'No pharmacy is waiting for a code.'),
+        codes.length ? el('details', {}, el('summary', {}, 'Codes created (last 3 days)'), dlvpT(['Created', 'By', 'Number', 'Status'], codes.map(r => { const [t, c] = codeState(r); return [fmtDate(r.created_at), r.created_by || '', r.phone, el('span', { class: 'pill ' + c }, t)]; }), '')) : null,
+        el('div', { class: 'row', style: 'justify-content:space-between;margin-top:14px' }, el('h3', { style: 'margin:0' }, 'Pharmacies (' + P.length + ')'),
+          mgr ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => dlvpEditDialog(null, load) }, '＋ Add a pharmacy') : null),
+        P.length ? dlvpT(['Pharmacy', 'PSP names', 'Numbers', 'Delivers', 'Status', 'Last sign-in', ''], P.map(p => [el('b', {}, p.name), (p.match_keys || []).join(' · '),
+          el('div', {}, (p.phones || []).map(n => el('div', { class: 'row', style: 'gap:6px' }, n, p.active && mgr ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Create a sign-in code for this number', onclick: () => dlvpCodeDialog(p, n, null, load) }, 'code') : null))),
+          p.delivers ? 'yes' : 'no', el('span', { class: 'pill ' + (p.active ? 'p-ok' : 'p-muted') }, p.active ? 'active' : 'off'), p.last_login_at ? fmtDate(p.last_login_at) : '—',
+          el('div', { class: 'row', style: 'gap:6px' }, mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpEditDialog(p, load) }, 'Edit') : null,
+            mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpDevicesDialog(p) }, 'Devices') : null)]), '')
+          : el('p', { class: 'small muted' }, 'No pharmacy yet. Add the pilot pharmacy, tick its name(s) in the PSP register and its mobile number(s).'),
+        el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Portal log (pharmacies, codes, devices, sign-ins)'),
+          (logs || []).length ? dlvpT(['When', 'Who', 'What', 'Details'], (logs || []).map(l => [fmtDate(l.at), l.actor_name || '', l.what + (l.ref && byId.get(l.ref) ? ' – ' + byId.get(l.ref).name : ''),
+            l.changes ? Object.entries(l.changes).map(([k, v]) => k + ': ' + (Array.isArray(v) ? (v[0] == null ? '—' : JSON.stringify(v[0])) + ' → ' + JSON.stringify(v[1]) : JSON.stringify(v))).join(' · ').slice(0, 300) : '']), '') : el('p', { class: 'small muted' }, 'Nothing yet.'))].filter(Boolean));
+    } catch (x) { host.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load: ' + x.message)); }
+  };
+  load();
+  return [el('h2', {}, 'Pharmacy portal'),
+    el('p', { class: 'small' }, 'A separate page for the pharmacies: ', el('a', { href: url, target: '_blank', rel: 'noopener' }, url), '. A pharmacy signs in with its mobile number and a one-time code and sees only its own Chronic delivery cases (from “Sent to the provider” on); each step it takes shows in the case history with its name and number. Nothing is sent automatically: the pharmacy asks for a code there, you create it here and send it yourself.'),
+    el('div', { class: 'row', style: 'gap:10px;margin:8px 0' }, el('span', {}, 'The portal is ', el('b', {}, S.on ? 'on' : 'off')),
+      isAdm ? el('button', { class: 'btn sm ' + (S.on ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.on ? 'Switch the pharmacy portal off? Every pharmacy is signed out until it is on again.' : 'Switch the pharmacy portal on?')) return; await save('dlvPortal', { ...S, on: !S.on }); } }, S.on ? 'Switch off' : 'Switch on')
+        : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
+    host];
+}
 function pspAdmin(save) {
   const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
   const lead = el('input', { type: 'number', min: 1, max: 20, value: S.leadDays || 7, disabled: !isAdm, style: 'width:80px' }), conf = el('input', { type: 'number', min: 1, max: 10, value: S.confirmDays || 2, disabled: !isAdm, style: 'width:80px' });
@@ -11024,7 +11158,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-12f';
+const APP_VERSION = '2026-12-13a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>بوابة الصيدليات – ثروة لايف للتأمين</title>
+<link rel="icon" href="icon-192.png">
+<!-- Chronic Delivery, phase 2 (12 Dec 2026): the pharmacy portal. A separate page and login: a pharmacy signs in with its phone and
+     a one-time code (created by the Sarwa Life team) and sees only its own cases – the server function `provider` checks every call.
+     No team code, no database login, no member data in the address bar. Nothing here sends a message to anyone. -->
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--text:#14211d;--muted:#5d6b66;--line:#dfe5e2;--pri:#0f6e56;--pri2:#e1f5ee;--bad:#a32d2d;--bad2:#fcebeb;--warn:#854f0b;--warn2:#faeeda;--ok:#3b6d11;--ok2:#eaf3de}
+@media (prefers-color-scheme:dark){:root{--bg:#111614;--card:#1a211e;--text:#e8efec;--muted:#9aa8a2;--line:#2c3632;--pri:#5dcaa5;--pri2:#0c3329;--bad:#f09595;--bad2:#3b1717;--warn:#fac775;--warn2:#3a2a10;--ok:#97c459;--ok2:#1f2d10}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+main{max-width:560px;margin:0 auto;padding:12px 12px 90px}
+h1{font-size:18px;margin:0}h2{font-size:16px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 10px}
+.muted{color:var(--muted);font-size:13px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input,textarea,select{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
+input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--pri)}
+button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:11px 14px;min-height:46px}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}button.bad{color:var(--bad);border-color:var(--bad)}button.wide{width:100%;margin-top:8px}
+button:disabled{opacity:.55;cursor:default}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px;scrollbar-width:none}.tabs button{min-height:38px;padding:6px 12px;border-radius:999px;white-space:nowrap;font-size:14px}
+.tabs button.on{background:var(--pri2);border-color:var(--pri);color:var(--pri)}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:var(--pri2);color:var(--pri)}
+.pill.bad{background:var(--bad2);color:var(--bad)}.pill.warn{background:var(--warn2);color:var(--warn)}.pill.ok{background:var(--ok2);color:var(--ok)}
+.box{border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--bg)}.box.bad{background:var(--bad2)}.box.warn{background:var(--warn2)}
+.items{margin:6px 0 0;padding:0 18px 0 0}.ltr{direction:ltr;unicode-bidi:embed}
+.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.bar>div{max-width:560px;margin:0 auto;display:flex;gap:8px;align-items:center}
+.toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:9}
+.toast.show{opacity:1}
+dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 20px));background:var(--card);color:var(--text)}dialog::backdrop{background:rgba(0,0,0,.45)}
+.dh{display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}.db{padding:12px 14px;max-height:70vh;overflow:auto}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kpi{background:var(--bg);border-radius:12px;padding:10px}.kpi b{display:block;font-size:20px;font-weight:600}
+.code{letter-spacing:8px;text-align:center;font-size:22px;direction:ltr}
+</style>
+</head>
+<body>
+<main id="app"><p class="muted">جار التحميل…</p></main>
+<dialog id="dlg"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+const SUPA = { url: 'https://dqjkmhorcusaynbmjcxx.supabase.co', anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRxamttaG9yY3VzYXluYm1qY3h4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2ODIyOTMsImV4cCI6MjExMDI1ODI5M30.HpHZlQAGS66Je1CMJpe9vj_yJ9OQLjVFLg3na7GzWto' };
+const KEY = 'sarwa-pharmacy-portal';
+const ST = {   // stage → [label, tone]
+  at_provider: ['جديد', ''], received: ['تم الاستلام', ''], preparing: ['جاري التحضير', ''], item_missing: ['صنف ناقص', 'bad'], ready: ['جاهز', 'ok'],
+  dispensed: ['تم الصرف', 'ok'], out_for_delivery: ['خرج للتوصيل', 'warn'], delivery_failed: ['تعذر التسليم', 'bad'], delivered: ['تم التسليم', 'ok'],
+  rated: ['تم التسليم', 'ok'], closed: ['مغلقة', ''], cancelled: ['ألغيت', 'bad'] };
+// the buttons for each stage (the server checks every move again)
+const NEXT = {
+  at_provider: [['received', 'استلمنا الطلب', 'pri']],
+  received: [['preparing', 'جاري التحضير'], ['ready', 'جاهز للصرف', 'pri'], ['item_missing', 'صنف ناقص', 'bad']],
+  preparing: [['ready', 'جاهز للصرف', 'pri'], ['item_missing', 'صنف ناقص', 'bad']],
+  item_missing: [['preparing', 'رجوع للتحضير'], ['ready', 'جاهز للصرف', 'pri']],
+  ready: [['dispensed', 'تم الصرف', 'pri']],
+  dispensed: [['out_for_delivery', 'خرج للتوصيل'], ['delivered', 'تم التسليم', 'pri']],
+  out_for_delivery: [['delivered', 'تم التسليم', 'pri'], ['delivery_failed', 'تعذر التسليم', 'bad']],
+  delivery_failed: [['out_for_delivery', 'خرج للتوصيل مرة أخرى', 'pri']] };
+const DELIVERY = ['out_for_delivery', 'delivered', 'delivery_failed'];
+const TABS = [['new', 'جديد', c => c.stage === 'at_provider', 'received', 'استلمنا المحدد'],
+  ['prep', 'تحضير', c => c.stage === 'received' || c.stage === 'preparing', 'ready', 'جاهز للمحدد'],
+  ['missing', 'ناقص', c => c.stage === 'item_missing'],
+  ['ready', 'جاهز', c => c.stage === 'ready', 'dispensed', 'تم صرف المحدد'],
+  ['way', 'توصيل', c => ['dispensed', 'out_for_delivery', 'delivery_failed'].includes(c.stage), null, null, true],
+  ['done', 'تم', c => ['delivered', 'rated', 'closed', 'cancelled'].includes(c.stage) || (c.stage === 'dispensed' && !S.delivers)],
+  ['stats', 'أدائي', null]];
+const S = { token: '', name: '', delivers: true, cases: [], tab: 'new', sel: new Set(), busy: false, timer: null };
+try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); S.token = o.token || ''; S.name = o.name || ''; S.delivers = o.delivers !== false; } catch { }
+
+const $ = s => document.querySelector(s);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (v == null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v; else e.setAttribute(k, v === true ? '' : v); }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false && k !== '') e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 3500); }
+const dm = iso => iso ? String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7) : '';
+const today = () => new Date(Date.now() + 2 * 36e5).toISOString().slice(0, 10);   // Cairo
+function save() { localStorage.setItem(KEY, JSON.stringify({ token: S.token, name: S.name, delivers: S.delivers })); }
+
+async function call(action, body = {}) {
+  let r;
+  try { r = await fetch(SUPA.url + '/functions/v1/provider', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA.anon, Authorization: 'Bearer ' + SUPA.anon }, body: JSON.stringify({ action, token: S.token || undefined, ...body }) }); }
+  catch { throw new Error('لا يوجد اتصال – حاول مرة أخرى'); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { S.token = ''; save(); login(); throw new Error(j.error || 'سجل الدخول مرة أخرى'); }
+  if (!r.ok || j.error) throw new Error(j.error || 'حدث خطأ – حاول مرة أخرى');
+  return j;
+}
+
+function login() {
+  clearInterval(S.timer); S.cases = [];
+  const phone = el('input', { type: 'tel', inputmode: 'tel', autocomplete: 'tel', placeholder: '01xxxxxxxxx', class: 'ltr' });
+  const code = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', placeholder: '••••••', class: 'code' });
+  const msg = el('p', { class: 'muted' });
+  const ask = el('button', { type: 'button', class: 'wide', onclick: async () => {
+    ask.disabled = true; msg.textContent = '';
+    try { const r = await call('request_code', { phone: phone.value }); msg.textContent = r.msg; code.focus(); } catch (e) { msg.textContent = e.message; } finally { ask.disabled = false; }
+  } }, 'اطلب كود الدخول');
+  const go = el('button', { type: 'submit', class: 'pri wide' }, 'دخول');
+  const form = el('form', { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; msg.textContent = '';
+    try { const r = await call('verify', { phone: phone.value, code: code.value }); S.token = r.token; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); home(); }
+    catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
+  } }, el('label', {}, 'رقم موبايل الصيدلية'), phone, ask, el('label', {}, 'كود الدخول (٦ أرقام)'), code, go, msg);
+  $('#app').replaceChildren(el('div', { class: 'card', style: 'margin-top:24px' },
+    el('h1', {}, 'بوابة الصيدليات'), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, 'ثروة لايف للتأمين – صرف وتوصيل الأدوية المزمنة'), form,
+    el('p', { class: 'muted', style: 'margin-top:14px' }, 'بدون كلمة سر. فريق ثروة لايف يرسل لك الكود، وهو صالح لمدة قصيرة ولمرة واحدة.')));
+  phone.focus();
+}
+
+async function load(quiet) {
+  try { const r = await call('cases'); S.cases = r.cases || []; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); draw(); }
+  catch (e) { if (!quiet) toast(e.message); }
+}
+function home() {
+  draw(); load();
+  clearInterval(S.timer); S.timer = setInterval(() => { if (!document.hidden && !S.busy && !$('#dlg').open) load(true); }, 60000);
+}
+function draw() {
+  const tabs = TABS.filter(t => t[0] !== 'way' || S.delivers);
+  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'new';
+  const T = tabs.find(t => t[0] === S.tab);
+  const list = T[2] ? S.cases.filter(T[2]) : [];
+  for (const id of [...S.sel]) if (!list.some(c => c.id === id)) S.sel.delete(id);
+  const head = el('div', { class: 'row', style: 'margin:6px 0 10px' }, el('h1', { class: 'sp' }, S.name || 'الصيدلية'),
+    el('button', { type: 'button', 'aria-label': 'تحديث', onclick: () => load() }, '↻'),
+    el('button', { type: 'button', onclick: async () => { try { await call('logout'); } catch { } S.token = ''; save(); login(); } }, 'خروج'));
+  const tabRow = el('div', { class: 'tabs', role: 'tablist' }, tabs.map(t => {
+    const n = t[2] ? S.cases.filter(t[2]).length : null;
+    return el('button', { type: 'button', role: 'tab', class: t[0] === S.tab ? 'on' : '', 'aria-selected': t[0] === S.tab ? 'true' : 'false', onclick: () => { S.tab = t[0]; S.sel.clear(); draw(); } }, t[1] + (n != null ? ' ' + n : ''));
+  }));
+  const body = el('div');
+  if (S.tab === 'stats') drawStats(body);
+  else if (!list.length) body.append(el('div', { class: 'card muted' }, 'لا توجد حالات هنا الآن.'));
+  else list.forEach(c => body.append(card(c, !!T[3])));
+  const bar = T[3] && S.sel.size ? el('div', { class: 'bar' }, el('div', {}, el('span', { class: 'sp' }, 'محدد: ' + S.sel.size),
+    el('button', { type: 'button', onclick: () => { S.sel.clear(); draw(); } }, 'إلغاء'),
+    el('button', { type: 'button', class: 'pri', onclick: () => bulk(T[3]) }, T[4]))) : null;
+  const sc = window.scrollY;
+  $('#app').replaceChildren(head, tabRow, body, bar || '');
+  window.scrollTo(0, sc);
+}
+function card(c, selectable) {
+  const [label, tone] = ST[c.stage] || [c.stage, ''];
+  const late = c.slot_date && c.slot_date < today() && !['delivered', 'rated', 'closed', 'cancelled'].includes(c.stage);
+  const cb = selectable ? el('input', { type: 'checkbox', 'aria-label': 'تحديد', checked: S.sel.has(c.id), onclick: e => { e.stopPropagation(); e.target.checked ? S.sel.add(c.id) : S.sel.delete(c.id); draw(); } }) : null;
+  return el('div', { class: 'card', role: 'button', tabindex: '0', onclick: () => details(c), onkeydown: e => { if (e.key === 'Enter') details(c); } },
+    el('div', { class: 'row' }, cb, el('b', {}, c.name || '—'), el('span', { class: 'muted ltr' }, c.phone), el('span', { class: 'sp' }), el('span', { class: 'pill ' + tone }, label)),
+    el('ul', { class: 'items' }, c.items.map(i => el('li', {}, i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '')))),
+    el('div', { class: 'muted', style: 'margin-top:4px' }, 'التوصيل ' + (dm(c.slot_date) || '—') + (c.slot_window ? ' · ' + c.slot_window : '') + (late ? ' · متأخر' : '') + (c.approvals.length ? ' · موافقة ' + c.approvals.join('، ') : '')));
+}
+function closeDlg() { const d = $('#dlg'); if (d.open) d.close(); }
+function dialog(title, ...kids) { const d = $('#dlg'); d.replaceChildren(el('div', { class: 'dh' }, el('b', { class: 'sp' }, title), el('button', { type: 'button', 'aria-label': 'إغلاق', onclick: closeDlg }, '×')), el('div', { class: 'db' }, kids)); if (!d.open) d.showModal(); }
+function details(c) {
+  const [label, tone] = ST[c.stage] || [c.stage, ''];
+  const kv = (k, v) => v ? el('div', { class: 'row', style: 'justify-content:space-between;border-bottom:1px dashed var(--line);padding:5px 0' }, el('span', { class: 'muted' }, k), el('span', {}, v)) : null;
+  const moves = (NEXT[c.stage] || []).filter(m => S.delivers || !DELIVERY.includes(m[0]));
+  dialog(c.name || 'الحالة',
+    el('div', { class: 'row' }, el('span', { class: 'pill ' + tone }, label), el('span', { class: 'muted' }, 'منذ ' + new Date(c.stage_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }))),
+    el('ul', { class: 'items' }, c.items.map(i => el('li', {}, i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '')))),
+    kv('الموافقة', c.approvals.join('، ')), kv('يوم التوصيل', dm(c.slot_date)), kv('الموعد', c.slot_window), kv('المكان', c.destination === 'work' ? 'العمل' : c.destination === 'home' ? 'المنزل' : ''),
+    c.address != null ? [kv('العنوان', c.address), kv('المنطقة', c.area), kv('المستلم', c.receiver), kv('تليفون العضو', c.full_phone), kv('تليفون المستلم', c.receiver_phone),
+      c.map_link && /^https?:\/\//.test(c.map_link) ? el('a', { href: c.map_link, target: '_blank', rel: 'noopener noreferrer' }, 'فتح الخريطة') : null]
+      : (S.delivers && !['delivered', 'rated', 'closed', 'cancelled'].includes(c.stage) ? el('p', { class: 'muted' }, 'العنوان والتليفون يظهران عند "جاهز".') : null),
+    c.missing.length ? el('div', { class: 'box bad' }, el('b', {}, 'الصنف الناقص'), c.missing.map(m => el('div', {}, m.medicine + (m.alternatives ? ' – البدائل: ' + m.alternatives : '') + (m.available_from ? ' – متاح من ' + dm(m.available_from) : '') + (m.choice ? ' – قرار العضو: ' + m.choice : ''))),
+      c.stage === 'item_missing' ? el('div', { class: 'muted' }, 'فريق ثروة لايف يتواصل مع العضو ويأخذ الموافقة الطبية على البديل.') : null) : null,
+    c.fail_reason ? el('div', { class: 'box warn' }, 'سبب تعذر التسليم: ' + c.fail_reason) : null,
+    moves.map(([to, text, cls]) => el('button', { type: 'button', class: 'wide ' + (cls || ''), onclick: () => to === 'item_missing' ? missingForm(c) : to === 'delivery_failed' ? failForm(c) : move(c, to) }, text)));
+}
+async function move(c, to, extra = {}) {
+  if (S.busy) return; S.busy = true; [...document.querySelectorAll('#dlg button')].forEach(b => { b.disabled = true; });
+  try { await call('step', { case_id: c.id, to, ...extra }); closeDlg(); toast('تم الحفظ'); await load(true); }
+  catch (e) { toast(e.message); [...document.querySelectorAll('#dlg button')].forEach(b => { b.disabled = false; }); }
+  finally { S.busy = false; }
+}
+function missingForm(c) {
+  const rows = c.items.map(i => { const on = el('input', { type: 'checkbox' }), alt = el('input', { type: 'text', maxlength: '200', placeholder: 'البدائل المتاحة (اختياري)' }), from = el('input', { type: 'date', min: today() });
+    return { i, on, alt, from, node: el('div', { class: 'box' }, el('label', { class: 'row', style: 'margin:0;color:var(--text)' }, on, i.medicine), alt, el('label', {}, 'متاح من تاريخ (اختياري)'), from) }; });
+  dialog('صنف ناقص – ' + (c.name || ''), rows.map(r => r.node),
+    el('button', { type: 'button', class: 'pri wide', onclick: () => {
+      const missing = rows.filter(r => r.on.checked).map(r => ({ medicine: r.i.medicine, alternatives: r.alt.value.trim(), available_from: r.from.value }));
+      if (!missing.length) return toast('اختر الصنف الناقص');
+      move(c, 'item_missing', { missing });
+    } }, 'إرسال لفريق ثروة لايف'));
+}
+function failForm(c) {
+  const why = el('select', {}, ['', 'العضو لا يرد', 'العنوان غير صحيح', 'العضو غير موجود', 'العضو رفض الاستلام', 'سبب آخر'].map(x => el('option', { value: x }, x || 'اختر السبب')));
+  const note = el('input', { type: 'text', maxlength: '200', placeholder: 'تفاصيل (اختياري)' });
+  dialog('تعذر التسليم – ' + (c.name || ''), el('label', {}, 'السبب'), why, note,
+    el('button', { type: 'button', class: 'bad wide', onclick: () => { if (!why.value) return toast('اختر السبب'); move(c, 'delivery_failed', { fail_reason: why.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }); } }, 'حفظ'));
+}
+async function bulk(to) {
+  if (S.busy || !S.sel.size) return; S.busy = true;
+  try {
+    const r = await call('bulk', { case_ids: [...S.sel], to }); const bad = r.results.filter(x => !x.ok);
+    toast(bad.length ? `تم ${r.results.length - bad.length} – لم يتم ${bad.length}: ${bad[0].error}` : `تم ${r.results.length}`); S.sel.clear(); await load(true);
+  } catch (e) { toast(e.message); } finally { S.busy = false; }
+}
+async function drawStats(body) {
+  body.append(el('p', { class: 'muted' }, 'جار التحميل…'));
+  try {
+    const r = await call('stats');
+    const k = (label, v, unit) => el('div', { class: 'kpi' }, el('span', { class: 'muted' }, label), el('b', {}, v == null ? '—' : v + (unit || '')));
+    const part = (title, x) => el('div', { class: 'card' }, el('h2', {}, title), el('div', { class: 'kpis' },
+      k('الحالات', x.cases), k('تم التسليم', x.delivered), k('متوسط التحضير', x.prepH, ' ساعة'), k('في الموعد', x.onTimePct, '٪'), k('أصناف ناقصة', x.missingPct, '٪'), k('تقييم الأعضاء', x.rating, ' / ٥')));
+    body.replaceChildren(part('هذا الشهر', r.month), part('الشهر الماضي وهذا الشهر', r.all), el('p', { class: 'muted' }, 'نفس الأرقام يراها فريق ثروة لايف.'));
+  } catch (e) { body.replaceChildren(el('div', { class: 'card muted' }, e.message)); }
+}
+S.token ? home() : login();
+</script>
+</body>
+</html>

@@ -1,0 +1,252 @@
+// The pharmacy portal server (Chronic Delivery, phase 2 – 12 Dec 2026). provider.html talks only to this function.
+// A pharmacy signs in with its phone and a one-time code, then sees and moves ONLY its own cases. It never gets a database
+// login: every read and write happens here with the service role, after the session check.
+// Phase 2 sends nothing automatically: "request_code" only records the request; a Supervisor / Senior / Admin creates the code
+// in Sarwa Chronic (team_code) and sends it by hand. Codes and session tokens are stored as SHA-256 only.
+// Kill switch: Admin › Pharmacy portal (settings section dlvPortal, { on }) – off = no sign-in and every open session stops.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
+const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
+
+const CODE_MIN = 30, SESSION_DAYS = 30, MAX_TRIES = 5;
+// what a pharmacy sees: from "sent to the provider" on (a case before that is not its business yet)
+const VISIBLE = ['at_provider', 'received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivery_failed', 'delivered', 'rated', 'closed', 'cancelled'];
+const ADDRESS_FROM = ['ready', 'dispensed', 'out_for_delivery', 'delivery_failed'];
+const BULK_TO = ['received', 'preparing', 'ready', 'dispensed'];
+
+export const provKey = (s: unknown) => String(s || '').toLowerCase().replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();   // = pspProvKey in the app
+export function normPhone(s: unknown) {
+  let d = String(s || '').replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
+  if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('1')) d = '0' + d;
+  return /^01[0125]\d{8}$/.test(d) ? d : '';
+}
+export const maskPhone = (p: string) => p ? p.slice(0, 3) + '•••••' + p.slice(-3) : '';
+export const firstName = (n: unknown) => String(n || '').trim().split(/\s+/)[0] || '';
+async function sha256(s: string) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+const randHex = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => x.toString(16).padStart(2, '0')).join('');
+function sixDigits() { const a = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000; return String(a).padStart(6, '0'); }
+const nowIso = () => new Date().toISOString();
+const fail = (msg: string, s = 400) => { const e = new Error(msg) as Error & { status?: number }; e.status = s; throw e; };
+
+async function portalOn() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
+  const v = (data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {};
+  return v.on === true;
+}
+async function adminLog(what: string, ref: number | null, changes: unknown, actorName: string, actor: string | null = null) {
+  await db.from('dlv_admin_log').insert({ what, ref, changes, actor_name: actorName, actor });
+}
+
+// ---- the pharmacy session ----
+async function session(token: unknown) {
+  if (typeof token !== 'string' || !/^pv_[0-9a-f]{64}$/.test(token)) fail('سجل الدخول مرة أخرى', 401);
+  const { data: s } = await db.from('dlv_portal_session').select('*').eq('token_hash', await sha256(token as string)).maybeSingle();
+  if (!s || s.revoked_at || new Date(s.expires_at).getTime() < Date.now()) fail('سجل الدخول مرة أخرى', 401);
+  const { data: p } = await db.from('dlv_provider').select('*').eq('id', s.provider_id).maybeSingle();
+  if (!p || !p.active || !(p.phones || []).includes(s.phone)) fail('سجل الدخول مرة أخرى', 401);
+  if (Date.now() - new Date(s.last_at).getTime() > 5 * 60e3) {
+    await db.from('dlv_portal_session').update({ last_at: nowIso(), expires_at: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString() }).eq('id', s.id);
+  }
+  return { s, p };
+}
+
+const CASE_COLS = 'id,cycle,provider,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating';
+async function myCases(p: any, ids: number[] | null = null) {
+  const keys = new Set<string>((p.match_keys || []).map(provKey));
+  const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);
+  let q = db.from('dlv_case').select(CASE_COLS).in('stage', VISIBLE).gte('cycle', since.toISOString().slice(0, 10)).order('slot_date', { ascending: true }).limit(2000);
+  if (ids) q = q.in('id', ids);
+  const { data, error } = await q; if (error) throw new Error(error.message);
+  let rows = ((data || []) as any[]).filter((c) => keys.has(provKey(c.provider)));
+  // a cancelled case only if it had reached the pharmacy
+  const canc = rows.filter((c) => c.stage === 'cancelled').map((c) => c.id);
+  if (canc.length) {
+    const { data: ev } = await db.from('dlv_event').select('case_id').in('case_id', canc).eq('to_stage', 'at_provider');
+    const seen = new Set(((ev || []) as any[]).map((e) => e.case_id)); rows = rows.filter((c) => c.stage !== 'cancelled' || seen.has(c.id));
+  }
+  return rows;
+}
+async function approvalsFor(rows: any[]) {
+  const ids = [...new Set(rows.flatMap((c) => c.plan_ids || []))]; const out = new Map<number, string[]>();
+  if (!ids.length) return out;
+  const { data } = await db.from('psp_issue').select('plan_id,approval_no,issue_date').in('plan_id', ids).eq('status', 'issued').order('issue_date', { ascending: false }).limit(5000);
+  for (const c of rows) {
+    const from = new Date(new Date(c.cycle + 'T00:00:00Z').getTime() - 25 * 864e5).toISOString().slice(0, 10);
+    out.set(c.id, [...new Set(((data || []) as any[]).filter((i) => (c.plan_ids || []).includes(i.plan_id) && String(i.issue_date) >= from && i.approval_no).map((i) => String(i.approval_no)))]);
+  }
+  return out;
+}
+export function view(c: any, p: any, appr: string[] = []) {
+  const addr = p.delivers && ADDRESS_FROM.includes(c.stage);
+  const v: Record<string, unknown> = {
+    id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
+    items: (c.items || []).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date, slot_window: c.slot_window,
+    destination: c.destination, missing: c.missing || [], fail_reason: c.fail_reason || '', approvals: appr, rated: c.rating != null,
+  };
+  if (addr) Object.assign(v, { full_phone: c.mobile || '', address: c.address || '', map_link: c.map_link || '', area: c.area || '', receiver: c.receiver || '', receiver_phone: c.receiver_phone || '' });
+  return v;
+}
+async function step(p: any, s: any, caseId: number, to: string, missing: unknown, failReason: unknown) {
+  let miss: unknown = null;
+  if (to === 'item_missing') {
+    const [c] = await myCases(p, [caseId]); if (!c) fail('الحالة غير موجودة', 404);
+    const meds = new Set((c.items || []).map((i: any) => String(i.medicine)));
+    miss = (Array.isArray(missing) ? missing : []).filter((m: any) => m && meds.has(String(m.medicine))).slice(0, 20).map((m: any) => ({
+      medicine: String(m.medicine), alternatives: String(m.alternatives || '').slice(0, 200), available_from: /^\d{4}-\d{2}-\d{2}$/.test(String(m.available_from || '')) ? m.available_from : '', by: 'pharmacy', choice: '' }));
+    if (!(miss as unknown[]).length) fail('اختر الصنف الناقص');
+  }
+  if (to === 'delivery_failed' && !String(failReason || '').trim()) fail('اكتب سبب تعذر التسليم');
+  const { data, error } = await db.rpc('dlv_provider_step', { p_case: caseId, p_provider: p.id, p_to: to, p_missing: miss, p_fail: failReason ? String(failReason) : null, p_actor: `${p.name} (${maskPhone(s.phone)})` });
+  if (error) fail(/not found/i.test(error.message) ? 'الحالة غير موجودة' : /Not allowed/.test(error.message) ? 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' : error.message);
+  return data;
+}
+export function stats(rows: any[], events: any[], today: string) {
+  const ev = new Map<number, any[]>(); for (const e of events) { const L = ev.get(e.case_id) || []; L.push(e); ev.set(e.case_id, L); }
+  const first = (id: number, st: string) => (ev.get(id) || []).filter((e) => e.to_stage === st).map((e) => e.at).sort()[0];
+  const h = (a?: string, b?: string) => a && b ? (new Date(b).getTime() - new Date(a).getTime()) / 36e5 : null;
+  const prep = rows.map((c) => h(first(c.id, 'at_provider'), first(c.id, 'ready'))).filter((x): x is number => x != null && x >= 0);
+  const del = rows.filter((c) => first(c.id, 'delivered'));
+  const onTime = del.filter((c) => c.slot_date && String(first(c.id, 'delivered')).slice(0, 10) <= String(c.slot_date)).length;
+  const missing = rows.filter((c) => first(c.id, 'item_missing')).length;
+  const rated = rows.filter((c) => c.rating != null);
+  return {
+    cases: rows.length, delivered: del.length, cancelled: rows.filter((c) => c.stage === 'cancelled').length,
+    prepH: prep.length ? Math.round(prep.reduce((a, b) => a + b, 0) / prep.length * 10) / 10 : null,
+    onTimePct: del.length ? Math.round(onTime / del.length * 100) : null,
+    missingPct: rows.length ? Math.round(missing / rows.length * 100) : null,
+    rating: rated.length ? Math.round(rated.reduce((a, c) => a + c.rating, 0) / rated.length * 10) / 10 : null,
+    today,
+  };
+}
+
+// ---- the team (Supervisor / Senior / Admin, signed in to Sarwa Chronic) ----
+async function teamCaller(req: Request) {
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!token) return null;
+  const { data } = await db.auth.getUser(token); if (!data?.user) return null;
+  const { data: me } = await db.from('profiles').select('id,name,role,active').eq('id', data.user.id).maybeSingle();
+  return me && me.active && ['admin', 'supervisor', 'senior'].includes(me.role) ? me : null;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    const b = await req.json().catch(() => ({}));
+    const a = String(b.action || '');
+
+    if (a.startsWith('team_')) {
+      const me = await teamCaller(req); if (!me) return json({ error: 'Only a Supervisor, Senior or Admin can do this.' }, 403);
+      if (a === 'team_requests') {
+        const { data } = await db.from('dlv_portal_code').select('id,requested_at,phone,provider_id,code_hash,created_by,created_at,expires_at,used_at,tries,closed').gte('requested_at', new Date(Date.now() - 3 * 864e5).toISOString()).order('requested_at', { ascending: false }).limit(200);
+        return json({ ok: true, on: await portalOn(), rows: ((data || []) as any[]).map((r) => ({ ...r, code_hash: undefined, has_code: !!r.code_hash })) });
+      }
+      if (a === 'team_code') {
+        const pid = +b.provider_id, phone = normPhone(b.phone);
+        const { data: p } = await db.from('dlv_provider').select('*').eq('id', pid).maybeSingle();
+        if (!p || !p.active) return json({ error: 'Switch the pharmacy on first.' }, 400);
+        if (!phone || !(p.phones || []).includes(phone)) return json({ error: 'This number is not one of the pharmacy’s numbers.' }, 400);
+        if (!(await portalOn())) return json({ error: 'The pharmacy portal is off (Admin › Pharmacy portal).' }, 400);
+        await db.from('dlv_portal_code').update({ closed: true }).eq('phone', phone).eq('closed', false).not('code_hash', 'is', null);
+        const code = sixDigits(), exp = new Date(Date.now() + CODE_MIN * 60e3).toISOString();
+        const row = { phone, provider_id: pid, code_hash: await sha256(phone + ':' + code), created_by: me.name, created_at: nowIso(), expires_at: exp, tries: 0, closed: false };
+        const rid = +b.request_id || 0;
+        const { data: open } = rid ? await db.from('dlv_portal_code').select('id').eq('id', rid).eq('phone', phone).is('code_hash', null).maybeSingle() : { data: null };
+        const { error } = open ? await db.from('dlv_portal_code').update(row).eq('id', (open as any).id) : await db.from('dlv_portal_code').insert(row);
+        if (error) return json({ error: error.message }, 400);
+        await adminLog('sign-in code created', pid, { phone: maskPhone(phone), expires_at: exp }, me.name, me.id);
+        return json({ ok: true, code, expires_at: exp });
+      }
+      if (a === 'team_dismiss') {
+        await db.from('dlv_portal_code').update({ closed: true }).eq('id', +b.request_id);
+        await adminLog('code request dismissed', +b.request_id, null, me.name, me.id);
+        return json({ ok: true });
+      }
+      if (a === 'team_sessions') {
+        const { data } = await db.from('dlv_portal_session').select('id,provider_id,phone,created_at,last_at,expires_at,revoked_at,revoked_by,agent').eq('provider_id', +b.provider_id).order('created_at', { ascending: false }).limit(50);
+        return json({ ok: true, rows: ((data || []) as any[]).map((r) => ({ ...r, phone: maskPhone(r.phone) })) });
+      }
+      if (a === 'team_signout') {
+        let q = db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: me.name }).eq('provider_id', +b.provider_id).is('revoked_at', null);
+        if (b.session_id) q = q.eq('id', +b.session_id);
+        const { error } = await q; if (error) return json({ error: error.message }, 400);
+        await adminLog(b.session_id ? 'device signed out' : 'all devices signed out', +b.provider_id, b.session_id ? { session: +b.session_id } : null, me.name, me.id);
+        return json({ ok: true });
+      }
+      return json({ error: 'Unknown action' }, 400);
+    }
+
+    if (!(await portalOn())) return json({ error: 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف', off: true }, 503);
+
+    if (a === 'request_code') {
+      const phone = normPhone(b.phone); if (!phone) return json({ error: 'اكتب رقم موبايل صحيح (01xxxxxxxxx)' }, 400);
+      const since15 = new Date(Date.now() - 15 * 60e3).toISOString(), sinceDay = new Date(Date.now() - 864e5).toISOString(), sinceHour = new Date(Date.now() - 36e5).toISOString();
+      const [{ count: c15 }, { count: cDay }, { count: cAll }] = await Promise.all([
+        db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).eq('phone', phone).gte('requested_at', since15),
+        db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).eq('phone', phone).gte('requested_at', sinceDay),
+        db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).gte('requested_at', sinceHour)]);
+      if ((c15 || 0) >= 3 || (cDay || 0) >= 10 || (cAll || 0) >= 60) return json({ error: 'طلبات كثيرة – حاول بعد قليل' }, 429);
+      const { data: ps } = await db.from('dlv_provider').select('id').contains('phones', [phone]).eq('active', true).limit(1);
+      await db.from('dlv_portal_code').insert({ phone, provider_id: ps && ps[0] ? (ps[0] as any).id : null });
+      // the same answer for every number (nobody can test which numbers are registered)
+      return json({ ok: true, msg: 'تم تسجيل طلبك. سيرسل لك فريق ثروة لايف كود الدخول.' });
+    }
+
+    if (a === 'verify') {
+      const phone = normPhone(b.phone), code = String(b.code || '').replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
+      const bad = () => json({ error: 'الكود غير صحيح أو انتهت صلاحيته' }, 400);
+      if (!phone || code.length !== 6) return bad();
+      const { data: rows } = await db.from('dlv_portal_code').select('*').eq('phone', phone).eq('closed', false).is('used_at', null).not('code_hash', 'is', null).gt('expires_at', nowIso()).order('created_at', { ascending: false }).limit(1);
+      const r = rows && (rows[0] as any); if (!r) return bad();
+      const tries = (r.tries || 0) + 1;
+      if (r.code_hash !== await sha256(phone + ':' + code)) { await db.from('dlv_portal_code').update({ tries, closed: tries >= MAX_TRIES }).eq('id', r.id); return bad(); }
+      const { data: p } = await db.from('dlv_provider').select('*').eq('id', r.provider_id).maybeSingle();
+      await db.from('dlv_portal_code').update({ tries, used_at: nowIso(), closed: true }).eq('id', r.id);
+      if (!p || !p.active || !(p.phones || []).includes(phone)) return bad();
+      const token = 'pv_' + randHex(32);
+      const { error } = await db.from('dlv_portal_session').insert({ token_hash: await sha256(token), provider_id: p.id, phone, expires_at: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString(), agent: String(req.headers.get('user-agent') || '').slice(0, 120) });
+      if (error) return json({ error: error.message }, 500);
+      await db.from('dlv_provider').update({ last_login_at: nowIso() }).eq('id', p.id);
+      await adminLog('portal sign-in', p.id, { phone: maskPhone(phone) }, p.name);
+      return json({ ok: true, token, provider: { name: p.name, delivers: p.delivers } });
+    }
+
+    const { s, p } = await session(b.token);
+    if (a === 'me') return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, phone: maskPhone(s.phone) });
+    if (a === 'cases') {
+      const rows = await myCases(p); const appr = await approvalsFor(rows);
+      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [])) });
+    }
+    if (a === 'step') {
+      const c = await step(p, s, +b.case_id, String(b.to || ''), b.missing, b.fail_reason);
+      return json({ ok: true, case: view(c, p) });
+    }
+    if (a === 'bulk') {
+      const to = String(b.to || ''); if (!BULK_TO.includes(to)) return json({ error: 'غير متاح للتحديد المتعدد' }, 400);
+      const ids = (Array.isArray(b.case_ids) ? b.case_ids : []).map((x: unknown) => +x).filter(Boolean).slice(0, 50);
+      const out: { id: number; ok: boolean; error?: string }[] = [];
+      for (const id of ids) { try { await step(p, s, id, to, null, null); out.push({ id, ok: true }); } catch (e) { out.push({ id, ok: false, error: (e as Error).message }); } }
+      return json({ ok: true, results: out });
+    }
+    if (a === 'stats') {
+      const rows = await myCases(p); const ids = rows.map((c) => c.id);
+      const { data: ev } = ids.length ? await db.from('dlv_event').select('case_id,to_stage,at').in('case_id', ids).not('to_stage', 'is', null) : { data: [] };
+      const month = new Date().toISOString().slice(0, 7);
+      return json({ ok: true, month: stats(rows.filter((c) => String(c.cycle).slice(0, 7) === month), (ev || []) as any[], nowIso().slice(0, 10)), all: stats(rows, (ev || []) as any[], nowIso().slice(0, 10)) });
+    }
+    if (a === 'logout') { await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: 'pharmacy' }).eq('id', s.id); return json({ ok: true }); }
+    return json({ error: 'Unknown action' }, 400);
+  } catch (e) {
+    const st = (e as Error & { status?: number }).status || 500;
+    return json({ error: (e as Error).message }, st);
+  }
+});
