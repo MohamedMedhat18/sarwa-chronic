@@ -1641,9 +1641,11 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     ok(!bad.length, b + ' calls only token actions' + (bad.length ? ' (not: ' + bad.join(', ') + ')' : ''));
   }
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261212150000_outbox_close_guards.sql'), 'utf8');
-  ok(/before insert on public\.portal_outbox/.test(mig) && /portal_links where request_id = new\.request_id and ticket = new\.ticket/.test(mig) && /mcc_links where request_no = new\.request_id and ticket = new\.ticket/.test(mig), 'a portal job must be for the request linked to its ticket');
+  ok(/before insert on public\.portal_outbox/.test(mig) && /portal_links where request_id = new\.request_id and ticket_is_or_merged_into\(ticket, new\.ticket\)/.test(mig) && /mcc_links where request_no = new\.request_id and ticket_is_or_merged_into\(ticket, new\.ticket\)/.test(mig), 'a portal job must be for the request linked to its ticket (or to a ticket merged into it)');
+  ok(/type = 'merge' and t = v order by ts desc limit 1/.test(mig) && /for i in 1\.\.6 loop/.test(mig), 'merges are followed (a few levels, no endless loop)');
   ok(/'hd\/portal\/' \|\| new\.id \|\| '\/%'/.test(mig) && /new\.created_by := auth\.uid\(\)/.test(mig) && /'agent', p\.name/.test(mig), 'a portal job carries only its own files and the real sender');
   ok(/if auth\.uid\(\) is null then return new/.test(mig), 'the server is not checked by the outbox guard');
+  ok(/v_mcc := coalesce\(new\.job->>'kind', ''\) = 'mcc'/.test(mig), 'a portal job without a kind is still checked (NULL would skip both checks)');
   ok(/v_n < 2/.test(mig) && /new\.d \? '_autoClosed'/.test(mig) && /role in \('admin', 'supervisor'\)/.test(mig), 'the automatic-close marker needs 2 reminders unless a Supervisor / Admin closes');
   const app2 = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   ok(/'hd\/portal\/' \|\| new\.id/.test(mig) && /`\$\{HD\}\/portal\/\$\{id\}\/\$\{safeName\(f\.name\)\}`/.test(app2) && /const HD = 'hd';/.test(app2), 'the app uploads reply files where the guard expects them');
