@@ -1747,4 +1747,40 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if \(!sameAs && !opts\.historical && !opts\.noAck && !isAutomatedMail\(email\)\) await maybeAutoAck/.test(imp), 'no automatic acknowledgement email for such a ticket (the sender already has an open one)');
   delete globalThis.__DB;
 }
+
+// 12 Dec 2026: Chronic delivery, phase 1 – monthly cases from the PSP plans, allowed moves the same as the database, scorecard
+{
+  const F = load(app, ['pad', 'isoOf', 'pspProvKey', 'dlvMonthEnd', 'dlvNextMonth', 'dlvDefaultMonth', 'dlvKey', 'dlvGroupPlans', 'DLV_MOVES', 'DLV_ST', 'DLV_BTN', 'DLV', 'dlvFirst', 'dlvHours', 'dlvAvg', 'dlvScore']);
+  // the moves in the app = the moves in the migration
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261213090000_delivery_cases.sql'), 'utf8');
+  const dbMoves = new Set([...mig.slice(mig.indexOf('insert into public.dlv_moves'), mig.indexOf('on conflict do nothing')).matchAll(/\('([a-z_]+)', '([a-z_]+)'\)/g)].map(m => m[1] + '>' + m[2]));
+  const appMoves = new Set(Object.entries(F.DLV_MOVES).flatMap(([a, L]) => L.map(b => a + '>' + b)));
+  ok(dbMoves.size > 40 && dbMoves.size === appMoves.size && [...dbMoves].every(x => appMoves.has(x)), 'the app offers exactly the moves the database allows (' + dbMoves.size + ')');
+  const dbStages = (mig.match(/constraint dlv_case_stage check \(stage in \(([^)]+)\)/) || [])[1].match(/'([a-z_]+)'/g).map(x => x.slice(1, -1));
+  ok(dbStages.length === Object.keys(F.DLV_ST).length && dbStages.every(x => F.DLV_ST[x] && F.DLV_MOVES[x]), 'every stage of the database has a label and a moves list in the app');
+  ok(Object.values(F.DLV_MOVES).flat().every(x => F.DLV_BTN[x]), 'every move has a button label');
+  ok(F.dlvMonthEnd('2027-02') === '2027-02-28' && F.dlvMonthEnd('2028-02') === '2028-02-29' && F.dlvNextMonth('2026-12') === '2027-01', 'month end and next month');
+  ok(F.dlvDefaultMonth('2026-12-12') === '2026-12' && F.dlvDefaultMonth('2026-12-20') === '2027-01', 'from the 15th the board opens on next month (the 20–28 calls are for next month)');
+  const P = (id, member, provider, due, extra = {}) => ({ p: { id, member, member_name: 'Test ' + member, provider, medicine: 'Med ' + id, qty: 1, qty_type: 'Box', status: 'active', ...extra }, N: { due } });
+  const rows = [P(1, 'TST-1', 'Pharmacy A', '2027-01-05'), P(2, 'TST-1', 'pharmacy  a', '2027-01-20', { rx_until: '2027-02-10' }), P(3, 'TST-1', 'Pharmacy B', '2027-01-07'),
+    P(4, 'TST-2', 'Pharmacy A', '2027-02-03'), P(5, 'TST-3', 'Pharmacy A', '2026-12-28', { end_date: '2027-01-31' }), P(6, 'TST-4', 'Pharmacy A', '2027-01-10', {}), P(7, 'TST-5', 'Pharmacy A', '2027-01-10', { end_date: '2027-04-30' })];
+  rows[5].p.status = 'paused';
+  const G = F.dlvGroupPlans(rows, '2027-01');
+  const one = G.find(c => c.member === 'TST-1' && /a$/i.test(c.provider));
+  ok(G.length === 4 && one && one.items.length === 2 && one.plan_ids.join() === '1,2' && one.cycle === '2027-01-01', 'one case per member and provider (same provider written differently = one case)');
+  ok(!G.some(c => c.member === 'TST-2') && !G.some(c => c.member === 'TST-4'), 'not due in the month / not active: no case');
+  ok(G.find(c => c.member === 'TST-3').items[0].late === true && one.items.every(i => !i.late), 'a medicine already past its due date is marked');
+  ok(one.renewals.length === 1 && one.renewals[0].kind === 'rx' && G.find(c => c.member === 'TST-3').renewals[0].kind === 'approval' && !G.find(c => c.member === 'TST-5').renewals.length, 'renewals one cycle ahead: Rx / approval ending by the end of next month');
+  ok(F.dlvGroupPlans(rows, '2027-01', new Set([F.dlvKey('TST-1', 'PHARMACY A')])).length === 3, 'Prepare again: existing cases are left alone');
+  // scorecard from the history
+  F.DLV.events = new Map([[1, [{ to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { to_stage: 'received', at: '2027-01-02T10:00:00Z' }, { to_stage: 'ready', at: '2027-01-03T10:00:00Z' }, { to_stage: 'delivered', at: '2027-01-04T10:00:00Z' }]],
+    [2, [{ to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { to_stage: 'received', at: '2027-01-02T12:00:00Z' }, { to_stage: 'item_missing', at: '2027-01-03T08:00:00Z' }, { to_stage: 'ready', at: '2027-01-05T12:00:00Z' }, { to_stage: 'delivered', at: '2027-01-08T10:00:00Z' }]]]);
+  const S = F.dlvScore([{ id: 1, provider: 'Pharmacy A', slot_date: '2027-01-05', rating: 5 }, { id: 2, provider: 'pharmacy a', slot_date: '2027-01-06', rating: 2 }])[0];
+  ok(S.cases.length === 2 && S.recvH === 3 && S.onTimePct === 50 && S.missing === 1 && S.rating === 3.5 && Math.round(S.deliverH) === 98, 'scorecard: hours to receive, on time, missing items, rating');
+  const ui = grab(app, 'dlvView') + grab(app, 'dlvCaseDialog') + grab(app, 'dlvPrepareDialog');
+  ok(!/portalCall|wa_send|wa_member|SB\.rpc|outbox/.test(ui + grab(app, 'dlvDetailsDialog') + grab(app, 'dlvMissingDialog')), 'the delivery screens send nothing to a member or a provider (phase 1)');
+  ok(/if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvPrepareDialog')) && /filter\(s => s !== 'cancelled' \|\| isMgr\(\)\)/.test(grab(app, 'dlvCaseDialog')), 'only a Supervisor / Senior / Admin prepares a cycle or cancels a case');
+  ok(/B\.forEach\(b => \{ b\.disabled = true; \}\)/.test(grab(app, 'dlvCaseDialog')) && /day\.value < pspToday\(\)/.test(grab(app, 'dlvDetailsDialog')), 'buttons locked while saving; no delivery day in the past');
+  ok(/no delete policy/.test(mig) && !/for delete/.test(mig) && /security definer/.test(mig.slice(mig.indexOf('dlv_case_log()'))), 'no delete on the delivery tables; the history is written by the database only');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -524,6 +524,7 @@ tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visi
     <a href="#/contacts" data-r="contacts" data-tip="Contacts &amp; members"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/><path d="M16 4a4 4 0 0 1 0 8M22 21c0-3-2-5.5-4.5-6.5"/></svg></a>
     <a href="#/reports" data-r="reports" data-tip="Reports"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></a>
     <a href="#/psp?tab=due" data-r="psp" data-tip="PSP register"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="m8.5 8.5 7 7"/></svg><span class="cnt" id="cntPsp" hidden></span></a>
+    <a href="#/delivery" data-r="delivery" data-tip="Chronic delivery"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 4h13v12H1zM14 9h4l4 4v3h-8z"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="17.5" cy="18.5" r="2"/></svg></a>
     <a href="#/admin" data-r="admin" data-tip="Admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
   </nav>
   <div class="main">
@@ -2366,6 +2367,7 @@ function folderPane(view) {
     ifN('smodiff', 'SMO – differs from us', { icon: '⚠', tone: 'warn', title: VIEW_DEFS.smodiff.desc }),
     page('#/smo', '📊', 'SMO & savings', 'SMO cases, outcomes and estimated cost avoided'),
     el('h4', {}, 'PSP'), page('#/psp', '💊', 'PSP register', 'Monthly PSP treatments: when the next approval is due, provider follow-up on WhatsApp' + (isMgr() ? ', prices, offers and saving' : '')),
+    page('#/delivery', '🚚', 'Chronic delivery', 'One case per member each month: contact, decision, delivery details, the provider’s steps, delivery and rating'),
     el('a', { href: '#', title: 'Members whose annual limit (AML) is used up or nearly used up – for a person to decide on stopping the ID', onclick: e => { e.preventDefault(); amlReportDialog(); } }, el('span', { class: 'ico', 'aria-hidden': 'true' }, '💳'), el('span', { class: 'nm' }, 'AML – needs attention')),
     // portal (Chronic Attach): shown once the first portal request arrived
     T.some(isPortal) ? [el('h4', {}, 'Portal'),
@@ -5174,7 +5176,7 @@ function adminView(r) {
   const root = el('div', { class: 'adm' }, el('nav', { 'aria-label': 'Admin sections' }, SECS.map(([k, l]) => el('a', { href: '#/admin/' + k, class: k === sec ? 'on' : '' }, l))), panel);
   return { el: root, update: null };
 }
-const VIEWS = { tickets: ticketList, t: ticketView, dashboard, ignored: ignoredView, contacts: contactsView, reports: reportsView, admin: adminView, ph: portalHistoryView, smo: smoView, psp: pspView };
+const VIEWS = { tickets: ticketList, t: ticketView, dashboard, ignored: ignoredView, contacts: contactsView, reports: reportsView, admin: adminView, ph: portalHistoryView, smo: smoView, psp: pspView, delivery: dlvView };
 
 /* =====================================================================
    Chronic medication validation (Sarwa rules – from the Chronic Medication Review Module spec)
@@ -8829,6 +8831,297 @@ function pspExport() {
   return xlsxDownload('PSP-register', [{ name: 'Due & plans', rows: plans }, { name: 'Approvals', rows: issues }]);
 }
 
+/* ---- Chronic Delivery, phase 1 (12 Dec 2026): one Monthly Case per member and provider per month ----
+   Prepared from the PSP register by a Supervisor / Senior / Admin (Prepare cycle), then worked by the team: contact, decision,
+   delivery details, the provider's steps, delivery, rating. Every move is checked and logged by the database (dlv_case,
+   dlv_moves, dlv_event). Nothing here sends anything to a member or a provider. */
+const DLV = { month: '', cases: [], events: new Map(), at: 0, loading: null };
+let DLV_VIEW = null; const dlvRedraw = () => { if (DLV_VIEW) DLV_VIEW(); };
+// stage → [label, pill class, group]
+const DLV_ST = {
+  prepared: ['To contact', 'p-due', 'contact'], offered: ['Offered – waiting', 'p-due', 'contact'], no_reply: ['No answer', 'p-over', 'contact'], call_list: ['Call list', 'p-over', 'contact'],
+  agreed: ['Agreed – details needed', 'p-due', 'agreed'], not_needed: ['Not needed', 'p-muted', 'notneeded'],
+  details_confirmed: ['Details confirmed', 'p-ok', 'provider'], at_provider: ['At the provider', 'p-ok', 'provider'], received: ['Provider received', 'p-ok', 'provider'], preparing: ['Preparing', 'p-ok', 'provider'],
+  item_missing: ['Item missing', 'p-over', 'problem'], ready: ['Ready', 'p-ok', 'provider'], dispensed: ['Dispensed', 'p-ok', 'way'], out_for_delivery: ['Out for delivery', 'p-ok', 'way'],
+  delivered: ['Delivered', 'p-ok', 'done'], delivery_failed: ['Delivery failed', 'p-over', 'problem'], rated: ['Rated', 'p-ok', 'done'], closed: ['Closed', 'p-muted', 'closed'], cancelled: ['Cancelled', 'p-muted', 'closed']
+};
+// the allowed moves – the same list as the database (dlv_moves); the database refuses anything else anyway
+const DLV_MOVES = {
+  prepared: ['agreed', 'not_needed', 'no_reply', 'offered', 'cancelled'], offered: ['agreed', 'not_needed', 'no_reply', 'cancelled'], no_reply: ['agreed', 'not_needed', 'call_list', 'cancelled'],
+  call_list: ['agreed', 'not_needed', 'cancelled'], agreed: ['details_confirmed', 'not_needed', 'cancelled'], not_needed: ['agreed', 'closed'],
+  details_confirmed: ['at_provider', 'not_needed', 'cancelled'], at_provider: ['received', 'cancelled'], received: ['preparing', 'ready', 'item_missing', 'cancelled'],
+  preparing: ['ready', 'item_missing', 'cancelled'], item_missing: ['preparing', 'ready', 'cancelled'], ready: ['dispensed', 'cancelled'], dispensed: ['out_for_delivery', 'delivered'],
+  out_for_delivery: ['delivered', 'delivery_failed'], delivery_failed: ['details_confirmed', 'out_for_delivery', 'cancelled'], delivered: ['rated', 'closed'], rated: ['closed'], closed: [], cancelled: []
+};
+const DLV_BTN = { agreed: '✅ Agreed', not_needed: '✖ Not needed…', no_reply: '📵 No answer', offered: '💬 Offered – waiting', call_list: '☎ To the call list', details_confirmed: '📍 Delivery details…',
+  at_provider: '📤 Sent to the provider', received: '📥 Provider received', preparing: '⚙ Preparing', item_missing: '⚠ Item missing…', ready: '✅ Ready', dispensed: '💊 Dispensed (approval issued)',
+  out_for_delivery: '🚚 Out for delivery', delivered: '📦 Delivered', delivery_failed: '✖ Delivery failed…', rated: '⭐ Rating…', closed: 'Close the case', cancelled: 'Cancel the case…' };
+const DLV_REASONS = { self: 'Picks it up himself / herself', other_pharmacy: 'Prefers another pharmacy', bad_experience: 'Bad experience before', travelling: 'Travelling', not_this_month: 'Not needed this month',
+  trust: 'Does not trust the service', stopped: 'Stopped the treatment', other: 'Other' };
+const DLV_WINDOWS = ['09:00–13:00', '13:00–17:00', '17:00–21:00'];
+const DLV_RENEW = { approval: 'approval period ends – new decision', rx: 'prescription ends – new Rx', labs: 'new labs', consult: 'new consultation' };
+const dlvMonthEnd = month => { const [y, m] = month.split('-').map(Number); return isoOf(y, m - 1, new Date(y, m, 0).getDate()); };
+const dlvNextMonth = month => { const [y, m] = month.split('-').map(Number); const d = new Date(y, m, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+// the cycle shown first: from the 15th on the team works on next month's deliveries
+const dlvDefaultMonth = (today = pspToday()) => +today.slice(8, 10) >= 15 ? dlvNextMonth(today.slice(0, 7)) : today.slice(0, 7);
+const dlvKey = (member, provider) => String(member || '').trim().toUpperCase() + '|' + pspProvKey(provider);
+// the cases of a cycle from the PSP plans: every active plan due by the end of the month, one case per member and provider,
+// with the renewals that fall due by the end of the NEXT month (one cycle ahead). Pure: rows = [{ p, N }] (N = pspNext(p)).
+function dlvGroupPlans(rows, month, have = new Set()) {
+  const end = dlvMonthEnd(month), ahead = dlvMonthEnd(dlvNextMonth(month)), start = month + '-01'; const by = new Map();
+  for (const { p, N } of rows) {
+    if (p.status !== 'active' || !N || !N.due || N.due > end || !p.member) continue;
+    const k = dlvKey(p.member, p.provider); if (have.has(k)) continue;
+    if (!by.has(k)) by.set(k, { cycle: start, member: String(p.member).trim(), member_name: p.member_name || null, holder: p.holder || null, mobile: p.mobile || null, provider: String(p.provider || '').trim(), plan_ids: [], items: [], renewals: [] });
+    const c = by.get(k); c.plan_ids.push(p.id); if (!c.mobile && p.mobile) c.mobile = p.mobile; if (!c.member_name && p.member_name) c.member_name = p.member_name;
+    c.items.push({ plan_id: p.id, medicine: p.medicine, qty: p.qty ?? null, qty_type: p.qty_type || '', due: N.due, late: N.due < start });
+    if (p.end_date && p.end_date <= ahead) c.renewals.push({ kind: 'approval', medicine: p.medicine, by: p.end_date });
+    if (p.rx_until && p.rx_until <= ahead) c.renewals.push({ kind: 'rx', medicine: p.medicine, by: p.rx_until });
+  }
+  return [...by.values()].sort((a, b) => a.member.localeCompare(b.member));
+}
+// when a case first reached a stage (from its history)
+function dlvFirst(c, stage) { const E = DLV.events.get(c.id) || []; const e = E.find(x => x.to_stage === stage); return e ? e.at : null; }
+const dlvHours = (a, b) => a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 36e5) : null;
+const dlvAvg = L => { const v = L.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+const dlvH = h => h == null ? '—' : h < 48 ? Math.round(h) + ' h' : (h / 24).toFixed(1) + ' days';
+// provider scorecard for a list of cases (times from the history)
+function dlvScore(cases) {
+  const by = new Map();
+  for (const c of cases) {
+    const k = pspProvKey(c.provider) || '—'; if (!by.has(k)) by.set(k, { name: c.provider || '—', cases: [], recv: [], prep: [], deliver: [], onTime: 0, late: 0, missing: 0, failed: 0, ratings: [] }); const s = by.get(k); s.cases.push(c);
+    const sent = dlvFirst(c, 'at_provider'), rec = dlvFirst(c, 'received'), ready = dlvFirst(c, 'ready'), del = dlvFirst(c, 'delivered');
+    if (sent) { s.recv.push(dlvHours(sent, rec)); s.prep.push(dlvHours(rec || sent, ready)); s.deliver.push(dlvHours(sent, del)); }
+    if (del && c.slot_date) { if (del.slice(0, 10) <= c.slot_date) s.onTime++; else s.late++; }
+    if (dlvFirst(c, 'item_missing')) s.missing++; if (dlvFirst(c, 'delivery_failed')) s.failed++; if (c.rating) s.ratings.push(+c.rating);
+  }
+  return [...by.values()].map(s => ({ ...s, sentN: s.cases.filter(c => dlvFirst(c, 'at_provider')).length, recvH: dlvAvg(s.recv), prepH: dlvAvg(s.prep), deliverH: dlvAvg(s.deliver),
+    onTimePct: s.onTime + s.late ? Math.round(s.onTime / (s.onTime + s.late) * 100) : null, rating: dlvAvg(s.ratings) })).sort((a, b) => b.cases.length - a.cases.length);
+}
+async function dlvLoadEvents(ids) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100); const got = [];
+    for (let from = 0; ; from += 1000) { const { data, error } = await SB.from('dlv_event').select('*').in('case_id', part).order('id').range(from, from + 999); if (error) throw new Error('dlv_event: ' + error.message); got.push(...data); if (data.length < 1000) break; }
+    for (const id of part) DLV.events.set(id, []); for (const e of got) DLV.events.get(e.case_id).push(e);
+  }
+}
+async function dlvLoad(month, force) {
+  if (!force && DLV.month === month && DLV.at && Date.now() - DLV.at < 60000) return DLV;
+  if (DLV.loading) return DLV.loading;
+  DLV.loading = (async () => {
+    const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', month + '-01').order('id').range(from, from + 999); if (error) throw new Error('dlv_case: ' + error.message); out.push(...data); if (data.length < 1000) break; }
+    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); DLV.cases = out; DLV.month = month; DLV.at = Date.now(); return DLV;
+  })().finally(() => { DLV.loading = null; });
+  return DLV.loading;
+}
+// one change of a case: the database checks it (allowed move, required details) and writes the history
+async function dlvSave(c, patch) {
+  const { data, error } = await SB.from('dlv_case').update(patch).eq('id', c.id).select('*').single();
+  if (error) throw new Error(error.message); Object.assign(c, data); await dlvLoadEvents([c.id]); dlvRedraw(); return c;
+}
+const dlvPill = c => el('span', { class: 'pill ' + (DLV_ST[c.stage] || ['', 'p-muted'])[1] }, (DLV_ST[c.stage] || [c.stage])[0]);
+const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' + c.slot_window : '') + (c.destination ? ' · ' + (c.destination === 'home' ? 'home' : 'work') : '') : '—';
+
+function dlvView(r) {
+  const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
+  const tabs = [['board', '🗂 Cases'], ['calls', '☎ To contact'], ['providers', '🏥 Providers'], ['reasons', '✖ Not needed']];
+  let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'board'; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
+  let q = '', group = r.params.get('g') || 'all', prov = '', mine = false;
+  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
+  const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
+  const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider…', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
+  const match = c => !q.trim() || [c.member, c.member_name, c.provider, c.holder, c.mobile, c.agent, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(q.trim().toLowerCase());
+  const GROUPS = { all: ['All', () => true], contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreed: ['Details needed', c => c.stage === 'agreed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
+    problem: ['Problems', c => DLV_ST[c.stage][2] === 'problem'], way: ['On the way', c => DLV_ST[c.stage][2] === 'way'], done: ['Delivered', c => !!dlvFirst(c, 'delivered')], notneeded: ['Not needed', c => c.decision === 'not_needed'],
+    renew: ['Renewal due', c => (c.renewals || []).length > 0], closed: ['Closed / cancelled', c => DLV_ST[c.stage][2] === 'closed'] };
+  function draw() {
+    const all = DLV.cases; const L = all.filter(c => match(c) && (!prov || pspProvKey(c.provider) === prov) && (!mine || c.agent === me()));
+    const n = k => all.filter(GROUPS[k][1]).length; const rated = all.filter(c => c.rating); const avg = dlvAvg(rated.map(c => +c.rating));
+    const agreedN = all.filter(c => c.decision === 'agreed').length, decided = all.filter(c => c.decision).length;
+    const go = g => { tab = 'board'; group = g; draw(); };
+    const kpis = el('div', { class: 'pspx-kpis' },
+      pspxKpi('Cases', all.length, new Set(all.map(c => c.member)).size + ' member(s) · ' + dmyMonth(month), '', '🗂', () => go('all')),
+      pspxKpi('To contact', n('contact'), all.filter(c => c.stage === 'no_reply' || c.stage === 'call_list').length + ' without an answer', n('contact') ? 'warn' : 'good', '☎', () => { tab = 'calls'; draw(); }),
+      pspxKpi('Agreed', agreedN, decided ? Math.round(agreedN / decided * 100) + '% of the answers · ' + n('agreed') + ' need details' : 'no answers yet', '', '✅', () => go('agreed')),
+      pspxKpi('Not needed', n('notneeded'), 'reasons in "Not needed"', '', '✖', () => { tab = 'reasons'; draw(); }),
+      pspxKpi('With the provider', n('provider'), all.filter(c => c.stage === 'ready').length + ' ready', '', '🏥', () => go('provider')),
+      pspxKpi('Problems', n('problem'), 'item missing / delivery failed', n('problem') ? 'bad' : 'good', '⚠', () => go('problem')),
+      pspxKpi('Delivered', n('done'), n('way') + ' on the way', '', '📦', () => go('done')),
+      pspxKpi('Member rating', avg != null ? avg.toFixed(1) + ' ★' : '—', rated.length + ' rating(s) · ' + rated.filter(c => c.rating <= 3).length + ' of 3 or less', rated.some(c => c.rating <= 3) ? 'warn' : '', '⭐', () => go('done')));
+    const provs = [...new Map(all.map(c => [pspProvKey(c.provider), c.provider || '—'])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    const bar = el('div', { class: 'pspx-tbar' }, search,
+      el('select', { onchange: e => { prov = e.target.value; draw(); } }, opt('', 'All providers', prov), provs.map(([k, v]) => opt(k, v, prov))),
+      el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', checked: mine, onchange: e => { mine = e.target.checked; draw(); } }), 'Mine only'));
+    let content;
+    if (tab === 'board') {
+      const key = GROUPS[group] ? group : 'all'; const list = L.filter(GROUPS[key][1]).sort((a, b) => String(a.slot_date || '9').localeCompare(String(b.slot_date || '9')) || String(a.member_name || a.member).localeCompare(String(b.member_name || b.member)));
+      content = [el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Stage' }, Object.entries(GROUPS).map(([k, [l]]) => el('button', { type: 'button', class: k === key ? 'on' : '', onclick: () => { group = k; draw(); } }, l, el('span', { class: 'pspx-n' }, all.filter(GROUPS[k][1]).length)))),
+        dlvTable(list, all.length ? 'Nothing in this group.' : 'No cases for ' + dmyMonth(month) + ' yet.' + (mgr ? ' Press “Prepare cycle” to create them from the PSP register.' : ' A Supervisor prepares them.'))];
+    } else if (tab === 'calls') {
+      const list = L.filter(c => DLV_ST[c.stage][2] === 'contact').sort((a, b) => (a.attempts - b.attempts) || String(a.last_attempt_at || '').localeCompare(String(b.last_attempt_at || '')));
+      content = [el('div', { class: 'pspx-pbox info' }, 'Members to contact for ' + dmyMonth(month) + ': the ones never tried first, then the oldest attempt. Each “No answer” is counted; after 3 move the case to the call list.'), dlvTable(list, 'Nobody left to contact. 👍')];
+    } else if (tab === 'providers') {
+      const S = dlvScore(L.filter(c => c.decision === 'agreed'));
+      content = [el('div', { class: 'pspx-pbox info' }, 'From the case history of ' + dmyMonth(month) + ': hours from “sent to the provider” to received, from received to ready, and from sent to delivered; on time = delivered on or before the agreed day.'),
+        pspT(['Provider', ['Cases', 'num'], ['Sent', 'num'], ['To receive', 'num'], ['To prepare', 'num'], ['To deliver', 'num'], ['On time', 'num'], ['Item missing', 'num'], ['Failed', 'num'], ['Rating', 'num']],
+          S.map(s => el('tr', {}, el('td', { dir: 'auto' }, s.name), el('td', { class: 'num' }, s.cases.length), el('td', { class: 'num' }, s.sentN), el('td', { class: 'num' }, dlvH(s.recvH)), el('td', { class: 'num' }, dlvH(s.prepH)),
+            el('td', { class: 'num' }, dlvH(s.deliverH)), el('td', { class: 'num' }, s.onTimePct == null ? '—' : s.onTimePct + '%'), el('td', { class: 'num' }, s.missing), el('td', { class: 'num' }, s.failed), el('td', { class: 'num' }, s.rating == null ? '—' : s.rating.toFixed(1) + ' ★'))),
+          'No agreed cases yet.')];
+    } else {
+      const nn = L.filter(c => c.decision === 'not_needed' || dlvFirst(c, 'not_needed')); const back = nn.filter(c => c.decision === 'agreed');
+      const cnt = new Map(); for (const c of nn) { const k = c.not_needed_reason || 'other'; cnt.set(k, (cnt.get(k) || 0) + 1); }
+      content = [el('div', { class: 'pspx-pbox info' }, nn.length + ' member(s) said “not needed” in ' + dmyMonth(month) + (back.length ? '; ' + back.length + ' of them changed their mind and agreed' : '') + '. The reason decides what to offer next month.'),
+        pspT(['Reason', ['Members', 'num']], [...cnt.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => el('tr', {}, el('td', {}, DLV_REASONS[k] || k), el('td', { class: 'num' }, v))), 'Nobody said not needed.'),
+        dlvTable(nn, '')];
+    }
+    body.replaceChildren(kpis, el('div', { class: 'pspx-seg', role: 'tablist', style: 'margin:4px 0 8px' }, tabs.map(([k, l]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l))), bar, ...[content].flat());
+  }
+  async function load() {
+    body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
+    try { await dlvLoad(month, true); draw(); } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the cases: ' + x.message)); }
+  }
+  DLV_VIEW = draw;
+  root.append(el('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' },
+    el('div', {}, el('h2', { style: 'margin:0' }, '🚚 Chronic delivery'), el('div', { class: 'small muted' }, 'One case per member and provider each month: contact, decision, delivery details, the provider’s steps, delivery and rating – every step with its time and person.')),
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('label', { class: 'row', style: 'gap:6px' }, 'Month ', mIn),
+      mgr ? el('button', { class: 'btn primary', type: 'button', onclick: () => dlvPrepareDialog(month, load) }, '＋ Prepare cycle') : null,
+      el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
+      el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), body);
+  load();
+  return root;
+}
+const dmyMonth = month => new Date(month + '-01T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+function dlvTable(list, empty) {
+  return pspT(['Member', 'Medicines', 'Provider', 'Stage', 'Delivery', 'Agent'], list.map(c => el('tr', pspClick({ class: DLV_ST[c.stage][2] === 'problem' ? 'alarm' : '' }, () => dlvCaseDialog(c)),
+    el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, c.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, c.member), (c.renewals || []).length ? el('div', { class: 'pspx-flag warn' }, '⚠ ' + c.renewals.map(x => DLV_RENEW[x.kind] || x.kind).filter((v, i, a) => a.indexOf(v) === i).join(' · ')) : null),
+    el('td', { dir: 'auto' }, (c.items || []).map(i => el('div', { class: 'pspx-sub pspx-clamp', title: i.medicine }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.late ? ' ⛔' : '')))),
+    el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp' }, pspProv(c.provider) || c.provider || '—')),
+    el('td', {}, dlvPill(c), el('div', { class: 'pspx-sub' }, 'since ' + fmtDate(c.stage_at)), c.attempts ? el('div', { class: 'pspx-sub' }, c.attempts + ' attempt(s) without answer') : null),
+    el('td', {}, el('div', { class: 'small' }, dlvWhere(c))),
+    el('td', {}, c.agent || el('span', { class: 'muted small' }, '—')))), empty);
+}
+function dlvRows(cases) {
+  return cases.map(c => ({ 'Cycle': c.cycle.slice(0, 7), 'Card': c.member, 'Member': c.member_name || '', 'Mobile': c.mobile || '', 'Provider': c.provider || '', 'Medicines': (c.items || []).map(i => i.medicine).join(' | '),
+    'Stage': (DLV_ST[c.stage] || [c.stage])[0], 'Decision': c.decision || '', 'Not needed – reason': c.decision === 'not_needed' ? DLV_REASONS[c.not_needed_reason] || c.not_needed_reason || '' : '',
+    'Attempts': c.attempts, 'Place': c.destination || '', 'Address': c.address || '', 'Map': c.map_link || '', 'Area': c.area || '', 'Day': c.slot_date ? pspD(c.slot_date) : '', 'Window': c.slot_window || '',
+    'Sent to provider': dlvFirst(c, 'at_provider') ? new Date(dlvFirst(c, 'at_provider')) : '', 'Ready': dlvFirst(c, 'ready') ? new Date(dlvFirst(c, 'ready')) : '', 'Delivered': dlvFirst(c, 'delivered') ? new Date(dlvFirst(c, 'delivered')) : '',
+    'Item missing': dlvFirst(c, 'item_missing') ? 'yes' : '', 'Rating': c.rating || '', 'Rating note': c.rating_note || '', 'Renewals': (c.renewals || []).map(x => (DLV_RENEW[x.kind] || x.kind) + ' ' + (x.by ? dmy(x.by) : '')).join(' | '),
+    'Agent': c.agent || '', 'Ticket': c.ticket || '', 'Note': c.note || '' }));
+}
+// Prepare cycle: a preview first, nothing is created before the confirmation; cases that already exist are left alone
+async function dlvPrepareDialog(month, done) {
+  if (!isMgr()) return toast('Only a Supervisor / Senior / Admin prepares a cycle');
+  let rows; try { await pspLoad(true); await dlvLoad(month, true); const today = pspToday(); rows = dlvGroupPlans(PSP.plans.map(p => ({ p, N: pspNext(p, today) })), month, new Set(DLV.cases.map(c => dlvKey(c.member, c.provider)))); }
+  catch (x) { return toast(x.message); }
+  const late = rows.filter(c => c.items.some(i => i.late)).length, ren = rows.filter(c => c.renewals.length).length;
+  openDialog('Prepare ' + dmyMonth(month), [
+    el('p', { style: 'margin:0' }, rows.length ? [el('b', {}, rows.length), ' new case(s) for ', el('b', {}, new Set(rows.map(c => c.member)).size), ' member(s): every active PSP plan due by ', dmy(dlvMonthEnd(month)), ', one case per member and provider.'] : 'Nothing new: every plan due this month already has its case.'),
+    rows.length ? el('p', { class: 'small muted' }, (DLV.cases.length ? DLV.cases.length + ' case(s) of this month already exist and are not touched. ' : '') + (late ? late + ' case(s) include a medicine already past its due date (⛔). ' : '') + (ren ? ren + ' case(s) have a renewal due by the end of next month.' : '') + ' Nothing is sent to anyone.') : null,
+    rows.length ? el('div', { style: 'max-height:300px;overflow:auto' }, pspT(['Member', 'Medicines', 'Provider'], rows.slice(0, 200).map(c => el('tr', {}, el('td', { dir: 'auto' }, (c.member_name || '—') + ' · ' + c.member), el('td', { dir: 'auto' }, c.items.map(i => i.medicine).join(' · ')), el('td', { dir: 'auto' }, pspProv(c.provider) || c.provider || '—'))))) : null],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), rows.length ? el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      e.target.disabled = true; let made = 0; const errs = [];
+      for (let i = 0; i < rows.length; i += 100) {
+        const part = rows.slice(i, i + 100); const { error } = await SB.from('dlv_case').insert(part);
+        if (!error) { made += part.length; continue; }
+        for (const c of part) { const { error: e1 } = await SB.from('dlv_case').insert(c); if (e1) { if (!/dlv_case_one|duplicate/.test(e1.message)) errs.push(c.member + ': ' + e1.message); } else made++; }
+      }
+      closeDialog(); toast(made + ' case(s) prepared' + (errs.length ? ' – ' + errs.length + ' not: ' + errs[0] : '')); done();
+    } }, 'Prepare ' + rows.length + ' case(s)') : null], 'min(760px, calc(100vw - 24px))');
+}
+function dlvCaseDialog(c) {
+  const reopen = () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); };
+  // the buttons are locked while a change is saved (a double click is not a second "No answer")
+  const act = async (patch, okMsg) => { const B = [...document.querySelectorAll('#dlg button')]; B.forEach(b => { b.disabled = true; });
+    try { await dlvSave(c, patch); toast(okMsg || 'Saved'); reopen(); } catch (x) { B.forEach(b => { b.disabled = false; }); toast('Not saved: ' + x.message); } };
+  const moves = (DLV_MOVES[c.stage] || []).filter(s => s !== 'cancelled' || isMgr());
+  const btn = s => el('button', { class: 'btn sm' + (['agreed', 'ready', 'delivered', 'at_provider', 'received', 'dispensed', 'details_confirmed'].includes(s) ? ' primary' : ''), type: 'button', onclick: () => {
+    if (s === 'not_needed') return dlvReasonDialog(c, reopen);
+    if (s === 'details_confirmed') return dlvDetailsDialog(c, reopen);
+    if (s === 'item_missing') return dlvMissingDialog(c, reopen);
+    if (s === 'delivery_failed' || s === 'cancelled') return dlvTextDialog(c, s, reopen);
+    if (s === 'rated') return dlvRateDialog(c, reopen);
+    act({ stage: s }, (DLV_ST[s] || [s])[0]);
+  } }, c.stage === 'not_needed' && s === 'agreed' ? '↩ Changed mind – agreed' : DLV_BTN[s] || s);
+  const E = (DLV.events.get(c.id) || []).slice().reverse();
+  const issues = (PSP.issues || []).filter(i => (c.plan_ids || []).includes(i.plan_id) && String(i.issue_date).slice(0, 7) === c.cycle.slice(0, 7));
+  const note = el('textarea', { rows: 2, style: 'width:100%', placeholder: 'Note for the team (kept on the case)' }, c.note || '');
+  const ticket = el('input', { type: 'text', value: c.ticket || '', placeholder: 'CHR-000123', style: 'width:130px' });
+  const change = (k, v) => { const ch = Array.isArray(v) ? v : [null, v]; return k + ': ' + [ch[0], ch[1]].map(x => x == null || x === '' ? '—' : typeof x === 'object' ? JSON.stringify(x).slice(0, 60) : String(x)).join(' → '); };
+  openDialog((c.member_name || c.member) + ' · ' + dmyMonth(c.cycle.slice(0, 7)), [
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, dlvPill(c), el('span', { class: 'small muted' }, 'since ' + fmtDate(c.stage_at)),
+      el('span', { class: 'small' }, 'Agent: ', el('b', {}, c.agent || '—')), c.agent !== me() && !['closed', 'cancelled'].includes(c.stage) ? el('button', { class: 'btn sm', type: 'button', onclick: () => act({ agent: me() }, 'The case is yours') }, 'Take it') : null),
+    el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider),
+      pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')), c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
+      pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? (DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
+      pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
+    el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : '')))),
+    (c.missing || []).length ? el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'Item missing'), (c.missing || []).map(m => el('div', { dir: 'auto' }, m.medicine + (m.alternatives ? ' – alternatives: ' + m.alternatives : '') + (m.choice ? ' – member chose: ' + m.choice : '')))) : null,
+    (c.renewals || []).length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'Renewal needed (tell the member)'), c.renewals.map(x => el('div', { dir: 'auto' }, (DLV_RENEW[x.kind] || x.kind) + ' – ' + x.medicine + (x.by ? ' by ' + dmy(x.by) : '')))) : null,
+    issues.length ? el('div', { class: 'small', style: 'margin:6px 0' }, 'Approvals this month: ', issues.map(i => i.approval_no + ' (' + dmy(i.issue_date) + ')').join(' · ')) : null,
+    moves.length ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:10px 0' }, moves.map(btn), ['details_confirmed', 'at_provider'].includes(c.stage) ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvDetailsDialog(c, reopen) }, '✎ Edit delivery details') : null) : el('p', { class: 'small muted' }, 'This case is ' + (DLV_ST[c.stage] || [c.stage])[0].toLowerCase() + '.'),
+    el('label', {}, 'Note', note), el('div', { class: 'row', style: 'gap:6px;align-items:center;margin-top:4px' }, el('span', { class: 'small' }, 'Ticket'), ticket, c.ticket ? el('a', { href: '#/t/' + c.ticket, onclick: closeDialog }, 'open') : null,
+      el('button', { class: 'btn sm', type: 'button', onclick: () => { const t = ticket.value.trim().toUpperCase(); if (t && !/^CHR-\d{6}$/.test(t)) return toast('Ticket number like CHR-000123'); act({ note: note.value.trim() || null, ticket: t || null }); } }, 'Save note')),
+    el('h4', { style: 'margin:12px 0 4px' }, 'History'),
+    el('div', { style: 'max-height:220px;overflow:auto' }, E.length ? E.map(e => el('div', { class: 'small', style: 'padding:3px 0;border-bottom:1px solid var(--line)' }, el('b', {}, fmtDate(e.at)), ' · ', e.actor_name || '—', ' · ',
+      e.to_stage ? (e.from_stage ? (DLV_ST[e.from_stage] || [e.from_stage])[0] + ' → ' : 'created: ') + (DLV_ST[e.to_stage] || [e.to_stage])[0] : '',
+      e.changes && e.from_stage ? el('div', { class: 'muted', dir: 'auto' }, Object.entries(e.changes).filter(([k, v]) => k !== 'stage' && !(Array.isArray(v) && v.every(x => x == null || x === ''))).map(([k, v]) => change(k, v)).join(' · ')) : null)) : el('p', { class: 'small muted' }, 'No history yet.'))
+  ], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(720px, calc(100vw - 24px))');
+}
+function dlvReasonDialog(c, back) {
+  const why = el('select', {}, opt('', 'Choose the reason…', ''), Object.entries(DLV_REASONS).map(([k, v]) => opt(k, v, c.not_needed_reason || ''))); const more = el('input', { type: 'text', placeholder: 'More detail (optional)', value: c.not_needed_note || '' });
+  openDialog('Not needed', [el('label', {}, 'Reason', why), el('label', {}, 'Detail', more), el('p', { class: 'small muted' }, 'The reason decides what we offer next month (a bad experience also needs a ticket).')],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      if (!why.value) return toast('Choose the reason'); try { await dlvSave(c, { stage: 'not_needed', not_needed_reason: why.value, not_needed_note: more.value.trim() || null }); toast('Saved: not needed'); back(); } catch (x) { toast('Not saved: ' + x.message); } } }, 'Save')]);
+}
+async function dlvDetailsDialog(c, back) {
+  // last month's details of this member are offered (one tap: "same as last month")
+  let prev = null; try { const { data } = await SB.from('dlv_case').select('destination,address,map_link,area,slot_window,receiver,receiver_phone,cycle').eq('member', c.member).lt('cycle', c.cycle).not('destination', 'is', null).order('cycle', { ascending: false }).limit(1); prev = (data || [])[0] || null; } catch { }
+  const firstDue = (c.items || []).map(i => i.due).filter(Boolean).sort()[0] || '';
+  const dest = el('select', {}, opt('home', 'Home', c.destination || 'home'), opt('work', 'Work', c.destination || 'home'));
+  const addr = el('textarea', { rows: 2, style: 'width:100%', dir: 'auto' }, c.address || ''); const map = el('input', { type: 'url', value: c.map_link || '', placeholder: 'https://maps.google.com/…' }); const area = el('input', { type: 'text', value: c.area || '', dir: 'auto' });
+  // the suggested day: the first due date in the month, never before today
+  const today = pspToday(), sugg = firstDue && firstDue.slice(0, 7) === c.cycle.slice(0, 7) ? firstDue : c.cycle;
+  const day = el('input', { type: 'date', min: c.slot_date && c.slot_date < today ? c.slot_date : today, value: c.slot_date || (sugg < today ? today : sugg) });
+  const win = el('select', {}, DLV_WINDOWS.map(w => opt(w, w, c.slot_window || DLV_WINDOWS[0])), c.slot_window && !DLV_WINDOWS.includes(c.slot_window) ? opt(c.slot_window, c.slot_window, c.slot_window) : null);
+  const rec = el('input', { type: 'text', value: c.receiver || '', dir: 'auto', placeholder: 'The member, or who receives it' }); const recPh = el('input', { type: 'tel', value: c.receiver_phone || '' });
+  const fill = p => { dest.value = p.destination || 'home'; addr.value = p.address || ''; map.value = p.map_link || ''; area.value = p.area || ''; if (p.slot_window) { if (![...win.options].some(o => o.value === p.slot_window)) win.append(opt(p.slot_window)); win.value = p.slot_window; } rec.value = p.receiver || ''; recPh.value = p.receiver_phone || ''; };
+  openDialog('Delivery details', [
+    prev && !c.address ? el('div', { class: 'pspx-pbox ok' }, 'Last time (' + dmyMonth(prev.cycle.slice(0, 7)) + '): ' + (prev.destination === 'work' ? 'work' : 'home') + ' · ' + (prev.address || prev.map_link || '') + ' · ' + (prev.slot_window || ''), el('button', { class: 'btn sm', type: 'button', onclick: () => fill(prev) }, 'Same as last month')) : null,
+    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', {}, 'Place', dest), el('label', {}, 'Day', day), el('label', {}, 'Time window', win)),
+    el('label', {}, 'Address', addr), el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', { style: 'flex:2' }, 'Map link (location pin)', map), el('label', { style: 'flex:1' }, 'Area', area)),
+    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', { style: 'flex:2' }, 'Receiver', rec), el('label', { style: 'flex:1' }, 'Receiver phone', recPh))],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      if (!addr.value.trim() && !map.value.trim()) return toast('Write the address or paste the map link'); if (!day.value) return toast('Choose the day');
+      if (day.value < pspToday() && day.value !== c.slot_date) return toast('The delivery day is in the past – choose today or later');
+      if (map.value.trim() && !/^https?:\/\//i.test(map.value.trim())) return toast('The map link starts with https://');
+      const patch = { destination: dest.value, address: addr.value.trim() || null, map_link: map.value.trim() || null, area: area.value.trim() || null, slot_date: day.value, slot_window: win.value, receiver: rec.value.trim() || null, receiver_phone: recPh.value.trim() || null };
+      if (['agreed', 'delivery_failed'].includes(c.stage)) patch.stage = 'details_confirmed';
+      try { await dlvSave(c, patch); toast('Delivery details saved'); back(); } catch (x) { toast('Not saved: ' + x.message); } } }, 'Save details')], 'min(640px, calc(100vw - 24px))');
+}
+function dlvMissingDialog(c, back) {
+  const CH = ['', 'Alternative with the same active ingredient', 'Wait until it is available', 'Send what is available now', 'Not decided yet'];
+  const rows = (c.items || []).map(i => { const old = (c.missing || []).find(m => m.medicine === i.medicine) || {}; return { i, on: el('input', { type: 'checkbox', checked: !!old.medicine }), alt: el('input', { type: 'text', value: old.alternatives || '', placeholder: 'Alternatives the provider has', dir: 'auto' }), ch: el('select', {}, CH.map(x => opt(x, x || 'Member’s choice…', old.choice || ''))) }; });
+  openDialog('Item missing', [el('p', { class: 'small muted', style: 'margin:0' }, 'Tick the missing medicine(s). Tell the member the same day; a substitute needs our medical team’s OK.'),
+    ...rows.map(r => el('div', { style: 'border:1px solid var(--line);border-radius:8px;padding:8px;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, r.on, el('b', { dir: 'auto' }, r.i.medicine)), r.alt, r.ch))],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      const missing = rows.filter(r => r.on.checked).map(r => ({ medicine: r.i.medicine, alternatives: r.alt.value.trim(), choice: r.ch.value }));
+      if (!missing.length) return toast('Tick the missing medicine');
+      try { await dlvSave(c, { missing, ...(c.stage === 'item_missing' ? {} : { stage: 'item_missing' }) }); toast('Item missing saved'); back(); } catch (x) { toast('Not saved: ' + x.message); } } }, 'Save')], 'min(600px, calc(100vw - 24px))');
+}
+function dlvTextDialog(c, stage, back) {
+  const t = el('textarea', { rows: 3, style: 'width:100%', dir: 'auto', placeholder: stage === 'cancelled' ? 'Why is the case cancelled?' : 'Why did the delivery fail? (not at home, wrong address…)' });
+  openDialog(stage === 'cancelled' ? 'Cancel the case' : 'Delivery failed', [t, stage === 'delivery_failed' ? el('p', { class: 'small muted' }, 'Then agree a new time with the member (Delivery details) or send it out again.') : el('p', { class: 'small muted' }, 'A cancelled case cannot be changed any more.')],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      if (!t.value.trim()) return toast('Write the reason');
+      try { await dlvSave(c, { stage, ...(stage === 'cancelled' ? { cancel_reason: t.value.trim() } : { fail_reason: t.value.trim() }) }); toast('Saved'); back(); } catch (x) { toast('Not saved: ' + x.message); } } }, 'Save')]);
+}
+function dlvRateDialog(c, back) {
+  let v = 0; const stars = el('div', { class: 'row', style: 'gap:4px' }); const note = el('input', { type: 'text', placeholder: 'What the member said (optional)', dir: 'auto' });
+  const paint = () => stars.replaceChildren(...[1, 2, 3, 4, 5].map(n => el('button', { class: 'btn sm' + (n <= v ? ' primary' : ''), type: 'button', onclick: () => { v = n; paint(); } }, n + ' ★'))); paint();
+  openDialog('Member rating', [stars, note, el('p', { class: 'small muted' }, '3 or less: open a ticket so a person follows it up.')],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      if (!v) return toast('Choose 1 to 5'); try { await dlvSave(c, { stage: 'rated', rating: v, rating_note: note.value.trim() || null }); toast('Rating saved'); back(); } catch (x) { toast('Not saved: ' + x.message); } } }, 'Save')]);
+}
 let PSP_VIEW = null; const pspRedraw = () => { if (PSP_VIEW) PSP_VIEW(); };
 function pspView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = pspMoneyOk();
@@ -10731,7 +11024,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-12d';
+const APP_VERSION = '2026-12-12e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
