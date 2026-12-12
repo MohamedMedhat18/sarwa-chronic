@@ -1529,7 +1529,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/d\.close\(\); onPick\(fill\(x\.html\), x\)/.test(pk) && /fillPlaceholders\(h, t\)/.test(pk) && !/queueReply|queuePortal|emit\(/.test(pk), 'picker: only inserts into the editor – never sends anything');
   ok(/\{ once: true \}\);   \/\/ #dlg2 is shared/.test(pk) && /norm = s =>/.test(pk), 'picker: Arabic search ignores alef/taa-marbuta forms; the shared dialog is cleaned up on close');
   ok(/save\('canned', list\.map\(c => \(\{ title: c\.title, cat: c\.cat \|\| 'team', lang: c\.lang \|\| '', html: sanitize\(c\.html\) \}\)\)\)/.test(app), 'settings: team templates keep their topic and language (saved through the audited settings save)');
-  ok(/const APP_VERSION = '2026-12-10a';/.test(app), 'version 2026-12-10a');
+  ok(/const APP_VERSION = '2026-12-(1[0-9]|[23][0-9])[a-z]';/.test(app), 'version 2026-12-10a or later');
 }
 
 // ---- 10 Dec 2026: "portal page 168 did not open" – the portal session's last minutes, not a changed page (full run: tests/portal-session-e2e.mjs) ----
