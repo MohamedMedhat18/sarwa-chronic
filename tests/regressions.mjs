@@ -1781,6 +1781,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/portalCall|wa_send|wa_member|SB\.rpc|outbox/.test(ui + grab(app, 'dlvDetailsDialog') + grab(app, 'dlvMissingDialog')), 'the delivery screens send nothing to a member or a provider (phase 1)');
   ok(/if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvPrepareDialog')) && /filter\(s => s !== 'cancelled' \|\| isMgr\(\)\)/.test(grab(app, 'dlvCaseDialog')), 'only a Supervisor / Senior / Admin prepares a cycle or cancels a case');
   ok(/B\.forEach\(b => \{ b\.disabled = true; \}\)/.test(grab(app, 'dlvCaseDialog')) && /day\.value < pspToday\(\)/.test(grab(app, 'dlvDetailsDialog')), 'buttons locked while saving; no delivery day in the past');
+  // the page returns { el, update } like pspView / smoView – a bare element left the page blank in the app (12 Dec 2026)
+  ok(/\n  return \{ el: root, update: /.test(grab(app, 'dlvView')) && /\n  return \{ el: root, update: /.test(grab(app, 'pspView')) && /delivery: dlvView/.test(app), 'the Delivery page returns the app\'s page shape { el, update }');
   ok(/no delete policy/.test(mig) && !/for delete/.test(mig) && /security definer/.test(mig.slice(mig.indexOf('dlv_case_log()'))), 'no delete on the delivery tables; the history is written by the database only');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

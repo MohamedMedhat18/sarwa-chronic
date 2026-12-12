@@ -8988,7 +8988,7 @@ function dlvView(r) {
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
       el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), body);
   load();
-  return root;
+  return { el: root, update: () => { } };   // the app's page shape (render() puts .el on the screen)
 }
 const dmyMonth = month => new Date(month + '-01T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 function dlvTable(list, empty) {
@@ -11024,7 +11024,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-12e';
+const APP_VERSION = '2026-12-12f';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
