@@ -54,6 +54,7 @@ Chrome on the Outlook PC (signed in to the portal)  <--  bridge.mjs  -->  Supaba
 | Our own replies are not "staff changes" | Each confirmed entry id is kept in `submitted.json` and sent to Sarwa Chronic. |
 | Kill switch | Settings > Portal = Off -> `bridge_config.active=false` -> the bridge idles. |
 | Login problems | Captcha / second factor / failed sign-in -> stop, health alert to admins, no retry loop. |
+| Portal session ending (5 h) | Signs in again by itself after 4 h 15 - 4 h 30, between replies. A form that still does not open: fresh sign-in and the same reply at once (nothing was saved). "page structure changed?" only when that fails too. Test: `node tests/portal-session-e2e.mjs`. |
 | Page changed | Expected report columns missing -> health alert "page structure changed", nothing written. |
 | Session | Never opens a portal URL directly (APEX signs the user out for links without the session); navigates by clicking, re-signs in if the session expired. |
 | Rate | One request at a time, 1.5–3.5 s between portal actions, 4–7 s between submits. |

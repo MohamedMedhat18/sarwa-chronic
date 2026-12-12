@@ -47,6 +47,7 @@ const saveState = () => writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)
 const st = (id) => (state[id] ||= { tl: '', files: [], mine: [] });
 
 class Blocked extends Error {}
+class NotOpened extends Error {}   // a portal form did not open: nothing was filled in or saved, so the same reply can be tried again at once
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const pause = (min = 1500, max = 3500) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -132,6 +133,30 @@ async function sessionEnded(page) {
   await page.waitForLoadState('domcontentloaded').catch(() => { }); await page.waitForTimeout(2500);
   return true;
 }
+// ---- the portal session (10 Dec 2026, "portal page 168 did not open") ----
+// The portal ends every session after exactly 5 hours and in its last 10-20 minutes the Reply form no longer opens, while
+// the lists still load - so it looked like a changed page. Bridge log 21 Nov - 10 Dec: more than 20 min before the end
+// 1,142 replies sent / 3 failed; in the last 10 min 6 sent / 42 failed, and the 3 tries were used up inside that window.
+// So the bridge signs in again BEFORE that window: after 4 h 15 when no reply is waiting, at the latest after 4 h 30.
+const SESSION_RENEW_MS = 4.25 * 3600000, SESSION_LATEST_MS = 4.5 * 3600000, RENEW_GAP_MS = 10 * 60000;
+const sessionAge = () => (state._sess && state._sess.at ? Date.now() - state._sess.at : Infinity);   // unknown = renew once
+async function renewSession(page, why) {
+  if (Date.now() - (state._renewedAt || 0) < RENEW_GAP_MS) return false;   // never a sign-in loop (protects the portal account)
+  state._renewedAt = Date.now(); saveState(); alive();
+  log('portal session renewed early -', why);
+  await closeDialogs(page).catch(() => { });
+  await page.context().clearCookies({ domain: new URL(PORTAL).hostname });   // only this bridge's own portal session
+  await page.goto(LOGIN, { waitUntil: 'domcontentloaded' });
+  await openChronicAttach(page); await resetReport(page); alive();   // signs in (same sign-in limits as always)
+  return true;
+}
+// planned renewal: a problem here must never stop the replies (the next step signs in by itself); "needs a person" still stops
+async function renewIfOld(page, limit) {
+  if (sessionAge() < limit) return false;
+  const age = sessionAge();
+  try { return await renewSession(page, age === Infinity ? 'its age is not known' : `${(age / 3600000).toFixed(1)} h old (the portal ends it after 5 h)`); }
+  catch (e) { if (e instanceof Blocked) throw e; log('early sign-in did not finish:', String(e.message || e).slice(0, 200)); return false; }
+}
 async function ensureLoggedIn(page) {
   if (await sessionEnded(page)) await page.goto(LOGIN, { waitUntil: 'domcontentloaded' }).catch(() => { });
   await leaveLoginFrame(page);
@@ -164,7 +189,7 @@ async function ensureLoggedIn(page) {
   // signed in = the portal menu appears; give a slow portal up to 45 s instead of judging after 2.5 s
   for (let i = 0; i < 45; i++) {
     await page.waitForTimeout(1000); await leaveLoginFrame(page);
-    if (await page.getByRole('link', { name: 'Claims' }).count().catch(() => 0) || await page.locator('#my_ir').count().catch(() => 0)) { state._signin = []; delete state._blockedUntil; saveState(); return; }
+    if (await page.getByRole('link', { name: 'Claims' }).count().catch(() => 0) || await page.locator('#my_ir').count().catch(() => 0)) { state._signin = []; state._sess = { at: Date.now() }; delete state._blockedUntil; saveState(); return; }
     const fx = await frameWith(page, 'input[type=password]');
     if (fx && i >= 4) {   // still on the form: did the PORTAL say why? (only its own words stop the bridge)
       const said = norm(await fx.locator('.t-Alert, .a-Notification, .apex-page-error, .t-Form-error, [role=alert], .htmldbStdErr').allInnerTexts().catch(() => []).then((a) => a.join(' ')));
@@ -208,7 +233,15 @@ async function frameForPage(page, pageId, timeout = 20000) {
     for (const f of page.frames()) { try { if (await f.$eval('#pFlowStepId', (e) => e.value) === pageId) return f; } catch { } }
     await page.waitForTimeout(400);
   }
-  throw new Error(`portal page ${pageId} did not open (page structure changed?)`);
+  await whatIsShown(page, pageId).catch(() => { });
+  throw new NotOpened(`portal page ${pageId} did not open`);
+}
+// evidence when a form does not open: a picture on this PC only, and in the log only the portal's own session / error words
+async function whatIsShown(page, pageId) {
+  await page.screenshot({ path: join(DATA, 'previews', `not-opened-${pageId}.png`) }).catch(() => { });
+  const said = [];
+  for (const f of page.frames()) said.push(...await f.evaluate(() => (document.body ? document.body.innerText : '').split('\n').map((x) => x.trim()).filter((x) => x.length < 160 && /session|expire|extend|sign in|timed? ?out|unexpected|checksum/i.test(x)).slice(0, 4)).catch(() => []));
+  log(`page ${pageId} did not open - session ${sessionAge() === Infinity ? 'age unknown' : (sessionAge() / 3600000).toFixed(2) + ' h old'}; on screen:`, [...new Set(said)].join(' | ').replace(/\d{6,}/g, '#').slice(0, 300) || '(no message)');
 }
 async function closeDialogs(page) {
   // the close button can be covered or outside the view (seen 21 Nov 2026): short click, then Escape, then jQuery UI close
@@ -351,6 +384,7 @@ async function fillReply(page, job, currentCode, save) {
   const drawer = await openDrawer(page, job.request_id);
   await drawer.getByRole('button', { name: MAP.drawer.replyButton }).click();
   const f = await frameForPage(page, F.page);
+  if (!(await f.waitForSelector('#' + F.requestIdItem, { state: 'attached', timeout: 15000 }).then(() => true, () => false))) throw new NotOpened(`portal page ${F.page} did not open completely`);
   if (await f.$eval('#' + F.requestIdItem, (e) => e.value) !== String(job.request_id)) throw new Error('Reply form opened for another request - stopped');
   const lang = job.lang === 'EN' ? 'EN' : 'AR', status = statusFor(job, currentCode);
   await f.evaluate(([it, v]) => apex.item(it).setValue(v), [F.language, lang]); await page.waitForTimeout(1500);
@@ -677,6 +711,7 @@ async function outboundNow(page) {
   const jobs = (await call('bridge_peek', { limit: 5 })).jobs || [];
   for (const j of jobs) {
     firstSeen[j.id] ||= Date.now(); alive();
+    await renewIfOld(page, SESSION_LATEST_MS);   // before the reply is taken: never start one in the session's last minutes
     const why = canWrite(j);
     if (why) {   // preview only (this PC is in dry run / not allowed): nothing saved
       if (j.kind === 'mcc') { log('preview only (Info Desk)', j.id, j.request_id, '-', why); continue; }
@@ -688,7 +723,15 @@ async function outboundNow(page) {
     if (!claimed) continue;
     claimed.queued_s = ((Date.now() - firstSeen[j.id]) / 1000).toFixed(1);
     let res;
-    try { res = claimed.kind === 'mcc' ? await submitMcc(page, claimed) : await submitReply(page, claimed); } catch (e) { res = e instanceof Blocked ? { result: 'error', error: e.message } : { result: 'retry', error: String(e.message || e).slice(0, 300) }; }
+    const submit = () => (claimed.kind === 'mcc' ? submitMcc(page, claimed) : submitReply(page, claimed));
+    try {
+      try { res = await submit(); }
+      catch (e) {   // the form did not open = nothing was saved: fresh sign-in, then the SAME reply once more, at once
+        if (!(e instanceof NotOpened) || !(await renewSession(page, e.message))) throw e;
+        try { res = await submit(); } catch (e2) { throw e2 instanceof NotOpened ? new Error(e2.message + ' after a fresh sign-in (page structure changed?)') : e2; }
+      }
+    } catch (e) { res = e instanceof Blocked ? { result: 'error', error: e.message } : { result: 'retry', error: String(e.message || e).slice(0, 300) }; }
+    if (/session ended/i.test(res.error || '')) { delete state._sess; saveState(); }   // the next step signs in first
     // a changed portal form / page is a problem for a person NOW (alert), not only after 3 tries
     if (res.error && /form changed|structure changed|not found on the portal form/i.test(res.error)) await call('bridge_health', { ok: false, loggedIn: true, pageOk: false, error: 'Portal form changed: ' + res.error.slice(0, 200), pc: env.COMPUTERNAME || '' }).catch(() => { });
     await reportResult(claimed.id, res); log('job', claimed.id, res.result, res.error || '');
@@ -1116,7 +1159,7 @@ async function main() {
     try {
       if (Date.now() - lastCfg > 60000) { active = !!(await call('bridge_config')).active; lastCfg = Date.now(); if (!active) log('link is Off in Settings > Portal - idle'); }
       if (active) {
-        await outboundNow(page);
+        if (!(await outboundNow(page))) await renewIfOld(page, SESSION_RENEW_MS);   // planned: between replies, when none is waiting
         if (Date.now() - lastChanged > CHANGED_EVERY_MS || once) {
           const full = Date.now() - lastFull > FULL_EVERY_MS; lastChanged = lastNew = Date.now(); if (full) lastFull = Date.now();
           await cycle(page, full);   // timeline checks, reconcile, history, lookups (replies are checked in between)
