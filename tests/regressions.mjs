@@ -1532,4 +1532,88 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const APP_VERSION = '2026-12-10a';/.test(app), 'version 2026-12-10a');
 }
 
+// ---- 10 Dec 2026: "portal page 168 did not open" – the portal session's last minutes, not a changed page (full run: tests/portal-session-e2e.mjs) ----
+{
+  const hours = (n) => +bridge.match(new RegExp(n + ' = ([\\d.]+) \\* 3600000'))[1];
+  ok(hours('SESSION_RENEW_MS') === 4.25 && hours('SESSION_LATEST_MS') === 4.5, 'bridge: signs in again after 4 h 15 (quiet) / 4 h 30 (at the latest) – well before the portal ends the session at 5 h');
+  const on = grab(bridge, 'outboundNow'), rs = grab(bridge, 'renewSession'), ff = grab(bridge, 'frameForPage'), fr = grab(bridge, 'fillReply');
+  ok(on.indexOf('renewIfOld(page, SESSION_LATEST_MS)') > 0 && on.indexOf('renewIfOld(page, SESSION_LATEST_MS)') < on.indexOf("call('bridge_jobs'"), 'bridge: an old session is renewed before a reply is taken');
+  ok(/e instanceof NotOpened\) \|\| !\(await renewSession/.test(on) && /after a fresh sign-in \(page structure changed\?\)/.test(on), 'bridge: a form that does not open = fresh sign-in + the same reply once more; "structure changed" only if that fails too');
+  ok(/throw new NotOpened/.test(ff) && !/structure changed/.test(ff) && fr.lastIndexOf('NotOpened') < fr.indexOf('a.submit('), 'bridge: NotOpened only before Save – the immediate second try can never send twice');
+  ok(/RENEW_GAP_MS\) return false/.test(rs) && /RENEW_GAP_MS = 10 \* 60000/.test(bridge), 'bridge: at most one early sign-in per 10 minutes (protects the portal account)');
+  ok(/if \(e instanceof Blocked\) throw e;/.test(grab(bridge, 'renewIfOld')), 'bridge: captcha / refused sign-in still stops for a person');
+  ok(/state\._sess = \{ at: Date\.now\(\) \}/.test(grab(bridge, 'ensureLoggedIn')), 'bridge: the session age is kept over a restart');
+}
+
+// ---- 12 Dec 2026: a reply came back to the agent who answered last, although that agent was offline ----
+// Now: Online / Away / Offline per person (agent.presence events, written only when the status changes); a real reply on a
+// ticket whose agent is not there goes to Unassigned, with the reason in the history. Synthetic people and tickets only.
+{
+  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'pickAgent']);
+  const team = [{ id: 'u-a', name: 'Agent A', active: true }, { id: 'u-b', name: 'Agent B', active: true }, { id: 'u-c', name: 'Agent C', active: false }];
+  const P0 = { on: true, since: F.PRESENCE_SINCE, offlineMin: 10, idleMin: 45, awayUnassigns: true, assignOnlineOnly: true };
+  const mkS = (presence = P0, extra = {}) => ({ tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team, midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0,
+    settings: { general: { mailbox: 'chronic@sarwa.life' }, presence, agentGroups: {}, agents: [], ...extra } });
+  let k = 0; const ev = (type, t, d, ts, by = 'Someone') => ({ id: 'e' + (++k), ts, by, type, t, d });
+  const T0 = '2026-12-12T13:00:00.000Z', at = m => new Date(Date.parse(T0) + m * 60000).toISOString();
+  // a ticket with Agent A, answered and Resolved; then (optionally) a status for A; then the client writes again
+  const run = ({ presence = P0, status = 'Resolved', agentState, manual = false, group = '', groups, reply = {}, agent = 'Agent A', before = false, S: S0 } = {}) => {
+    const S = S0 || mkS(presence); if (groups) S.settings.agentGroups = groups; const base = before ? '2026-12-01T09:00:00.000Z' : T0, b = m => new Date(Date.parse(base) + m * 60000).toISOString();
+    F.applyEv(S, ev('ticket.create', null, { no: 'CHR-1', subject: 'Test request', status: 'Open', agent, group, requester: { email: 'client@example.com' } }, b(0)));
+    F.applyEv(S, ev('msg.out', 'CHR-1', { text: 'answer' }, b(5), agent));
+    F.applyEv(S, ev('update', 'CHR-1', { status }, b(6), agent));
+    if (agentState) F.applyEv(S, ev('agent.presence', null, { id: 'u-a', state: agentState, manual, why: manual ? 'set by them' : 'app closed or PC asleep for 10 min' }, b(20), 'System (presence)'));
+    F.applyEv(S, ev('msg.in', 'CHR-1', { key: 'k' + k, fromEmail: 'client@example.com', subject: 'Re: Test request', text: 'more info', date: b(30), ...reply }, b(30)));
+    return S.tickets.get('CHR-1');
+  };
+  const t1 = run({ agentState: 'offline' });
+  ok(t1.status === 'Open' && t1.agent === '' && t1.unassignedFrom && t1.unassignedFrom.agent === 'Agent A' && /offline/.test(t1.unassignedFrom.why), 'the real fault: a reply on a Resolved ticket whose agent is Offline goes to Unassigned (was: stayed with the agent)');
+  ok(t1.timeline.some(x => /^Unassigned: Agent A is offline/.test(x.text)) && t1.timeline.some(x => /^Reopened: client replied/.test(x.text)), 'the history says it was reopened and why it was unassigned');
+  ok(run({ agentState: 'online' }).agent === 'Agent A', 'agent Online: the ticket stays with them');
+  ok(run({}).agent === 'Agent A', 'status not known yet (no check-in since the switch-on): stays with them, as before');
+  ok(run({ agentState: 'away' }).agent === '' && run({ agentState: 'away', presence: { ...P0, awayUnassigns: false } }).agent === 'Agent A', 'Away counts as not there – unless the admin unticked "Away also counts"');
+  ok(/set by them/.test(run({ agentState: 'away', manual: true }).unassignedFrom.why), 'Away chosen by the person: the reason says so');
+  ok(run({ agentState: 'offline', status: 'Closed' }).agent === '' && run({ agentState: 'offline', status: 'Pending' }).agent === '' && run({ agentState: 'offline', status: 'Open' }).agent === '', 'the same for Closed, Pending and a ticket still Open');
+  ok(run({ agent: 'Agent C' }).unassignedFrom.why === 'disabled' && run({ agent: 'Old Name' }).unassignedFrom.why === 'no longer in the team', 'account disabled / person no longer in the team: Unassigned');
+  ok(/no longer in the G2 group/.test(run({ group: 'G2', groups: { 'u-a': ['G1'] } }).unassignedFrom.why) && run({ group: 'G1', groups: { 'u-a': ['G1'] } }).agent === 'Agent A' && run({ group: 'G2', groups: {} }).agent === 'Agent A', 'moved to another group: Unassigned; same group or "any group": stays');
+  ok(run({ agentState: 'offline', presence: { ...P0, on: false } }).agent === 'Agent A', 'switched off in Admin: stays with the agent, as before');
+  ok(run({ agentState: 'offline', before: true }).agent === 'Agent A', 'replies before the switch-on keep their history when the events are folded again');
+  ok(run({ agentState: 'offline', reply: { automated: true } }).agent === 'Agent A' && run({ agentState: 'offline', reply: { subject: 'Automatic reply: out of office' } }).agent === 'Agent A' && run({ agentState: 'offline', reply: { fromEmail: 'chronic@sarwa.life' } }).agent === 'Agent A' && run({ agentState: 'offline', reply: { historical: true } }).agent === 'Agent A', 'automatic mail, out-of-office, our own mailbox, history import: never unassign');
+  { const S = mkS(); S.team = []; ok(run({ agentState: 'offline', S }).agent === 'Agent A', 'the team list did not load: nothing is unassigned'); }
+  { // two replies in a row: one change, one history line
+    const S = mkS(); const t = run({ agentState: 'offline', S });
+    F.applyEv(S, ev('msg.in', 'CHR-1', { key: 'k2', fromEmail: 'client@example.com', subject: 'Re: Test request', text: 'and one more', date: at(31) }, at(31)));
+    ok(t.agent === '' && t.timeline.filter(x => /^Unassigned:/.test(x.text)).length === 1, 'several quick replies: unassigned once');
+    // two agents take it at the same moment: the first wins, the second changes nothing
+    F.applyEv(S, ev('update', 'CHR-1', { agent: 'Agent B', _claimOf: '' }, at(40), 'Agent B'));
+    F.applyEv(S, ev('update', 'CHR-1', { agent: 'Agent A', _claimOf: '' }, at(40.001), 'Agent A'));
+    ok(t.agent === 'Agent B' && t.unassignedFrom === null && t.timeline.some(x => /^Agent A wanted to take it – Agent B had it already/.test(x.text)) && !('claimOf' in t), 'two agents take it at once: the first one wins, the history names the other');
+    F.applyEv(S, ev('update', 'CHR-1', { agent: 'Agent A' }, at(50), 'Supervisor'));
+    ok(t.agent === 'Agent A', 'a deliberate reassignment (no claim) still works');
+  }
+  { // presence events: only known states; "since" kept while the state does not change
+    const S = mkS(); F.applyEv(S, ev('agent.presence', null, { id: 'u-a', state: 'online' }, at(1))); F.applyEv(S, ev('agent.presence', null, { id: 'u-a', state: 'online' }, at(5))); F.applyEv(S, ev('agent.presence', null, { id: 'u-a', state: 'bogus' }, at(6)));
+    ok(S.presence['u-a'].state === 'online' && S.presence['u-a'].since === at(1), 'status: unknown values ignored, "since" = when it really changed');
+  }
+  // new tickets: only people who are Online (Auto-assign On), when the admin keeps that ticked
+  ok(F.presenceOk({ presence: P0 }, 'offline') === false && F.presenceOk({ presence: P0 }, 'away') === false && F.presenceOk({ presence: P0 }, 'online') && F.presenceOk({ presence: P0 }, undefined) && F.presenceOk({ presence: { ...P0, assignOnlineOnly: false } }, 'offline') && F.presenceOk({ presence: { ...P0, on: false } }, 'offline'), 'new tickets: Away / Offline skipped; unknown, or the option off: as before');
+  { const ag = [{ name: 'Agent A', active: true, avail: true, groups: [], online: false }, { name: 'Agent B', active: true, avail: true, groups: [], online: true }];
+    const D = { settings: { agents: ag, hours: { days: [0, 1, 2, 3, 4, 5, 6], start: 0, end: 24 } }, tickets: new Map() };
+    ok(F.pickAgent('', D) === 'Agent B' && F.queueAssignee({ id: 'q', assign: { on: true, members: ['Agent A', 'Agent B'], hours: false } }, D, Date.now()).agent === 'Agent B', 'Auto-assign and team queues skip a person who is Offline even with the switch On'); }
+  // the database side
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261212090000_agent_presence.sql'), 'utf8');
+  ok(/create or replace function public\.presence_sweep\(\)/.test(mig) && /cron\.schedule\('presence_sweep', '\*\/2 \* \* \* \*'/.test(mig) && /revoke all on function public\.presence_sweep\(\) from public, anon, authenticated/.test(mig), 'server: status sweep every 2 minutes, not callable by users');
+  ok(/Only the person themselves \(or a Supervisor \/ Admin\) can change their status/.test(mig) && /grant execute on function public\.presence_ping\(boolean\) to authenticated/.test(mig) && !/create policy [^;]* for (insert|update|delete|all)/.test(mig), 'server: a person changes only their own status; the table is written only by the functions');
+  ok(/r\.state = 'online' and coalesce\(r\.active_at/.test(mig) && /if r\.state <> 'offline' then v_to := 'offline'/.test(mig), 'server: Away only from Online; Offline written once');
+  ok(/async function presenceHealth/.test(srv) && /\+ await presenceHealth\(since\)/.test(srv), 'daily health report: the setting and the status changes of the last 24 h');
+  ok(/presence\(\) \{/.test(app) && /\['presence', 'Availability & returns'\]/.test(app) && /emit\('audit', null, \{ what: 'Availability & returns: /.test(app), 'Admin screen "Availability & returns" with an audit line on every change');
+  ok(/agent\.presence', null, \{ id: ME\.id, state: 'offline', why: 'signed out' \}/.test(grab(app, 'signOut')), 'signing out = Offline');
+}
+// ---- 12 Dec 2026: a PSP ticket without its EOB, pending past the close stage: a "Closed automatically" note every 5 minutes
+// on every device, the close itself refused (EOB required) ----
+{
+  const ch = grab(app, 'cycleHousekeeping');
+  ok(/!\(isPSP\(t\) && !\(t\.eobs \|\| \[\]\)\.length\) && pendingStage\(t\) === 'close'/.test(ch), 'auto-close leaves out a PSP ticket that has no EOB approval yet');
+  ok(ch.indexOf("emit('update', t.no, { status: 'Closed'") > 0 && ch.indexOf("emit('update', t.no, { status: 'Closed'") < ch.indexOf("emit('note', t.no, { html: `Closed automatically"), 'auto-close: the close first, the note only after it was saved');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

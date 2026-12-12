@@ -2081,7 +2081,18 @@ async function teamHealth(now: number) {
   const U = (up || []) as any[], qaMove = U.filter((x) => x.d?._qAssign?.agent).length, conf = U.filter((x) => x.d?._memberConfirm?.auto).length, taskNo = U.filter((x) => x.d?._taskDismissed).length;
   const { data: au } = await db.from('events').select('d').eq('type', 'audit').gte('ts', since).limit(2000);
   const A = (au || []) as any[], refused = A.filter((x) => /^Refused for role/.test(String(x.d?.what || ''))).length, qset = A.filter((x) => /^Queue settings changed/.test(String(x.d?.what || ''))).map((x) => e3(String(x.d.what).replace('Queue settings changed: ', '')));
-  return `<p>Team queues: ${qa + qaMove} ticket(s) auto-assigned by a queue (${qa} new, ${qaMove} moved in)${qset.length ? ' · settings changed: ' + qset.join(', ') : ''} · policy tasks moved to Chronic Task automatically: ${task}, marked "not a task": ${taskNo} · member cards confirmed automatically (GlobeMed + i-CARE): ${conf} · pages refused for a role: ${refused}</p>`;
+  return `<p>Team queues: ${qa + qaMove} ticket(s) auto-assigned by a queue (${qa} new, ${qaMove} moved in)${qset.length ? ' · settings changed: ' + qset.join(', ') : ''} · policy tasks moved to Chronic Task automatically: ${task}, marked "not a task": ${taskNo} · member cards confirmed automatically (GlobeMed + i-CARE): ${conf} · pages refused for a role: ${refused}</p>`
+    + await presenceHealth(since);
+}
+// Availability & returns (12 Dec 2026): the setting and the status changes of the last 24 h (agent.presence events)
+async function presenceHealth(since: string) {
+  const { data: cfg } = await db.from('presence_config').select('v').eq('id', 1).maybeSingle();
+  if (!cfg) return '<p>Availability & returns: not set up on the database yet.</p>';
+  const v = (cfg.v || {}) as any;
+  const { data: pe } = await db.from('events').select('d').eq('type', 'agent.presence').gte('ts', since).limit(3000);
+  const P = (pe || []) as any[], c = (st: string, auto: boolean) => P.filter((x) => x.d?.state === st && !!x.d?.auto === auto).length;
+  const people = new Set(P.map((x) => String(x.d?.id || ''))).size;
+  return `<p>Availability & returns: ${v.on ? 'on' : '<b>off</b>'} (Away after ${+v.idleMin || 45} min without activity, Offline ${+v.offlineMin || 10} min after the app closes; Away ${v.awayUnassigns === false ? 'does not count' : 'counts'} as not there; new tickets ${v.assignOnlineOnly === false ? 'to anyone with Auto-assign On' : 'only to people who are Online'}) · status changes in 24 h for ${people} person(s): ${c('offline', true)} Offline and ${c('away', true)} Away by themselves, ${c('online', false)} back Online, ${c('away', false) + c('offline', false)} chosen by the person or at sign-out</p>`;
 }
 async function picHealth(now: number) {
   const { data } = await db.from('events').select('d').eq('type', 'msg.in').gte('ts', new Date(now - DAY).toISOString()).limit(2000);

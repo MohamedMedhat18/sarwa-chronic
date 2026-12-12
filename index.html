@@ -532,6 +532,7 @@ tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visi
       <form class="search" id="searchForm" role="search"><input type="search" id="q" placeholder="Search tickets, member no., email…  ( / )" aria-label="Search tickets"></form>
       <div class="grow"></div>
       <button class="btn" id="installBtn" type="button" hidden>⬇ Install app</button>
+      <button class="btn" id="presBtn" type="button" hidden title="Your status">⚪ Status</button>
       <button class="btn" id="availBtn" type="button" hidden title="Auto-assign: when On, new tickets of your groups come straight to you">⚪ Auto-assign: Off</button>
       <button class="btn" id="newMailBtn" type="button" title="New email (shortcut: C) – starts a new ticket">✉ New email</button>
       <button class="btn" id="newSmoBtn" type="button" title="Open an SMO case from WhatsApp, a phone call, a Portal request or a client">🩺 New SMO case</button>
@@ -1068,6 +1069,10 @@ const HD = 'hd';
 const STORE = { events: new Map(), rootId: 'sb-dqjkmhorcusaynbmjcxx', maxSeq: 0, polling: false, connected: false, live: false };
 const MACHINE = lsGet('hd-machine', '') || (() => { const m = 'pc-' + rand(8); lsSet('hd-machine', m); return m; })();
 const me = () => (ME && (ME.name || ME.email)) || '';
+// 12 Dec 2026: agent presence (Online / Away / Offline) and "a reply on a ticket whose agent is not there goes to Unassigned".
+// Only replies after this moment are judged (older tickets keep their history when the events are folded again).
+const PRESENCE_SINCE = '2026-12-12T12:00:00.000Z';
+const PRES_STATES = ['online', 'away', 'offline'];
 const DEFAULTS = {
   statuses: ['Open', 'Pending', 'Waiting on provider', 'Resolved', 'Closed'],
   paused: ['Pending', 'Waiting on provider'],
@@ -1077,6 +1082,7 @@ const DEFAULTS = {
   agents: [],
   sla: { Urgent: { first: 1, resolve: 4 }, High: { first: 2, resolve: 8 }, Medium: { first: 4, resolve: 16 }, Low: { first: 8, resolve: 24 } },
   hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 },
+  presence: { on: true, since: PRESENCE_SINCE, offlineMin: 10, idleMin: 45, awayUnassigns: true, assignOnlineOnly: true },
   general: { noAttachTickets: false, roundRobin: false, defaultPriority: 'Medium', defaultType: 'New chronic request', defaultGroup: 'Chronic review', mailbox: 'Chronic@sarwa.life' },
   importer: { machine: '', label: '' },
   messaging: { sender: '', country: '20', templates: [
@@ -1141,7 +1147,7 @@ async function emit(type, t, d) {
   const { error } = await SB.from('events').insert({ id, ts, actor: e.by, pc: e.pc, type, t: e.t, d: e.d });
   if (error) { toast('Could not save: ' + error.message); throw new Error(error.message); }
   STORE.events.set(id, e);
-  if (type === 'settings' || type === 'agent.avail') DB = fold(); else applyEv(DB, e);   // team-wide settings: rebuild so agents/groups update at once
+  if (type === 'settings' || type === 'agent.avail' || type === 'agent.presence') DB = fold(); else applyEv(DB, e);   // team-wide settings: rebuild so agents/groups update at once
   scheduleRender();
   return e;
 }
@@ -1149,7 +1155,7 @@ const rowToEv = r => ({ id: r.id, ts: new Date(r.ts).toISOString(), by: r.actor,
 let refoldT = null;
 function refoldSoon() { clearTimeout(refoldT); refoldT = setTimeout(() => { DB = fold(); scheduleRender(); updateBadges(); }, 120); }
 async function nextNo() { const { data, error } = await SB.rpc('next_ticket'); if (error) throw new Error('Could not get a ticket number: ' + error.message); return data; }
-function newState() { return { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), settings: clone(DEFAULTS), maxSeq: 0, avail: {}, midTicket: new Map(), convTicket: new Map(), outState: new Map() }; }
+function newState() { return { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), settings: clone(DEFAULTS), maxSeq: 0, avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map() }; }
 // the Outlook PC's "sent / error" confirmation can be replayed BEFORE the reply itself (an agent PC clock ahead of the server, or a
 // slow save) – keep it and apply it whenever the reply shows up, so a sent reply never stays "Waiting for the Outlook PC"
 function applyOutState(m, st) { m.state = st.status; m.error = st.error || ''; m.sentAt = st.sentAt || st.ts; if (st.recips) { m.recips = st.recips; m.missing = st.missing || []; } }
@@ -1257,6 +1263,12 @@ function applyEv(S, e) {
         if (!(t.tags || []).includes(CR_TAG)) t.tags = [...(t.tags || []), CR_TAG];
       }
       if (!d.initial && !d.historical && newer && t.status !== 'Open') { const from = t.status; setStatus(t, 'Open', e.ts, 'System (customer replied)'); t.reopened = { at: e.ts, from, why: REOPEN_TEXT[rk] || REOPEN_TEXT.client }; t.timeline.push({ ts: e.ts, by: 'System', text: (REOPEN_TEXT[rk] || REOPEN_TEXT.client) + ' (was ' + from + ')' }); }
+      // 12 Dec 2026: the reply goes to Unassigned when the ticket's agent is not there to see it (Away, Offline, account disabled,
+      // no longer in the team or in the ticket's group) – someone available picks it up. Kept with the agent while they are Online.
+      if (!d.initial && !d.historical && newer && t.agent && !t.mergedInto && e.ts >= String((S.settings.presence || {}).since || '9')) {
+        const why = agentAway(S, t, t.agent);
+        if (why) { t.unassignedFrom = { agent: t.agent, at: e.ts, why }; t.timeline.push({ ts: e.ts, by: 'System', text: 'Unassigned: ' + t.agent + ' is ' + why + ' – the reply waits in Unassigned for someone available' }); t.agent = ''; }
+      }
       if (!d.initial) t.timeline.push({ ts: e.ts, by: 'System', text: (d.historical ? 'Historical import (already handled in Outlook): ' : '') + (d.internal ? 'Sarwa colleague wrote' : 'Provider replied') + (d.threadBy ? ' (joined by ' + d.threadBy + ')' : '') });
       break;
     }
@@ -1304,6 +1316,10 @@ function applyEv(S, e) {
       if (d.missReviewFor) { const o = t.msgs.find(x => x.kind === 'out' && x.outId === d.missReviewFor); if (o) { o.missReviewed = e.ts; o.missReviewBy = e.by; } } break;
     case 'update': {
       if (!t) return;
+      // "Assign to me" / taking waiting tickets (12 Dec 2026): the first one wins. A take of a ticket somebody took a moment
+      // earlier (two agents at the same time) changes nothing; the history says who wanted it.
+      if ('_claimOf' in d && (t.agent || '') !== (d._claimOf || '')) { t.timeline.push({ ts: e.ts, by: e.by, text: e.by + ' wanted to take it – ' + (t.agent || 'someone else') + ' had it already' }); break; }
+      if (d.agent) t.unassignedFrom = null;
       // an agent picking the ticket up (status change, "Start working") ends "customer response"; system updates do not
       if ((d.status || d._crAck) && !/^System/.test(e.by || '')) clearCR(t);
       if ('member' in d && d.member !== t.member) {
@@ -1314,6 +1330,7 @@ function applyEv(S, e) {
         if (k === 'status') { setStatus(t, v, e.ts, e.by); continue; }
         if (k === 'pendingReason') { t.pendingReason = v; if (v) t.timeline.push({ ts: e.ts, by: e.by, text: 'Pending reason: ' + v }); continue; }
         if (k === 'tags' && t.custResp && !(v || []).includes(CR_TAG)) { t.tags = v; t.custResp = null; continue; }
+        if (k === '_claimOf') continue;
         if (k === '_qAssign') { t.qAssign = v; if (v && v.agent) t.timeline.push({ ts: e.ts, by: e.by, text: 'Auto-assigned to ' + v.agent + ' – queue ' + (v.qName || '') + ': ' + (v.why || '') }); continue; }
         if (k.startsWith('_')) { t[k.slice(1)] = v; continue; }   // quiet fields (no timeline line)
         const from = t[k]; t[k] = v;
@@ -1341,6 +1358,9 @@ function applyEv(S, e) {
     case 'icare.check': if (!t) return; t.icare = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: 'i-CARE checked: ' + ((d.admin && d.admin.name) || '') + (d.verdict ? ' – ' + d.verdict : '') }); t.updated = e.ts; break;
     case 'eob.add': if (!t) return; t.eobs = (t.eobs || []).filter(x => x.approval !== d.approval); t.eobs.push({ ...d, at: e.ts, by: e.by }); t.timeline.push({ ts: e.ts, by: e.by, text: 'EOB approval ' + d.approval + ' added' + (d.totalApproved != null ? ' (' + d.totalApproved.toLocaleString() + ' EGP)' : '') }); t.updated = e.ts; break;
     case 'eob.remove': if (!t) return; { const x = (t.eobs || []).find(z => z.id === d.id); t.eobs = (t.eobs || []).filter(z => z.id !== d.id); if (x) t.timeline.push({ ts: e.ts, by: e.by, text: 'EOB approval ' + x.approval + ' removed' }); } break;
+    case 'agent.presence': if (d.id && PRES_STATES.includes(d.state)) {
+      const prev = S.presence[d.id]; S.presence[d.id] = { state: d.state, ts: e.ts, since: prev && prev.state === d.state ? prev.since : e.ts, manual: !!d.manual, why: d.why || '', by: e.by };
+      const a = (S.settings.agents || []).find(x => x.id === d.id); if (a) { a.presence = d.state; a.online = presenceOk(S.settings, d.state); } } break;
     case 'agent.avail': if (d.id) { S.avail[d.id] = { on: !!d.on, ts: e.ts, by: e.by }; const a = (S.settings.agents || []).find(x => x.id === d.id); if (a) a.avail = !!d.on; } break;
     case 'ai.request': if (!t) return; t.aiRequested = e.ts; t.timeline.push({ ts: e.ts, by: e.by, text: 'Asked Claude to read the attachments' }); break;
     case 'ai.learn': { S.learnCount = (S.learnCount || 0) + (d.items || []).length; if (!t) return; const c = (d.items || []).filter(x => (x.changed || []).length).length; t.timeline.push({ ts: e.ts, by: e.by, text: `Taught the AI reader: ${(d.items || []).length - c} confirmed, ${c} corrected` }); break; }
@@ -1377,11 +1397,11 @@ function applyEv(S, e) {
   }
 }
 function fold() {
-  const S = newState();
+  const S = newState(); S.team = TEAM;
   const evs = [...STORE.events.values()].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (a.id < b.id ? -1 : 1));
   for (const e of evs) { try { applyEv(S, e); } catch (err) { console.warn('event', e, err); } }
   // agents = the team's sign-in accounts (groups per agent are a team setting; auto-assign is each agent's own switch)
-  S.settings.agents = TEAM.map(p => { const g = agentGroupsOf(S.settings, p.id); return { id: p.id, name: p.name || p.email, email: p.email, groups: g, group: g[0] || '', active: p.active !== false, avail: !!(S.avail[p.id] && S.avail[p.id].on) }; });
+  S.settings.agents = TEAM.map(p => { const g = agentGroupsOf(S.settings, p.id); return { id: p.id, name: p.name || p.email, email: p.email, groups: g, group: g[0] || '', active: p.active !== false, avail: !!(S.avail[p.id] && S.avail[p.id].on), presence: (S.presence[p.id] || {}).state || 'unknown', online: presenceOk(S.settings, (S.presence[p.id] || {}).state) }; });
   return S;
 }
 /* ---- sender groups (e.g. all emails from @goodlife.com.eg -> group "Glow And Fast Track") and auto-assign ---- */
@@ -1396,10 +1416,26 @@ function senderGroupOf(email, S = DB.settings) {
   for (const [g, v] of Object.entries(G)) if (d && (v.domains || []).includes(d)) return g;
   return '';
 }
+// may this person get NEW tickets now? Away / Offline do not (when the admin keeps "only people who are Online"); a person
+// whose status is not known yet (before the first check-in) does, as before (pure; tested)
+function presenceOk(st, state) { const P = (st && st.presence) || {}; if (!P.on || P.assignOnlineOnly === false) return true; return state !== 'offline' && state !== 'away'; }
+// is the ticket's agent there to see a reply? '' = yes, otherwise why not (pure on the folded state; tested). An empty team
+// list (not loaded) never unassigns anything.
+function agentAway(S, t, name) {
+  const P = (S.settings && S.settings.presence) || {}; if (!P.on || !name || !(S.team || []).length) return '';
+  const p = S.team.find(x => (x.name || x.email) === name);
+  if (!p) return 'no longer in the team';
+  if (p.active === false) return 'disabled';
+  const g = agentGroupsOf(S.settings, p.id); if (t.group && g.length && !g.includes(t.group)) return 'no longer in the ' + t.group + ' group';
+  const pr = S.presence && S.presence[p.id];
+  if (pr && pr.state === 'offline') return 'offline' + (pr.manual ? ' (set by them)' : pr.why ? ' (' + pr.why + ')' : '');
+  if (pr && pr.state === 'away' && P.awayUnassigns !== false) return 'away' + (pr.manual ? ' (set by them)' : pr.why ? ' (' + pr.why + ')' : '');
+  return '';
+}
 // who gets a new ticket of this group: agents who switched Auto-assign ON and belong to the group
 // (agents with no group take any group when nobody from the group is on); least open tickets first
 function pickAgent(group, D = DB) {
-  const on = (D.settings.agents || []).filter(a => a.active && a.avail);
+  const on = (D.settings.agents || []).filter(a => a.active && a.avail && a.online !== false);
   let c = group ? on.filter(a => a.groups.includes(group)) : [];
   if (!c.length) c = on.filter(a => !a.groups.length);
   if (!c.length) return '';
@@ -1416,7 +1452,7 @@ function queueAssignee(fd, D, now) {
   const A = { ...QA_DEFAULT, ...((fd && fd.assign) || {}) }; if (!A.on) return null;
   const agents = (D.settings.agents || []).filter(a => a.active !== false), by = n => agents.find(a => a.name === n);
   const openOf = n => { let k = 0; for (const t of D.tickets.values()) if (t.agent === n && t.status !== 'Resolved' && t.status !== 'Closed' && !t.mergedInto) k++; return k; };
-  const ok = n => { const a = by(n); return !!a && !!a.avail && (!+A.max || openOf(n) < +A.max); };
+  const ok = n => { const a = by(n); return !!a && !!a.avail && a.online !== false && (!+A.max || openOf(n) < +A.max); };
   const fb = why => A.fallback && by(A.fallback) ? { agent: A.fallback, why: why + ' → fallback person' } : { agent: '', why: why + ' – left for the team' };
   if (A.hours && !inWorkHours(D.settings, now)) return fb('outside working hours');
   if (A.owner && ok(A.owner)) return { agent: A.owner, why: 'default owner of the queue' };
@@ -2035,7 +2071,7 @@ function updateBadges() {
   document.title = (unassigned ? `(${unassigned}) ` : '') + 'Sarwa Chronic';
   if (typeof pspBadge === 'function') try { pspBadge(); } catch { }
   const n = me(); $('#meName').textContent = n || 'Set your name'; $('#meAv').replaceWith(Object.assign(avatar(n || '?', true), { id: 'meAv' }));
-  drawAvail();
+  drawAvail(); drawPresence();
 }
 const stCls = s => 'st st-' + String(s).split(' ')[0];
 const agentsList = () => [...new Set([...(DB.settings.agents || []).filter(a => a.active !== false).map(a => a.name), ...[...DB.tickets.values()].map(t => t.agent).filter(Boolean)])].sort();
@@ -4336,7 +4372,7 @@ function ticketView(r) {
         if ('member' in ch) { CARDS.cache.delete(no); cardLearn(t, t.member, ch.member).catch(() => { }); }
         if (toPending) return pendingDialog(DB.tickets.get(no));
         if (isDone(ch.status)) afterDone(no); else toast('Ticket updated');
-      } }, 'Update'), !t.agent && me() ? el('button', { class: 'btn', type: 'button', onclick: () => emit('update', no, { agent: me() }) }, 'Assign to me') : null,
+      } }, 'Update'), !t.agent && me() ? el('button', { class: 'btn', type: 'button', onclick: () => takeTicket(no) }, 'Assign to me') : null,
         isPSP(t) ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'Mark as PSP (needs an EOB approval before closing)', onclick: () => emit('update', no, { tags: [...new Set([...t.tags, 'PSP'])] }) }, '+ PSP')),
       isPSP(t) || (t.eobs || []).length ? pspPanel(t) : null,
       t.validation || t.aiRead || (t.eobs || []).length ? pspItemsPanel(t) : null,
@@ -4827,7 +4863,7 @@ function pspReport(from, to) {
 /* ---------------- Admin ---------------- */
 function adminView(r) {
   const sec = r.arg || 'general'; const S = DB.settings;
-  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
+  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['presence', 'Availability & returns'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
   const panel = el('div', { class: 'panel' });
   const save = async (section, value) => { if (!ME || ME.role !== 'admin') return toast('Only an admin can change team settings'); await emit('settings', null, { section, value }); toast('Saved for the whole team'); };
   const lines = arr => arr.join('\n'); const unlines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
@@ -4860,6 +4896,35 @@ function adminView(r) {
           } }, 'Save') : el('p', { class: 'small muted' }, 'Only an admin can change this.'));
       })();
       return [host];
+    },
+    presence() {   // 12 Dec 2026: Online / Away / Offline and what a reply does on a ticket whose agent is not there
+      const P = Object.assign(clone(DEFAULTS.presence), clone(S.presence || {})), isAdm = ME && ME.role === 'admin';
+      const ck = (k, label) => el('label', { class: 'row', style: 'margin-bottom:8px' }, el('input', { type: 'checkbox', disabled: !isAdm, checked: P[k] !== false, onchange: e => P[k] = e.target.checked }), label);
+      const num = (k, min, max) => el('input', { type: 'number', min, max, value: P[k], disabled: !isAdm, style: 'width:80px', onchange: e => P[k] = Math.min(max, Math.max(min, +e.target.value || min)) });
+      const live = el('div', {}, el('p', { class: 'muted small' }, 'Loading the team…'));
+      (async () => {
+        let rows = []; try { const { data, error } = await SB.from('agent_presence').select('id,seen_at,active_at'); if (error) throw error; rows = data || []; } catch (x) { live.replaceChildren(el('p', { class: 'small muted' }, 'Last check-ins are not available yet (database update pending): ' + (x.message || x))); }
+        const seen = Object.fromEntries(rows.map(r => [r.id, r]));
+        live.replaceChildren(el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Person', 'Status', 'Since', 'Why', 'Last check-in', 'Last activity'].map(h => el('th', {}, h)))),
+          el('tbody', {}, TEAM.filter(p => p.active !== false).map(p => { const pr = (DB.presence || {})[p.id] || {}, r = seen[p.id] || {};
+            return el('tr', {}, el('td', {}, p.name || p.email), el('td', {}, PRES_LABEL[pr.state] || PRES_LABEL.unknown), el('td', {}, pr.since ? rel(pr.since) : '—'), el('td', { class: 'small' }, pr.manual ? 'set by them' : pr.why || '—'), el('td', {}, r.seen_at ? rel(r.seen_at) : '—'), el('td', {}, r.active_at ? rel(r.active_at) : '—')); })))));
+      })();
+      return [el('h2', {}, 'Availability & returns'),
+        el('p', { class: 'small' }, 'Each person is Online, Away or Offline (button at the top, next to Auto-assign). It also changes by itself: Away when the helpdesk is not used for a while, Offline when the app is closed or the PC sleeps, Online again when they work.'),
+        el('label', { class: 'row', style: 'margin:8px 0' }, el('input', { type: 'checkbox', disabled: !isAdm, checked: !!P.on, onchange: e => P.on = e.target.checked }), el('b', {}, 'When a reply comes back on a ticket whose agent is not there, move it to Unassigned')),
+        el('p', { class: 'small muted', style: 'margin:-4px 0 10px' }, '"Not there" = Offline, Away (below), account disabled, no longer in the team, or no longer in the ticket\'s group. The ticket history says why ("Unassigned: … is offline"). A ticket whose agent is Online stays with them. Off = the ticket stays with its agent, as before.'),
+        ck('awayUnassigns', 'Away also counts as not there'),
+        ck('assignOnlineOnly', 'New tickets (Auto-assign, team queues) go only to people who are Online'),
+        el('label', { class: 'blk' }, 'Away after this many minutes without using the helpdesk ', num('idleMin', 10, 240)),
+        el('label', { class: 'blk' }, 'Offline this many minutes after the app is closed or the PC sleeps (grace period) ', num('offlineMin', 3, 120)),
+        el('p', { class: 'small muted' }, 'Now: ' + (S.presence && S.presence.on ? 'on' : 'off') + (S.presence && S.presence.since ? ' · judges replies since ' + fmtDate(S.presence.since) : '') + '. Every change is in the audit log and in the daily health report.'),
+        isAdm ? el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          const was = S.presence || {}; if (P.on && !was.on) P.since = nowIso();
+          await save('presence', P);
+          await emit('audit', null, { what: 'Availability & returns: ' + (P.on ? 'on' : 'off') + ', away after ' + P.idleMin + ' min, offline after ' + P.offlineMin + ' min, away counts ' + (P.awayUnassigns !== false ? 'yes' : 'no') + ', new tickets only Online ' + (P.assignOnlineOnly !== false ? 'yes' : 'no') }).catch(() => { });
+          render(true);
+        } }, 'Save') : el('p', { class: 'small muted' }, 'Only an admin can change this.'),
+        el('h3', { style: 'margin-top:18px' }, 'The team now'), live];
     },
     general() {
       const g = clone(S.general);
@@ -4932,6 +4997,7 @@ function adminView(r) {
         el('td', {}, isAdmin ? el('select', { 'aria-label': 'Role', onchange: e => act({ action: 'update', user_id: p.id, role: e.target.value }, 'Role changed') }, opt('agent', 'Agent', p.role === 'assessor' ? 'agent' : p.role), opt('senior', 'Senior (sees management views, read only)', p.role), opt('supervisor', 'Supervisor (closes / reopens, reviews, reports)', p.role), opt('admin', 'Admin', p.role)) : (ROLE_LABEL[p.role] || 'Agent')),
         el('td', { style: 'position:relative' }, groupPicker(p)),
         el('td', {}, isAdmin || p.id === ME.id ? el('button', { class: 'btn sm', type: 'button', title: 'Switch auto-assign for this agent', onclick: async () => { await setAvail(p.id, !availOf(p)); render(true); } }, availOf(p) ? '🟢 On' : '⚪ Off') : (availOf(p) ? '🟢 On' : '⚪ Off')),
+        el('td', {}, PRES_LABEL[((DB.presence || {})[p.id] || {}).state] || PRES_LABEL.unknown),
         el('td', {}, p.active ? el('span', { class: 'pill p-ok' }, 'Active') : el('span', { class: 'pill p-muted' }, 'Disabled')),
         el('td', { class: 'n' }, isAdmin ? el('div', { class: 'row' },
           el('button', { class: 'btn sm', type: 'button', onclick: () => { const pw = prompt('New password for ' + (p.name || p.email) + ' (8+ characters). Tell it to them privately; they can change it from their account menu.'); if (pw == null) return; if (pw.length < 8) return toast('At least 8 characters'); act({ action: 'set_password', user_id: p.id, password: pw }, 'Password reset'); } }, 'Reset password'),
@@ -4939,7 +5005,7 @@ function adminView(r) {
       const nf = {}; const inp = (k, label, type = 'text', extra = {}) => el('label', {}, label, nf[k] = el('input', { type, ...extra }));
       return [el('h2', {}, 'Team'),
         el('p', { class: 'small muted' }, 'Everyone who works on tickets signs in with their own account – on the phone or on a PC. Admins manage the team and settings; agents (the assessors) work tickets, review the medicines and upload PSP EOB approvals.'),
-        el('div', { class: 'tw', style: 'overflow:visible' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Member', 'Role', 'Groups', 'Auto-assign', 'Status', ''].map(h => el('th', {}, h)))), body)),
+        el('div', { class: 'tw', style: 'overflow:visible' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Member', 'Role', 'Groups', 'Auto-assign', 'Now', 'Status', ''].map(h => el('th', {}, h)))), body)),
         el('p', { class: 'small muted' }, 'Auto-assign: new tickets of an agent’s groups go straight to the agents of that group who switched it on (fewest open tickets first). If nobody from the group is on, agents with no group ticked take it; otherwise it waits unassigned in the group. Each agent switches it from the button next to their name at the top.'),
         isAdmin ? el('div', { class: 'row', style: 'margin-top:10px' }, el('button', { class: 'btn primary', type: 'button', onclick: () => save('agentGroups', groups) }, 'Save groups')) : null,
         isAdmin ? el('div', { class: 'panel', style: 'margin-top:16px;background:var(--surface-2)' }, el('h2', {}, 'Add a team member'),
@@ -7379,13 +7445,22 @@ function teamRuleCheck(t) {
   });
   return { fromVal, lines };
 }
-// sidebar: where the ticket is in the cycle – Pending (reason, since, reminders) or Customer response (with "Start working")
+// sidebar: a reply that came while the agent was not there (12 Dec 2026) – above the rest of the cycle panel
 function cyclePanel(t) {
+  const u = t.unassignedFrom, ua = !t.agent && u && openT(t) && !t.mergedInto ? el('div', { class: 'slabox', style: 'border-left:3px solid #b07a00;margin:8px 0' },
+    el('div', {}, el('b', {}, '↩ Back in Unassigned'), ' ', el('span', { class: 'small muted' }, rel(u.at))),
+    el('div', { class: 'small' }, 'A reply came while ' + u.agent + ' was ' + u.why + ', so it waits here for someone available.'),
+    me() ? el('div', { class: 'row', style: 'gap:6px' }, el('button', { class: 'btn sm primary', type: 'button', onclick: () => takeTicket(t.no) }, 'Assign to me')) : null) : null;
+  const main = cyclePanelMain(t);
+  return ua && main ? el('div', {}, ua, main) : ua || main;
+}
+// sidebar: where the ticket is in the cycle – Pending (reason, since, reminders) or Customer response (with "Start working")
+function cyclePanelMain(t) {
   if (t.custResp && openT(t)) {
     return el('div', { class: 'slabox', style: 'border-left:3px solid #1d5ca8;margin:8px 0' },
       el('div', {}, el('b', {}, '✉ Customer response'), ' ', el('span', { class: 'small muted' }, rel(t.custResp.at))),
       el('div', { class: 'small' }, 'The customer replied while the ticket was ' + t.custResp.from + (t.custResp.reason ? ' – ' + t.custResp.reason : '') + '. Check what they sent, then continue.'),
-      el('div', { class: 'row', style: 'gap:6px' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { const ch = { _crAck: new Date().toISOString() }; if (!t.agent && me()) ch.agent = me(); await emit('update', t.no, ch); toast('Working on ' + t.no); } }, '▶ Start working'),
+      el('div', { class: 'row', style: 'gap:6px' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { const ch = { _crAck: new Date().toISOString() }; if (!t.agent && me()) Object.assign(ch, { agent: me(), _claimOf: '' }); await emit('update', t.no, ch); if (ch.agent) claimCheck(t.no); toast('Working on ' + t.no); } }, '▶ Start working'),
         el('span', { class: 'small muted' }, 'or reply / add a note – the tag goes away by itself')));
   }
   if (t.status !== 'Pending' && t.status !== 'Waiting on provider') return null;
@@ -7410,7 +7485,9 @@ let CR_SEEN = null;
 async function cycleHousekeeping() {
   if (!DB || !STORE.connected || !me()) return;
   // portal requests are not auto-closed here: they stay Pending on the portal, so the ticket waits with them
-  const due = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical && !isPortal(t) && pendingStage(t) === 'close');
+  // 12 Dec 2026: a PSP ticket without its EOB approval cannot close (emit refuses it) – it is left out, instead of a new
+  // "Closed automatically" note on every device every 5 minutes while the close itself was refused
+  const due = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical && !isPortal(t) && !(isPSP(t) && !(t.eobs || []).length) && pendingStage(t) === 'close');
   if (due.length && Date.now() - (cycleHousekeeping.at || 0) > 5 * 60000) {
     cycleHousekeeping.at = Date.now();
     if (await loadEvents()) DB = fold();
@@ -7418,8 +7495,8 @@ async function cycleHousekeeping() {
       const t = DB.tickets.get(t0.no); if (!t || pendingStageOk(t) !== 'close') continue;
       const R = PR_RULES();
       try {
+        await emit('update', t.no, { status: 'Closed', _autoClosed: new Date().toISOString() });   // first the close; the note only when it was saved
         await emit('note', t.no, { html: `Closed automatically: pending (${esc(pendingReasonOf(t))}) with no answer after ${t.remindersSent || 0} reminders and ${R.close} working days. The ticket reopens by itself when the customer replies.`, auto: true });
-        await emit('update', t.no, { status: 'Closed', _autoClosed: new Date().toISOString() });
       } catch { }
     }
   }
@@ -10483,7 +10560,7 @@ async function showSetup(msg) {
     el('p', { class: 'small muted', style: 'margin-top:14px' }, 'No account or forgot the password? Ask the helpdesk admin – they add team members and reset passwords from Admin › Team.'));
   email.focus();
 }
-async function signOut() { try { await SB.removeAllChannels(); } catch { } STORE.live = false; await SB.auth.signOut(); ME = null; DB = null; closeDialog(); location.hash = ''; showSetup(); }
+async function signOut() { clearInterval(PRES.timer); if (ME && DB && (DB.settings.presence || {}).on) await emit('agent.presence', null, { id: ME.id, state: 'offline', why: 'signed out' }).catch(() => { }); try { await SB.removeAllChannels(); } catch { } STORE.live = false; await SB.auth.signOut(); ME = null; DB = null; closeDialog(); location.hash = ''; showSetup(); }
 async function connect() {
   setSync('busy', 'Loading…');
   $('#view').replaceChildren(el('div', { class: 'empty' }, 'Loading tickets…'));
@@ -10492,7 +10569,7 @@ async function connect() {
     STORE.events.clear(); STORE.maxSeq = 0;
     try { for (const x of (await IDB.evAll(STORE.rootId)) || []) { STORE.events.set(x.n, x.e); STORE.maxSeq = Math.max(STORE.maxSeq, x.e.seq || 0); } } catch { }
     await loadEvents(); STORE.connected = true;
-    DB = fold();
+    DB = fold(); presenceStart();
     clearTimeout(serverDownCard.t); render(true); setSync('ok', 'Synced'); goLive(); poll();
   } catch (e) {
     $('#view').replaceChildren(el('div', { class: 'setup card' }, el('h2', {}, 'Could not load the helpdesk'), el('p', {}, e.message), el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: connect }, 'Try again'), el('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out'))));
@@ -10518,6 +10595,50 @@ async function startNow() {
   document.body.classList.toggle('is-admin', ME.role === 'admin'); document.body.classList.toggle('is-mgr', ['admin', 'supervisor', 'senior'].includes(ME.role));
   connect();
 }
+/* ---- presence (12 Dec 2026): Online / Away / Offline, like Freshdesk. Each open app checks in every minute (presence_ping,
+   server time). The server marks a person Away after "idleMin" minutes without a click or key in the helpdesk and Offline after
+   "offlineMin" minutes without a check-in (app closed, PC asleep or off). Working again = Online again by itself, unless the
+   person chose Away / Offline themselves. Only the changes are saved (agent.presence events), not the check-ins. ---- */
+const PRES = { lastInput: Date.now(), timer: null, lastEmit: 0 };
+const PRES_LABEL = { online: '🟢 Online', away: '🟡 Away', offline: '⚫ Offline', unknown: '⚪ Status' };
+const myPresence = () => (ME && DB && DB.presence && DB.presence[ME.id]) || null;
+for (const evName of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(evName, () => { const idle = Date.now() - PRES.lastInput > 60000; PRES.lastInput = Date.now(); if (idle) presenceTick(); }, { passive: true, capture: true });
+async function presenceTick() {
+  if (!ME || !DB || !SB || !STORE.connected || !(DB.settings.presence || {}).on) return;
+  const active = Date.now() - PRES.lastInput < 70000;
+  SB.rpc('presence_ping', { p_active: active }).then(() => { }, () => { });
+  const pr = myPresence();
+  // back at work: Online again – not when the person set Away / Offline themselves; at most once in 2 minutes (several tabs)
+  if (active && (!pr || pr.state !== 'online') && !(pr && pr.manual) && Date.now() - PRES.lastEmit > 120000) {
+    PRES.lastEmit = Date.now(); emit('agent.presence', null, { id: ME.id, state: 'online', why: pr ? 'working again' : 'signed in' }).catch(() => { });
+  }
+  drawPresence();
+}
+function presenceStart() { clearInterval(PRES.timer); PRES.timer = setInterval(presenceTick, 60000); presenceTick(); }
+async function setPresence(state) {
+  if (!ME) return; PRES.lastEmit = Date.now();
+  await emit('agent.presence', null, { id: ME.id, state, manual: state !== 'online', why: 'set by them' });
+  closeDialog(); drawPresence();
+  toast(state === 'online' ? 'You are Online' : state === 'away' ? 'You are Away – new replies on your tickets go to Unassigned' : 'You are Offline – new replies on your tickets go to Unassigned');
+}
+function drawPresence() {
+  const b = $('#presBtn'); if (!b) return; const P = (DB && DB.settings.presence) || {}; b.hidden = !(ME && DB && P.on);
+  if (b.hidden) return; const s = (myPresence() || {}).state || 'unknown';
+  b.textContent = PRES_LABEL[s] || PRES_LABEL.unknown;
+  b.title = 'Your status: ' + s + '. While you are Away or Offline, a reply on one of your tickets goes to Unassigned so someone available answers it' + (P.assignOnlineOnly !== false ? ', and you get no new tickets' : '') + '.';
+}
+$('#presBtn').onclick = () => {
+  if (!ME || !DB) return; const s = (myPresence() || {}).state || 'unknown', P = DB.settings.presence || {};
+  const opt3 = (st, label, desc) => el('button', { class: 'btn' + (s === st ? ' primary' : ''), type: 'button', style: 'display:block;width:100%;text-align:left;margin:0 0 8px', onclick: () => setPresence(st).catch(e => toast(e.message)) }, el('b', {}, label), el('div', { class: 'small muted' }, desc));
+  openDialog('My status', [opt3('online', PRES_LABEL.online, 'Working: replies on your tickets stay with you' + (P.assignOnlineOnly !== false ? ', new tickets can come to you (Auto-assign On)' : '') + '.'),
+    opt3('away', PRES_LABEL.away, 'Break, meeting, phone call: replies on your tickets go to Unassigned' + (P.awayUnassigns === false ? ' only when you are Offline' : '') + '.'),
+    opt3('offline', PRES_LABEL.offline, 'Leaving for the day: replies on your tickets go to Unassigned. Signing out does the same.'),
+    el('p', { class: 'small muted' }, 'It changes by itself: Away after ' + (P.idleMin || 45) + ' min without using the helpdesk, Offline ' + (P.offlineMin || 10) + ' min after the app is closed or the PC sleeps, Online again when you work (unless you chose Away / Offline here).')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], '420px');
+};
+// take a ticket nobody has: the first one wins (two agents at the same moment – see applyEv "_claimOf")
+const claimCheck = no => setTimeout(() => { const x = DB && DB.tickets.get(no); if (x && x.agent && x.agent !== me()) toast(no + ' was already taken by ' + x.agent); }, 2500);
+async function takeTicket(no) { if (!me()) return; try { await emit('update', no, { agent: me(), _claimOf: '' }); claimCheck(no); } catch (e) { toast(e.message); } }
 /* Auto-assign switch (per agent, like Freshdesk's availability) */
 const myAvail = () => { const a = ME && DB && (DB.settings.agents || []).find(x => x.id === ME.id); return !!(a && a.avail); };
 function drawAvail() {
@@ -10536,7 +10657,7 @@ async function setAvail(id, on) {
   if (!waiting.length) return;
   const n = who.groups.length ? waiting.length : Math.min(waiting.length, 20);
   if (!confirm(`${waiting.length} unassigned ticket(s) are waiting in ${who.groups.length ? who.groups.join(', ') : 'the queue'}.\n\nAssign ${n === waiting.length ? 'them' : 'the oldest ' + n} to ${who.name} now?`)) return;
-  for (const t of waiting.slice(0, n)) await emit('update', t.no, { agent: who.name });
+  for (const t of waiting.slice(0, n)) await emit('update', t.no, { agent: who.name, _claimOf: '' });
   toast(n + ' ticket(s) assigned to ' + who.name);
 }
 $('#availBtn').onclick = async () => { if (!ME || !DB) return; const b = $('#availBtn'); b.disabled = true; try { await setAvail(ME.id, !myAvail()); } catch (e) { toast(e.message); } b.disabled = false; drawAvail(); };
@@ -10557,7 +10678,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-10a';
+const APP_VERSION = '2026-12-12a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
