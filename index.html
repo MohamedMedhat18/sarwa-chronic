@@ -1066,7 +1066,7 @@ const IDB = {
    (append-only, so the whole team can work at once without conflicts; new rows arrive live)
    ===================================================================== */
 const HD = 'hd';
-const STORE = { events: new Map(), rootId: 'sb-dqjkmhorcusaynbmjcxx', maxSeq: 0, polling: false, connected: false, live: false };
+const STORE = { events: new Map(), seqs: new Set(), rootId: 'sb-dqjkmhorcusaynbmjcxx', maxSeq: 0, polling: false, connected: false, live: false };
 const MACHINE = lsGet('hd-machine', '') || (() => { const m = 'pc-' + rand(8); lsSet('hd-machine', m); return m; })();
 const me = () => (ME && (ME.name || ME.email)) || '';
 // 12 Dec 2026: agent presence (Online / Away / Offline) and "a reply on a ticket whose agent is not there goes to Unassigned".
@@ -1158,7 +1158,7 @@ async function nextNo() { const { data, error } = await SB.rpc('next_ticket'); i
 function newState() { return { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), settings: clone(DEFAULTS), maxSeq: 0, avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map() }; }
 // the Outlook PC's "sent / error" confirmation can be replayed BEFORE the reply itself (an agent PC clock ahead of the server, or a
 // slow save) – keep it and apply it whenever the reply shows up, so a sent reply never stays "Waiting for the Outlook PC"
-function applyOutState(m, st) { m.state = st.status; m.error = st.error || ''; m.sentAt = st.sentAt || st.ts; if (st.recips) { m.recips = st.recips; m.missing = st.missing || []; } }
+function applyOutState(m, st) { m.state = st.status; m.error = st.error || ''; m.sentAt = st.sentAt || st.ts; if (st.recips) { m.recips = st.recips; m.missing = st.missing || []; } if (st.mid) m.sentMid = st.mid; }
 // conversation keys of a message -> its ticket (Message-ID like Outlook/Freshdesk, and Outlook's ConversationID)
 const normMid = s => String(s || '').trim().toLowerCase().replace(/^<|>$/g, '');
 function threadKeys(S, no, d) {
@@ -1290,7 +1290,9 @@ function applyEv(S, e) {
       if (!d.auto) clearCR(t); break;
     }
     case 'out.status': {
-      const st = { status: d.status, error: d.error || '', sentAt: d.sentAt || e.ts, ts: e.ts, ...(Array.isArray(d.recips) ? { recips: d.recips, missing: d.missing || [] } : {}) };
+      const st = { status: d.status, error: d.error || '', sentAt: d.sentAt || e.ts, ts: e.ts, ...(Array.isArray(d.recips) ? { recips: d.recips, missing: d.missing || [] } : {}), ...(d.mid ? { mid: d.mid } : {}) };
+      // 12 Dec 2026: the Message-ID of the email the helpdesk sent: its copy in Sent Items is then recognised exactly ("duplicate email")
+      if (d.mid && d.status === 'sent') S.mids.add(String(d.mid).toLowerCase());
       if (d.outId) { const prev = S.outState && S.outState.get(d.outId); if (!prev || prev.status !== 'sent') (S.outState || (S.outState = new Map())).set(d.outId, st); }   // "sent" wins over an earlier error
       if (!t) return; threadKeys(S, t.no, d); const m = t.msgs.find(x => x.kind === 'out' && x.outId === d.outId); if (m && (m.state !== 'sent' || d.status === 'sent')) applyOutState(m, st);
       if (d.status === 'error') t.timeline.push({ ts: e.ts, by: 'Outlook', text: 'Reply could not be sent: ' + (d.error || '') }); break;
@@ -1339,7 +1341,11 @@ function applyEv(S, e) {
       }
       t.updated = e.ts; break;
     }
-    case 'merge': { const tgt = S.tickets.get(d.into); if (!t || !tgt) return; t.mergedInto = d.into; setStatus(t, 'Closed', e.ts, e.by); t.timeline.push({ ts: e.ts, by: e.by, text: 'Merged into ' + d.into }); tgt.mergedFrom.push(t.no); tgt.timeline.push({ ts: e.ts, by: e.by, text: 'Merged ' + t.no + ' into this ticket' + (d.auto ? ' (automatic: ' + (d.why || 'same request') + ')' : '') }); tgt.updated = e.ts;
+    case 'merge': { const tgt = S.tickets.get(d.into); if (!t || !tgt) return;
+      // 12 Dec 2026: a merge that would make a loop (the target is, or is merged into, this ticket) is ignored – both tickets
+      // would be closed and merged into each other, and the request would disappear from every list
+      { let r = tgt, g = 0; while (r && g++ < 20) { if (r.no === t.no) { t.timeline.push({ ts: e.ts, by: e.by, text: 'Merge into ' + d.into + ' ignored – ' + d.into + ' is merged into this ticket (it would make a loop)' }); return; } r = r.mergedInto ? S.tickets.get(r.mergedInto) : null; } }
+      t.mergedInto = d.into; setStatus(t, 'Closed', e.ts, e.by); t.timeline.push({ ts: e.ts, by: e.by, text: 'Merged into ' + d.into }); tgt.mergedFrom.push(t.no); tgt.timeline.push({ ts: e.ts, by: e.by, text: 'Merged ' + t.no + ' into this ticket' + (d.auto ? ' (automatic: ' + (d.why || 'same request') + ')' : '') }); tgt.updated = e.ts;
       // the portal request goes with it: the merged ticket answers it (portal updates follow the merge on the server too)
       if (t.portal && t.portal.requestId && !tgt.portal) { tgt.portal = { ...t.portal }; tgt.portalLinked = tgt.source !== 'portal'; if (t.portalSync) tgt.portalSync = { ...t.portalSync }; }
       if (t.source !== tgt.source) tgt.channels = [...new Set([...(tgt.channels || [tgt.source]), t.source])];
@@ -1488,19 +1494,38 @@ async function loadEvents() {
     const { data, error } = await SB.from('events').select('id,ts,actor,pc,type,t,d,seq').gt('seq', STORE.maxSeq).order('seq').limit(1000);
     if (error) throw new Error(error.message);
     for (const r of data || []) {
-      STORE.maxSeq = Math.max(STORE.maxSeq, r.seq);
+      STORE.maxSeq = Math.max(STORE.maxSeq, r.seq); STORE.seqs.add(r.seq);
       const e = rowToEv(r); const known = STORE.events.get(e.id);
       STORE.events.set(e.id, e); fresh.push([e.id, e]); if (!known) n++;
     }
     if (!data || data.length < 1000) break;
   }
+  n += await fillSeqGaps(fresh);
   if (fresh.length) IDB.evPut(STORE.rootId, fresh).catch(() => { });
+  return n;
+}
+// 12 Dec 2026: events are numbered when they are inserted but can become visible out of order (101 saved before 100): a load
+// at that moment moved past 100 and this browser never loaded it (unless the live channel delivered it). Every 30 s the
+// numbers of the last 300 events are compared with the ones here, and a missing one is loaded. A number that was never used
+// (a refused insert) is simply not in the list.
+async function fillSeqGaps(fresh) {
+  if (!STORE.maxSeq || Date.now() - (fillSeqGaps.at || 0) < 30000) return 0;
+  fillSeqGaps.at = Date.now();
+  const { data, error } = await SB.from('events').select('seq').gt('seq', Math.max(0, STORE.maxSeq - 300)).lte('seq', STORE.maxSeq);
+  if (error || !data) return 0;
+  const missing = data.map(r => r.seq).filter(q => !STORE.seqs.has(q)).slice(0, 200);
+  if (!missing.length) return 0;
+  const { data: rows, error: e2 } = await SB.from('events').select('id,ts,actor,pc,type,t,d,seq').in('seq', missing);
+  if (e2 || !rows) return 0;
+  let n = 0;
+  for (const r of rows) { STORE.seqs.add(r.seq); const e = rowToEv(r); if (!STORE.events.has(e.id)) n++; STORE.events.set(e.id, e); fresh.push([e.id, e]); }
+  if (n) console.info('[events] loaded ' + n + ' event(s) that an earlier load had skipped');
   return n;
 }
 function goLive() {
   if (STORE.live) return; STORE.live = true;
   SB.channel('events-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, p => {
-    const e = rowToEv(p.new); STORE.maxSeq = Math.max(STORE.maxSeq, e.seq || 0);
+    const e = rowToEv(p.new); STORE.maxSeq = Math.max(STORE.maxSeq, e.seq || 0); if (e.seq) STORE.seqs.add(e.seq);
     const known = STORE.events.has(e.id); STORE.events.set(e.id, e); IDB.evPut(STORE.rootId, [[e.id, e]]).catch(() => { });
     if (!known) refoldSoon();
   }).subscribe(st => { STORE.liveOk = st === 'SUBSCRIBED'; if (st === 'SUBSCRIBED') setSync('ok', 'Live'); else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setSync('err', 'Reconnecting…'); });
@@ -1948,6 +1973,13 @@ function isAutomatedMail(email) {
   return /^\s*(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|رد تلقائي|undeliver|delivery (status|failure|has failed)|mail delivery|returned mail|ticket received|read:|تمت القراءة)/i.test(s)
     || /no reply mail|survey request for chronic@/i.test(s) || /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster)@/.test(f);
 }
+const plainKey = h => String(h || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|\u00a0/gi, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+function outlookCopyOf(t, mid, date, text) {
+  const ours = t.msgs.filter(x => x.kind === 'out' && !x.outlook);
+  if (mid && ours.some(x => x.sentMid && normMid(x.sentMid) === normMid(mid))) return true;
+  const body = plainKey(text);
+  return ours.some(x => !x.sentMid && Math.abs(Date.parse(x.sentAt || x.at) - Date.parse(date)) < 20 * 60000 && (k => k.length >= 20 && body.includes(k))(plainKey(x.html || x.text).slice(0, 80)));
+}
 async function importFile(name, opts) {
   let email;
   const f = await FS.file(name); const buf = await f.arrayBuffer();   // download problems: retried later
@@ -1970,7 +2002,10 @@ async function importFile(name, opts) {
   const th = findThread(email, meta, text, opts.dir);
   if (opts.dir === 'out') {   // sent from Outlook by the team: join the ticket of its conversation
     if (!th) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'sent from Outlook – not part of any ticket', silent: true }); return; }
-    const dupe = th.t.msgs.some(x => x.kind === 'out' && !x.outlook && Math.abs(Date.parse(x.sentAt || x.at) - Date.parse(email.date)) < 20 * 60000);
+    // 12 Dec 2026: it is the helpdesk's own reply only when its Message-ID is that reply's, or (a reply sent before the Message-ID
+    // was kept) it was sent within 20 minutes AND starts with that reply's text. Before, ANY Outlook email within 20 minutes of a
+    // helpdesk reply on the ticket was dropped – a second, different email typed in Outlook never reached the ticket.
+    const dupe = outlookCopyOf(th.t, mid, email.date, text);
     if (dupe) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'helpdesk reply – already in the ticket', silent: true }); return; }
     const d = await buildMsgIn(th.t.no, name, email, flat, atts, counted, meta);
     await emit('msg.out', th.t.no, { ...d, outlook: true, sender: meta.sender || email.fromName || 'Chronic', conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how });
@@ -10497,6 +10532,7 @@ function mergeDialog(nos) {
   openDialog('Merge tickets', [el('p', { style: 'margin:0' }, 'Merge ', el('b', {}, list.map(t => t.no).join(', ')), ' into the primary ticket. Their messages show inside the primary ticket and they are closed.'), el('label', {}, 'Primary ticket number', target)],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
       const tn = target.value.trim().toUpperCase(); const tg = DB.tickets.get(tn); if (!tg) return toast('Ticket ' + tn + ' not found');
+      if (tg.mergedInto) return toast(tn + ' is already merged into ' + tg.mergedInto + ' – choose ' + tg.mergedInto + ' as the primary ticket');
       for (const t of list) if (t.no !== tn && !t.mergedInto) await emit('merge', t.no, { into: tn });
       closeDialog(); LIST.sel.clear(); toast('Merged'); location.hash = '#/t/' + tn;
       // the merged ticket brought a portal request that is still open there, while this ticket already has its decision: asked at once
@@ -10570,8 +10606,8 @@ async function connect() {
   $('#view').replaceChildren(el('div', { class: 'empty' }, 'Loading tickets…'));
   try {
     await loadTeam();
-    STORE.events.clear(); STORE.maxSeq = 0;
-    try { for (const x of (await IDB.evAll(STORE.rootId)) || []) { STORE.events.set(x.n, x.e); STORE.maxSeq = Math.max(STORE.maxSeq, x.e.seq || 0); } } catch { }
+    STORE.events.clear(); STORE.seqs.clear(); STORE.maxSeq = 0;
+    try { for (const x of (await IDB.evAll(STORE.rootId)) || []) { STORE.events.set(x.n, x.e); STORE.maxSeq = Math.max(STORE.maxSeq, x.e.seq || 0); if (x.e.seq) STORE.seqs.add(x.e.seq); } } catch { }
     await loadEvents(); STORE.connected = true;
     DB = fold(); presenceStart();
     clearTimeout(serverDownCard.t); render(true); setSync('ok', 'Synced'); goLive(); poll();
@@ -10682,7 +10718,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-12b';
+const APP_VERSION = '2026-12-12c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

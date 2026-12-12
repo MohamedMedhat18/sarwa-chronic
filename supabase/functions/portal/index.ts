@@ -2235,7 +2235,7 @@ async function jobViews(jobs: any[]) {
     let files: { name: string; url: string }[] = [];
     if (paths.length) { const { data: su } = await db.storage.from(BUCKET).createSignedUrls(paths, 900); files = (su || []).map((s, i) => ({ name: (job.attachmentNames || [])[i] || paths[i].split('/').pop()!, url: s.signedUrl || '' })); }
     const { data: link } = await db.from('portal_links').select('portal_updated_at,status_name').eq('request_id', j.request_id).maybeSingle();
-    out.push({ id: j.id, ticket: j.ticket, request_id: j.request_id, attempt: j.attempts, decision: job.decision, status_code: DECISION_MAP[job.decision]?.portalStatus ?? null,
+    out.push({ id: j.id, ticket: j.ticket, request_id: j.request_id, attempt: (+j.attempts || 0) + (+job.triedBefore || 0), decision: job.decision, status_code: DECISION_MAP[job.decision]?.portalStatus ?? null,
       message: job.text || '', reason: job.reason || '', missing: job.missing || [], lang: job.lang || 'AR', agent: job.agent || '', base_last_update: link?.portal_updated_at || null, portal_status_now: link?.status_name || null, files,
       kind: job.kind === 'mcc' ? 'mcc' : 'portal', teamStatus: job.teamStatus || '', mccKind: job.mccKind || '', queued_at: j.waiting_since || j.created_at });
   }
@@ -2942,7 +2942,11 @@ Deno.serve(async (req) => {
           await log({ direction: 'out', action: 'cancel', request_id: row.request_id, ticket: row.ticket, actor, detail: { job: row.id } });
           return json({ ok: true });
         }
-        const { error } = await db.from('portal_outbox').update({ status: 'queued', attempts: 0, next_try_at: new Date().toISOString(), waiting_since: new Date().toISOString(), http_code: null, error: null }).eq('id', row.id);
+        // 12 Dec 2026: the tries before this Retry are kept in the job (triedBefore): the bridge re-reads the Request Timeline before it
+        // saves again only from the 2nd try on (job.attempt > 1). With the count back at 0 a reply that an earlier try HAD saved
+        // ("saved, but the Timeline did not show it yet") was posted to the requester a second time.
+        const triedBefore = (+(row.job || {}).triedBefore || 0) + (+row.attempts || 0);
+        const { error } = await db.from('portal_outbox').update({ status: 'queued', attempts: 0, next_try_at: new Date().toISOString(), waiting_since: new Date().toISOString(), http_code: null, error: null, job: { ...(row.job || {}), triedBefore } }).eq('id', row.id);
         if (error) return json({ error: /portal_outbox_one_open/.test(error.message) ? 'Another decision for this ticket is already on its way' : error.message }, 400);
         await insertEv(actor, 'portal.status', row.ticket, { jobId: row.id, status: 'requeued' });
         await log({ direction: 'out', action: 'retry', request_id: row.request_id, ticket: row.ticket, actor, detail: { job: row.id, was: row.status } });

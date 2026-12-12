@@ -1666,4 +1666,59 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   ok(/async function bridgePeek[\s\S]{0,300}\.order\('created_at'\)/.test(srv), 'the peek gives the oldest waiting replies first (so the oldest is always counted)');
 }
+
+// 12 Dec 2026: no lost or doubled messages – merge loops, the Outlook copy of our own reply, skipped events, portal Retry
+{
+  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'applyOutState', 'plainKey', 'outlookCopyOf']);
+  const mkS = () => ({ tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0, settings: { general: { mailbox: 'chronic@sarwa.life' }, presence: { on: false }, agentGroups: {}, agents: [] } });
+  let k = 0; const ev = (type, t, d, ts, by = 'Someone') => ({ id: 'x' + (++k), ts, by, type, t, d });
+  const T = m => new Date(Date.parse('2026-12-12T09:00:00.000Z') + m * 60000).toISOString();
+  { // merge loops
+    const S = mkS();
+    for (const no of ['CHR-A', 'CHR-B', 'CHR-C']) F.applyEv(S, ev('ticket.create', null, { no, subject: 'Request ' + no, status: 'Open', agent: '', requester: { email: 'c@example.com' } }, T(0)));
+    F.applyEv(S, ev('merge', 'CHR-B', { into: 'CHR-A' }, T(1)));
+    F.applyEv(S, ev('merge', 'CHR-A', { into: 'CHR-B' }, T(2)));
+    const A = S.tickets.get('CHR-A'), B = S.tickets.get('CHR-B');
+    ok(B.mergedInto === 'CHR-A' && !A.mergedInto && A.status === 'Open', 'merging back into a ticket merged into this one is ignored (no loop: the request stays open)');
+    ok(A.timeline.some(x => /ignored – CHR-B is merged into this ticket/.test(x.text)), 'the ignored merge is in the history');
+    F.applyEv(S, ev('merge', 'CHR-C', { into: 'CHR-B' }, T(3)));
+    F.applyEv(S, ev('merge', 'CHR-A', { into: 'CHR-C' }, T(4)));
+    ok(!S.tickets.get('CHR-A').mergedInto, 'a longer loop (A ← B ← C, then A into C) is ignored too');
+    F.applyEv(S, ev('merge', 'CHR-A', { into: 'CHR-A' }, T(5)));
+    ok(!S.tickets.get('CHR-A').mergedInto, 'a ticket is never merged into itself');
+  }
+  ok(/if \(tg\.mergedInto\) return toast\(tn \+ ' is already merged into '/.test(app), 'the merge dialog refuses a primary ticket that is itself merged');
+  { // the sent reply's Message-ID
+    const S = mkS();
+    F.applyEv(S, ev('ticket.create', null, { no: 'CHR-M', subject: 'Medicines', status: 'Open', agent: 'Agent A', requester: { email: 'c@example.com' } }, T(0)));
+    F.applyEv(S, ev('msg.out', 'CHR-M', { outId: 'o1', html: '<p>Dear client, your medicines were approved for 3 months.</p>' }, T(1), 'Agent A'));
+    F.applyEv(S, ev('out.status', 'CHR-M', { outId: 'o1', status: 'sent', sentAt: T(1.5), mid: '<AbC@mail.example>' }, T(1.5), 'Mail PC'));
+    const t = S.tickets.get('CHR-M'), m = t.msgs.find(x => x.outId === 'o1');
+    ok(m.sentMid === '<AbC@mail.example>' && S.mids.has('<abc@mail.example>'), 'the Message-ID of a sent reply is kept on it and known as already imported');
+    ok(F.outlookCopyOf(t, '<abc@mail.example>', T(30), 'anything'), 'its copy is recognised by the Message-ID, even later than 20 minutes');
+    ok(!F.outlookCopyOf(t, '<other@mail.example>', T(5), 'Please also send the lab results'), 'a DIFFERENT email typed in Outlook 4 minutes later is kept (was dropped before)');
+    // a reply from before this change (no Message-ID): only within 20 minutes AND with the same text
+    const S2 = mkS();
+    F.applyEv(S2, ev('ticket.create', null, { no: 'CHR-N', subject: 'Medicines', status: 'Open', agent: '', requester: { email: 'c@example.com' } }, T(0)));
+    F.applyEv(S2, ev('msg.out', 'CHR-N', { outId: 'o2', html: '<p>Dear client,&nbsp;your medicines were approved for 3 months.</p>' }, T(1)));
+    F.applyEv(S2, ev('out.status', 'CHR-N', { outId: 'o2', status: 'sent', sentAt: T(1) }, T(1)));
+    const t2 = S2.tickets.get('CHR-N');
+    ok(F.outlookCopyOf(t2, '<x@y>', T(3), 'Dear client, your medicines were approved for 3 months.\n\nRegards'), 'old-style: same text within 20 minutes = our own reply');
+    ok(!F.outlookCopyOf(t2, '<x@y>', T(3), 'Hello, a separate question about the card'), 'old-style: a different text within 20 minutes is kept');
+    ok(!F.outlookCopyOf(t2, '<x@y>', T(40), 'Dear client, your medicines were approved for 3 months.'), 'old-style: after 20 minutes it is a new email');
+  }
+  { // skipped events
+    const ld = grab(app, 'loadEvents'), gp = grab(app, 'fillSeqGaps');
+    ok(/n \+= await fillSeqGaps\(fresh\)/.test(ld) && /STORE\.seqs\.add\(r\.seq\)/.test(ld), 'every load also looks for skipped event numbers');
+    ok(/\.gt\('seq', Math\.max\(0, STORE\.maxSeq - 300\)\)\.lte\('seq', STORE\.maxSeq\)/.test(gp) && /\.in\('seq', missing\)/.test(gp) && /< 30000\) return 0/.test(gp), 'the gap check compares the last 300 numbers, at most every 30 s, and loads only the missing ones');
+    ok(/STORE\.seqs\.add\(e\.seq\)/.test(app) && /STORE\.seqs\.add\(x\.e\.seq\)/.test(app) && /STORE\.seqs\.clear\(\)/.test(app), 'live events and the browser cache count as loaded; a reset clears the list');
+  }
+  { // portal Retry
+    const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+    ok(/const triedBefore = \(\+\(row\.job \|\| \{\}\)\.triedBefore \|\| 0\) \+ \(\+row\.attempts \|\| 0\);/.test(srv) && /job: \{ \.\.\.\(row\.job \|\| \{\}\), triedBefore \}/.test(srv), 'a portal Retry keeps the number of earlier tries in the job');
+    ok(/attempt: \(\+j\.attempts \|\| 0\) \+ \(\+job\.triedBefore \|\| 0\)/.test(srv), 'the bridge gets the real try number (so it re-reads the Timeline before saving again)');
+    const br = fs.readFileSync(path.join(root, 'tools/portal-bridge/bridge.mjs'), 'utf8');
+    ok(/job\.attempt > 1 \|\| FINAL\.has\(curCode\)/.test(br) && /if \(job\.attempt > 1\) \{ const hit = tl0\.find\(mine\)/.test(br), 'the bridge checks for an earlier saved copy from the 2nd try on (portal and Call Center)');
+  }
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
