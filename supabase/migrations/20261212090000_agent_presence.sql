@@ -118,3 +118,9 @@ do $do$ begin
     perform cron.schedule('presence_sweep', '*/2 * * * *', $$select public.presence_sweep();$$);
   end if;
 end $do$;
+
+-- statuses saved before this update (apps that loaded the new version first): start from each person's latest one
+update public.agent_presence ap set state = x.st, manual = x.man, state_at = x.ts
+from (select distinct on (d->>'id') d->>'id' as id, d->>'state' as st, coalesce((d->>'manual')::boolean, false) as man, ts
+      from public.events where type = 'agent.presence' and d->>'state' in ('online', 'away', 'offline') order by d->>'id', ts desc) x
+where ap.id::text = x.id;
