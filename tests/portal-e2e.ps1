@@ -5,6 +5,9 @@
     .\tests\portal-e2e.ps1 -Project <project-ref> -Token chp_...
 
   The token comes from the "portal" function (admin: action new_token) and is never stored in the repository.
+  12 Dec 2026: the bridge token is no longer an Admin. On the TEST project only, give it the admin mark first (SQL editor):
+    update app_secrets set value = (value::jsonb || '{"admin": true}')::text where name = 'portal_token';
+  Never on production.
 #>
 param(
   [Parameter(Mandatory)] [string] $Project,

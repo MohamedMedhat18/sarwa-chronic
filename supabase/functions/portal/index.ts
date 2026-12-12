@@ -2161,18 +2161,24 @@ async function manualSendStatus(kind: string) {   // the last manual sends with 
 }
 
 // ---------- who is calling ----------
-type Who = { kind: 'token' } | { kind: 'user'; id: string; name: string; email: string; role: string };
+type Who = { kind: 'token'; admin?: boolean } | { kind: 'user'; id: string; name: string; email: string; role: string };
 async function caller(req: Request): Promise<Who | null> {
   const pt = req.headers.get('x-portal-token') || '';
-  if (pt.startsWith('chp_')) { const s = await readSecret('portal_token'); if (s && s.hash && s.hash === await sha256(pt)) return { kind: 'token' }; return null; }
+  if (pt.startsWith('chp_')) { const s = await readSecret('portal_token'); if (s && s.hash && s.hash === await sha256(pt)) return { kind: 'token', admin: s.admin === true }; return null; }
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (!jwt) return null;
   const { data } = await db.auth.getUser(jwt); if (!data?.user) return null;
   const { data: p } = await db.from('profiles').select('id,name,email,role,active').eq('id', data.user.id).maybeSingle();
   return p && p.active ? { kind: 'user', id: p.id, name: p.name || p.email, email: p.email, role: p.role } : null;
 }
-const isAdmin = (w: Who | null) => !!w && (w.kind === 'token' || w.role === 'admin');
-const isSupervisor = (w: Who | null) => !!w && (w.kind === 'token' || w.role === 'admin' || w.role === 'supervisor');
+// 12 Dec 2026: the bridge token is the PCs' key, not an Admin. Only a token with the admin mark counts as one: the mark is set
+// by hand in the database of the TEST project for the end-to-end test scripts; "New token" never sets it.
+const isAdmin = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true : w.role === 'admin');
+const isSupervisor = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true : w.role === 'admin' || w.role === 'supervisor');
+// what the bridge programs on the PCs call with the token (bridge.mjs / portal-agent.js, icare-bridge.mjs, wa-bridge.mjs);
+// everything else (settings, reports, the app's sending, a new token) needs a signed-in person
+const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel']);
+const tokenMay = (a: string) => a.startsWith('bridge_') || a.startsWith('icare_') || (a.startsWith('wa_') && !WA_APP_ONLY.has(a));
 
 async function statusOf(c: Cfg) {
   const cur = await getState('cursor');
@@ -2782,6 +2788,10 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const who = await caller(req);
     if (!who) return json({ error: 'Please sign in again.' }, 401);
+    if (who.kind === 'token' && !who.admin && !tokenMay(String(body.action || ''))) {
+      await log({ direction: 'system', action: 'token_refused', ok: false, error: 'bridge token used for ' + String(body.action || 'nothing').slice(0, 40) }).catch(() => null);
+      return json({ error: 'The bridge token cannot do this – sign in as an Admin.' }, 403);
+    }
     const c = await config();
     switch (body.action) {
       case 'status': await sweep(c).catch(() => null); return json({ ok: true, ...(await statusOf(c)) });

@@ -5,6 +5,9 @@
   Supabase never touches a real portal here. TEST requests only (900001-900004, 999999).
 
     .\tests\portal-browser-e2e.ps1 -Project <project-ref> -Token chp_...
+  12 Dec 2026: the bridge token is no longer an Admin. On the TEST project only, give it the admin mark first (SQL editor):
+    update app_secrets set value = (value::jsonb || '{"admin": true}')::text where name = 'portal_token';
+  Never on production.
 #>
 param([Parameter(Mandatory)] [string] $Project, [Parameter(Mandatory)] [string] $Token)
 $ErrorActionPreference = 'Stop'

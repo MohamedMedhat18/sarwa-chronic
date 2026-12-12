@@ -1613,7 +1613,40 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 // on every device, the close itself refused (EOB required) ----
 {
   const ch = grab(app, 'cycleHousekeeping');
-  ok(/!\(isPSP\(t\) && !\(t\.eobs \|\| \[\]\)\.length\) && pendingStage\(t\) === 'close'/.test(ch), 'auto-close leaves out a PSP ticket that has no EOB approval yet');
+  ok(/!\(isPSP\(t\) && !\(t\.eobs \|\| \[\]\)\.length\) && !refused\.has\(t\.no\) && pendingStage\(t\) === 'close'/.test(ch), 'auto-close leaves out a PSP ticket that has no EOB approval yet');
   ok(ch.indexOf("emit('update', t.no, { status: 'Closed'") > 0 && ch.indexOf("emit('update', t.no, { status: 'Closed'") < ch.indexOf("emit('note', t.no, { html: `Closed automatically"), 'auto-close: the close first, the note only after it was saved');
+}
+
+// 12 Dec 2026: security – the bridge token is not an Admin; portal jobs and the automatic close are checked by the database
+{
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const pick = (re) => { const m = srv.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
+  const code = [pick(/const isAdmin = .*\n/), pick(/const isSupervisor = .*\n/), pick(/const WA_APP_ONLY = .*\n/), pick(/const tokenMay = .*\n/)].join('').replace(/\(w: Who \| null\)/g, '(w)').replace(/\(a: string\)/g, '(a)');
+  const F = new Function(code + 'return { isAdmin, isSupervisor, tokenMay };')();
+  const tok = { kind: 'token' }, testTok = { kind: 'token', admin: true }, admin = { kind: 'user', role: 'admin' }, sup = { kind: 'user', role: 'supervisor' }, agent = { kind: 'user', role: 'agent' };
+  ok(!F.isAdmin(tok) && !F.isSupervisor(tok), 'the bridge token is no longer an Admin or Supervisor');
+  ok(F.isAdmin(testTok) && F.isSupervisor(testTok), 'a token with the admin mark (TEST project scripts) still is');
+  ok(F.isAdmin(admin) && F.isSupervisor(sup) && !F.isAdmin(sup) && !F.isSupervisor(agent), 'people keep their roles');
+  for (const a of ['bridge_jobs', 'bridge_job_result', 'bridge_ingest', 'bridge_mcc_known', 'icare_next', 'icare_otp_take', 'wa_next', 'wa_result', 'wa_vote', 'wa_inbound', 'wa_state'])
+    ok(F.tokenMay(a), 'the bridge token may still call ' + a);
+  for (const a of ['set_config', 'new_token', 'mail_mode', 'smo_report', 'report_send_now', 'smo_case_close', 'otp_submit', 'otp_config', 'wa_config', 'wa_join', 'wa_send', 'wa_direct', 'psp_import', 'retry', 'status', 'tick', ''])
+    ok(!F.tokenMay(a), 'the bridge token is refused for ' + (a || 'an empty action'));
+  ok(/who\.kind === 'token' && !who\.admin && !tokenMay\(/.test(srv) && /action: 'token_refused'/.test(srv), 'a refused token call is stopped first and logged');
+  ok(/return \{ kind: 'token', admin: s\.admin === true \}/.test(srv) && !/admin: true/.test(srv.slice(srv.indexOf("case 'new_token'"), srv.indexOf("case 'new_token'") + 600)), 'a new token never gets the admin mark');
+  // the bridges call nothing outside what the token may do
+  for (const b of ['bridge.mjs', 'portal-agent.js', 'icare-bridge.mjs', 'wa-bridge.mjs']) {
+    const src = fs.readFileSync(path.join(root, 'tools/portal-bridge', b), 'utf8');
+    const calls = [...src.matchAll(/(?:call|api|post)\(\s*'([a-z]+_[a-z_]+)'/g)].map(m => m[1]).concat([...src.matchAll(/action:\s*'([a-z]+_[a-z_]+)'/g)].map(m => m[1]));
+    const bad = calls.filter(a => !F.tokenMay(a));
+    ok(!bad.length, b + ' calls only token actions' + (bad.length ? ' (not: ' + bad.join(', ') + ')' : ''));
+  }
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261212150000_outbox_close_guards.sql'), 'utf8');
+  ok(/before insert on public\.portal_outbox/.test(mig) && /portal_links where request_id = new\.request_id and ticket = new\.ticket/.test(mig) && /mcc_links where request_no = new\.request_id and ticket = new\.ticket/.test(mig), 'a portal job must be for the request linked to its ticket');
+  ok(/'hd\/portal\/' \|\| new\.id \|\| '\/%'/.test(mig) && /new\.created_by := auth\.uid\(\)/.test(mig) && /'agent', p\.name/.test(mig), 'a portal job carries only its own files and the real sender');
+  ok(/if auth\.uid\(\) is null then return new/.test(mig), 'the server is not checked by the outbox guard');
+  ok(/v_n < 2/.test(mig) && /new\.d \? '_autoClosed'/.test(mig) && /role in \('admin', 'supervisor'\)/.test(mig), 'the automatic-close marker needs 2 reminders unless a Supervisor / Admin closes');
+  const app2 = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  ok(/'hd\/portal\/' \|\| new\.id/.test(mig) && /`\$\{HD\}\/portal\/\$\{id\}\/\$\{safeName\(f\.name\)\}`/.test(app2) && /const HD = 'hd';/.test(app2), 'the app uploads reply files where the guard expects them');
+  ok(/refused\.add\(t\.no\)/.test(grab(app2, 'cycleHousekeeping')), 'a refused automatic close is not retried in the same session');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

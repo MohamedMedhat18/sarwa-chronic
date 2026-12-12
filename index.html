@@ -7487,7 +7487,10 @@ async function cycleHousekeeping() {
   // portal requests are not auto-closed here: they stay Pending on the portal, so the ticket waits with them
   // 12 Dec 2026: a PSP ticket without its EOB approval cannot close (emit refuses it) – it is left out, instead of a new
   // "Closed automatically" note on every device every 5 minutes while the close itself was refused
-  const due = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical && !isPortal(t) && !(isPSP(t) && !(t.eobs || []).length) && pendingStage(t) === 'close');
+  // 12 Dec 2026: a close the server refuses (e.g. it did not get its 2 reminders) is not tried again in this session, so it
+  // cannot keep the first 10 places and stop the others from closing
+  const refused = cycleHousekeeping.refused = cycleHousekeeping.refused || new Set();
+  const due = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical && !isPortal(t) && !(isPSP(t) && !(t.eobs || []).length) && !refused.has(t.no) && pendingStage(t) === 'close');
   if (due.length && Date.now() - (cycleHousekeeping.at || 0) > 5 * 60000) {
     cycleHousekeeping.at = Date.now();
     if (await loadEvents()) DB = fold();
@@ -7495,7 +7498,8 @@ async function cycleHousekeeping() {
       const t = DB.tickets.get(t0.no); if (!t || pendingStageOk(t) !== 'close') continue;
       const R = PR_RULES();
       try {
-        await emit('update', t.no, { status: 'Closed', _autoClosed: new Date().toISOString() });   // first the close; the note only when it was saved
+        try { await emit('update', t.no, { status: 'Closed', _autoClosed: new Date().toISOString() }); }   // first the close; the note only when it was saved
+        catch (x) { refused.add(t.no); console.warn('[auto-close refused]', t.no, x && x.message); continue; }
         await emit('note', t.no, { html: `Closed automatically: pending (${esc(pendingReasonOf(t))}) with no answer after ${t.remindersSent || 0} reminders and ${R.close} working days. The ticket reopens by itself when the customer replies.`, auto: true });
       } catch { }
     }
@@ -10678,7 +10682,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-12a';
+const APP_VERSION = '2026-12-12b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
