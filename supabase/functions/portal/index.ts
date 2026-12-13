@@ -997,7 +997,8 @@ async function pspHealthLine(now: number) {
     + `<p>i-CARE "Adherent not eligible" (not a Sarwa Life member): ${ne || 0} in 24 h – each ticket shows a ready reply (resend to their insurer / GlobeMed Approvals); nothing is sent automatically</p>`;
 }
 // 12 Dec 2026 – Chronic delivery (phases 1–2) in the daily health report: this month's cases by step, cases waiting at a pharmacy
-// for more than 48 h, missing items, and the pharmacy portal (on / off, sign-ins, codes, code requests waiting, wrong codes). Counts only.
+// for more than 48 h, missing items, and the pharmacy portal (on / off, sign-ins, passwords set, password requests waiting, refused
+// sign-ins, locked numbers – mobile number + password since 13 Dec 2026). Counts only.
 async function dlvHealthLine(now: number) {
   const month = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-').slice(0, 7) + '-01';
   const { data: cs, error } = await db.from('dlv_case').select('stage,stage_at').eq('cycle', month); if (error) throw new Error(error.message);
@@ -1008,15 +1009,15 @@ async function dlvHealthLine(now: number) {
   const since = new Date(now - DAY).toISOString();
   const { count: act } = await db.from('dlv_provider').select('id', { count: 'exact', head: true }).eq('active', true);
   const { count: ins } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).eq('what', 'portal sign-in').gte('at', since);
-  const { data: codes } = await db.from('dlv_portal_code').select('code_hash,closed,used_at,tries,created_at,requested_at').gte('requested_at', new Date(now - 3 * DAY).toISOString());
-  const K = (codes || []) as any[];
-  const waiting = K.filter((r) => !r.code_hash && !r.closed).length, made = K.filter((r) => r.code_hash && r.created_at >= since).length;
-  const wrong = K.filter((r) => r.code_hash && r.created_at >= since).reduce((a, r) => a + Math.max(0, (r.tries || 0) - (r.used_at ? 1 : 0)), 0);
+  const { count: waiting } = await db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).is('code_hash', null).eq('closed', false).gte('requested_at', new Date(now - 3 * DAY).toISOString());
+  const { count: made } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).in('what', ['password set', 'password reset']).gte('at', since);
+  const { count: wrong } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).eq('what', 'sign-in refused').gte('at', since);
+  const { count: locked } = await db.from('dlv_portal_login').select('id', { count: 'exact', head: true }).gt('locked_until', new Date(now).toISOString());
   return `<p>Chronic delivery (${month.slice(0, 7)}): ${C.length} case(s) · ${n(['prepared', 'offered', 'no_reply', 'call_list'])} to contact · ${n(['agreed'])} need details · `
     + `${n(['details_confirmed', 'at_provider', 'received', 'preparing', 'ready'])} on the way to / at the pharmacy · <b>${n(['item_missing'])} item missing</b> · <b>${n(['delivery_failed'])} delivery failed</b> · `
     + `${n(['delivered', 'rated', 'closed'])} delivered · ${n(['not_needed'])} not needed${stuck ? ` · <b>${stuck} waiting at the pharmacy for more than 48 h</b>` : ''}</p>`
-    + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made} code(s) created · `
-    + `${waiting ? `<b>${waiting} code request(s) waiting</b>` : 'no code request waiting'}${wrong ? ` · <b>${wrong} wrong code(s) typed</b>` : ''} – nothing is sent to a pharmacy automatically</p>`;
+    + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made || 0} password(s) set by the team · `
+    + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} – nothing is sent to a pharmacy automatically</p>`;
 }
 // ---- WhatsApp – the team number as a LINKED DEVICE on the Chronic PC (wa-bridge.mjs, 5–6 Dec 2026) ----
 // The team scanned a QR once (Admin › WhatsApp & SMS). An agent presses "Send to the group" on a PSP approval; the server checks it

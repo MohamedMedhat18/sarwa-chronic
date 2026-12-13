@@ -1791,8 +1791,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const fnSrc = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
   const js = stripTypeScriptTypes(fnSrc).replace(/^export /gm, '');
-  const V = load(js, ['VISIBLE', 'ADDRESS_FROM', 'BULK_TO', 'provKey', 'normPhone', 'maskPhone', 'firstName', 'view', 'stats']);
-  const P = load(app, ['pspProvKey', 'dlvpNormPhone', 'dlvpCodeText', 'DLV_MOVES']);
+  const V = load(js, ['VISIBLE', 'ADDRESS_FROM', 'BULK_TO', 'provKey', 'normPhone', 'maskPhone', 'firstName', 'view', 'stats', 'hexBytes', 'passHash', 'tempPassword', 'passwordProblem']);
+  const P = load(app, ['pspProvKey', 'dlvpNormPhone', 'dlvpPassText', 'DLV_MOVES']);
+  const mig2 = fs.readFileSync(path.join(root, 'supabase/migrations/20261213120000_provider_passwords.sql'), 'utf8');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261214090000_provider_portal.sql'), 'utf8');
   const page = fs.readFileSync(path.join(root, 'provider.html'), 'utf8');
   for (const t of ['Pharmacy  A', 'صيدلية العزبي - فرع 1', 'El-Ezaby (Nasr City)', '  seif   ']) ok(V.provKey(t) === P.pspProvKey(t), 'the server matches provider names like the app: ' + t);
@@ -1819,10 +1820,23 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/policy[^;]+on public\.dlv_portal_(code|session)/.test(mig) && !/for delete/.test(mig), 'codes and sessions: no access except the server; no delete anywhere');
   ok(/not \(dlv_prov_key\(c\.provider\) = any \(pv\.match_keys\)\)/.test(mig) && /from dlv_provider where id = p_provider and active/.test(mig), 'a step checks the case belongs to that pharmacy and the pharmacy is active');
   ok(/current_setting\('dlv\.actor', true\)/.test(mig) && /perform set_config\('dlv\.actor', ''/.test(mig), 'the history names the pharmacy for a portal step');
-  // the server: hashes only, same answer for every number, kill switch, limits
-  ok(/code_hash: await sha256\(phone \+ ':' \+ code\)/.test(fnSrc) && /token_hash: await sha256\(token\)/.test(fnSrc) && !/code:\s*code[,}]/.test(fnSrc.slice(fnSrc.indexOf("a === 'request_code'"))), 'codes and tokens are stored as hashes only');
-  ok(/the same answer for every number/.test(fnSrc) && fnSrc.indexOf("if (!(await portalOn()))") < fnSrc.indexOf("a === 'request_code'"), 'request_code gives one answer for every number; the portal switch is checked first');
-  ok(/c15 \|\| 0\) >= 3/.test(fnSrc) && /tries >= MAX_TRIES/.test(fnSrc) && /CODE_MIN = 30/.test(fnSrc), 'limits: 3 requests / 15 min per number, 5 wrong tries lock a code, codes last 30 min');
+  // 13 Dec 2026: sign in with the mobile number + a password (the one-time codes are gone)
+  const T1 = Array.from({ length: 40 }, () => V.tempPassword());
+  ok(T1.every(x => x.length === 10 && /\d/.test(x) && /[a-z]/i.test(x) && !/[01OoIl]/.test(x)) && new Set(T1).size === 40, 'temporary passwords: 10 characters, letters and digits, no look-alikes (0/O, 1/l/I), never repeated');
+  ok(V.passwordProblem('short', '01012345678', '') && V.passwordProblem('01012345678', '01012345678', '') && V.passwordProblem('x01012345678', '01012345678', '') && V.passwordProblem('abcdefgh9', '01012345678', 'abcdefgh9')
+    && V.passwordProblem('aaaaaaaa', '01012345678', '') && V.passwordProblem('12345678', '01012345678', '') && V.passwordProblem('Password1', '01012345678', '') && !V.passwordProblem('Nile-pharmacy-7', '01012345678', 'Tmp9xYz23k'),
+    'the pharmacy’s own password: 8+ characters, not the mobile number, not the old one, not a trivial one');
+  const h1 = await V.passHash('Nile-pharmacy-7', 'ab'.repeat(16), 1000), h2 = await V.passHash('Nile-pharmacy-7', 'cd'.repeat(16), 1000);
+  ok(/^[0-9a-f]{64}$/.test(h1) && h1 === await V.passHash('Nile-pharmacy-7', 'ab'.repeat(16), 1000) && h1 !== h2 && h1 !== await V.passHash('nile-pharmacy-7', 'ab'.repeat(16), 1000), 'passwords are kept as salted PBKDF2 (same password + other salt = other hash)');
+  ok(/PBKDF2_ITER = 100000/.test(fnSrc) && /pass_hash: await passHash\(pw, salt, PBKDF2_ITER\)/.test(fnSrc) && /pass_hash: await passHash\(nw, salt, PBKDF2_ITER\)/.test(fnSrc) && /token_hash: await sha256\(token\)/.test(fnSrc)
+    && !/insert\(\{[^}]*password:/.test(fnSrc) && /sameHex\(/.test(fnSrc), 'passwords and tokens are stored as hashes only (100 000 rounds), compared in constant time');
+  ok(/if \(!acc\) \{ await passHash\(pw, '00'\.repeat\(16\), PBKDF2_ITER\);[^\n]*return bad\(\); \}/.test(fnSrc) && /'رقم الموبايل أو كلمة السر غير صحيح'/.test(fnSrc), 'an unknown number and a wrong password get the same answer and take the same time');
+  ok(/MAX_FAILS = 5, LOCK_MIN = 15/.test(fnSrc) && /lock = fails >= MAX_FAILS/.test(fnSrc) && /\(refused \|\| 0\) >= 200/.test(fnSrc), '5 wrong passwords lock the number for 15 minutes; 200 refused sign-ins an hour stop all sign-ins');
+  ok(/the same answer for every number/.test(fnSrc) && /c15 \|\| 0\) >= 3/.test(fnSrc) && fnSrc.indexOf("if (!(await portalOn()))") < fnSrc.indexOf("a === 'forgot'") && fnSrc.indexOf("a === 'forgot'") < fnSrc.indexOf("a === 'login'"), '"forgot password" gives one answer for every number (3 / 15 min); the portal switch is checked before any sign-in');
+  ok(fnSrc.indexOf('if (acc.must_change) return json(') > 0 && fnSrc.indexOf('if (acc.must_change) return json(') < fnSrc.indexOf("a === 'cases'") && fnSrc.indexOf("a === 'change_password'") < fnSrc.indexOf('if (acc.must_change) return json('), 'with a temporary password the pharmacy can only choose its own password');
+  ok(/revoked_by: me\.name \+ ' \(new password\)'/.test(fnSrc) && /\.neq\('id', s\.id\)/.test(fnSrc), 'a new password signs that number out everywhere; changing it signs out the other devices');
+  ok(!/team_code|'verify'|sixDigits/.test(fnSrc), 'the one-time codes are gone');
+  ok(/enable row level security/.test(mig2) && !/create policy/.test(mig2) && !/for delete/.test(mig2) && /phone ~ '\^01\[0125\]\[0-9\]\{8\}\$'/.test(mig2), 'sign-in accounts: no access except the server, one valid mobile number each, no delete');
   ok(!/wa_outbox|sendMail|smtp|fetch\(/.test(fnSrc), 'the portal server sends nothing (no WhatsApp, email or outside call)');
   ok(/\['admin', 'supervisor', 'senior'\]\.includes\(me\.role\)/.test(fnSrc), 'only a Supervisor / Senior / Admin uses the team actions');
   const S2 = V.stats([{ id: 1, cycle: '2027-01-01', slot_date: '2027-01-05', rating: 4, stage: 'delivered' }, { id: 2, cycle: '2027-01-01', slot_date: '2027-01-04', rating: null, stage: 'ready' }],
@@ -1833,15 +1847,17 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(page) && !/[?&](phone|code|token)=/.test(page), 'the portal writes no HTML from data and puts nothing in the address bar');
   ok(page.match(/url: '([^']+)'/)[1] === app.match(/const SUPA = \{ url: '([^']+)'/)[1], 'the portal talks to the same project as the app');
   ok(/<meta name="robots" content="noindex, nofollow">/.test(page) && /<meta name="referrer" content="no-referrer">/.test(page), 'the portal is not indexed and sends no referrer');
-  const txt = P.dlvpCodeText('123456', '2027-01-01T10:30:00Z', 'https://example.test/provider.html');
-  ok(/123456/.test(txt) && /12:30/.test(txt) && /ثروة لايف للتأمين/.test(txt) && !/ساروا/.test(txt), 'the code message: code, Cairo time, the company name');
+  const txt = P.dlvpPassText('01012345678', 'Tmp9xYz23k', 'https://example.test/provider.html');
+  ok(/01012345678/.test(txt) && /Tmp9xYz23k/.test(txt) && /https:\/\/example\.test\/provider\.html/.test(txt) && /ثروة لايف للتأمين/.test(txt) && !/ساروا/.test(txt), 'the password message: link, user name, temporary password, the company name');
   const adm = grab(app, 'dlvPortalAdmin');
-  ok(/isAdm \? el\('button'/.test(adm) && /save\('dlvPortal'/.test(adm) && /if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvpCodeDialog')), 'the portal switch is Admin only; codes are created by a Supervisor / Senior / Admin');
+  ok(/isAdm \? el\('button'/.test(adm) && /save\('dlvPortal'/.test(adm) && /if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvpPassDialog')), 'the portal switch is Admin only; passwords are set by a Supervisor / Senior / Admin');
+  ok(/The pharmacy is off: it cannot sign in/.test(grab(app, 'dlvpPassDialog')) && /cannot sign in – Edit › Active/.test(adm) && /off – switch it on \(Edit\)/.test(adm), 'a pharmacy that is off says so (13 Dec: the test pharmacy was off and the screen did not say why)');
+  ok(/type: 'password', autocomplete: ac/.test(page) && /'current-password'/.test(page) && /'new-password'/.test(page) && !/one-time-code|'verify'|request_code/.test(page) && /j\.must_change\) \{ changePw\(true/.test(page), 'the portal: number + password, a password manager can fill it, a temporary password must be changed first');
   ok(/\['dlvportal', 'Pharmacy portal'\]/.test(app) && /dlvportal\(\) \{ return dlvPortalAdmin\(save\); \}/.test(app), 'Admin › Pharmacy portal is listed');
   const dlvpBlock = app.slice(app.indexOf('const DLVP_URL = () =>'), app.indexOf('function pspAdmin(save) {'));
   ok(!/[^v]pspT\(/.test(dlvpBlock.replace(/const dlvpT = [^\n]+/, '')) && /dlvpT\(\['Pharmacy'/.test(dlvpBlock), 'the Admin screen builds table rows (a list of cells is not a row – the cells ran together)');
   ok(/host\.replaceChildren\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\)/.test(dlvpBlock), 'no empty part reaches the screen as the word "null"');
   const portalFn = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
-  ok(/await dlvHealthLine\(now\)/.test(portalFn) && /Pharmacy portal: <b>/.test(portalFn), 'the daily health report has the Chronic delivery and pharmacy portal lines');
+  ok(/await dlvHealthLine\(now\)/.test(portalFn) && /Pharmacy portal: <b>/.test(portalFn) && /password request\(s\) waiting/.test(portalFn) && /number\(s\) locked for wrong passwords/.test(portalFn), 'the daily health report has the Chronic delivery and pharmacy portal lines');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

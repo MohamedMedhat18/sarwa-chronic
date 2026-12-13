@@ -7,8 +7,9 @@
 <meta name="referrer" content="no-referrer">
 <title>بوابة الصيدليات – ثروة لايف للتأمين</title>
 <link rel="icon" href="icon-192.png">
-<!-- Chronic Delivery, phase 2 (12 Dec 2026): the pharmacy portal. A separate page and login: a pharmacy signs in with its phone and
-     a one-time code (created by the Sarwa Life team) and sees only its own cases – the server function `provider` checks every call.
+<!-- Chronic Delivery, phase 2 (12 Dec 2026): the pharmacy portal. A separate page and login: a pharmacy signs in with its mobile
+     number and its password (since 13 Dec 2026; the first password is a temporary one from the Sarwa Life team and must be changed)
+     and sees only its own cases – the server function `provider` checks every call.
      No team code, no database login, no member data in the address bar. Nothing here sends a message to anyone. -->
 <style>
 :root{--bg:#f4f6f5;--card:#fff;--text:#14211d;--muted:#5d6b66;--line:#dfe5e2;--pri:#0f6e56;--pri2:#e1f5ee;--bad:#a32d2d;--bad2:#fcebeb;--warn:#854f0b;--warn2:#faeeda;--ok:#3b6d11;--ok2:#eaf3de}
@@ -91,29 +92,62 @@ async function call(action, body = {}) {
   catch { throw new Error('لا يوجد اتصال – حاول مرة أخرى'); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) { S.token = ''; save(); login(); throw new Error(j.error || 'سجل الدخول مرة أخرى'); }
+  if (r.status === 403 && j.must_change) { changePw(true, ''); throw new Error(j.error); }
   if (!r.ok || j.error) throw new Error(j.error || 'حدث خطأ – حاول مرة أخرى');
   return j;
 }
 
+const pwInput = (ph, ac) => el('input', { type: 'password', autocomplete: ac, placeholder: ph, class: 'ltr', maxlength: '72' });
+function pwRow(inp) {   // the password field with a show / hide button
+  const b = el('button', { type: 'button', style: 'min-height:44px;padding:6px 12px', onclick: () => { inp.type = inp.type === 'password' ? 'text' : 'password'; b.textContent = inp.type === 'password' ? 'إظهار' : 'إخفاء'; } }, 'إظهار');
+  inp.style.flex = '1'; return el('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, b);
+}
 function login() {
-  clearInterval(S.timer); S.cases = [];
-  const phone = el('input', { type: 'tel', inputmode: 'tel', autocomplete: 'tel', placeholder: '01xxxxxxxxx', class: 'ltr' });
-  const code = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', placeholder: '••••••', class: 'code' });
-  const msg = el('p', { class: 'muted' });
-  const ask = el('button', { type: 'button', class: 'wide', onclick: async () => {
-    ask.disabled = true; msg.textContent = '';
-    try { const r = await call('request_code', { phone: phone.value }); msg.textContent = r.msg; code.focus(); } catch (e) { msg.textContent = e.message; } finally { ask.disabled = false; }
-  } }, 'اطلب كود الدخول');
+  clearInterval(S.timer); S.cases = []; closeDlg();
+  const phone = el('input', { type: 'tel', inputmode: 'tel', autocomplete: 'username', placeholder: '01xxxxxxxxx', class: 'ltr', name: 'username' });
+  const pw = pwInput('كلمة السر', 'current-password');
+  const msg = el('p', { class: 'muted', role: 'alert' });
   const go = el('button', { type: 'submit', class: 'pri wide' }, 'دخول');
+  const forgot = el('button', { type: 'button', class: 'wide', onclick: async () => {
+    if (!phone.value.trim()) { msg.textContent = 'اكتب رقم الموبايل أولاً، ثم اضغط "نسيت كلمة السر".'; phone.focus(); return; }
+    forgot.disabled = true; msg.textContent = '';
+    try { const r = await call('forgot', { phone: phone.value }); msg.textContent = r.msg; } catch (e) { msg.textContent = e.message; } finally { forgot.disabled = false; }
+  } }, 'نسيت كلمة السر');
   const form = el('form', { onsubmit: async e => {
-    e.preventDefault(); go.disabled = true; msg.textContent = '';
-    try { const r = await call('verify', { phone: phone.value, code: code.value }); S.token = r.token; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); home(); }
-    catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
-  } }, el('label', {}, 'رقم موبايل الصيدلية'), phone, ask, el('label', {}, 'كود الدخول (٦ أرقام)'), code, go, msg);
+    e.preventDefault(); msg.textContent = '';
+    if (!phone.value.trim() || !pw.value) { msg.textContent = 'اكتب رقم الموبايل وكلمة السر'; return; }
+    go.disabled = true;
+    try {
+      const r = await call('login', { phone: phone.value, password: pw.value });
+      S.token = r.token; S.name = r.provider.name; S.delivers = r.provider.delivers; save();
+      if (r.must_change) changePw(true, pw.value); else home();
+    } catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
+  } }, el('label', {}, 'اسم المستخدم (رقم موبايل الصيدلية)'), phone, el('label', {}, 'كلمة السر'), pwRow(pw), go, msg, forgot);
   $('#app').replaceChildren(el('div', { class: 'card', style: 'margin-top:24px' },
     el('h1', {}, 'بوابة الصيدليات'), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, 'ثروة لايف للتأمين – صرف وتوصيل الأدوية المزمنة'), form,
-    el('p', { class: 'muted', style: 'margin-top:14px' }, 'بدون كلمة سر. فريق ثروة لايف يرسل لك الكود، وهو صالح لمدة قصيرة ولمرة واحدة.')));
+    el('p', { class: 'muted', style: 'margin-top:14px' }, 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة يرسل لك فريق ثروة لايف كلمة سر مؤقتة، وتختار بعدها كلمة سر خاصة بك.')));
   phone.focus();
+}
+// choose a new password: forced after a temporary one, or from the header ("كلمة السر")
+function changePw(forced, current) {
+  const old = pwInput('كلمة السر الحالية', 'current-password'), nw = pwInput('كلمة السر الجديدة', 'new-password'), nw2 = pwInput('اكتبها مرة أخرى', 'new-password');
+  if (current) old.value = current;
+  const msg = el('p', { class: 'muted', role: 'alert' });
+  const go = el('button', { type: 'submit', class: 'pri wide' }, 'حفظ كلمة السر');
+  const form = el('form', { onsubmit: async e => {
+    e.preventDefault(); msg.textContent = '';
+    if (nw.value.length < 8) { msg.textContent = 'كلمة السر ٨ أحرف على الأقل'; return; }
+    if (nw.value !== nw2.value) { msg.textContent = 'كلمتا السر غير متطابقتين'; return; }
+    go.disabled = true;
+    try { await call('change_password', { old_password: old.value, new_password: nw.value }); toast('تم حفظ كلمة السر الجديدة'); closeDlg(); if (forced) home(); }
+    catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
+  } }, current ? null : [el('label', {}, 'كلمة السر الحالية'), pwRow(old)], el('label', {}, 'كلمة السر الجديدة (٨ أحرف على الأقل)'), pwRow(nw), el('label', {}, 'تأكيد كلمة السر الجديدة'), pwRow(nw2), go, msg);
+  if (!forced) return dialog('تغيير كلمة السر', form);
+  clearInterval(S.timer); closeDlg();
+  $('#app').replaceChildren(el('div', { class: 'card', style: 'margin-top:24px' },
+    el('h1', {}, 'اختر كلمة سر جديدة'), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, 'كلمة السر التي وصلتك من فريق ثروة لايف مؤقتة. اختر كلمة سر خاصة بك لا يعرفها غيرك.'), form,
+    el('button', { type: 'button', class: 'wide', onclick: async () => { try { await call('logout'); } catch { } S.token = ''; save(); login(); } }, 'خروج')));
+  (current ? nw : old).focus();
 }
 
 async function load(quiet) {
@@ -132,6 +166,7 @@ function draw() {
   for (const id of [...S.sel]) if (!list.some(c => c.id === id)) S.sel.delete(id);
   const head = el('div', { class: 'row', style: 'margin:6px 0 10px' }, el('h1', { class: 'sp' }, S.name || 'الصيدلية'),
     el('button', { type: 'button', 'aria-label': 'تحديث', onclick: () => load() }, '↻'),
+    el('button', { type: 'button', onclick: () => changePw(false, '') }, 'كلمة السر'),
     el('button', { type: 'button', onclick: async () => { try { await call('logout'); } catch { } S.token = ''; save(); login(); } }, 'خروج'));
   const tabRow = el('div', { class: 'tabs', role: 'tablist' }, tabs.map(t => {
     const n = t[2] ? S.cases.filter(t[2]).length : null;

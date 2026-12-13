@@ -1,8 +1,10 @@
-// The pharmacy portal server (Chronic Delivery, phase 2 – 12 Dec 2026). provider.html talks only to this function.
-// A pharmacy signs in with its phone and a one-time code, then sees and moves ONLY its own cases. It never gets a database
-// login: every read and write happens here with the service role, after the session check.
-// Phase 2 sends nothing automatically: "request_code" only records the request; a Supervisor / Senior / Admin creates the code
-// in Sarwa Chronic (team_code) and sends it by hand. Codes and session tokens are stored as SHA-256 only.
+// The pharmacy portal server (Chronic Delivery, phase 2 – 12 Dec 2026; mobile number + password since 13 Dec 2026).
+// provider.html talks only to this function. A pharmacy signs in with its mobile number (the user name) and its password and then
+// sees and moves ONLY its own cases. It never gets a database login: every read and write happens here with the service role,
+// after the session check.
+// Nothing is sent automatically: a Supervisor / Senior / Admin sets a temporary password in Sarwa Chronic (team_password) and
+// sends it by hand; the pharmacy must choose its own password at the first sign-in. "Forgot password" only records a request.
+// Passwords: PBKDF2-SHA-256, salted, 100 000 rounds; session tokens: SHA-256. 5 wrong passwords lock the number for 15 minutes.
 // Kill switch: Admin › Pharmacy portal (settings section dlvPortal, { on }) – off = no sign-in and every open session stops.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -14,7 +16,7 @@ const cors = {
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
 
-const CODE_MIN = 30, SESSION_DAYS = 30, MAX_TRIES = 5;
+const SESSION_DAYS = 30, MAX_FAILS = 5, LOCK_MIN = 15, PBKDF2_ITER = 100000;
 // what a pharmacy sees: from "sent to the provider" on (a case before that is not its business yet)
 const VISIBLE = ['at_provider', 'received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivery_failed', 'delivered', 'rated', 'closed', 'cancelled'];
 const ADDRESS_FROM = ['ready', 'dispensed', 'out_for_delivery', 'delivery_failed'];
@@ -33,8 +35,29 @@ async function sha256(s: string) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
+const hexBytes = (h: string) => new Uint8Array((h.match(/../g) || []).map((x) => parseInt(x, 16)));
+export async function passHash(pw: string, saltHex: string, iter: number) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: hexBytes(saltHex), iterations: iter }, key, 256);
+  return [...new Uint8Array(bits)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+const sameHex = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+// a temporary password the team reads out or sends: 10 characters, no look-alikes (0/O, 1/l/I)
+export function tempPassword() {
+  const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint32Array(10));
+  let p = ''; for (const x of r) p += A[x % A.length];
+  return /\d/.test(p) && /[a-z]/i.test(p) ? p : tempPassword();
+}
+// the pharmacy's own password: at least 8 characters, not the mobile number, not the temporary one
+export function passwordProblem(pw: string, phone: string, old: string) {
+  if (pw.length < 8) return 'كلمة السر ٨ أحرف على الأقل';
+  if (pw.length > 72) return 'كلمة السر طويلة جداً';
+  if (pw.replace(/\D/g, '').includes(phone) || pw === phone) return 'لا تستخدم رقم الموبايل ككلمة سر';
+  if (pw === old) return 'اختر كلمة سر جديدة غير الحالية';
+  if (/^(.)\1+$/.test(pw) || /^(0123456789|12345678|123456789|87654321|password|qwertyui)/i.test(pw)) return 'كلمة السر سهلة جداً – اختر غيرها';
+  return '';
+}
 const randHex = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => x.toString(16).padStart(2, '0')).join('');
-function sixDigits() { const a = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000; return String(a).padStart(6, '0'); }
 const nowIso = () => new Date().toISOString();
 const fail = (msg: string, s = 400) => { const e = new Error(msg) as Error & { status?: number }; e.status = s; throw e; };
 
@@ -54,10 +77,12 @@ async function session(token: unknown) {
   if (!s || s.revoked_at || new Date(s.expires_at).getTime() < Date.now()) fail('سجل الدخول مرة أخرى', 401);
   const { data: p } = await db.from('dlv_provider').select('*').eq('id', s.provider_id).maybeSingle();
   if (!p || !p.active || !(p.phones || []).includes(s.phone)) fail('سجل الدخول مرة أخرى', 401);
+  const { data: acc } = await db.from('dlv_portal_login').select('*').eq('phone', s.phone).maybeSingle();
+  if (!acc || acc.provider_id !== p.id) fail('سجل الدخول مرة أخرى', 401);
   if (Date.now() - new Date(s.last_at).getTime() > 5 * 60e3) {
     await db.from('dlv_portal_session').update({ last_at: nowIso(), expires_at: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString() }).eq('id', s.id);
   }
-  return { s, p };
+  return { s, p, acc };
 }
 
 const CASE_COLS = 'id,cycle,provider,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating';
@@ -147,24 +172,29 @@ Deno.serve(async (req) => {
     if (a.startsWith('team_')) {
       const me = await teamCaller(req); if (!me) return json({ error: 'Only a Supervisor, Senior or Admin can do this.' }, 403);
       if (a === 'team_requests') {
-        const { data } = await db.from('dlv_portal_code').select('id,requested_at,phone,provider_id,code_hash,created_by,created_at,expires_at,used_at,tries,closed').gte('requested_at', new Date(Date.now() - 3 * 864e5).toISOString()).order('requested_at', { ascending: false }).limit(200);
-        return json({ ok: true, on: await portalOn(), rows: ((data || []) as any[]).map((r) => ({ ...r, code_hash: undefined, has_code: !!r.code_hash })) });
+        // "forgot password" requests of the last 3 days (rows without a code)
+        const { data } = await db.from('dlv_portal_code').select('id,requested_at,phone,provider_id,closed').is('code_hash', null).gte('requested_at', new Date(Date.now() - 3 * 864e5).toISOString()).order('requested_at', { ascending: false }).limit(200);
+        return json({ ok: true, on: await portalOn(), rows: ((data || []) as any[]).map((r) => ({ ...r, has_code: false })) });
       }
-      if (a === 'team_code') {
+      if (a === 'team_accounts') {
+        const { data } = await db.from('dlv_portal_login').select('id,phone,provider_id,must_change,set_by,set_at,changed_at,fails,locked_until,last_login_at').order('phone').limit(500);
+        return json({ ok: true, rows: data || [] });
+      }
+      if (a === 'team_password') {
         const pid = +b.provider_id, phone = normPhone(b.phone);
         const { data: p } = await db.from('dlv_provider').select('*').eq('id', pid).maybeSingle();
-        if (!p || !p.active) return json({ error: 'Switch the pharmacy on first.' }, 400);
-        if (!phone || !(p.phones || []).includes(phone)) return json({ error: 'This number is not one of the pharmacy’s numbers.' }, 400);
-        if (!(await portalOn())) return json({ error: 'The pharmacy portal is off (Admin › Pharmacy portal).' }, 400);
-        await db.from('dlv_portal_code').update({ closed: true }).eq('phone', phone).eq('closed', false).not('code_hash', 'is', null);
-        const code = sixDigits(), exp = new Date(Date.now() + CODE_MIN * 60e3).toISOString();
-        const row = { phone, provider_id: pid, code_hash: await sha256(phone + ':' + code), created_by: me.name, created_at: nowIso(), expires_at: exp, tries: 0, closed: false };
-        const rid = +b.request_id || 0;
-        const { data: open } = rid ? await db.from('dlv_portal_code').select('id').eq('id', rid).eq('phone', phone).is('code_hash', null).maybeSingle() : { data: null };
-        const { error } = open ? await db.from('dlv_portal_code').update(row).eq('id', (open as any).id) : await db.from('dlv_portal_code').insert(row);
+        if (!p) return json({ error: 'Pharmacy not found.' }, 400);
+        if (!phone || !(p.phones || []).includes(phone)) return json({ error: 'This number is not one of the pharmacy’s numbers (Edit › Mobile numbers).' }, 400);
+        const pw = tempPassword(), salt = randHex(16);
+        const row = { phone, provider_id: pid, pass_hash: await passHash(pw, salt, PBKDF2_ITER), salt, iter: PBKDF2_ITER, must_change: true, set_by: me.name, set_at: nowIso(), changed_at: null, fails: 0, locked_until: null };
+        const { data: had } = await db.from('dlv_portal_login').select('id').eq('phone', phone).maybeSingle();
+        const { error } = had ? await db.from('dlv_portal_login').update(row).eq('id', (had as any).id) : await db.from('dlv_portal_login').insert(row);
         if (error) return json({ error: error.message }, 400);
-        await adminLog('sign-in code created', pid, { phone: maskPhone(phone), expires_at: exp }, me.name, me.id);
-        return json({ ok: true, code, expires_at: exp });
+        // the old password stops at once: every device of this number is signed out; its open requests are answered
+        await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: me.name + ' (new password)' }).eq('phone', phone).is('revoked_at', null);
+        await db.from('dlv_portal_code').update({ closed: true }).eq('phone', phone).eq('closed', false).is('code_hash', null);
+        await adminLog(had ? 'password reset' : 'password set', pid, { phone: maskPhone(phone) }, me.name, me.id);
+        return json({ ok: true, password: pw, phone, active: !!p.active, on: await portalOn() });
       }
       if (a === 'team_dismiss') {
         await db.from('dlv_portal_code').update({ closed: true }).eq('id', +b.request_id);
@@ -187,7 +217,7 @@ Deno.serve(async (req) => {
 
     if (!(await portalOn())) return json({ error: 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف', off: true }, 503);
 
-    if (a === 'request_code') {
+    if (a === 'forgot' || a === 'request_code') {
       const phone = normPhone(b.phone); if (!phone) return json({ error: 'اكتب رقم موبايل صحيح (01xxxxxxxxx)' }, 400);
       const since15 = new Date(Date.now() - 15 * 60e3).toISOString(), sinceDay = new Date(Date.now() - 864e5).toISOString(), sinceHour = new Date(Date.now() - 36e5).toISOString();
       const [{ count: c15 }, { count: cDay }, { count: cAll }] = await Promise.all([
@@ -195,32 +225,59 @@ Deno.serve(async (req) => {
         db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).eq('phone', phone).gte('requested_at', sinceDay),
         db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).gte('requested_at', sinceHour)]);
       if ((c15 || 0) >= 3 || (cDay || 0) >= 10 || (cAll || 0) >= 60) return json({ error: 'طلبات كثيرة – حاول بعد قليل' }, 429);
-      const { data: ps } = await db.from('dlv_provider').select('id').contains('phones', [phone]).eq('active', true).limit(1);
+      const { data: ps } = await db.from('dlv_provider').select('id').contains('phones', [phone]).limit(1);
       await db.from('dlv_portal_code').insert({ phone, provider_id: ps && ps[0] ? (ps[0] as any).id : null });
       // the same answer for every number (nobody can test which numbers are registered)
-      return json({ ok: true, msg: 'تم تسجيل طلبك. سيرسل لك فريق ثروة لايف كود الدخول.' });
+      return json({ ok: true, msg: 'تم تسجيل طلبك. سيتواصل معك فريق ثروة لايف ويرسل لك كلمة سر جديدة.' });
     }
 
-    if (a === 'verify') {
-      const phone = normPhone(b.phone), code = String(b.code || '').replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
-      const bad = () => json({ error: 'الكود غير صحيح أو انتهت صلاحيته' }, 400);
-      if (!phone || code.length !== 6) return bad();
-      const { data: rows } = await db.from('dlv_portal_code').select('*').eq('phone', phone).eq('closed', false).is('used_at', null).not('code_hash', 'is', null).gt('expires_at', nowIso()).order('created_at', { ascending: false }).limit(1);
-      const r = rows && (rows[0] as any); if (!r) return bad();
-      const tries = (r.tries || 0) + 1;
-      if (r.code_hash !== await sha256(phone + ':' + code)) { await db.from('dlv_portal_code').update({ tries, closed: tries >= MAX_TRIES }).eq('id', r.id); return bad(); }
-      const { data: p } = await db.from('dlv_provider').select('*').eq('id', r.provider_id).maybeSingle();
-      await db.from('dlv_portal_code').update({ tries, used_at: nowIso(), closed: true }).eq('id', r.id);
-      if (!p || !p.active || !(p.phones || []).includes(phone)) return bad();
+    if (a === 'login') {
+      const phone = normPhone(b.phone), pw = String(b.password || '');
+      const bad = () => json({ error: 'رقم الموبايل أو كلمة السر غير صحيح' }, 400);
+      const sinceHour = new Date(Date.now() - 36e5).toISOString();
+      const { count: refused } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).eq('what', 'sign-in refused').gte('at', sinceHour);
+      if ((refused || 0) >= 200) return json({ error: 'محاولات كثيرة – حاول بعد قليل' }, 429);
+      if (!phone || !pw || pw.length > 200) return bad();
+      const { data: acc } = await db.from('dlv_portal_login').select('*').eq('phone', phone).maybeSingle();
+      if (!acc) { await passHash(pw, '00'.repeat(16), PBKDF2_ITER); await adminLog('sign-in refused', null, { phone: maskPhone(phone), why: 'no account' }, 'portal'); return bad(); }
+      if (acc.locked_until && new Date(acc.locked_until).getTime() > Date.now()) {
+        const min = Math.ceil((new Date(acc.locked_until).getTime() - Date.now()) / 60e3);
+        return json({ error: `الدخول متوقف لهذا الرقم ${min} دقيقة بسبب محاولات خاطئة – أو اطلب كلمة سر جديدة من فريق ثروة لايف` }, 429);
+      }
+      if (!sameHex(await passHash(pw, acc.salt, acc.iter), acc.pass_hash)) {
+        const fails = (acc.fails || 0) + 1, lock = fails >= MAX_FAILS;
+        await db.from('dlv_portal_login').update({ fails: lock ? 0 : fails, locked_until: lock ? new Date(Date.now() + LOCK_MIN * 60e3).toISOString() : acc.locked_until }).eq('id', acc.id);
+        await adminLog('sign-in refused', acc.provider_id, { phone: maskPhone(phone), why: lock ? 'wrong password – locked ' + LOCK_MIN + ' min' : 'wrong password' }, 'portal');
+        return lock ? json({ error: `كلمة السر غير صحيحة ${MAX_FAILS} مرات – الدخول متوقف لهذا الرقم ${LOCK_MIN} دقيقة` }, 429) : bad();
+      }
+      const { data: p } = await db.from('dlv_provider').select('*').eq('id', acc.provider_id).maybeSingle();
+      // the password is right: from here a clear answer does not reveal anything
+      if (!p || !(p.phones || []).includes(phone)) return json({ error: 'هذا الرقم لم يعد مسجلاً للصيدلية – تواصل مع فريق ثروة لايف' }, 403);
+      if (!p.active) return json({ error: 'حساب الصيدلية متوقف حالياً – تواصل مع فريق ثروة لايف' }, 403);
       const token = 'pv_' + randHex(32);
       const { error } = await db.from('dlv_portal_session').insert({ token_hash: await sha256(token), provider_id: p.id, phone, expires_at: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString(), agent: String(req.headers.get('user-agent') || '').slice(0, 120) });
       if (error) return json({ error: error.message }, 500);
+      await db.from('dlv_portal_login').update({ fails: 0, locked_until: null, last_login_at: nowIso() }).eq('id', acc.id);
       await db.from('dlv_provider').update({ last_login_at: nowIso() }).eq('id', p.id);
       await adminLog('portal sign-in', p.id, { phone: maskPhone(phone) }, p.name);
-      return json({ ok: true, token, provider: { name: p.name, delivers: p.delivers } });
+      return json({ ok: true, token, provider: { name: p.name, delivers: p.delivers }, must_change: !!acc.must_change });
     }
 
-    const { s, p } = await session(b.token);
+    const { s, p, acc } = await session(b.token);
+    if (a === 'change_password') {
+      const old = String(b.old_password || ''), nw = String(b.new_password || '');
+      if (!sameHex(await passHash(old, acc.salt, acc.iter), acc.pass_hash)) return json({ error: 'كلمة السر الحالية غير صحيحة' }, 400);
+      const why = passwordProblem(nw, s.phone, old); if (why) return json({ error: why }, 400);
+      const salt = randHex(16);
+      await db.from('dlv_portal_login').update({ pass_hash: await passHash(nw, salt, PBKDF2_ITER), salt, iter: PBKDF2_ITER, must_change: false, changed_at: nowIso() }).eq('id', acc.id);
+      // the other devices of this number sign in again with the new password
+      await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: 'pharmacy (password changed)' }).eq('phone', s.phone).is('revoked_at', null).neq('id', s.id);
+      await adminLog('password changed by the pharmacy', p.id, { phone: maskPhone(s.phone) }, p.name);
+      return json({ ok: true });
+    }
+    if (a === 'logout') { await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: 'pharmacy' }).eq('id', s.id); return json({ ok: true }); }
+    if (acc.must_change) return json({ error: 'اختر كلمة سر جديدة أولاً', must_change: true }, 403);
+
     if (a === 'me') return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, phone: maskPhone(s.phone) });
     if (a === 'cases') {
       const rows = await myCases(p); const appr = await approvalsFor(rows);
@@ -243,7 +300,6 @@ Deno.serve(async (req) => {
       const month = new Date().toISOString().slice(0, 7);
       return json({ ok: true, month: stats(rows.filter((c) => String(c.cycle).slice(0, 7) === month), (ev || []) as any[], nowIso().slice(0, 10)), all: stats(rows, (ev || []) as any[], nowIso().slice(0, 10)) });
     }
-    if (a === 'logout') { await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: 'pharmacy' }).eq('id', s.id); return json({ ok: true }); }
     return json({ error: 'Unknown action' }, 400);
   } catch (e) {
     const st = (e as Error & { status?: number }).status || 500;
