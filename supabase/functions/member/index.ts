@@ -1,0 +1,125 @@
+// The member's delivery page server (Chronic Delivery v2, step 2 – 15 Dec 2026). m.html talks only to this function.
+// A member opens the one-time link from the WhatsApp offer (m.html#<token>); only the token's SHA-256 is stored (dlv_link).
+// The page shows the member's first name, the masked card, the month and this month's items, and takes ONE answer:
+//   delivery – the items, a day (only days that are possible), a time window, the place, the address or a map pin, the receiver
+//   "I collect it myself" – with the reason
+// The answer goes through dlv_member_answer (the same allowed moves and required details as an agent's change; the history says
+// "Member (page)"). The member can change it until the case goes to the pharmacy. The link stops after the month (+3 days), when a
+// new link is sent, or after too many opens / answers. Nothing is sent from here and nothing is written to i-CARE.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
+
+export const OPEN_STAGES = ['prepared', 'offered', 'no_reply', 'call_list', 'agreed', 'not_needed', 'details_confirmed'];
+export const MAX_OPENS = 300;
+export const MAX_ANSWERS = 20;
+export const SELF_REASONS = ['self', 'other_pharmacy', 'travelling', 'not_this_month', 'stopped', 'bad_experience', 'other'];
+export const DEFAULT_WINDOWS = ['09:00–13:00', '13:00–17:00', '17:00–21:00'];
+export const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+export const monthAr = (cycle: string) => MONTHS_AR[+String(cycle).slice(5, 7) - 1] + ' ' + String(cycle).slice(0, 4);
+export const firstName = (n: unknown) => String(n || '').trim().split(/\s+/)[0] || '';
+export const maskCard = (c: unknown) => { const s = String(c || ''); return s.length > 4 ? '•••' + s.slice(-4) : s; };
+export function normPhone(s: unknown) {
+  let d = String(s || '').replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
+  if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('1')) d = '0' + d;
+  return /^01[0125]\d{8}$/.test(d) ? d : '';
+}
+export const cairoToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const monthEnd = (cycle: string) => { const y = +cycle.slice(0, 4), m = +cycle.slice(5, 7); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+// the days a member may choose: from (today + lead days) or the 1st of the month, to the month's last day, without closed weekdays
+export function offerDays(cycle: string, today: string, cfg: { leadDays?: number; closedDays?: number[] } = {}) {
+  const lead = Math.max(1, Math.min(10, Number.isFinite(+(cfg.leadDays as number)) ? +(cfg.leadDays as number) : 2));
+  const closed = Array.isArray(cfg.closedDays) ? cfg.closedDays.map(Number) : [5];   // Friday
+  const start = cycle.slice(0, 7) + '-01', end = monthEnd(cycle); const out: string[] = [];
+  for (let d = [addDays(today, lead), start].sort()[1]; d <= end; d = addDays(d, 1)) if (!closed.includes(new Date(d + 'T00:00:00Z').getUTCDay())) out.push(d);
+  return out;
+}
+const MAP_RE = /^https:\/\/(maps\.google\.com\/|www\.google\.com\/maps|google\.com\/maps|maps\.app\.goo\.gl\/|goo\.gl\/maps\/)[^\s<>"']{0,280}$/;
+const clean = (s: unknown, n: number) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+// the answer, checked against the case (pure; tested) → { ok, value } or { ok: false, why } (the why is shown to the member, Arabic)
+export function checkAnswer(b: any, c: any, days: string[], windows: string[]) {
+  const choice = b && b.choice;
+  if (choice === 'self') {
+    const reason = SELF_REASONS.includes(b.reason) ? b.reason : '';
+    if (!reason) return { ok: false, why: 'اختار السبب من فضلك' };
+    return { ok: true, value: { choice, reason, note: clean(b.note, 300) } };
+  }
+  if (choice !== 'delivery') return { ok: false, why: 'اختار التوصيل أو الصرف بنفسك' };
+  const n = (c.items || []).length;
+  const items = [...new Set((Array.isArray(b.items) ? b.items : []).map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < n).sort((x, y) => x - y);
+  if (!items.length) return { ok: false, why: 'اختار صنف واحد على الأقل' };
+  if (!days.includes(String(b.slot_date))) return { ok: false, why: 'اختار يوم من الأيام المتاحة' };
+  if (!windows.includes(String(b.slot_window))) return { ok: false, why: 'اختار المعاد المناسب' };
+  if (!['home', 'work', 'other'].includes(b.destination)) return { ok: false, why: 'اختار مكان التوصيل' };
+  const address = clean(b.address, 300), map = clean(b.map_link, 300);
+  if (map && !MAP_RE.test(map)) return { ok: false, why: 'رابط الموقع مش مفهوم – استخدم زر "حدد موقعي" أو اكتب العنوان' };
+  if (address.length < 8 && !map) return { ok: false, why: 'اكتب العنوان بالتفصيل أو حدد موقعك' };
+  const rp = b.receiver_phone ? normPhone(b.receiver_phone) : '', ap = b.alt_phone ? normPhone(b.alt_phone) : '';
+  if (b.receiver_phone && !rp) return { ok: false, why: 'رقم موبايل المستلم مش صحيح' };
+  if (b.alt_phone && !ap) return { ok: false, why: 'الرقم الإضافي مش صحيح' };
+  return { ok: true, value: { choice, items, slot_date: String(b.slot_date), slot_window: String(b.slot_window), destination: b.destination, address, map_link: map, area: clean(b.area, 80),
+    receiver: clean(b.receiver, 80), receiver_phone: rp, alt_phone: ap } };
+}
+// what the page shows (pure; tested): never the full card, the mobile, the address of another case or anything of i-CARE
+export function viewOf(c: any, days: string[], windows: string[]) {
+  const locked = !OPEN_STAGES.includes(c.stage);
+  return {
+    first: firstName(c.member_name), card: maskCard(c.member), month: monthAr(c.cycle), cycle: String(c.cycle).slice(0, 7), locked,
+    items: (c.items || []).map((i: any, k: number) => ({ k, medicine: clean(i.medicine, 160), qty: i.qty ?? null, qty_type: clean(i.qty_type, 30), ends: i.ends_soon && i.cov_end ? i.cov_end : null })),
+    days: locked ? [] : days, windows,
+    answer: c.answer_via ? { choice: c.stage === 'not_needed' ? 'self' : c.decision === 'agreed' ? 'delivery' : '', items: c.chosen || [], slot_date: c.slot_date, slot_window: c.slot_window,
+      destination: c.destination, address: c.address, map_link: c.map_link, area: c.area, receiver: c.receiver, receiver_phone: c.receiver_phone, alt_phone: c.alt_phone,
+      reason: c.not_needed_reason, code: c.decision === 'agreed' ? c.delivery_code : null, at: c.answer_at } : null,
+  };
+}
+async function sha256(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+async function offerCfg() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; leadDays?: number; closedDays?: number[]; windows?: string[] };
+}
+async function linkOf(token: unknown) {
+  const t = String(token || ''); if (!/^[A-Za-z0-9_-]{32,64}$/.test(t)) return null;
+  const { data } = await db.from('dlv_link').select('*').eq('token_hash', await sha256(t)).maybeSingle();
+  return data as any;
+}
+const GONE = 'الرابط ده مبقاش شغال. لو محتاج تعدّل طلبك كلّمنا على واتساب فريق الأدوية المزمنة.';
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    const b = await req.json().catch(() => ({}));
+    const a = String(b.action || '');
+    if (a !== 'open' && a !== 'answer') return json({ error: 'unknown action' }, 400);
+    const L = await linkOf(b.t);
+    if (!L || L.revoked_at || Date.parse(L.expires_at) < Date.now() || L.opens >= MAX_OPENS) return json({ gone: true, why: GONE });
+    const { data: c } = await db.from('dlv_case').select('*').eq('id', L.case_id).maybeSingle();
+    if (!c || c.stage === 'cancelled') return json({ gone: true, why: GONE });
+    const cfg = await offerCfg();
+    const windows = Array.isArray(cfg.windows) && cfg.windows.length ? cfg.windows.map((w) => clean(w, 20)).filter(Boolean).slice(0, 6) : DEFAULT_WINDOWS;
+    const days = offerDays(String(c.cycle), cairoToday(), cfg);
+    if (a === 'open') {
+      await db.from('dlv_link').update({ opens: L.opens + 1, last_open_at: new Date().toISOString(), first_open_at: L.first_open_at || new Date().toISOString() }).eq('id', L.id);
+      return json({ ok: true, view: viewOf(c, days, windows) });
+    }
+    // answer
+    if (!OPEN_STAGES.includes(c.stage)) return json({ ok: false, why: 'طلبك اتبعت للصيدلية خلاص. لو محتاج تغيّر حاجة كلّمنا على واتساب فريق الأدوية المزمنة.' });
+    if (L.answers >= MAX_ANSWERS) return json({ ok: false, why: 'اتسجّلت تعديلات كتير – كلّمنا على واتساب علشان نساعدك.' });
+    const chk = checkAnswer(b, c, days, windows) as any;
+    if (!chk.ok) return json({ ok: false, why: chk.why });
+    const { data: r, error } = await db.rpc('dlv_member_answer', { p_case: c.id, p: chk.value });
+    if (error) return json({ ok: false, why: /locked/.test(error.message) ? 'طلبك اتبعت للصيدلية خلاص. لو محتاج تغيّر حاجة كلّمنا على واتساب فريق الأدوية المزمنة.' : 'حصلت مشكلة ومقدرناش نسجّل اختيارك – جرّب تاني بعد شوية.' });
+    await db.from('dlv_link').update({ answers: L.answers + 1, answered_at: new Date().toISOString() }).eq('id', L.id);
+    const { data: c2 } = await db.from('dlv_case').select('*').eq('id', c.id).maybeSingle();
+    return json({ ok: true, result: r, view: viewOf(c2 || c, days, windows) });
+  } catch (_e) {
+    return json({ error: 'server error' }, 500);
+  }
+});

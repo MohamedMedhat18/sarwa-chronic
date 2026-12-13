@@ -564,6 +564,7 @@ async function healthHtml(now: number) {
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await dlvOfferHealth(now).catch((e) => '<p>Member offers: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await waHealthLine(now).catch((e) => '<p>WhatsApp: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const on = (await cloudCfg()).on !== false; const { data: cl } = await db.from('portal_sync_log').select('ok,detail').eq('action', 'cloud_fetch').gte('at', new Date(now - DAY).toISOString()).limit(500);
       const L = (cl || []) as any[], sv = L.reduce((a, x) => a + (+x.detail?.saved || 0), 0), ac = L.reduce((a, x) => a + (+x.detail?.access || 0), 0), fl = L.reduce((a, x) => a + (+x.detail?.failed || 0), 0);
@@ -1009,6 +1010,129 @@ async function pspHealthLine(now: number) {
 // 12 Dec 2026 – Chronic delivery (phases 1–2) in the daily health report: this month's cases by step, cases waiting at a pharmacy
 // for more than 48 h, missing items, and the pharmacy portal (on / off, sign-ins, passwords set, password requests waiting, refused
 // sign-ins, locked numbers – mobile number + password since 13 Dec 2026). Counts only.
+// ---- Chronic Delivery v2, step 2 (15 Dec 2026): the offer to the member ----
+// "Send offers" (Supervisor / Senior / Admin): a one-time link per case (only its SHA-256 is kept, dlv_link), the case moves to
+// "offered", and ONE WhatsApp message is queued: the Sarwa Life card with the text below, then the branded PDF (made on the Chronic PC
+// from dlvPdfHtml when it sends). Only while Admin › Delivery offers is on; to the WhatsApp test numbers only while "test numbers
+// only" is on (the default); never twice while one waits. "Link only" makes a new link for the agent to send by hand (nothing queued).
+const DLV_PAGE = 'https://mohamedmedhat18.github.io/sarwa-chronic/m.html';
+const DLV_LOGO = 'https://mohamedmedhat18.github.io/sarwa-chronic/brand/sarwa-life-logo.png';
+const DLV_TEAM_WA = '01008033327';
+const DLV_MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const dlvMonthAr = (cycle: string) => DLV_MONTHS_AR[+String(cycle).slice(5, 7) - 1] + ' ' + String(cycle).slice(0, 4);
+const dlvDmy = (iso: unknown) => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : '';
+async function dlvOfferCfg() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean; free?: boolean; linkDays?: number };
+}
+// the WhatsApp text (pure; tested) – warm, the member decides; "free" only when the Admin says delivery is free
+function dlvOfferText(c: any, link: string, free: boolean) {
+  const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
+  const n = (c.items || []).length; const soon = (c.items || []).filter((i: any) => i.ends_soon && i.cov_end);
+  return [`أهلاً وسهلاً${first ? ' ' + first : ''} 🌿`, `معاك فريق الأدوية المزمنة من ${CO_AR_SRV}.`,
+    `علاجك الشهري لشهر ${dlvMonthAr(c.cycle)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
+    `علشان نريّحك من مشوار الصيدلية: نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في اليوم والمعاد اللي يناسبك 🚚`,
+    ...soon.slice(0, 3).map((i: any) => `⚠️ موافقة ${String(i.medicine).slice(0, 60)} بتنتهي يوم ${dlvDmy(i.cov_end)} – هنساعدك تجدّدها علشان علاجك مايقفش.`),
+    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'والقرار في الآخر قرارك – تقدر تصرفه بنفسك زي كل شهر لو تحب.'].join('\n');
+}
+const dlvEsc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[ch]);
+// the branded PDF (pure; tested): A4, Arabic, the logo, this month's items – made into a PDF by the Chronic PC's Chrome
+function dlvPdfHtml(d: any) {
+  const rows = (d.items || []).map((i: any, k: number) => `<tr><td class="n">${k + 1}</td><td dir="auto">${dlvEsc(i.medicine)}</td><td class="c" dir="ltr">${i.qty != null ? dlvEsc(i.qty) + ' ' + dlvEsc(i.qty_type || '') : '—'}</td><td class="c">${i.cov_end ? dlvDmy(i.cov_end) : '—'}</td><td class="c">${i.ends_soon ? '<span class="w">⚠️ تنتهي قريباً</span>' : '<span class="ok">✓ متاح</span>'}</td></tr>`).join('');
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
+@page{size:A4;margin:16mm 14mm} body{font-family:'Segoe UI',Tahoma,'Noto Naskh Arabic',Arial,sans-serif;color:#17312b;margin:0;font-size:13px}
+.top{display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid #c9a24b;padding-bottom:10px} .top img{height:74px}
+.brand{text-align:left;color:#1d5c4f;font-weight:700;font-size:14px} .brand small{display:block;color:#7a8b86;font-weight:400}
+h1{color:#1d5c4f;font-size:22px;margin:18px 0 4px} .sub{color:#56706a;margin:0 0 14px}
+.who{display:flex;gap:24px;background:#f4f7f5;border-radius:10px;padding:10px 14px;margin-bottom:14px} .who b{display:block;font-size:15px}
+table{width:100%;border-collapse:collapse} th{background:#1d5c4f;color:#fff;font-weight:600;padding:8px;text-align:right} td{padding:8px;border-bottom:1px solid #e3ebe8}
+td.n,td.c{text-align:center} .ok{color:#2f8a4f;font-weight:600} .w{color:#b4690e;font-weight:600}
+.how{margin-top:18px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px} .how div{background:#f4f7f5;border-radius:10px;padding:10px;text-align:center} .how b{display:block;color:#1d5c4f;font-size:18px}
+.cta{margin-top:16px;background:#1d5c4f;color:#fff;border-radius:10px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px} .cta a{background:#c9a24b;color:#17312b;font-weight:700;text-decoration:none;border-radius:8px;padding:8px 16px;white-space:nowrap}
+.foot{margin-top:18px;border-top:1px solid #e3ebe8;padding-top:8px;color:#7a8b86;font-size:11px;display:flex;justify-content:space-between}
+</style></head><body>
+<div class="top"><img src="${DLV_LOGO}" alt="Sarwa Life"><div class="brand">${CO_AR_SRV}<small>فريق الأدوية المزمنة · Chronic Medication Team</small></div></div>
+<h1>علاجك الشهري – ${dlvEsc(d.monthAr)}</h1><p class="sub">ملخص الأصناف المعتمدة لك هذا الشهر</p>
+<div class="who"><div>الاسم<b>${dlvEsc(d.name || '')}</b></div><div>رقم الكارت<b dir="ltr">${dlvEsc(d.card || '')}</b></div><div>الشهر<b>${dlvEsc(d.monthAr)}</b></div></div>
+<table><thead><tr><th style="width:36px">#</th><th>الصنف</th><th>الكمية الشهرية</th><th>الموافقة حتى</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table>
+<div class="how"><div><b>١</b>اختار الأصناف</div><div><b>٢</b>اختار اليوم والمعاد</div><div><b>٣</b>حدد المكان</div><div><b>٤</b>استلم علاجك وادّي المندوب الكود</div></div>
+<div class="cta"><span>اختار التوصيل والمعاد من الرابط اللي في رسالة الواتساب أو من الزرار ده.<br>والقرار قرارك – تقدر تصرفه بنفسك زي كل شهر.</span><a href="${dlvEsc(d.link || DLV_PAGE)}">اضغط هنا للاختيار</a></div>
+<div class="foot"><span>واتساب فريق الأدوية المزمنة: <span dir="ltr">${DLV_TEAM_WA}</span></span><span>${CO_AR_SRV}</span></div>
+</body></html>`;
+}
+function dlvToken() { const b = new Uint8Array(32); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+// when the Chronic PC takes an offer: still allowed? ('' = yes). The kill switch and "test numbers only" are checked again here,
+// the case must still wait for the member, and the link in the text must still be the case's live link (a newer one stops it).
+async function dlvOfferCheck(r: any): Promise<string> {
+  const cfg = await dlvOfferCfg(); if (cfg.on !== true) return 'delivery offers are switched off (Admin › Member offers)';
+  const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
+  if (cfg.testOnly !== false && !((await waCfg()).testNumbers || []).includes(to)) return 'test numbers only (Admin › Member offers)';
+  const id = +(String(r.ref || '').match(/^dlv:(\d+):offer$/) || [])[1] || 0; if (!id) return 'no case';
+  const { data: c } = await db.from('dlv_case').select('stage').eq('id', id).maybeSingle();
+  if (!c || !['offered', 'no_reply', 'call_list'].includes((c as any).stage)) return 'the case moved on (' + ((c as any)?.stage || 'removed') + ')';
+  const tok = (String(r.text || '').match(/m\.html#([A-Za-z0-9_-]{32,64})/) || [])[1]; if (!tok) return 'no link in the message';
+  const { data: L } = await db.from('dlv_link').select('revoked_at,expires_at').eq('token_hash', await sha256(tok)).maybeSingle();
+  if (!L || (L as any).revoked_at || Date.parse((L as any).expires_at) < Date.now()) return 'a newer link was made / the link ended';
+  return '';
+}
+async function dlvOfferStatus(r: any, status: string) {
+  const id = +(String(r.ref || r || '').match(/^dlv:(\d+):offer$/) || [])[1] || (typeof r === 'number' ? r : 0); if (!id) return;
+  await db.rpc('dlv_offer_status', { p_case: id, p_status: str(status, 200) }).then(() => {}, () => {});
+}
+async function dlvOffer(who: any, body: any) {
+  if (!who || who.kind !== 'user') return { error: 'Sign in first', status: 403 };
+  if (!(isSupervisor(who) || who.role === 'senior')) return { error: 'Only a Supervisor, Senior or Admin sends offers', status: 403 };
+  const mode = body.mode === 'link' ? 'link' : 'whatsapp';
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0))].slice(0, 200) as number[];
+  if (!ids.length) return { error: 'No case chosen', status: 400 };
+  if (mode === 'link' && ids.length !== 1) return { error: 'A link is made for one case at a time', status: 400 };
+  const cfg = await dlvOfferCfg(), wcfg = await waCfg();
+  if (mode === 'whatsapp') {
+    if (cfg.on !== true) return { error: 'Delivery offers are switched off (Admin › Pharmacy portal › Member offers)', status: 400 };
+    if (wcfg.on !== true) return { error: 'WhatsApp sending is switched off (Admin › WhatsApp & SMS)', status: 400 };
+  }
+  const { data: cases } = await db.from('dlv_case').select('*').in('id', ids);
+  const sent: number[] = [], skipped: { id: number; why: string }[] = []; let url = '';
+  for (const c of (cases || []) as any[]) {
+    const to = waLocal(c.mobile);
+    if (!['prepared', 'offered', 'no_reply', 'call_list'].includes(c.stage) && !(mode === 'link' && ['agreed', 'not_needed', 'details_confirmed'].includes(c.stage))) { skipped.push({ id: c.id, why: 'stage ' + c.stage }); continue; }
+    if (!(c.items || []).length) { skipped.push({ id: c.id, why: 'no items' }); continue; }
+    if (mode === 'whatsapp') {
+      if (!/^01[0125]\d{8}$/.test(to)) { skipped.push({ id: c.id, why: 'no valid mobile' }); continue; }
+      if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'test numbers only (Admin › Member offers)' }); continue; }
+      const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ref', 'dlv:' + c.id + ':offer').in('status', ['queued', 'sending']);
+      if (count) { skipped.push({ id: c.id, why: 'an offer is already waiting to be sent' }); continue; }
+    }
+    const token = dlvToken(), link = DLV_PAGE + '#' + token;
+    const until = new Date(Date.parse(String(c.cycle).slice(0, 7) + '-01T00:00:00Z')); until.setUTCMonth(until.getUTCMonth() + 1); until.setUTCDate(until.getUTCDate() + Math.max(1, Math.min(10, +(cfg.linkDays || 3))));
+    const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : 'queued' });
+    if (e1) { skipped.push({ id: c.id, why: str(e1.message, 120) }); continue; }
+    if (mode === 'link') { url = link; sent.push(c.id); continue; }
+    const doc = { name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvMonthAr(c.cycle), link,
+      items: (c.items || []).map((i: any) => ({ medicine: str(i.medicine, 160), qty: i.qty ?? null, qty_type: str(i.qty_type, 30), cov_end: i.cov_end || null, ends_soon: !!i.ends_soon })) };
+    const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + c.id + ':offer', chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3),
+      text: dlvOfferText(c, link, cfg.free === true), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false });
+    if (e2) { await dlvOfferStatus(c.id, 'failed: not queued'); skipped.push({ id: c.id, why: 'not queued: ' + str(e2.message, 100) }); continue; }
+    sent.push(c.id);
+  }
+  for (const id of ids) if (!sent.includes(id) && !skipped.some((s) => s.id === id)) skipped.push({ id, why: 'case not found' });
+  await log({ direction: 'out', action: 'dlv_offer', ok: true, actor: who.name, detail: { mode, sent: sent.length, skipped: skipped.length, test: cfg.testOnly !== false } });
+  return { ok: true, mode, sent: sent.length, skipped, ...(mode === 'link' ? { url } : {}) };
+}
+// 15 Dec 2026 – member offers: on / off, test numbers only, offers in 24 h (sent / waiting / failed), links opened, answers
+// (delivery / self) and cases offered more than 2 days ago with no answer. Counts only.
+async function dlvOfferHealth(now: number) {
+  const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
+  const { data: j } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_offer').gte('created_at', since);
+  const J = (j || []) as any[], cnt = (L: string[]) => J.filter((x) => L.includes(x.status)).length;
+  const { count: opened } = await db.from('dlv_link').select('id', { count: 'exact', head: true }).gte('first_open_at', since);
+  const { data: ans } = await db.from('dlv_case').select('decision').eq('answer_via', 'page').gte('answer_at', since);
+  const A = (ans || []) as any[];
+  const { count: quiet } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'offered').lt('offer_at', new Date(now - 2 * DAY).toISOString());
+  return `<p>Member offers: <b>${cfg.on === true ? 'on' : 'off'}</b>${cfg.testOnly !== false ? ' (test numbers only)' : ' (<b>real members</b>)'} · in 24 h: ${cnt(['sent'])} sent · ${cnt(['queued', 'sending'])} waiting`
+    + `${cnt(['failed', 'cancelled']) ? ` · <b>${cnt(['failed', 'cancelled'])} not sent</b>` : ''} · ${opened || 0} link(s) opened · ${A.filter((a) => a.decision === 'agreed').length} chose delivery · `
+    + `${A.filter((a) => a.decision === 'not_needed').length} collect it themselves${quiet ? ` · <b>${quiet} offered more than 2 days ago with no answer</b>` : ''}</p>`;
+}
 async function dlvHealthLine(now: number) {
   const month = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-').slice(0, 7) + '-01';
   const { data: cs, error } = await db.from('dlv_case').select('stage,stage_at').eq('cycle', month); if (error) throw new Error(error.message);
@@ -1517,7 +1641,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (joins.length) { for (const x of joins) Object.assign(x, { state: 'taken', takenAt: nowIso(), tries: (x.tries || 0) + 1 }); await setState('wa_joins', { list: jl }); }
       const jOut = joins.map((x) => ({ code: x.code }));
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
-      const { data } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name').or(`status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`).order('id').limit(1);
+      const { data } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc').or(`status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`).order('id').limit(1);
       const out: unknown[] = [];
       for (const r of (data || []) as any[]) {
         const fail = async (why: string) => { await db.from('wa_outbox').update({ status: 'failed', error: why }).eq('id', r.id); };
@@ -1527,6 +1651,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.kind === 'pharmacy') { const why = await dlvPwCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
+        if (r.kind === 'member' && r.purpose === 'dlv_offer') { const why = await dlvOfferCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); await dlvOfferStatus(r, 'failed: ' + why); continue; } }
+        if (r.doc && r.purpose === 'dlv_offer') media = { html: dlvPdfHtml(r.doc), name: r.media_name || 'Sarwa-Life.pdf', mime: 'application/pdf' };
         if (r.media_path) { const { data: s, error: se } = await db.storage.from(BUCKET).createSignedUrl(r.media_path, 600); if (se || !s?.signedUrl) { await fail('the approval PDF could not be read: ' + str(se?.message, 120)); continue; } media = { url: s.signedUrl, name: r.media_name || 'approval.pdf', mime: 'application/pdf' }; }
         const q = db.from('wa_outbox').update({ status: 'sending', taken_at: nowIso(), tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
@@ -1557,12 +1683,14 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.issue_id && r.purpose === 'approval') await db.from('psp_issue').update({ wa_sent_at: at, wa_sent_by: (r.created_by_name || '') + ' · WhatsApp (team number)' }).eq('id', r.issue_id);
         if (r.issue_id && /^member_(approval|contacted|delivered)$/.test(r.purpose)) { const { data: i } = await db.from('psp_issue').select('member_msgs').eq('id', r.issue_id).maybeSingle(); await db.from('psp_issue').update({ member_msgs: { ...((i && i.member_msgs) || {}), [r.purpose.slice(7)]: at } }).eq('id', r.issue_id); }
         if (r.kind === 'ticket' && r.ticket && r.ref) { const link = await getState('wa_link'); await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state: 'Sent', from: link.phone || '', at }).catch(() => {}); }
+        if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, 'sent');
         if (r.kind === 'pharmacy') await db.from('dlv_admin_log').insert({ what: 'password sent by WhatsApp', actor_name: 'WhatsApp (team number)', changes: { to: r.chat_name, job: r.id, asked_by: r.created_by_name } }).then(() => {}, () => {});
         await log({ direction: 'out', action: 'wa_sent', ok: true, ticket: r.ticket || null, detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, group: r.kind === 'member' || r.kind === 'ticket' ? 'member' : r.chat_name, auto: r.auto, warn: body.warn ? str(body.warn, 250) : undefined } });
       } else {
         const again = body.retry === true && (r.tries || 0) < 3;
         await db.from('wa_outbox').update({ status: again ? 'queued' : 'failed', error: str(body.error, 300) }).eq('id', r.id);
         if (!again && r.kind === 'ticket' && r.ticket && r.ref) await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state: 'Failed', error: str(body.error, 300) }).catch(() => {});
+        if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, again ? 'queued (trying again)' : 'failed: ' + str(body.error, 150));
         if (!again && r.kind === 'pharmacy') await db.from('dlv_admin_log').insert({ what: 'password WhatsApp failed', actor_name: 'WhatsApp (team number)', changes: { to: r.chat_name, job: r.id, error: str(body.error, 200) } }).then(() => {}, () => {});
         await log({ direction: 'out', action: 'wa_failed', ok: false, error: str(body.error, 300), detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, retry: again } });
       }
@@ -3130,6 +3258,7 @@ Deno.serve(async (req) => {
     // ---- WhatsApp linked device (team number): the app (status / settings / send) and the Chronic PC (portal token) ----
     if (body.action === 'psp_icare_check' || body.action === 'psp_icare_status') { const r: any = body.action === 'psp_icare_check' ? await pspIcareCheck(who, body) : await pspIcareStatus(who); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'psp_import') { const r: any = await pspImport(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
+    if (body.action === 'dlv_offer') { const r: any = await dlvOffer(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'cloud_fetch') { const r: any = await cloudFetch(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (typeof body.action === 'string' && body.action.startsWith('wa_')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----

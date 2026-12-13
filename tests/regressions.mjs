@@ -1966,4 +1966,105 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok((srv3.match(/admin: icareKeep\(admin\)/g) || []).length === 2 && /mobile: \/\^01\[0125\]\\d\{8\}\$\/\.test\(mob\) \? mob : ''/.test(grab(srv3, 'icareKeep')), 'each member’s latest i-CARE read keeps the i-CARE mobile and the blacklisting (night and ticket reads)');
   ok(/'＋ New cycle'/.test(app) && /'＋ From the PSP register'/.test(app), 'both ways to start a cycle are on the Delivery page');
 }
+// 15 Dec 2026: Chronic Delivery v2, step 2 – the WhatsApp offer, the branded PDF and the member's page (m.html + the function `member`)
+{
+  const { stripTypeScriptTypes } = await import('node:module');
+  const ts = (src, names) => load(stripTypeScriptTypes(names.map((n) => grab(src, n)).join('\n')), names);
+  const memSrc = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
+  const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
+  const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_TEAM_WA', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
+  const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvOfferSplit']);
+  const R = load(app, ['DLV_REASONS', 'DLV_WINDOWS']);
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261215090000_delivery_member_page.sql'), 'utf8');
+  const page = fs.readFileSync(path.join(root, 'm.html'), 'utf8'), wb2 = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  const wd = (d) => new Date(d + 'T00:00:00Z').getUTCDay();
+  // the days a member may choose
+  let D = M.offerDays('2027-01-01', '2026-12-15');
+  ok(D[0] === '2027-01-02' && D[D.length - 1] === '2027-01-31' && D.every((d) => d.startsWith('2027-01') && wd(d) !== 5), 'next month: from the 1st (not a Friday) to the last day, no Fridays');
+  D = M.offerDays('2026-12-01', '2026-12-15');
+  ok(D[0] === '2026-12-17' && !D.includes('2026-12-16') && D.every((d) => d <= '2026-12-31'), 'this month: from today + 2 days (time for the pharmacy), never a past day');
+  ok(M.offerDays('2026-12-01', '2026-12-15', { leadDays: 5, closedDays: [] }).length === 12 && M.offerDays('2026-12-01', '2026-12-15', { leadDays: 99 })[0] === '2026-12-26', 'lead days and closed weekdays come from Admin (lead at most 10; 25 Dec is a Friday)');
+  ok(M.offerDays('2026-12-01', '2026-12-30', { leadDays: 3 }).length === 0, 'too late in the month → no day offered (the page says to contact the team)');
+  ok(M.cairoToday(new Date('2026-12-14T22:30:00Z')) === '2026-12-15', 'today is the Cairo date');
+  // the member's answer – checked on the server
+  const C = { items: [{ medicine: 'TESTMED A' }, { medicine: 'TESTMED B' }, { medicine: 'TESTMED C' }] }, W = M.DEFAULT_WINDOWS, DD = ['2027-01-04', '2027-01-05'];
+  const good = { choice: 'delivery', items: [0, 2], slot_date: '2027-01-04', slot_window: W[0], destination: 'home', address: '12 Test Street, Building 3, Flat 8' };
+  let a = M.checkAnswer(good, C, DD, W);
+  ok(a.ok && a.value.items.join() === '0,2' && a.value.destination === 'home', 'a full delivery answer is accepted');
+  ok(M.checkAnswer({ ...good, items: [5, -1, 'x', 1, 1] }, C, DD, W).value.items.join() === '1', 'item numbers outside the case / repeated are dropped');
+  ok(!M.checkAnswer({ ...good, items: [9] }, C, DD, W).ok, 'no real item chosen → refused');
+  ok(!M.checkAnswer({ ...good, slot_date: '2027-01-08' }, C, DD, W).ok && !M.checkAnswer({ ...good, slot_window: '22:00–23:00' }, C, DD, W).ok, 'a day / time window that is not offered → refused');
+  ok(!M.checkAnswer({ ...good, destination: 'moon' }, C, DD, W).ok, 'an unknown place → refused');
+  ok(!M.checkAnswer({ ...good, address: 'short' }, C, DD, W).ok && M.checkAnswer({ ...good, address: '', map_link: 'https://maps.google.com/?q=30.05,31.24' }, C, DD, W).ok, 'an address or a map pin is required');
+  for (const bad of ['javascript:alert(1)', 'http://maps.google.com/?q=1,2', 'https://evil.example/maps.google.com', 'https://maps.google.com.evil.io/x'])
+    ok(!M.checkAnswer({ ...good, map_link: bad }, C, DD, W).ok, 'only Google Maps links are kept: ' + bad);
+  ok(M.checkAnswer({ ...good, map_link: 'https://maps.app.goo.gl/AbC123' }, C, DD, W).ok, 'a shared Google Maps short link is accepted');
+  ok(!M.checkAnswer({ ...good, receiver_phone: '123' }, C, DD, W).ok && M.checkAnswer({ ...good, receiver_phone: '٠١٠٠٠٠٠٠٠٠١' }, C, DD, W).value.receiver_phone === '01000000001', 'the receiver’s mobile is checked (Arabic digits work)');
+  ok(M.checkAnswer({ ...good, address: '<b>12 Test Street</b> flat 8' }, C, DD, W).value.address.indexOf('<') < 0, 'no markup is kept from the page');
+  ok(!M.checkAnswer({ choice: 'self' }, C, DD, W).ok && M.checkAnswer({ choice: 'self', reason: 'travelling' }, C, DD, W).ok && !M.checkAnswer({ choice: 'self', reason: 'nonsense' }, C, DD, W).ok, '“I collect it myself” needs a known reason');
+  ok(!M.checkAnswer({ choice: 'maybe' }, C, DD, W).ok, 'an unknown choice → refused');
+  ok(M.SELF_REASONS.every((k) => k in R.DLV_REASONS), 'every reason on the page has a label on the board');
+  ok(M.DEFAULT_WINDOWS.join() === R.DLV_WINDOWS.join(), 'the page offers the same time windows as the board');
+  // what the page shows
+  const CASE = { stage: 'offered', member: '99990012345', member_name: 'TEST MEMBER ONE', mobile: '01000000001', cycle: '2027-01-01', items: [{ medicine: 'TESTMED A', qty: 1, qty_type: 'Box', ends_soon: true, cov_end: '2027-01-20' }], address: 'Old address' };
+  let v = M.viewOf(CASE, DD, W), js = JSON.stringify(v);
+  ok(v.first === 'TEST' && v.card === '•••2345' && v.month === 'يناير 2027' && !v.locked, 'the page shows the first name, the masked card and the month');
+  ok(!js.includes('99990012345') && !js.includes('01000000001') && !js.includes('MEMBER ONE') && !js.includes('Old address'), 'the page never gets the full card, the mobile, the full name or an earlier address');
+  ok(v.items[0].ends === '2027-01-20' && v.answer === null, 'an approval ending soon is shown; no answer yet');
+  v = M.viewOf({ ...CASE, stage: 'at_provider' }, DD, W); ok(v.locked && v.days.length === 0, 'with the pharmacy → read-only (no days to choose)');
+  v = M.viewOf({ ...CASE, stage: 'details_confirmed', decision: 'agreed', answer_via: 'page', delivery_code: '0420', chosen: [0], slot_date: '2027-01-04', address: 'Test address 12' }, DD, W);
+  ok(v.answer.choice === 'delivery' && v.answer.code === '0420' && v.answer.address === 'Test address 12', 'after answering, the member sees their own answer and the delivery code');
+  v = M.viewOf({ ...CASE, stage: 'not_needed', decision: 'not_needed', answer_via: 'page', delivery_code: '0420', not_needed_reason: 'self' }, DD, W);
+  ok(v.answer.choice === 'self' && v.answer.code === null, '“collect it myself” → no delivery code shown');
+  // the WhatsApp text
+  const link = 'https://mohamedmedhat18.github.io/sarwa-chronic/m.html#' + 'A'.repeat(43);
+  let t = O.dlvOfferText({ ...CASE, items: [...CASE.items, { medicine: 'TESTMED B' }] }, link, false);
+  ok(t.includes('أهلاً وسهلاً TEST') && !t.includes('MEMBER ONE') && !t.includes('99990012345'), 'the message uses the first name only, never the card');
+  ok(t.includes(O.CO_AR_SRV) && O.CO_AR_SRV === 'ثروة لايف للتأمين' && !t.includes('ساروا'), 'signed ثروة لايف للتأمين');
+  ok(t.includes(link) && /القرار في الآخر قرارك/.test(t) && /تصرفه بنفسك/.test(t), 'the link, and the member is told the choice is theirs');
+  ok(!t.includes('مجاناً') && O.dlvOfferText(CASE, link, true).includes('مجاناً'), '“free” only when Admin says delivery is free');
+  ok(/بتنتهي يوم 20\/01\/2027/.test(t) && /صنفين/.test(t), 'an approval ending soon is mentioned; the item count is in words');
+  ok(t.length < 1024, 'the text fits under the card (WhatsApp caption limit)');
+  // the branded PDF page
+  const h = O.dlvPdfHtml({ name: 'TEST MEMBER ONE', card: '•••2345', monthAr: 'يناير 2027', link, items: [{ medicine: '<script>x</script>TESTMED', qty: 1, qty_type: 'Box', cov_end: '2027-01-20', ends_soon: true }, { medicine: 'TESTMED B' }] });
+  ok(!h.includes('<script>x') && h.includes('&lt;script&gt;'), 'the PDF page escapes every value');
+  ok(h.includes(O.DLV_LOGO) && h.includes('ثروة لايف للتأمين') && h.includes(O.DLV_TEAM_WA) && O.DLV_TEAM_WA === '01008033327' && !h.includes('ساروا'), 'the PDF has the logo, ثروة لايف للتأمين and the one team WhatsApp number');
+  ok((h.match(/<tr><td class="n">/g) || []).length === 2 && h.includes('20/01/2027') && h.includes('dir="rtl"'), 'one row per item, the approval end date, right-to-left');
+  const offerFn = grab(srvP, 'dlvOffer');
+  ok(/card: String\(c\.member \|\| ''\)\.length > 4 \? '•••' \+ String\(c\.member\)\.slice\(-4\)/.test(offerFn), 'the PDF gets the masked card only');
+  ok(/isSupervisor\(who\) \|\| who\.role === 'senior'/.test(offerFn) && /cfg\.on !== true/.test(offerFn) && /cfg\.testOnly !== false/.test(offerFn), 'offers: Supervisor / Senior / Admin only, the Admin switch, test numbers only by default');
+  ok(/eq\('ref', 'dlv:' \+ c\.id \+ ':offer'\)\.in\('status', \['queued', 'sending'\]\)/.test(offerFn) && /wa_outbox_dlv_open on public\.wa_outbox \(ref\) where status in \('queued', 'sending'\)/.test(mig), 'never two offers waiting for one case (checked and a unique index)');
+  ok(/await sha256\(token\)/.test(offerFn) && !/token_hash: token/.test(offerFn) && /token_hash\s+text not null unique/.test(mig), 'only the SHA-256 of the link is stored');
+  const next = srvP.slice(srvP.indexOf("case 'wa_next'"), srvP.indexOf("case 'wa_joined'"));
+  ok(/purpose === 'dlv_offer'\) \{ const why = await dlvOfferCheck\(r\)/.test(next) && next.indexOf('dlvOfferCheck') < next.indexOf("update({ status: 'sending'"), 'the PC gets an offer only after the switch, the test numbers, the case and the link are checked again');
+  const chk = grab(srvP, 'dlvOfferCheck');
+  ok(/revoked_at/.test(chk) && /\['offered', 'no_reply', 'call_list'\]/.test(chk), 'a newer link or a case that moved on cancels a waiting offer');
+  ok(/dlvOfferHealth\(now\)/.test(srvP) && /Member offers: <b>/.test(grab(srvP, 'dlvOfferHealth')), 'member offers have a line in the daily health report');
+  // the database
+  ok(/revoke all on public\.dlv_link from anon/.test(mig) && /for select to authenticated using \(public\.is_member\(\)\)/.test(mig) && !/on public\.dlv_link for (insert|update|delete)/.test(mig), 'links: the team reads them, only the server writes them');
+  for (const f of ['dlv_offer_open', 'dlv_member_answer', 'dlv_offer_status']) ok(new RegExp('revoke all on function public\\.' + f + '\\([^)]*\\) from public, anon, authenticated').test(mig), f + ' cannot be called from a browser');
+  ok(/set_config\('dlv\.actor', 'Member \(page\)', true\)/.test(mig) && (mig.match(/set_config\('dlv\.actor', '', true\)/g) || []).length === 3, 'the history says “Member (page)”; the name is cleared again');
+  ok(!/function public\.dlv_case_log/.test(mig), 'the history trigger of 14 Dec stays as it is');
+  ok(/check \(destination in \('home', 'work', 'other'\)\)/.test(mig) && /if c\.stage not in \('prepared', 'offered', 'no_reply', 'call_list', 'agreed', 'not_needed', 'details_confirmed'\) then raise exception 'locked'/.test(mig), '“other place” allowed; no change once the case is with the pharmacy');
+  ok(M.OPEN_STAGES.join() === 'prepared,offered,no_reply,call_list,agreed,not_needed,details_confirmed', 'the page and the database lock at the same stages');
+  // the Chronic PC makes the PDF
+  const h2p = grab(wb2, 'htmlToPdf'), so = grab(wb2, 'sendOne');
+  ok(/setJavaScriptEnabled\(false\)/.test(h2p) && /finally \{ await page\.close\(\)/.test(h2p), 'the PDF is made in a tab with scripts off, closed afterwards');
+  ok(so.indexOf('htmlToPdf') > 0 && so.indexOf('htmlToPdf') < so.indexOf('client.sendMessage'), 'the PDF is made before anything is sent (a failure sends nothing)');
+  // the board
+  const tn = ['01000000001'], mk = (x) => ({ id: 1, stage: 'prepared', mobile: '01000000001', items: [{ medicine: 'TESTMED A' }], ...x });
+  let sp = A2.dlvOfferSplit([mk(), mk({ id: 2, mobile: '01000000002' }), mk({ id: 3, mobile: '' }), mk({ id: 4, items: [] }), mk({ id: 5, stage: 'at_provider' }), mk({ id: 6, offer_status: 'queued' })], A2.DLV_OFFER_DEFAULT, tn);
+  ok(sp.go.map((c) => c.id).join() === '1' && sp.left['not a test number (test numbers only)'].length === 1 && sp.left['no valid mobile'].length === 1 && sp.left['no items'].length === 1 && sp.left['an offer is already waiting'].length === 1, 'Send offers: test numbers only, a mobile, items, nothing waiting – a case with the pharmacy is not listed');
+  sp = A2.dlvOfferSplit([mk(), mk({ id: 2, mobile: '201000000002' })], { ...A2.DLV_OFFER_DEFAULT, testOnly: false }, tn); ok(sp.go.length === 2, 'real members only after Admin allows it');
+  ok(A2.dlvOfferSplit([mk({ mobile: '01000000002' })], A2.DLV_OFFER_DEFAULT, null).go.length === 1, 'a Senior (no test-number list) leaves the test-number check to the server');
+  ok(A2.DLV_OFFER_DEFAULT.on === false && A2.DLV_OFFER_DEFAULT.testOnly === true && A2.DLV_OFFER_DEFAULT.free === false, 'member offers start off, test numbers only, not “free”');
+  ok(A2.dlvOfferState({ offer_status: 'sent' }).cls === 'p-ok' && A2.dlvOfferState({ offer_status: 'failed: x' }).cls === 'p-over' && A2.dlvOfferState({}) === null, 'the offer state shows on the case');
+  ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvOfferAdmin\(save\)\]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
+  // the page
+  ok(/<meta name="referrer" content="no-referrer">/.test(page) && /noindex, nofollow/.test(page) && !/service_role/.test(page), 'the member page: no referrer, not indexed, no secret key');
+  ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the team WhatsApp number');
+  ok(/location\.hash/.test(page) && /\^\[A-Za-z0-9_-\]\{32,64\}\$/.test(page) && !/localStorage/.test(page), 'the link token is read from the part after # and never stored in the browser');
+  ok(M.SELF_REASONS.every((k) => page.includes("['" + k + "'")), 'the page offers exactly the reasons the server accepts');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -168,6 +168,18 @@ client.on('vote_update', async (vote) => {
   } catch (e) { log('reading a poll vote failed:', safe(e.message)); }
 });
 
+// an A4 PDF from the page the server made (Arabic shapes correctly in Chrome): a new tab of the same Chrome, scripts off, closed after
+async function htmlToPdf(html) {
+  if (!html || html.length > 300000) throw new Error('the offer PDF page is empty or too large');
+  const page = await client.pupBrowser.newPage();
+  try {
+    await page.setJavaScriptEnabled(false);
+    await page.setContent(html, { waitUntil: 'networkidle0', timeout: 30000 });
+    const buf = Buffer.from(await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true }));
+    if (!buf.length || buf.length > 15e6) throw new Error('the offer PDF is empty or too large');
+    return buf;
+  } finally { await page.close().catch(() => { }); }
+}
 async function sendOne(job) {
   try {
     let chatId = job.chat_id;
@@ -181,6 +193,8 @@ async function sendOne(job) {
       const r = await fetch(job.media.url, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error('the approval PDF could not be downloaded (' + r.status + ')');
       const buf = Buffer.from(await r.arrayBuffer()); if (!buf.length || buf.length > 15e6) throw new Error('the approval PDF is empty or too large');
       pdf = new MessageMedia(job.media.mime || 'application/pdf', buf.toString('base64'), String(job.media.name || 'approval.pdf').replace(/[^\w.\- ]+/g, '_'));
+    } else if (job.media && job.media.html) {   // the branded delivery-offer PDF (15 Dec 2026): made here first – nothing is sent when it fails
+      pdf = new MessageMedia('application/pdf', (await htmlToPdf(String(job.media.html))).toString('base64'), String(job.media.name || 'Sarwa-Life.pdf').replace(/[^\w.\- ]+/g, '_'));
     }
     if (job.poll && Array.isArray(job.poll.options) && job.poll.options.length >= 2) content = new Poll(String(job.poll.q).slice(0, 250), job.poll.options.slice(0, 12).map((o) => String(o).slice(0, 100)), { allowMultipleAnswers: false });
     else if (card) { content = card; opts = { caption: job.text }; }                       // the Sarwa Life card with the message

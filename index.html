@@ -8980,7 +8980,7 @@ async function dlvSave(c, patch) {
   if (error) throw new Error(error.message); Object.assign(c, data); await dlvLoadEvents([c.id]); dlvRedraw(); return c;
 }
 const dlvPill = c => el('span', { class: 'pill ' + (DLV_ST[c.stage] || ['', 'p-muted'])[1] }, (DLV_ST[c.stage] || [c.stage])[0]);
-const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' + c.slot_window : '') + (c.destination ? ' · ' + (c.destination === 'home' ? 'home' : 'work') : '') : '—';
+const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' + c.slot_window : '') + (c.destination ? ' · ' + ({ home: 'home', work: 'work', other: 'other place' }[c.destination] || c.destination) : '') : '—';
 
 function dlvView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
@@ -9048,6 +9048,7 @@ function dlvView(r) {
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('label', { class: 'row', style: 'gap:6px' }, 'Month ', mIn),
       mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(month, load) }, '＋ New cycle') : null,
       mgr ? el('button', { class: 'btn', type: 'button', title: 'Cases from the PSP register', onclick: () => dlvPrepareDialog(month, load) }, '＋ From the PSP register') : null,
+      mgr ? el('button', { class: 'btn', type: 'button', title: 'WhatsApp each member their offer and link (Admin › Pharmacy portal › Member offers)', onclick: () => dlvOfferDialog(month, load) }, '📲 Send offers') : null,
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
       el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), reqBox, body);
   load();
@@ -9059,14 +9060,14 @@ function dlvTable(list, empty) {
     el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, c.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, c.member), (c.renewals || []).length ? el('div', { class: 'pspx-flag warn' }, '⚠ ' + c.renewals.map(x => DLV_RENEW[x.kind] || x.kind).filter((v, i, a) => a.indexOf(v) === i).join(' · ')) : null),
     el('td', { dir: 'auto' }, (c.items || []).map(i => el('div', { class: 'pspx-sub pspx-clamp', title: i.medicine }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.late ? ' ⛔' : '')))),
     el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp' }, pspProv(c.provider) || c.provider || '—')),
-    el('td', {}, dlvPill(c), el('div', { class: 'pspx-sub' }, 'since ' + fmtDate(c.stage_at)), c.attempts ? el('div', { class: 'pspx-sub' }, c.attempts + ' attempt(s) without answer') : null),
+    el('td', {}, dlvPill(c), el('div', { class: 'pspx-sub' }, 'since ' + fmtDate(c.stage_at)), c.attempts ? el('div', { class: 'pspx-sub' }, c.attempts + ' attempt(s) without answer') : null, c.offer_status ? el('div', {}, dlvOfferPill(c)) : null, c.answer_via === 'page' ? el('div', { class: 'pspx-sub' }, 'answered on the page') : null),
     el('td', {}, el('div', { class: 'small' }, dlvWhere(c))),
     el('td', {}, c.agent || el('span', { class: 'muted small' }, '—')))), empty);
 }
 function dlvRows(cases) {
   return cases.map(c => ({ 'Cycle': c.cycle.slice(0, 7), 'Card': c.member, 'Member': c.member_name || '', 'Mobile': c.mobile || '', 'Provider': c.provider || '', 'Medicines': (c.items || []).map(i => i.medicine).join(' | '),
     'Stage': (DLV_ST[c.stage] || [c.stage])[0], 'Decision': c.decision || '', 'Not needed – reason': c.decision === 'not_needed' ? DLV_REASONS[c.not_needed_reason] || c.not_needed_reason || '' : '',
-    'Attempts': c.attempts, 'Place': c.destination || '', 'Address': c.address || '', 'Map': c.map_link || '', 'Area': c.area || '', 'Day': c.slot_date ? pspD(c.slot_date) : '', 'Window': c.slot_window || '',
+    'Attempts': c.attempts, 'Offer': c.offer_status || '', 'Answered on the page': c.answer_via === 'page' ? pspD(String(c.answer_at || '').slice(0, 10)) : '', 'Place': c.destination || '', 'Address': c.address || '', 'Map': c.map_link || '', 'Area': c.area || '', 'Day': c.slot_date ? pspD(c.slot_date) : '', 'Window': c.slot_window || '',
     'Sent to provider': dlvFirst(c, 'at_provider') ? new Date(dlvFirst(c, 'at_provider')) : '', 'Ready': dlvFirst(c, 'ready') ? new Date(dlvFirst(c, 'ready')) : '', 'Delivered': dlvFirst(c, 'delivered') ? new Date(dlvFirst(c, 'delivered')) : '',
     'Item missing': dlvFirst(c, 'item_missing') ? 'yes' : '', 'Rating': c.rating || '', 'Rating note': c.rating_note || '', 'Renewals': (c.renewals || []).map(x => (DLV_RENEW[x.kind] || x.kind) + ' ' + (x.by ? dmy(x.by) : '')).join(' | '),
     'Agent': c.agent || '', 'Ticket': c.ticket || '', 'Note': c.note || '' }));
@@ -9270,6 +9271,114 @@ function dlvCheckRows(R) {
     'Not this month': r.e.later.map(i => i.medicine + ' (' + DLV_ITEM[i.state][1] + ')').join(' | '), 'Why': [...r.e.out.map(k => DLV_OUT[k]), ...r.e.person.map(k => DLV_PERSON[k])].join(' | '), 'Notes': r.e.warn.join(' | '),
     'Chronic balance': r.e.checks.chronic ?? '', 'AML balance': r.e.checks.aml ?? '', 'Prescription balance': r.e.checks.prex ?? '', 'i-CARE read': r.e.checks.readAt ? new Date(r.e.checks.readAt) : '' }));
 }
+/* ---- Chronic Delivery v2, step 2 (15 Dec 2026): the offer to the member ----
+   "📲 Send offers" (Supervisor / Senior / Admin): the server makes a one-time link per case, moves it to "Offered – waiting" and
+   queues ONE WhatsApp message from the team number (the Sarwa Life card + the branded PDF). Only while Admin › Pharmacy portal ›
+   Member offers is on; while "test numbers only" is on (the default), only to the WhatsApp test numbers. "🔗 Link only" makes a new
+   link for one case and shows it (nothing is sent; the old link stops). The member's answer comes back on the case ("Member (page)"). */
+const DLV_OFFER_STAGES = ['prepared', 'offered', 'no_reply', 'call_list'];
+const DLV_OFFER_DEFAULT = { on: false, testOnly: true, free: false, leadDays: 2, closedDays: [5], linkDays: 3 };
+const DLV_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DLVM_URL = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'm.html';
+const dlvOfferCfg = () => ({ ...DLV_OFFER_DEFAULT, ...(DB.settings.dlvOffer || {}) });
+const dlvOfferable = c => DLV_OFFER_STAGES.includes(c.stage) && (c.items || []).length > 0;
+// the offer's state on the case (pure; tested)
+function dlvOfferState(c) {
+  const s = String(c.offer_status || '');
+  if (!s) return null;
+  return { text: 'Offer ' + s, cls: s === 'sent' ? 'p-ok' : /^failed/.test(s) ? 'p-over' : 'p-due' };
+}
+function dlvOfferPill(c) { const s = dlvOfferState(c); return s ? el('span', { class: 'pill ' + s.cls, title: c.offer_at ? 'since ' + fmtDate(c.offer_at) : '' }, s.text) : null; }
+// which cases a bulk send takes, and why the others are left (pure; tested)
+function dlvOfferSplit(cases, cfg, testNumbers) {
+  const go = [], left = {};
+  const add = (k, c) => { (left[k] = left[k] || []).push(c); };
+  for (const c of cases) {
+    if (!DLV_OFFER_STAGES.includes(c.stage)) continue;
+    const mob = String(c.mobile || '').replace(/\D/g, '').replace(/^20(?=1)/, '0');
+    if (!(c.items || []).length) add('no items', c);
+    else if (!/^01[0125]\d{8}$/.test(mob)) add('no valid mobile', c);
+    else if (cfg.testOnly !== false && testNumbers && !testNumbers.includes(mob)) add('not a test number (test numbers only)', c);
+    else if (c.offer_status === 'queued' || c.offer_status === 'queued (trying again)') add('an offer is already waiting', c);
+    else if (c.offer_status === 'sent' && c.stage === 'offered') add('already sent – use the case to send again', c);
+    else go.push(c);
+  }
+  return { go, left };
+}
+async function dlvOfferDialog(month, done) {
+  const cfg = dlvOfferCfg();
+  // the test numbers are shown to Supervisors / Admins only; for a Senior the server checks them (null = not known here)
+  let tn = null; if (ME && ['admin', 'supervisor'].includes(ME.role)) { try { const r = await portalCall({ action: 'wa_status' }); tn = ((r && r.config && r.config.testNumbers) || []).map(x => String(x)); } catch { } }
+  const { go, left } = dlvOfferSplit(DLV.cases, cfg, tn);
+  const off = cfg.on !== true;
+  openDialog('📲 Send offers · ' + dmyMonth(month), [
+    off ? el('div', { class: 'pspx-pbox bad' }, 'Member offers are switched off. An Admin switches them on in ', el('a', { href: '#/admin/dlvportal', onclick: closeDialog }, 'Admin › Pharmacy portal › Member offers'), '.') : null,
+    cfg.testOnly !== false ? el('div', { class: 'pspx-pbox warn' }, 'Test numbers only: offers go only to the WhatsApp test numbers (' + (tn ? (tn.length ? tn.join(', ') : 'none set') : 'the server checks them') + '). Real members get nothing until an Admin switches this off.') : null,
+    el('p', {}, el('b', {}, go.length), ' case(s) will get the offer: the Sarwa Life card with a short Arabic message and their link, then the PDF with this month’s items. Each case moves to “Offered – waiting”.'),
+    Object.keys(left).length ? el('div', { class: 'small' }, el('b', {}, 'Left out:'), Object.entries(left).map(([k, L]) => el('div', {}, '· ' + k + ': ' + L.length))) : null,
+    go.length ? el('details', {}, el('summary', {}, 'The cases'), el('div', { class: 'small', style: 'max-height:200px;overflow:auto' }, go.slice(0, 300).map(c => el('div', {}, c.member + ' · ' + (c.member_name || '') + ' · ' + (c.items || []).length + ' item(s)')))) : null,
+    el('p', { class: 'small muted' }, 'One message per case; never twice while one waits. The team WhatsApp sends them one by one (hourly limit applies). Nothing is written to i-CARE.')
+  ], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'),
+    el('button', { class: 'btn primary', type: 'button', disabled: off || !go.length, onclick: async e => {
+      if (!confirm('Send the offer to ' + go.length + ' member(s) by WhatsApp from the team number?')) return;
+      e.target.disabled = true; let sent = 0; const why = {};
+      try {
+        for (let i = 0; i < go.length; i += 100) {
+          const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: go.slice(i, i + 100).map(c => c.id) });
+          sent += r.sent || 0; for (const s of r.skipped || []) why[s.why] = (why[s.why] || 0) + 1;
+        }
+        closeDialog(); toast(sent + ' offer(s) queued' + (Object.keys(why).length ? ' · not sent: ' + Object.entries(why).map(([k, n]) => k + ' (' + n + ')').join(', ') : ''), 8000); done && done();
+      } catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); }
+    } }, 'Send ' + go.length + ' offer(s)')], 'min(620px, calc(100vw - 24px))');
+}
+// one case: send the offer now, or make a link to send by hand
+function dlvOfferButtons(c, reopen) {
+  if (!isMgr()) return null;
+  const canSend = dlvOfferable(c), canLink = canSend || ['agreed', 'not_needed', 'details_confirmed'].includes(c.stage);
+  if (!canLink) return null;
+  return el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:6px 0' }, dlvOfferPill(c),
+    canSend ? el('button', { class: 'btn sm', type: 'button', onclick: async e => {
+      if (!confirm('Send the delivery offer to this member by WhatsApp from the team number?')) return; e.target.disabled = true;
+      try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id] }); toast(r.sent ? 'Offer queued' : 'Not sent: ' + ((r.skipped || [])[0] || {}).why, 7000); await dlvLoad(DLV.month, true); reopen(); DLV_VIEW && DLV_VIEW(); }
+      catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); } } }, '📲 Send offer') : null,
+    el('button', { class: 'btn sm', type: 'button', title: 'A new link for this member (the old link stops). Nothing is sent.', onclick: async e => {
+      if (!confirm('Make a new link for this member? The previous link stops working. Nothing is sent – you send it by hand.')) return; e.target.disabled = true;
+      try { const r = await portalCall({ action: 'dlv_offer', mode: 'link', ids: [c.id] }); if (!r.url) throw new Error(((r.skipped || [])[0] || {}).why || 'no link');
+        await dlvLoad(DLV.month, true);
+        openDialog('Member link', [el('p', { class: 'small' }, 'Send this to the member yourself (WhatsApp from the team number). It works until the month ends + ' + dlvOfferCfg().linkDays + ' day(s).'),
+          el('input', { type: 'text', readonly: true, value: r.url, style: 'width:100%', dir: 'ltr', onfocus: ev => ev.target.select() })],
+          [el('button', { class: 'btn', type: 'button', onclick: () => navigator.clipboard.writeText(r.url).then(() => toast('Copied'), () => toast('Select and copy it')) }, 'Copy'), el('button', { class: 'btn primary', type: 'button', onclick: () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); } }, 'Done')]);
+      } catch (x) { e.target.disabled = false; toast('No link: ' + x.message); } } }, '🔗 Link only'));
+}
+// the member's answer on the case (the page / the agent)
+function dlvAnswerBox(c) {
+  if (c.answer_via !== 'page') return null;
+  const chosen = (c.items || []).filter((_, k) => (c.chosen || []).includes(k));
+  return el('div', { class: 'pspx-pbox' + (c.not_needed_reason === 'bad_experience' ? ' warn' : '') }, el('b', {}, 'Member answered on the page · ' + fmtDate(c.answer_at)),
+    c.decision === 'agreed' ? el('div', { dir: 'auto' }, 'Delivery: ' + chosen.length + ' of ' + (c.items || []).length + ' item(s)' + (chosen.length < (c.items || []).length ? ' (left out: ' + (c.items || []).filter((_, k) => !(c.chosen || []).includes(k)).map(i => i.medicine).join(', ') + ')' : '')
+      + (c.delivery_code ? ' · code ' + c.delivery_code : '') + (c.alt_phone ? ' · other number ' + c.alt_phone : '')) : null,
+    c.not_needed_reason === 'bad_experience' ? el('div', {}, 'Bad experience before – open a ticket and call the member.') : null);
+}
+function dlvOfferAdmin(save) {
+  const S = dlvOfferCfg(); const isAdm = ME && ME.role === 'admin';
+  const lead = el('input', { type: 'number', min: 1, max: 10, value: S.leadDays, disabled: !isAdm, style: 'width:70px' });
+  const linkD = el('input', { type: 'number', min: 1, max: 10, value: S.linkDays, disabled: !isAdm, style: 'width:70px' });
+  const closed = DLV_WEEKDAYS.map((d, i) => el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', value: i, checked: (S.closedDays || []).includes(i), disabled: !isAdm }), d));
+  const flip = (k, ask) => async () => { if (!confirm(ask)) return; await save('dlvOffer', { ...S, [k]: !S[k] }); };
+  return [el('h3', { style: 'margin-top:18px' }, 'Member offers (WhatsApp + the member’s page)'),
+    el('p', { class: 'small' }, '“📲 Send offers” on the delivery board sends each member one WhatsApp message from the team number: the Sarwa Life card, a short Arabic message with their own link, and a PDF of this month’s items. On the page (', el('a', { href: DLVM_URL(), target: '_blank', rel: 'noopener' }, 'm.html'), ') the member chooses delivery (items, day, time window, place) or “I collect it myself”; the answer shows on the case as “Member (page)”. Nothing is written to i-CARE.'),
+    el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'Member offers are ', el('b', {}, S.on ? 'on' : 'off')),
+      isAdm ? el('button', { class: 'btn sm ' + (S.on ? '' : 'primary'), type: 'button', onclick: flip('on', S.on ? 'Switch member offers off? Nothing more is sent; offers waiting in the queue are cancelled when the PC takes them.' : 'Switch member offers on? Supervisors / Seniors / Admins can then send offers from the delivery board.') }, S.on ? 'Switch off' : 'Switch on') : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
+    el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'Test numbers only: ', el('b', {}, S.testOnly !== false ? 'yes – only the WhatsApp test numbers get offers' : 'no – real members get offers')),
+      isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('testOnly', S.testOnly !== false ? 'Send offers to REAL members? Every “Send offers” then messages the members’ own WhatsApp.' : 'Go back to test numbers only?') }, S.testOnly !== false ? 'Allow real members' : 'Test numbers only') : null),
+    el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'The message says delivery is free: ', el('b', {}, S.free ? 'yes' : 'no')),
+      isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('free', S.free ? 'Stop saying “free” in the offer?' : 'Say delivery is free (مجاناً) in the offer? Only if Sarwa Life pays the delivery.') }, S.free ? 'Do not say free' : 'Say free') : null),
+    el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, 'First possible day: today + ', lead, ' day(s)'),
+      el('label', { class: 'row', style: 'gap:6px' }, 'Links work until the month ends + ', linkD, ' day(s)')),
+    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:6px 0' }, el('span', {}, 'No delivery on:'), closed),
+    isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => save('dlvOffer', { ...S, leadDays: Math.max(1, Math.min(10, +lead.value || 2)), linkDays: Math.max(1, Math.min(10, +linkD.value || 3)),
+      closedDays: closed.map(l => l.querySelector('input')).filter(x => x.checked).map(x => +x.value) }) }, 'Save') : null];
+}
 function dlvCaseDialog(c) {
   const reopen = () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); };
   // the buttons are locked while a change is saved (a double click is not a second "No answer")
@@ -9296,6 +9405,7 @@ function dlvCaseDialog(c) {
       pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')), c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
       pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? (DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
+    dlvAnswerBox(c), dlvOfferButtons(c, reopen),
     el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : '')))),
     (c.missing || []).length ? el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'Item missing'), (c.missing || []).map(m => el('div', { dir: 'auto' }, m.medicine + (m.alternatives ? ' – alternatives: ' + m.alternatives : '') + (m.choice ? ' – member chose: ' + m.choice : '')))) : null,
     (c.renewals || []).length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'Renewal needed (tell the member)'), c.renewals.map(x => el('div', { dir: 'auto' }, (DLV_RENEW[x.kind] || x.kind) + ' – ' + x.medicine + (x.by ? ' by ' + dmy(x.by) : '')))) : null,
@@ -9319,7 +9429,7 @@ async function dlvDetailsDialog(c, back) {
   // last month's details of this member are offered (one tap: "same as last month")
   let prev = null; try { const { data } = await SB.from('dlv_case').select('destination,address,map_link,area,slot_window,receiver,receiver_phone,cycle').eq('member', c.member).lt('cycle', c.cycle).not('destination', 'is', null).order('cycle', { ascending: false }).limit(1); prev = (data || [])[0] || null; } catch { }
   const firstDue = (c.items || []).map(i => i.due).filter(Boolean).sort()[0] || '';
-  const dest = el('select', {}, opt('home', 'Home', c.destination || 'home'), opt('work', 'Work', c.destination || 'home'));
+  const dest = el('select', {}, opt('home', 'Home', c.destination || 'home'), opt('work', 'Work', c.destination || 'home'), opt('other', 'Other place', c.destination || 'home'));
   const addr = el('textarea', { rows: 2, style: 'width:100%', dir: 'auto' }, c.address || ''); const map = el('input', { type: 'url', value: c.map_link || '', placeholder: 'https://maps.google.com/…' }); const area = el('input', { type: 'text', value: c.area || '', dir: 'auto' });
   // the suggested day: the first due date in the month, never before today
   const today = pspToday(), sugg = firstDue && firstDue.slice(0, 7) === c.cycle.slice(0, 7) ? firstDue : c.cycle;
@@ -9328,7 +9438,7 @@ async function dlvDetailsDialog(c, back) {
   const rec = el('input', { type: 'text', value: c.receiver || '', dir: 'auto', placeholder: 'The member, or who receives it' }); const recPh = el('input', { type: 'tel', value: c.receiver_phone || '' });
   const fill = p => { dest.value = p.destination || 'home'; addr.value = p.address || ''; map.value = p.map_link || ''; area.value = p.area || ''; if (p.slot_window) { if (![...win.options].some(o => o.value === p.slot_window)) win.append(opt(p.slot_window)); win.value = p.slot_window; } rec.value = p.receiver || ''; recPh.value = p.receiver_phone || ''; };
   openDialog('Delivery details', [
-    prev && !c.address ? el('div', { class: 'pspx-pbox ok' }, 'Last time (' + dmyMonth(prev.cycle.slice(0, 7)) + '): ' + (prev.destination === 'work' ? 'work' : 'home') + ' · ' + (prev.address || prev.map_link || '') + ' · ' + (prev.slot_window || ''), el('button', { class: 'btn sm', type: 'button', onclick: () => fill(prev) }, 'Same as last month')) : null,
+    prev && !c.address ? el('div', { class: 'pspx-pbox ok' }, 'Last time (' + dmyMonth(prev.cycle.slice(0, 7)) + '): ' + ({ home: 'home', work: 'work', other: 'other place' }[prev.destination] || 'home') + ' · ' + (prev.address || prev.map_link || '') + ' · ' + (prev.slot_window || ''), el('button', { class: 'btn sm', type: 'button', onclick: () => fill(prev) }, 'Same as last month')) : null,
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', {}, 'Place', dest), el('label', {}, 'Day', day), el('label', {}, 'Time window', win)),
     el('label', {}, 'Address', addr), el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', { style: 'flex:2' }, 'Map link (location pin)', map), el('label', { style: 'flex:1' }, 'Area', area)),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', { style: 'flex:2' }, 'Receiver', rec), el('label', { style: 'flex:1' }, 'Receiver phone', recPh))],
@@ -9697,7 +9807,7 @@ function dlvPortalAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:0 0 8px' }, el('span', {}, 'Send passwords by WhatsApp: ', el('b', {}, S.waSend ? 'on (automatic)' : 'off (shown to you)')),
       isAdm ? el('button', { class: 'btn sm ' + (S.waSend ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.waSend ? 'Stop sending portal passwords by WhatsApp? Passwords are then shown to you and sent by hand.' : 'Send portal passwords by WhatsApp from the team number? “Send password” and the pharmacy’s own “forgot password” then send a temporary password to that number’s WhatsApp (only numbers of active pharmacies).')) return; await save('dlvPortal', { ...S, waSend: !S.waSend }); } }, S.waSend ? 'Switch off' : 'Switch on')
         : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
-    host];
+    host, ...dlvOfferAdmin(save)];
 }
 function pspAdmin(save) {
   const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
@@ -11434,7 +11544,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-14d';
+const APP_VERSION = '2026-12-15a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
