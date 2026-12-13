@@ -9039,7 +9039,8 @@ function dlvView(r) {
   root.append(el('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' },
     el('div', {}, el('h2', { style: 'margin:0' }, '🚚 Chronic delivery'), el('div', { class: 'small muted' }, 'One case per member and provider each month: contact, decision, delivery details, the provider’s steps, delivery and rating – every step with its time and person.')),
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('label', { class: 'row', style: 'gap:6px' }, 'Month ', mIn),
-      mgr ? el('button', { class: 'btn primary', type: 'button', onclick: () => dlvPrepareDialog(month, load) }, '＋ Prepare cycle') : null,
+      mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(month, load) }, '＋ New cycle') : null,
+      mgr ? el('button', { class: 'btn', type: 'button', title: 'Cases from the PSP register', onclick: () => dlvPrepareDialog(month, load) }, '＋ From the PSP register') : null,
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
       el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), reqBox, body);
   load();
@@ -9082,6 +9083,185 @@ async function dlvPrepareDialog(month, done) {
       }
       closeDialog(); toast(made + ' case(s) prepared' + (errs.length ? ' – ' + errs.length + ' not: ' + errs[0] : '')); done();
     } }, 'Prepare ' + rows.length + ' case(s)') : null], 'min(760px, calc(100vw - 24px))');
+}
+/* ---- Chronic Delivery v2, step 1 (14 Dec 2026): New cycle from the GlobeMed files ----
+   A Supervisor / Senior / Admin picks members (cards, contract, policy holder, provider or medicine) from member_meds (the
+   monthly "All chronic Sarwa" exports, synced by the Chronic PC). Each member is checked – limits from the latest i-CARE read
+   (Chronic & Pre-existing, Prescription Medicine, AML), blacklisting, contract dates, already dispensed this month, an existing
+   case, a mobile – and lands in one list: will be contacted / excluded (with the reason) / needs a person. One confirmation
+   creates the cases; the run (selection, counts, every exclusion with its reason) is kept in dlv_run.
+   Nothing is sent to anyone and nothing is written to i-CARE. */
+const DLV_FRESH_DAYS = 7;   // a limits read older than this is read again
+const DLV_SOON_DAYS = 45;   // an approval ending within this many days after the month is flagged for renewal
+const DLV_RUN_MAX = 3000;   // members in one run
+const DLV_OUT = { has_case: 'Already has a case this month', aml: 'Annual limit (AML) used up', chronic: 'Chronic & Pre-existing limit used up', prex: 'Prescription Medicine limit used up',
+  blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the delivery month', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)' };
+const DLV_PERSON = { no_read: 'Limits not read from i-CARE yet', stale: 'Limits read more than ' + DLV_FRESH_DAYS + ' days ago', notfound: 'Not found in i-CARE', no_mobile: 'No valid mobile number',
+  prex_acute: '“Prescription Medicine/Acute” limit used up – check if it applies', partial: 'Partially dispensed this month – check the quantity' };
+const DLV_ITEM = { available: ['✓', 'available', 'ok'], partial: ['◐', 'partially dispensed', 'warn'], dispensed: ['⏭', 'dispensed – next cycle', ''], not_due: ['⏳', 'starts later', ''], ended: ['✖', 'approval ended', 'bad'], stopped: ['✖', 'not in the newest file', 'bad'] };
+const dlvAddDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+// the Prescription Medicine sub-limit (i-CARE "Sub Category › Prescription Medicine"); the "/Acute" one is only flagged
+const dlvPrexKind = l => !/disease/i.test(String((l && l.level) || '')) && /prescription\s*medicine/i.test(String((l && l.desc) || '')) ? (/acute/i.test(String(l.desc)) ? 'prex_acute' : 'prex') : '';
+const dlvUsedUp = l => !!l && l.balance != null && l.balance !== '' && +l.balance <= 0;
+// one medicine line of the newest file → its state for the delivery month C (E = the month of the newest file)
+function dlvItemState(line, C, E) {
+  const start = C + '-01', end = dlvMonthEnd(C);
+  if (String(line.last_dist || '').slice(0, 7) !== E) return 'stopped';
+  if (line.cov_end && line.cov_end < start) return 'ended';
+  if (line.cov_start && line.cov_start > end) return 'not_due';
+  if (C === E) { const s = String(line.status || ''); if (/totally/i.test(s)) return 'dispensed'; if (/partial/i.test(s)) return 'partial'; }
+  return 'available';
+}
+// one member { lines, icare: { d, read_at } | null, notFound, mobile, hasCase, contractExpiry } → where it goes and why (pure)
+function dlvEvalMember(m, C, E, now = Date.now()) {
+  const start = C + '-01', end = dlvMonthEnd(C), soon = dlvAddDays(end, DLV_SOON_DAYS); const out = [], person = [], warn = [];
+  const all = (m.lines || []).map(l => ({ l, st: dlvItemState(l, C, E) }));
+  const items = all.filter(x => x.st === 'available' || x.st === 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, qty: l.qty ?? null, qty_type: l.qty_type || '',
+    monthly: l.monthly ?? null, provider: l.provider || '', state: st, cov_end: l.cov_end || null, ends_soon: !!(l.cov_end && l.cov_end <= soon) }));
+  const later = all.filter(x => x.st !== 'available' && x.st !== 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, state: st, cov_start: l.cov_start || null, cov_end: l.cov_end || null }));
+  if (m.hasCase) out.push('has_case');
+  if (!items.length) out.push(all.some(x => x.st === 'dispensed') ? 'dispensed' : 'nothing_due');
+  if (items.some(i => i.state === 'partial')) person.push('partial');
+  const ic = m.icare && m.icare.d; let checks = {};
+  if (!ic) person.push(m.notFound ? 'notfound' : 'no_read');
+  else {
+    const L = ic.limits || []; const CL = chronicLimit(L);
+    const prex = L.find(l => dlvPrexKind(l) === 'prex'), acute = L.find(l => dlvPrexKind(l) === 'prex_acute');
+    if (dlvUsedUp(CL.aml)) out.push('aml');
+    if (CL.kind === 'combined' && dlvUsedUp(CL.line)) out.push('chronic');
+    if (dlvUsedUp(prex)) out.push('prex');
+    if (dlvUsedUp(acute)) person.push('prex_acute');
+    if (CL.kind === 'combined' && CL.check) warn.push('Chronic limit found without “pre-existing” in its name');
+    if (CL.kind === 'unknown') warn.push('No AML or chronic limit in the i-CARE read');
+    if (ic.admin && ic.admin.blacklistDate) out.push('blacklisted');
+    const age = (now - Date.parse(m.icare.read_at)) / 864e5; if (!(age <= DLV_FRESH_DAYS)) person.push('stale');
+    checks = { readAt: m.icare.read_at, aml: CL.aml ? CL.aml.balance : null, chronic: CL.kind === 'combined' ? CL.balance : null, prex: prex ? prex.balance : null };
+  }
+  const exp = m.contractExpiry || null;
+  if (exp && exp < start) out.push('contract_ended'); else if (exp && exp <= end) warn.push('Contract ends ' + dmy(exp) + ', during the month');
+  if (!/^01[0125]\d{8}$/.test(phoneLocal(m.mobile || ''))) person.push('no_mobile');
+  for (const i of items) if (i.ends_soon) warn.push(i.medicine + ': approval ends ' + dmy(i.cov_end));
+  return { bucket: out.length ? 'out' : person.length ? 'person' : 'go', out, person, warn, items, later, checks };
+}
+const dlvChunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+// the members of a selection: their lines of the newest file, latest i-CARE read, a waiting read, an existing case, a mobile, the contract end
+async function dlvCycleLoad(C, by, values) {
+  const { data: top, error: e0 } = await SB.from('member_meds').select('last_dist').not('last_dist', 'is', null).order('last_dist', { ascending: false }).limit(1);
+  if (e0) throw new Error('member_meds: ' + e0.message);
+  const E = top && top[0] ? String(top[0].last_dist).slice(0, 7) : ''; if (!E) throw new Error('The GlobeMed files are not in Sarwa Chronic yet');
+  const V = [...new Set(values.map(v => String(v).trim()).filter(Boolean))]; if (!V.length) throw new Error('Write at least one ' + ({ cards: 'card number', contract: 'contract number' }[by] || 'name'));
+  const ids = new Set();
+  const findIds = async mk => { for (let from = 0; ; from += 1000) { const { data, error } = await mk().range(from, from + 999); if (error) throw new Error('member_meds: ' + error.message); for (const r of data) ids.add(r.member); if (data.length < 1000 || ids.size > DLV_RUN_MAX) break; } };
+  const base = () => SB.from('member_meds').select('member').gte('last_dist', E + '-01').order('member').order('med_code');
+  if (by === 'cards' || by === 'contract') { for (const part of dlvChunks(V.map(v => v.replace(/\D/g, '')).filter(Boolean), 150)) await findIds(() => base().in(by === 'cards' ? 'member' : 'contract', part)); }
+  else { const col = { holder: 'policy_holder', provider: 'provider', medicine: 'med_desc' }[by]; if (!col) throw new Error('Choose how to select'); for (const v of V.slice(0, 5)) { const s = v.replace(/[%_,()]/g, ' ').trim(); if (s.length < 3) throw new Error('Write at least 3 letters'); await findIds(() => base().ilike(col, '%' + s + '%')); } }
+  if (ids.size > DLV_RUN_MAX) return { E, tooMany: ids.size, members: [] };
+  const M = new Map([...ids].map(id => [id, { member: id, lines: [], icare: null, notFound: false, waiting: false, mobile: '', mobileSrc: '', hasCase: false, contractExpiry: null }]));
+  const cols = 'member,med_code,med_desc,member_name,policy_holder,contract,status,qty,qty_type,monthly,cov_start,cov_end,provider,last_dist';
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  for (const part of dlvChunks([...ids], 150)) {
+    const [L, I, Q, K, P] = await Promise.all([
+      SB.from('member_meds').select(cols).in('member', part).gte('last_dist', E + '-01').limit(5000),
+      SB.from('member_icare').select('member,d,read_at').in('member', part).limit(1000),
+      SB.from('icare_queue').select('member,status').in('member', part).eq('ticket', '').gte('requested_at', since).in('status', ['queued', 'taken', 'notfound']).limit(2000),
+      SB.from('dlv_case').select('member').eq('cycle', C + '-01').in('member', part).limit(2000),
+      SB.from('psp_plan').select('member,mobile').in('member', part).neq('status', 'removed').limit(2000)]);
+    for (const [n, r] of [['member_meds', L], ['member_icare', I], ['dlv_case', K]]) if (r.error) throw new Error(n + ': ' + r.error.message);
+    for (const l of L.data) { const m = M.get(l.member); if (m) m.lines.push(l); }
+    for (const r of I.data) { const m = M.get(r.member); if (m) m.icare = { d: r.d || {}, read_at: r.read_at }; }
+    for (const r of Q.data || []) { const m = M.get(r.member); if (m) { if (r.status === 'notfound') m.notFound = true; else m.waiting = true; } }
+    for (const r of K.data) { const m = M.get(r.member); if (m) m.hasCase = true; }
+    for (const r of P.data || []) { const m = M.get(r.member); if (m && !m.mobile && /^01[0125]\d{8}$/.test(phoneLocal(r.mobile))) { m.mobile = phoneLocal(r.mobile); m.mobileSrc = 'PSP register'; } }
+  }
+  const contracts = new Set();
+  for (const m of M.values()) {
+    const l0 = m.lines[0] || {}; m.name = l0.member_name || ''; m.holder = l0.policy_holder || ''; m.contract = l0.contract || ''; if (m.contract) contracts.add(m.contract);
+    const im = m.icare && m.icare.d && m.icare.d.admin && phoneLocal(m.icare.d.admin.mobile); if (im && /^01[0125]\d{8}$/.test(im)) { m.mobile = im; m.mobileSrc = 'i-CARE'; }   // i-CARE first
+    if (m.icare && m.icare.d && m.icare.d.admin && m.icare.d.admin.name) m.name = m.icare.d.admin.name;
+  }
+  const exp = new Map();
+  for (const part of dlvChunks([...contracts], 200)) { const { data } = await SB.from('contract_info').select('contract,expiry').in('contract', part); for (const r of data || []) exp.set(r.contract, r.expiry); }
+  for (const m of M.values()) m.contractExpiry = exp.get(m.contract) || null;
+  return { E, members: [...M.values()].sort((a, b) => String(a.name || a.member).localeCompare(String(b.name || b.member))) };
+}
+const DLV_BY = { contract: ['Contract', 'Contract number(s) – one per line or separated by commas'], holder: ['Policy holder', 'Part of the policy holder name'], cards: ['Member cards', 'Card number(s) – one per line or separated by commas'],
+  provider: ['Provider', 'Part of the provider name'], medicine: ['Medicine', 'Part of the medicine name'] };
+// New cycle: select → check → preview (three lists) → one confirmation creates the cases; nothing is sent
+function dlvCycleDialog(month0, done) {
+  if (!isMgr()) return toast('Only a Supervisor / Senior / Admin starts a cycle');
+  let by = 'contract', C = month0, res = null, tab = 'go', busy = false;
+  const mIn = el('input', { type: 'month', value: C, onchange: () => { C = mIn.value || month0; res = null; draw(); } });
+  const txt = el('textarea', { rows: 2, style: 'width:100%;box-sizing:border-box', placeholder: DLV_BY[by][1] });
+  const out = el('div'), foot = el('div', { class: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' });
+  const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Select by' });
+  const segDraw = () => seg.replaceChildren(...Object.entries(DLV_BY).map(([k, [l]]) => el('button', { type: 'button', class: k === by ? 'on' : '', onclick: () => { by = k; txt.placeholder = DLV_BY[k][1]; segDraw(); } }, l)));
+  segDraw();
+  const lst = b => res ? res.R.filter(r => r.e.bucket === b) : [];
+  const chips = r => [...r.e.items.map(i => el('div', { class: 'pspx-sub pspx-clamp', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : '') + (i.ends_soon ? ' ⚠ ends ' + dmy(i.cov_end) : ''))),
+    ...r.e.later.map(i => el('div', { class: 'pspx-sub pspx-clamp muted', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + ' – ' + DLV_ITEM[i.state][1] + (i.state === 'not_due' && i.cov_start ? ' ' + dmy(i.cov_start) : '')))];
+  const why = r => [...r.e.out.map(k => el('div', { class: 'pspx-flag bad' }, '✖ ' + DLV_OUT[k])), ...r.e.person.map(k => el('div', { class: 'pspx-flag warn' }, '☎ ' + DLV_PERSON[k] + (k === 'no_read' && r.m.waiting ? ' (read waiting)' : ''))),
+    ...r.e.warn.map(w => el('div', { class: 'pspx-sub' }, '⚠ ' + w))];
+  const lim = r => { const c = r.e.checks; if (!c.readAt) return el('span', { class: 'muted small' }, r.m.waiting ? 'i-CARE read waiting' : 'not read');
+    return el('div', {}, el('div', { class: 'pspx-sub' }, 'Chronic ' + (c.chronic == null ? '—' : fmtEgp(c.chronic))), el('div', { class: 'pspx-sub' }, 'AML ' + (c.aml == null ? '—' : fmtEgp(c.aml))), c.prex != null ? el('div', { class: 'pspx-sub' }, 'Prescription ' + fmtEgp(c.prex)) : null, el('div', { class: 'pspx-sub muted' }, 'read ' + fmtDate(c.readAt))); };
+  function draw() {
+    if (!res) { out.replaceChildren(el('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Nothing is sent and nothing is created until you confirm. Limits come from each member’s latest i-CARE read; members never read can be read tonight.')); foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: check }, busy ? 'Checking…' : '🔎 Check')); return; }
+    if (res.tooMany) { out.replaceChildren(el('div', { class: 'pspx-pbox warn' }, res.tooMany.toLocaleString() + ' members match – more than ' + DLV_RUN_MAX.toLocaleString() + ' in one cycle run. Narrow the selection (a contract, a policy holder).')); foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', onclick: check }, '🔎 Check again')); return; }
+    const go = lst('go'), xo = lst('out'), pe = lst('person'); const L = { go, out: xo, person: pe }[tab];
+    const needRead = res.R.filter(r => (r.e.person.includes('no_read') || r.e.person.includes('stale')) && !r.m.waiting && !r.e.out.length);
+    const why2 = new Map(); for (const r of [...xo, ...pe]) for (const k of [...r.e.out, ...r.e.person]) why2.set(k, (why2.get(k) || 0) + 1);
+    out.replaceChildren(...[   // (replaceChildren would write a skipped part as the word "null")
+      el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in ' + dmyMonth(res.C) + ' counts as due.' : '')),
+      el('div', { class: 'pspx-kpis' }, pspxKpi('Will be contacted', go.length, go.reduce((s, r) => s + r.e.items.length, 0) + ' item(s)', go.length ? 'good' : '', '✅', () => { tab = 'go'; draw(); }),
+        pspxKpi('Excluded', xo.length, 'never contacted', xo.length ? 'bad' : '', '✖', () => { tab = 'out'; draw(); }), pspxKpi('Needs a person', pe.length, needRead.length ? needRead.length + ' to read in i-CARE' : 'check before contact', pe.length ? 'warn' : '', '☎', () => { tab = 'person'; draw(); })),
+      why2.size ? el('div', { class: 'small', style: 'margin:4px 0 6px' }, [...why2.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => el('span', { class: 'chip', style: 'margin:0 6px 4px 0' }, (DLV_OUT[k] || DLV_PERSON[k]) + ' · ' + n))) : null,
+      el('div', { class: 'pspx-seg', role: 'tablist' }, [['go', 'Will be contacted', go], ['out', 'Excluded', xo], ['person', 'Needs a person', pe]].map(([k, l, a]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l, el('span', { class: 'pspx-n' }, a.length)))),
+      el('div', { style: 'max-height:46vh;overflow:auto' }, pspT(['Member', 'Medicines this month', 'Limits (balance)', tab === 'go' ? 'Notes' : 'Why'], L.slice(0, 300).map(r => el('tr', { class: r.e.bucket === 'out' ? 'alarm' : '' },
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.m.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.m.member), el('div', { class: 'pspx-sub pspx-clamp' }, [r.m.holder, r.m.contract].filter(Boolean).join(' · ')), el('div', { class: 'pspx-sub' }, r.m.mobile ? '📱 ' + r.m.mobile.slice(0, 4) + '•••' + r.m.mobile.slice(-3) + ' (' + r.m.mobileSrc + ')' : '📱 —')),
+        el('td', {}, chips(r)), el('td', {}, lim(r)), el('td', {}, why(r)))), 'Nobody in this list.')),
+      L.length > 300 ? el('p', { class: 'small muted' }, 'The first 300 of ' + L.length + ' are shown – Excel has all of them.') : null].filter(Boolean));
+    foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn', type: 'button', onclick: () => { res = null; draw(); } }, '← Change the selection'),
+      el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-check-' + res.C, [{ name: 'Check', rows: dlvCheckRows(res.R) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
+      needRead.length ? el('button', { class: 'btn', type: 'button', title: 'The i-CARE reader reads them tonight (20:00–07:00); check again tomorrow', onclick: e => askRead(e, needRead) }, '🌙 Read ' + needRead.length + ' in i-CARE tonight') : null,
+      el('button', { class: 'btn primary', type: 'button', disabled: !go.length || busy, onclick: confirm }, go.length ? '✅ Confirm – create ' + go.length + ' case(s)' : 'Nobody to contact'));
+  }
+  async function check() {
+    busy = true; draw();
+    try { const r = await dlvCycleLoad(C, by, txt.value.split(/[\n,;]+/)); res = { ...r, C, by, values: txt.value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean), R: (r.members || []).map(m => ({ m, member: m.member, e: dlvEvalMember(m, C, r.E) })) }; tab = 'go'; }
+    catch (x) { toast(x.message); }
+    busy = false; draw();
+  }
+  async function askRead(e, list) {
+    e.target.disabled = true; const { data, error } = await SB.rpc('dlv_icare_ask', { p_members: list.map(r => r.member) });
+    if (error) { e.target.disabled = false; return toast('Not asked: ' + error.message); }
+    for (const r of list) r.m.waiting = true; toast((data || 0) + ' i-CARE read(s) asked for tonight – check again tomorrow'); draw();
+  }
+  async function confirm(e) {
+    const go = lst('go'); if (!go.length || busy) return; busy = true; e.target.disabled = true;
+    try {
+      const { data: run, error } = await SB.from('dlv_run').insert({ cycle: res.C + '-01', export_month: res.E, created_by_name: me(), scope: { by: res.by, values: res.values.slice(0, 200) },
+        counts: { go: go.length, out: lst('out').length, person: lst('person').length, items: go.reduce((s, r) => s + r.e.items.length, 0) },
+        excluded: res.R.filter(r => r.e.bucket !== 'go').map(r => ({ member: r.member, bucket: r.e.bucket, reasons: [...r.e.out, ...r.e.person] })) }).select('id').single();
+      if (error) throw new Error(error.message);
+      const rows = go.map(r => ({ cycle: res.C + '-01', member: r.member, member_name: r.m.name || null, holder: r.m.holder || null, mobile: r.m.mobile || null, provider: '', items: r.e.items,
+        renewals: r.e.items.filter(i => i.ends_soon).map(i => ({ kind: 'approval', medicine: i.medicine, by: i.cov_end })), source: 'globemed', run_id: run.id,
+        checks: { ...r.e.checks, warn: r.e.warn, mobileSrc: r.m.mobileSrc, contract: r.m.contract || null, exportMonth: res.E } }));
+      let made = 0; const errs = [];
+      for (const part of dlvChunks(rows, 100)) {
+        const { error: e1 } = await SB.from('dlv_case').insert(part); if (!e1) { made += part.length; continue; }
+        for (const c of part) { const { error: e2 } = await SB.from('dlv_case').insert(c); if (e2) { if (!/dlv_case_one|duplicate/.test(e2.message)) errs.push(c.member + ': ' + e2.message); } else made++; }
+      }
+      closeDialog(); toast(made + ' case(s) created for ' + dmyMonth(res.C) + ' – nothing was sent' + (errs.length ? ' · ' + errs.length + ' not: ' + errs[0] : '')); done();
+    } catch (x) { busy = false; e.target.disabled = false; toast('Not created: ' + x.message); }
+  }
+  draw();
+  openDialog('New delivery cycle', [el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, 'Delivery month ', mIn), el('span', { class: 'small muted' }, 'Select by'), seg),
+    el('div', { style: 'margin-top:8px' }, txt), out], [foot], 'min(1100px, calc(100vw - 24px))');
+}
+function dlvCheckRows(R) {
+  return R.map(r => ({ 'List': { go: 'Will be contacted', out: 'Excluded', person: 'Needs a person' }[r.e.bucket], 'Card': r.member, 'Member': r.m.name || '', 'Policy holder': r.m.holder || '', 'Contract': r.m.contract || '',
+    'Mobile from': r.m.mobileSrc || '', 'Items this month': r.e.items.map(i => i.medicine + (i.state === 'partial' ? ' (partially dispensed)' : '')).join(' | '),
+    'Not this month': r.e.later.map(i => i.medicine + ' (' + DLV_ITEM[i.state][1] + ')').join(' | '), 'Why': [...r.e.out.map(k => DLV_OUT[k]), ...r.e.person.map(k => DLV_PERSON[k])].join(' | '), 'Notes': r.e.warn.join(' | '),
+    'Chronic balance': r.e.checks.chronic ?? '', 'AML balance': r.e.checks.aml ?? '', 'Prescription balance': r.e.checks.prex ?? '', 'i-CARE read': r.e.checks.readAt ? new Date(r.e.checks.readAt) : '' }));
 }
 function dlvCaseDialog(c) {
   const reopen = () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); };
@@ -11247,7 +11427,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-14b';
+const APP_VERSION = '2026-12-14c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

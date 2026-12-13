@@ -1899,4 +1899,71 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/t\.msgs\.map\(m => \(m\.atts \? m\.atts\.length : 0\) \+ \(m\.cloud \? '~' \+ m\.cloud\.at : ''\)\)/.test(app), 'an open ticket redraws when files are added to an email (no reload needed)');
   ok(/a\.via === 'forwarded' \? ' · forwarded' : a\.via \? ' · ' \+ a\.via : ''/.test(app), 'a file from a Drive link says so (not "forwarded")');
 }
+// 14 Dec 2026: Chronic Delivery v2, step 1 – New cycle from the GlobeMed files: who is contacted, excluded (why), needs a person
+{
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvItemState', 'dlvEvalMember', 'dlvChunks']);
+  const NOW = Date.parse('2026-12-14T10:00:00Z'), E = '2026-12';
+  const line = (code, x = {}) => ({ member: '9000001', med_code: code, med_desc: 'TEST MED ' + code, qty: 1, qty_type: 'Box', monthly: 1, status: 'Ready to be dispensed', cov_start: '2026-06-01', cov_end: '2027-06-30', last_dist: '2026-12-01', provider: 'TEST PHARMACY', ...x });
+  const lim = (aml, chronic, extra = []) => [{ level: 'AML', desc: 'Annual Maximum Limit', limit: 100000, used: 100000 - aml, balance: aml },
+    ...(chronic == null ? [] : [{ level: 'Disease Related Condition', desc: 'Combined DRC Limitation for: • Chronic related conditions - Egypt • Pre-existing conditions - Egypt', limit: 20000, used: 20000 - chronic, balance: chronic }]), ...extra];
+  const read = (limits, x = {}) => ({ d: { admin: { name: 'TEST MEMBER', mobile: '01000000001', ...(x.admin || {}) }, limits }, read_at: x.at || '2026-12-13T20:00:00Z' });
+  const M = (x = {}) => ({ member: '9000001', lines: [line('A'), line('B')], icare: read(lim(50000, 8000)), mobile: '01000000001', hasCase: false, contractExpiry: '2027-06-30', ...x });
+  const ev = (m, C = E) => F.dlvEvalMember(m, C, E, NOW);
+  let r = ev(M());
+  ok(r.bucket === 'go' && r.items.length === 2 && r.items.every(i => i.state === 'available') && !r.out.length && !r.person.length, 'a member with limits left, a mobile and items ready this month → will be contacted');
+  ok(r.checks.aml === 50000 && r.checks.chronic === 8000 && r.checks.readAt, 'the limits used for the decision are kept with the case');
+  // exclusions – never contacted
+  ok(ev(M({ icare: read(lim(0, 8000)) })).out.includes('aml'), 'AML used up → excluded');
+  ok(ev(M({ icare: read(lim(-5, 8000)) })).bucket === 'out', 'AML below zero → excluded');
+  ok(ev(M({ icare: read(lim(50000, 0)) })).out.includes('chronic'), 'Chronic & Pre-existing limit used up → excluded');
+  const prex = (b, desc = 'Prescription Medicine') => lim(50000, 8000, [{ level: 'Sub Category', desc, limit: 5000, used: 5000 - b, balance: b }]);
+  ok(ev(M({ icare: read(prex(0)) })).out.includes('prex') && ev(M({ icare: read(prex(10)) })).bucket === 'go', 'Prescription Medicine sub-limit used up → excluded; some left → contacted');
+  r = ev(M({ icare: read(prex(0, 'Prescription Medicine/Acute')) }));
+  ok(r.bucket === 'person' && r.person.includes('prex_acute') && !r.out.includes('prex'), 'the “/Acute” prescription limit used up → a person checks (not excluded automatically)');
+  ok(F.dlvPrexKind({ level: 'Disease Related Condition', desc: 'Mental / Psychiatric related conditions (Prescription Medicine)' }) === '', 'a DRC line that mentions Prescription Medicine is not the prescription sub-limit');
+  ok(ev(M({ icare: read(lim(50000, 8000), { admin: { blacklistDate: '01/12/2026' } }) })).out.includes('blacklisted'), 'blacklisted in i-CARE → excluded');
+  ok(ev(M({ contractExpiry: '2026-11-30' })).out.includes('contract_ended'), 'contract ended before the month → excluded');
+  r = ev(M({ contractExpiry: '2026-12-20' })); ok(r.bucket === 'go' && r.warn.some(w => /Contract ends 20\/12\/2026/.test(w)), 'contract ending during the month → contacted, with a warning');
+  ok(ev(M({ hasCase: true })).out.includes('has_case'), 'already has a case this month → not twice');
+  r = ev(M({ lines: [line('A', { status: 'Totally dispensed' }), line('B', { status: 'Totally dispensed' })] }));
+  ok(r.bucket === 'out' && r.out.includes('dispensed') && r.later.every(i => i.state === 'dispensed'), 'everything already dispensed this month → not now (offer next cycle)');
+  r = ev(M({ lines: [line('A', { status: 'Totally dispensed' }), line('B', { status: 'Totally dispensed' })] }), '2027-01');
+  ok(r.bucket === 'go' && r.items.length === 2, 'the same member for next month’s cycle → contacted (dispensed in December, due in January)');
+  r = ev(M({ lines: [line('A', { status: 'Totally dispensed' }), line('B')] }));
+  ok(r.bucket === 'go' && r.items.length === 1 && r.items[0].med_code === 'B' && r.later[0].state === 'dispensed', 'one item dispensed, one not → only the one still due is offered');
+  ok(ev(M({ lines: [line('A', { cov_end: '2026-11-30' })] })).out.includes('nothing_due'), 'approval ended → nothing due → excluded');
+  r = ev(M({ lines: [line('A', { cov_start: '2027-01-05' }), line('B')] }));
+  ok(r.items.length === 1 && r.later[0].state === 'not_due', 'an item that starts next month is shown as “starts later”, not offered');
+  ok(ev(M({ lines: [line('A', { last_dist: '2026-11-01' })] })).out.includes('nothing_due'), 'a medicine missing from the newest file is not offered (stopped)');
+  r = ev(M({ lines: [line('A', { cov_end: '2027-01-20' })] }));
+  ok(r.items[0].ends_soon && r.warn.some(w => /approval ends 20\/01\/2027/.test(w)) && r.bucket === 'go', 'approval ending within 45 days of the month → contacted, flagged for renewal');
+  ok(!ev(M({ lines: [line('A', { cov_end: '2027-03-31' })] })).items[0].ends_soon, 'approval ending later → no flag');
+  // needs a person
+  ok(ev(M({ icare: null })).person.includes('no_read'), 'never read in i-CARE → needs a person (can be read tonight)');
+  ok(ev(M({ icare: null, notFound: true })).person.includes('notfound'), 'not found in i-CARE → needs a person');
+  ok(ev(M({ icare: read(lim(50000, 8000), { at: '2026-12-01T10:00:00Z' }) })).person.includes('stale'), 'limits read more than 7 days ago → needs a person (read again)');
+  ok(ev(M({ icare: read(lim(0, 8000), { at: '2026-12-01T10:00:00Z' }) })).bucket === 'out', 'an old read that already shows a used-up limit still excludes');
+  ok(ev(M({ mobile: '' })).person.includes('no_mobile') && ev(M({ mobile: '0123' })).person.includes('no_mobile') && ev(M({ mobile: '+20 100 000 0001' })).bucket === 'go', 'no valid Egyptian mobile → needs a person; +20 numbers are understood');
+  r = ev(M({ lines: [line('A', { status: 'Partially dispensed' })] }));
+  ok(r.bucket === 'person' && r.person.includes('partial') && r.items[0].state === 'partial', 'partially dispensed this month → a person checks the quantity');
+  ok(ev(M({ icare: null, hasCase: true })).bucket === 'out', 'an exclusion wins over “needs a person”');
+  ok(ev(M({ icare: read([{ level: 'Sub Category', desc: 'Doctors Visit', balance: 0 }]) })).warn.some(w => /No AML or chronic limit/.test(w)), 'no AML / chronic line in the read → warned');
+  ok(Object.keys(F.DLV_OUT).length === 8 && Object.keys(F.DLV_PERSON).length === 6 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
+  ok(F.dlvChunks([1, 2, 3, 4, 5], 2).map(x => x.length).join() === '2,2,1', 'requests in chunks');
+  // the screen and the database
+  const dlg = grab(app, 'dlvCycleDialog'), ld = grab(app, 'dlvCycleLoad');
+  ok(/if \(!isMgr\(\)\) return toast/.test(dlg) && /DLV_RUN_MAX/.test(ld) && /tooMany/.test(dlg), 'only a Supervisor / Senior / Admin; at most 3,000 members a run');
+  ok(!/portalCall|wa_outbox|wa_send|sendMail|msg\.out/.test(dlg + ld), 'the New cycle sends nothing to a member or a provider');
+  ok(/from\('dlv_run'\)\.insert/.test(dlg) && /excluded: res\.R\.filter\(r => r\.e\.bucket !== 'go'\)/.test(dlg) && /run_id: run\.id/.test(dlg) && /source: 'globemed'/.test(dlg), 'every run is kept: the selection, the counts, every exclusion with its reason; each case points to its run');
+  ok(/dlv_case_one\|duplicate/.test(dlg) && /\.eq\('cycle', C \+ '-01'\)/.test(ld), 'a member who already has a case is skipped, and a race never makes a second case');
+  ok(/disabled: !go\.length \|\| busy/.test(dlg) && /busy = true; e\.target\.disabled = true/.test(dlg), 'the Confirm button cannot create twice');
+  ok(/SB\.rpc\('dlv_icare_ask'/.test(dlg) && !/icare_queue'\)\.insert/.test(dlg), 'i-CARE reads are asked through the database function (night reads), never written to i-CARE');
+  const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261214100000_delivery_cycle_select.sql'), 'utf8');
+  ok(/if not public\.is_psp_mgr\(\) then raise exception/.test(mg) && /select '', m,/.test(mg) && /limit 500/.test(mg) && /on conflict do nothing/.test(mg), 'dlv_icare_ask: managers only, night reads (no ticket), at most 500, one waiting job per member');
+  ok(/for insert to authenticated with check \(public\.is_psp_mgr\(\) and created_by = auth\.uid\(\)\)/.test(mg) && !/for (update|delete)/.test(mg), 'dlv_run: managers add their own runs; no change or delete');
+  ok(/check \(source in \('psp', 'globemed'\)\)/.test(mg), 'a case says where it came from');
+  const srv3 = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok((srv3.match(/admin: icareKeep\(admin\)/g) || []).length === 2 && /mobile: \/\^01\[0125\]\\d\{8\}\$\/\.test\(mob\) \? mob : ''/.test(grab(srv3, 'icareKeep')), 'each member’s latest i-CARE read keeps the i-CARE mobile and the blacklisting (night and ticket reads)');
+  ok(/'＋ New cycle'/.test(app) && /'＋ From the PSP register'/.test(app), 'both ways to start a cycle are on the Delivery page');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
