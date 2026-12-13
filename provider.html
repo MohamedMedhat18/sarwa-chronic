@@ -109,10 +109,10 @@ function login() {
   const msg = el('p', { class: 'muted', role: 'alert' });
   const go = el('button', { type: 'submit', class: 'pri wide' }, 'دخول');
   const forgot = el('button', { type: 'button', class: 'wide', onclick: async () => {
-    if (!phone.value.trim()) { msg.textContent = 'اكتب رقم الموبايل أولاً، ثم اضغط "نسيت كلمة السر".'; phone.focus(); return; }
+    if (!phone.value.trim()) { msg.textContent = 'اكتب رقم الموبايل أولاً، ثم اضغط "أول دخول أو نسيت كلمة السر".'; phone.focus(); return; }
     forgot.disabled = true; msg.textContent = '';
     try { const r = await call('forgot', { phone: phone.value }); msg.textContent = r.msg; } catch (e) { msg.textContent = e.message; } finally { forgot.disabled = false; }
-  } }, 'نسيت كلمة السر');
+  } }, 'أول دخول أو نسيت كلمة السر');
   const form = el('form', { onsubmit: async e => {
     e.preventDefault(); msg.textContent = '';
     if (!phone.value.trim() || !pw.value) { msg.textContent = 'اكتب رقم الموبايل وكلمة السر'; return; }
@@ -125,7 +125,7 @@ function login() {
   } }, el('label', {}, 'اسم المستخدم (رقم موبايل الصيدلية)'), phone, el('label', {}, 'كلمة السر'), pwRow(pw), go, msg, forgot);
   $('#app').replaceChildren(el('div', { class: 'card', style: 'margin-top:24px' },
     el('h1', {}, 'بوابة الصيدليات'), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, 'ثروة لايف للتأمين – صرف وتوصيل الأدوية المزمنة'), form,
-    el('p', { class: 'muted', style: 'margin-top:14px' }, 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة يرسل لك فريق ثروة لايف كلمة سر مؤقتة، وتختار بعدها كلمة سر خاصة بك.')));
+    el('p', { class: 'muted', style: 'margin-top:14px' }, 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة أو إذا نسيت كلمة السر: اكتب رقمك واضغط "أول دخول أو نسيت كلمة السر" لتصلك كلمة سر مؤقتة على واتساب، ثم تختار كلمة سر خاصة بك.')));
   phone.focus();
 }
 // choose a new password: forced after a temporary one, or from the header ("كلمة السر")

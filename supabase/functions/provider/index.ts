@@ -6,6 +6,11 @@
 // sends it by hand; the pharmacy must choose its own password at the first sign-in. "Forgot password" only records a request.
 // Passwords: PBKDF2-SHA-256, salted, 100 000 rounds; session tokens: SHA-256. 5 wrong passwords lock the number for 15 minutes.
 // Kill switch: Admin › Pharmacy portal (settings section dlvPortal, { on }) – off = no sign-in and every open session stops.
+// WhatsApp (13 Dec 2026, approved by the user): with dlvPortal.waSend on (and Admin › WhatsApp & SMS on), a temporary password
+// goes to the pharmacy's own WhatsApp from the team number – when the team presses "Send by WhatsApp", or when the pharmacy
+// presses "forgot password" on the portal with a number of an active pharmacy. The queued text (wa_outbox) never holds the
+// password: the portal function makes it when the Chronic PC takes the job (dlvPwForJob). It is kept as temp_* next to the
+// current password for 60 minutes, so nobody can lock a pharmacy out by asking for passwords.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -61,10 +66,47 @@ const randHex = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].ma
 const nowIso = () => new Date().toISOString();
 const fail = (msg: string, s = 400) => { const e = new Error(msg) as Error & { status?: number }; e.status = s; throw e; };
 
-async function portalOn() {
+async function portalCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
-  const v = (data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {};
-  return v.on === true;
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; waSend?: boolean };
+}
+async function portalOn() { return (await portalCfg()).on === true; }
+// ---- WhatsApp: the same team number and queue as the rest of the app (portal function › wa_next / wa_result) ----
+export const PW_MASK = '••••••••••';
+const PORTAL_URL = 'https://mohamedmedhat18.github.io/sarwa-chronic/provider.html';
+export function pwWhatsAppText(phone: string, url = PORTAL_URL) {   // the password itself is put in place of PW_MASK when it is sent
+  return ['مرحباً، هذه بيانات الدخول لبوابة صيدليات ثروة لايف للتأمين:', `الرابط: ${url}`, `اسم المستخدم: ${phone}`, `كلمة السر المؤقتة: ${PW_MASK}`,
+    'صالحة لمدة ساعة. عند الدخول ستختار كلمة سر جديدة خاصة بك.', 'إذا لم تطلب ذلك تجاهل هذه الرسالة – كلمة السر الحالية لم تتغير.'].join('\n');
+}
+async function waState() {
+  const { data } = await db.from('portal_state').select('key,value').in('key', ['wa_config', 'wa_link']);
+  const g = (k: string) => (((data || []) as any[]).find((x) => x.key === k) || {}).value || {};
+  const c = g('wa_config'), l = g('wa_link');
+  return { on: c.on === true, perHour: +c.perHour || 20, perDay: +c.perDay || 150, linked: l.state === 'ready' && !!l.at && Date.now() - Date.parse(l.at) < 3 * 60e3, state: String(l.state || 'not linked') };
+}
+const chatOf = (phone: string) => '20' + phone.slice(1) + '@c.us';
+// queue a temporary password for one number of a pharmacy (never twice at the same time; inside the WhatsApp limits)
+async function queuePassword(p: any, phone: string, byName: string, byId: string | null, auto: boolean) {
+  if (!p.active) fail('Switch the pharmacy on first.');
+  if (!(p.phones || []).includes(phone)) fail('This number is not one of the pharmacy’s numbers.');
+  const pc = await portalCfg(); if (pc.on !== true) fail('The pharmacy portal is off.'); if (pc.waSend !== true) fail('Sending passwords by WhatsApp is off (Admin › Pharmacy portal).');
+  const wa = await waState(); if (!wa.on) fail('WhatsApp sending is off (Admin › WhatsApp & SMS).');
+  const { data: acc } = await db.from('dlv_portal_login').select('id,provider_id').eq('phone', phone).maybeSingle();
+  if (!acc) {   // a number without a password yet: an account nobody can use until the WhatsApp password arrives
+    const salt = randHex(16);
+    const { error } = await db.from('dlv_portal_login').insert({ phone, provider_id: p.id, pass_hash: await passHash(randHex(32), salt, PBKDF2_ITER), salt, iter: PBKDF2_ITER, must_change: true, set_by: byName });
+    if (error && !/duplicate|unique/i.test(error.message)) fail(error.message);
+  } else if ((acc as any).provider_id !== p.id) await db.from('dlv_portal_login').update({ provider_id: p.id }).eq('id', (acc as any).id);
+  const { data: open } = await db.from('wa_outbox').select('id,status').eq('kind', 'pharmacy').eq('chat_id', chatOf(phone)).in('status', ['queued', 'sending']).limit(1);
+  if (open && open.length) return { id: (open[0] as any).id, already: true, linked: wa.linked, state: wa.state };
+  const cnt = async (h: number) => (await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending', 'sent']).gte('created_at', new Date(Date.now() - h * 36e5).toISOString())).count || 0;
+  if (await cnt(1) >= wa.perHour) fail('WhatsApp hourly limit reached – try again later.', 429);
+  if (await cnt(24) >= wa.perDay) fail('WhatsApp daily limit reached.', 429);
+  const { data: row, error } = await db.from('wa_outbox').insert({ kind: 'pharmacy', purpose: 'portal_password', ref: 'pvpw:' + phone + ':' + Date.now(), chat_id: chatOf(phone), chat_name: 'pharmacy …' + phone.slice(-3) + ' (' + String(p.name).slice(0, 40) + ')',
+    text: pwWhatsAppText(phone), created_by: byId, created_by_name: byName, auto }).select('id').single();
+  if (error) fail(error.message);
+  await adminLog('password queued for WhatsApp', p.id, { phone: maskPhone(phone), job: (row as any).id, auto }, byName, byId);
+  return { id: (row as any).id, already: false, linked: wa.linked, state: wa.state };
 }
 async function adminLog(what: string, ref: number | null, changes: unknown, actorName: string, actor: string | null = null) {
   await db.from('dlv_admin_log').insert({ what, ref, changes, actor_name: actorName, actor });
@@ -177,16 +219,21 @@ Deno.serve(async (req) => {
         return json({ ok: true, on: await portalOn(), rows: ((data || []) as any[]).map((r) => ({ ...r, has_code: false })) });
       }
       if (a === 'team_accounts') {
-        const { data } = await db.from('dlv_portal_login').select('id,phone,provider_id,must_change,set_by,set_at,changed_at,fails,locked_until,last_login_at').order('phone').limit(500);
-        return json({ ok: true, rows: data || [] });
+        const { data } = await db.from('dlv_portal_login').select('id,phone,provider_id,must_change,set_by,set_at,changed_at,fails,locked_until,last_login_at,temp_until,temp_by').order('phone').limit(500);
+        const { data: jobs } = await db.from('wa_outbox').select('id,chat_id,status,created_at,sent_at,error,created_by_name,auto').eq('kind', 'pharmacy').gte('created_at', new Date(Date.now() - 7 * 864e5).toISOString()).order('id', { ascending: false }).limit(300);
+        const last: Record<string, unknown> = {};
+        for (const j of (jobs || []) as any[]) { const ph = '0' + String(j.chat_id).replace(/@c\.us$/, '').slice(2); if (!last[ph]) last[ph] = { ...j, chat_id: undefined }; }
+        const pc = await portalCfg(), wa = await waState();
+        return json({ ok: true, rows: data || [], wa: last, waSend: pc.waSend === true, whatsapp: { on: wa.on, linked: wa.linked, state: wa.state } });
       }
       if (a === 'team_password') {
         const pid = +b.provider_id, phone = normPhone(b.phone);
         const { data: p } = await db.from('dlv_provider').select('*').eq('id', pid).maybeSingle();
         if (!p) return json({ error: 'Pharmacy not found.' }, 400);
         if (!phone || !(p.phones || []).includes(phone)) return json({ error: 'This number is not one of the pharmacy’s numbers (Edit › Mobile numbers).' }, 400);
+        if (b.via === 'whatsapp') { const q = await queuePassword(p, phone, me.name, me.id, false); return json({ ok: true, queued: true, ...q }); }
         const pw = tempPassword(), salt = randHex(16);
-        const row = { phone, provider_id: pid, pass_hash: await passHash(pw, salt, PBKDF2_ITER), salt, iter: PBKDF2_ITER, must_change: true, set_by: me.name, set_at: nowIso(), changed_at: null, fails: 0, locked_until: null };
+        const row = { phone, provider_id: pid, pass_hash: await passHash(pw, salt, PBKDF2_ITER), salt, iter: PBKDF2_ITER, must_change: true, set_by: me.name, set_at: nowIso(), changed_at: null, fails: 0, locked_until: null, temp_hash: null, temp_salt: null, temp_iter: null, temp_until: null, temp_by: null };
         const { data: had } = await db.from('dlv_portal_login').select('id').eq('phone', phone).maybeSingle();
         const { error } = had ? await db.from('dlv_portal_login').update(row).eq('id', (had as any).id) : await db.from('dlv_portal_login').insert(row);
         if (error) return json({ error: error.message }, 400);
@@ -225,10 +272,16 @@ Deno.serve(async (req) => {
         db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).eq('phone', phone).gte('requested_at', sinceDay),
         db.from('dlv_portal_code').select('id', { count: 'exact', head: true }).gte('requested_at', sinceHour)]);
       if ((c15 || 0) >= 3 || (cDay || 0) >= 10 || (cAll || 0) >= 60) return json({ error: 'طلبات كثيرة – حاول بعد قليل' }, 429);
-      const { data: ps } = await db.from('dlv_provider').select('id').contains('phones', [phone]).limit(1);
-      await db.from('dlv_portal_code').insert({ phone, provider_id: ps && ps[0] ? (ps[0] as any).id : null });
+      const { data: ps } = await db.from('dlv_provider').select('*').contains('phones', [phone]).limit(1);
+      const pv = ps && ps[0] ? (ps[0] as any) : null, pc = await portalCfg();
+      let sent = false;
+      if (pc.waSend === true && pv && pv.active) {
+        try { await queuePassword(pv, phone, 'the pharmacy (forgot password)', null, true); sent = true; }
+        catch (e) { await adminLog('password WhatsApp not queued', pv.id, { phone: maskPhone(phone), why: (e as Error).message }, 'portal'); }
+      }
+      await db.from('dlv_portal_code').insert({ phone, provider_id: pv ? pv.id : null, closed: sent });
       // the same answer for every number (nobody can test which numbers are registered)
-      return json({ ok: true, msg: 'تم تسجيل طلبك. سيتواصل معك فريق ثروة لايف ويرسل لك كلمة سر جديدة.' });
+      return json({ ok: true, msg: pc.waSend === true ? 'تم استلام طلبك. إذا كان الرقم مسجلاً لدى ثروة لايف ستصلك رسالة واتساب بكلمة سر مؤقتة خلال دقائق.' : 'تم تسجيل طلبك. سيتواصل معك فريق ثروة لايف ويرسل لك كلمة سر جديدة.' });
     }
 
     if (a === 'login') {
@@ -244,7 +297,10 @@ Deno.serve(async (req) => {
         const min = Math.ceil((new Date(acc.locked_until).getTime() - Date.now()) / 60e3);
         return json({ error: `الدخول متوقف لهذا الرقم ${min} دقيقة بسبب محاولات خاطئة – أو اطلب كلمة سر جديدة من فريق ثروة لايف` }, 429);
       }
-      if (!sameHex(await passHash(pw, acc.salt, acc.iter), acc.pass_hash)) {
+      let viaTemp = false;
+      const mainOk = sameHex(await passHash(pw, acc.salt, acc.iter), acc.pass_hash);
+      if (!mainOk && acc.temp_hash && acc.temp_until && new Date(acc.temp_until).getTime() > Date.now()) viaTemp = sameHex(await passHash(pw, acc.temp_salt, acc.temp_iter), acc.temp_hash);
+      if (!mainOk && !viaTemp) {
         const fails = (acc.fails || 0) + 1, lock = fails >= MAX_FAILS;
         await db.from('dlv_portal_login').update({ fails: lock ? 0 : fails, locked_until: lock ? new Date(Date.now() + LOCK_MIN * 60e3).toISOString() : acc.locked_until }).eq('id', acc.id);
         await adminLog('sign-in refused', acc.provider_id, { phone: maskPhone(phone), why: lock ? 'wrong password – locked ' + LOCK_MIN + ' min' : 'wrong password' }, 'portal');
@@ -254,12 +310,17 @@ Deno.serve(async (req) => {
       // the password is right: from here a clear answer does not reveal anything
       if (!p || !(p.phones || []).includes(phone)) return json({ error: 'هذا الرقم لم يعد مسجلاً للصيدلية – تواصل مع فريق ثروة لايف' }, 403);
       if (!p.active) return json({ error: 'حساب الصيدلية متوقف حالياً – تواصل مع فريق ثروة لايف' }, 403);
+      if (viaTemp) {   // the WhatsApp password becomes the password; the pharmacy chooses its own next; other devices sign in again
+        await db.from('dlv_portal_login').update({ pass_hash: acc.temp_hash, salt: acc.temp_salt, iter: acc.temp_iter, must_change: true, set_by: acc.temp_by || 'WhatsApp', set_at: nowIso(), changed_at: null, temp_hash: null, temp_salt: null, temp_iter: null, temp_until: null }).eq('id', acc.id);
+        await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: 'WhatsApp password used' }).eq('phone', phone).is('revoked_at', null);
+        acc.must_change = true;
+      }
       const token = 'pv_' + randHex(32);
       const { error } = await db.from('dlv_portal_session').insert({ token_hash: await sha256(token), provider_id: p.id, phone, expires_at: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString(), agent: String(req.headers.get('user-agent') || '').slice(0, 120) });
       if (error) return json({ error: error.message }, 500);
       await db.from('dlv_portal_login').update({ fails: 0, locked_until: null, last_login_at: nowIso() }).eq('id', acc.id);
       await db.from('dlv_provider').update({ last_login_at: nowIso() }).eq('id', p.id);
-      await adminLog('portal sign-in', p.id, { phone: maskPhone(phone) }, p.name);
+      await adminLog('portal sign-in', p.id, { phone: maskPhone(phone), ...(viaTemp ? { with: 'WhatsApp password' } : {}) }, p.name);
       return json({ ok: true, token, provider: { name: p.name, delivers: p.delivers }, must_change: !!acc.must_change });
     }
 

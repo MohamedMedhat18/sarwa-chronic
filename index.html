@@ -9333,6 +9333,29 @@ function dlvpPassDialog(p, phone, hasAccount, after) {
        el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); if (after) after(); } }, 'Done')], 'min(460px, calc(100vw - 24px))');
   }, x => toast('Not set: ' + x.message));
 }
+// 13 Dec 2026: with "Send passwords by WhatsApp" on, the team chooses: WhatsApp (automatic, from the team number – the password is
+// made when the Chronic PC sends it, nobody sees it) or show it here (sent by hand, as before)
+function dlvpSendDialog(p, phone, hasAccount, wa, after) {
+  if (!isMgr()) return toast('Only a Supervisor / Senior / Admin sends passwords');
+  const turnOn = el('input', { type: 'checkbox', checked: true, style: 'width:auto;margin:0' });
+  const send = async e => {
+    e.target.disabled = true;
+    try {
+      if (!p.active) { if (!turnOn.checked) { e.target.disabled = false; return toast('Switch the pharmacy on first'); }
+        const { error } = await SB.from('dlv_provider').update({ active: true }).eq('id', p.id); if (error) throw new Error(error.message); p.active = true; }
+      const r = await dlvpCall({ action: 'team_password', provider_id: p.id, phone, via: 'whatsapp' });
+      closeDialog(); toast(r.already ? 'A password message to ' + phone + ' is already waiting to go' : r.linked ? 'Sending the password to ' + phone + ' by WhatsApp from the team number…' : 'Queued – the Chronic PC WhatsApp is ' + r.state + '; it goes when it is back');
+      if (after) after();
+    } catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); }
+  };
+  openDialog('Password – ' + p.name + ' · ' + phone, [
+    el('p', { class: 'small' }, 'A temporary password goes to ' + phone + ' on WhatsApp from the team number, with the portal link. It is made only when the Chronic PC sends it (nobody sees it), it works for 60 minutes, and at the first sign-in the pharmacy chooses its own. The current password keeps working until the new one is used.'),
+    !wa.on ? el('div', { class: 'pspx-pbox warn' }, 'WhatsApp sending is off (Admin › WhatsApp & SMS) – use “Show it to me instead”.') : !wa.linked ? el('div', { class: 'pspx-pbox warn' }, 'The Chronic PC WhatsApp is ' + wa.state + ' now – the message waits in the queue until it is back.') : null,
+    !p.active ? el('label', { style: 'display:flex;align-items:center;gap:8px;margin-top:8px' }, turnOn, 'Switch the pharmacy on (it is off and cannot sign in)') : null].filter(Boolean),
+    [el('button', { class: 'btn primary', type: 'button', disabled: !wa.on, onclick: send }, 'Send by WhatsApp'),
+     el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); dlvpPassDialog(p, phone, hasAccount, after); } }, 'Show it to me instead'),
+     el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel')], 'min(480px, calc(100vw - 24px))');
+}
 function dlvpEditDialog(p, after) {
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin changes pharmacies');
   const cur = p || { name: '', match_keys: [], phones: [], delivers: true, active: false, note: '' };
@@ -9394,13 +9417,15 @@ function dlvPortalAdmin(save) {
         mgr ? dlvpCall({ action: 'team_accounts' }).catch(x => ({ error: x.message, rows: [] })) : Promise.resolve({ rows: [] })]);
       if (e1) throw new Error(e1.message);
       const P = provs || [], byId = new Map(P.map(p => [p.id, p])), byPhone = new Map(P.flatMap(p => (p.phones || []).map(n => [n, p])));
-      const A = accs.rows || [], accOf = new Map(A.map(a => [a.phone, a]));
+      const A = accs.rows || [], accOf = new Map(A.map(a => [a.phone, a])), WJ = accs.wa || {}, WA = accs.whatsapp || { on: false, linked: false, state: '' }, waSend = !!accs.waSend;
+      const waPill = n => { const j = WJ[n]; if (!j) return null; const t = j.status === 'sent' ? ['WhatsApp sent ' + fmtDate(j.sent_at), 'p-ok'] : j.status === 'queued' || j.status === 'sending' ? ['WhatsApp ' + j.status + '…', 'p-due'] : ['WhatsApp ' + j.status + (j.error ? ': ' + String(j.error).slice(0, 60) : ''), 'p-over'];
+        return el('span', { class: 'pill ' + t[1], title: (j.auto ? 'asked by the pharmacy (forgot password)' : 'sent by ' + (j.created_by_name || '')) }, t[0]); };
       const now = Date.now();
       const waiting = (req.rows || []).filter(r => !r.closed);
       const accState = a => a.locked_until && new Date(a.locked_until).getTime() > now ? ['locked until ' + new Date(a.locked_until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' (wrong passwords)', 'p-over']
         : a.must_change ? ['temporary password – not changed yet', 'p-due'] : ['own password', 'p-ok'];
       const passBtn = (p, n, label) => mgr ? el('button', { class: 'btn sm ' + (accOf.has(n) ? 'ghost' : 'primary'), type: 'button', title: accOf.has(n) ? 'Set a new temporary password (the current one stops)' : 'Set the first password of this number',
-        onclick: () => dlvpPassDialog(p, n, accOf.has(n), load) }, label || (accOf.has(n) ? 'New password' : 'Set password')) : null;
+        onclick: () => waSend ? dlvpSendDialog(p, n, accOf.has(n), WA, load) : dlvpPassDialog(p, n, accOf.has(n), load) }, label || (waSend ? (accOf.has(n) ? 'Send new password' : 'Send password') : accOf.has(n) ? 'New password' : 'Set password')) : null;
       host.replaceChildren(...[
         req.error ? el('div', { class: 'pspx-pbox warn' }, 'Password requests could not be read: ' + req.error) : null,
         accs.error ? el('div', { class: 'pspx-pbox warn' }, 'Sign-in accounts could not be read: ' + accs.error) : null,
@@ -9414,8 +9439,8 @@ function dlvPortalAdmin(save) {
           mgr ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => dlvpEditDialog(null, load) }, '＋ Add a pharmacy') : null),
         P.length ? dlvpT(['Pharmacy', 'PSP names', 'Numbers', 'Delivers', 'Status', 'Last sign-in', ''], P.map(p => [el('b', {}, p.name), (p.match_keys || []).join(' · '),
           el('div', {}, (p.phones || []).map(n => { const a = accOf.get(n), st = a ? accState(a) : ['no password yet', 'p-muted'];
-            return el('div', { class: 'row', style: 'gap:6px;margin:2px 0' }, n, el('span', { class: 'pill ' + st[1] }, st[0]), passBtn(p, n)); })),
-          p.delivers ? 'yes' : 'no', el('div', {}, el('span', { class: 'pill ' + (p.active ? 'p-ok' : 'p-muted') }, p.active ? 'active' : 'off'), p.active ? null : el('div', { class: 'small muted' }, 'cannot sign in – Edit › Active')), p.last_login_at ? fmtDate(p.last_login_at) : '—',
+            return el('div', { class: 'row', style: 'gap:6px;margin:2px 0' }, n, el('span', { class: 'pill ' + st[1] }, st[0]), waPill(n), passBtn(p, n)); })),
+          p.delivers ? 'yes' : 'no', el('div', {}, el('span', { class: 'pill ' + (p.active ? 'p-ok' : 'p-muted') }, p.active ? 'active' : 'off'), p.active ? null : el('div', { class: 'small muted' }, 'cannot sign in'), !p.active && mgr ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-top:4px', onclick: async () => { const { error } = await SB.from('dlv_provider').update({ active: true }).eq('id', p.id); if (error) return toast('Not switched on: ' + error.message); toast(p.name + ' is on'); load(); } }, 'Switch on') : null), p.last_login_at ? fmtDate(p.last_login_at) : '—',
           el('div', { class: 'row', style: 'gap:6px' }, mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpEditDialog(p, load) }, 'Edit') : null,
             mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpDevicesDialog(p) }, 'Devices') : null)]), '')
           : el('p', { class: 'small muted' }, 'No pharmacy yet. Add the pilot pharmacy, tick its name(s) in the PSP register and its mobile number(s), switch it on, then set a password for each number.'),
@@ -9426,9 +9451,12 @@ function dlvPortalAdmin(save) {
   };
   load();
   return [el('h2', {}, 'Pharmacy portal'),
-    el('p', { class: 'small' }, 'A separate page for the pharmacies: ', el('a', { href: url, target: '_blank', rel: 'noopener' }, url), '. A pharmacy signs in with its mobile number (the user name) and a password, and sees only its own Chronic delivery cases (from “Sent to the provider” on); each step it takes shows in the case history with its name and number. To start a pharmacy: add it, switch it on (Active), press “Set password” next to each number and send the user name and temporary password yourself – at the first sign-in it chooses its own password. Nothing is sent automatically.'),
+    el('p', { class: 'small' }, 'A separate page for the pharmacies: ', el('a', { href: url, target: '_blank', rel: 'noopener' }, url), '. A pharmacy signs in with its mobile number (the user name) and a password, and sees only its own Chronic delivery cases (from “Sent to the provider” on); each step it takes shows in the case history with its name and number. To start a pharmacy: add it, switch it on, then press “Send password” next to each number. With “Send passwords by WhatsApp” on, a temporary password goes to that number’s WhatsApp from the team number (and a pharmacy that presses “forgot password” gets one by itself); otherwise you see it and send it yourself. At the first sign-in the pharmacy chooses its own password. Nothing else is sent to a pharmacy.'),
     el('div', { class: 'row', style: 'gap:10px;margin:8px 0' }, el('span', {}, 'The portal is ', el('b', {}, S.on ? 'on' : 'off')),
       isAdm ? el('button', { class: 'btn sm ' + (S.on ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.on ? 'Switch the pharmacy portal off? Every pharmacy is signed out until it is on again.' : 'Switch the pharmacy portal on?')) return; await save('dlvPortal', { ...S, on: !S.on }); } }, S.on ? 'Switch off' : 'Switch on')
+        : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
+    el('div', { class: 'row', style: 'gap:10px;margin:0 0 8px' }, el('span', {}, 'Send passwords by WhatsApp: ', el('b', {}, S.waSend ? 'on (automatic)' : 'off (shown to you)')),
+      isAdm ? el('button', { class: 'btn sm ' + (S.waSend ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.waSend ? 'Stop sending portal passwords by WhatsApp? Passwords are then shown to you and sent by hand.' : 'Send portal passwords by WhatsApp from the team number? “Send password” and the pharmacy’s own “forgot password” then send a temporary password to that number’s WhatsApp (only numbers of active pharmacies).')) return; await save('dlvPortal', { ...S, waSend: !S.waSend }); } }, S.waSend ? 'Switch off' : 'Switch on')
         : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
     host];
 }
@@ -11167,7 +11195,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-13b';
+const APP_VERSION = '2026-12-13c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

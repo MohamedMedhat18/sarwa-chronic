@@ -1837,7 +1837,23 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/revoked_by: me\.name \+ ' \(new password\)'/.test(fnSrc) && /\.neq\('id', s\.id\)/.test(fnSrc), 'a new password signs that number out everywhere; changing it signs out the other devices');
   ok(!/team_code|'verify'|sixDigits/.test(fnSrc), 'the one-time codes are gone');
   ok(/enable row level security/.test(mig2) && !/create policy/.test(mig2) && !/for delete/.test(mig2) && /phone ~ '\^01\[0125\]\[0-9\]\{8\}\$'/.test(mig2), 'sign-in accounts: no access except the server, one valid mobile number each, no delete');
-  ok(!/wa_outbox|sendMail|smtp|fetch\(/.test(fnSrc), 'the portal server sends nothing (no WhatsApp, email or outside call)');
+  ok(!/sendMail|smtp|fetch\(/.test(fnSrc) && (fnSrc.match(/from\('wa_outbox'\)\.insert\(/g) || []).length === 1 && /insert\(\{ kind: 'pharmacy', purpose: 'portal_password'/.test(fnSrc) && /text: pwWhatsAppText\(phone\)/.test(fnSrc),
+    'the portal server sends no email and calls nothing outside; its only message is the password WhatsApp, queued like every other WhatsApp');
+  // 13 Dec 2026: passwords by WhatsApp (approved by the user)
+  const V2 = load(js, ['PW_MASK', 'PORTAL_URL', 'pwWhatsAppText']);
+  const wt = V2.pwWhatsAppText('01012345678');
+  ok(wt.includes(V2.PW_MASK) && wt.includes('01012345678') && wt.includes(V2.PORTAL_URL) && /ثروة لايف للتأمين/.test(wt) && !/ساروا/.test(wt) && V2.PORTAL_URL === 'https://mohamedmedhat18.github.io/sarwa-chronic/provider.html', 'the WhatsApp text: link, user name, the company name – and only a mask where the password goes');
+  ok(/if \(pc\.waSend !== true\) fail\(/.test(fnSrc) && /if \(!wa\.on\) fail\(/.test(fnSrc) && /if \(!p\.active\) fail\(/.test(fnSrc) && /\.eq\('kind', 'pharmacy'\)\.eq\('chat_id', chatOf\(phone\)\)\.in\('status', \['queued', 'sending'\]\)/.test(fnSrc) && />= wa\.perHour/.test(fnSrc) && />= wa\.perDay/.test(fnSrc),
+    'a password WhatsApp only with both switches on, for an active pharmacy’s own number, never two at once, inside the WhatsApp limits');
+  ok(/if \(pc\.waSend === true && pv && pv\.active\)/.test(fnSrc) && fnSrc.indexOf("a === 'forgot'") < fnSrc.indexOf("queuePassword(pv, phone, 'the pharmacy (forgot password)'"), '"forgot password" sends a WhatsApp password by itself – only to a number of an active pharmacy (same answer for every number)');
+  ok(/viaTemp = sameHex\(await passHash\(pw, acc\.temp_salt, acc\.temp_iter\), acc\.temp_hash\)/.test(fnSrc) && /new Date\(acc\.temp_until\)\.getTime\(\) > Date\.now\(\)/.test(fnSrc) && /if \(!mainOk && !viaTemp\)/.test(fnSrc), 'the WhatsApp password works next to the current one for its 60 minutes – asking for one never locks a pharmacy out');
+  const ptSrc = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(ptSrc.includes("const DLV_PW_MASK = '" + V2.PW_MASK + "'") && /pc\.waSend !== true/.test(ptSrc) && /status: 'cancelled', error: 'not sent: ' \+ why/.test(ptSrc), 'the hand-over checks the switches, the pharmacy and the number again and cancels otherwise');
+  ok(ptSrc.indexOf("if (u && r.kind === 'pharmacy') { try { text = await dlvPwForJob(r); }") > ptSrc.indexOf("const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q)") && /temp_until: new Date\(Date\.now\(\) \+ 60 \* 60000\)/.test(ptSrc) && /temp_hash: await dlvPwHash\(pw, salt, 100000\)/.test(ptSrc),
+    'the password is made only after the PC took the job, kept as a hash for 60 minutes, never written to the queue');
+  ok(/what: 'password sent by WhatsApp'/.test(ptSrc) && /what: 'password WhatsApp failed'/.test(ptSrc) && /WhatsApp passwords \(/.test(ptSrc), 'sent / failed password messages are in the portal log and the health report');
+  const mig3 = fs.readFileSync(path.join(root, 'supabase/migrations/20261213150000_provider_whatsapp.sql'), 'utf8');
+  ok(/check \(kind in \('psp', 'test', 'member', 'ticket', 'pharmacy'\)\)/.test(mig3) && !/drop table|delete from|drop column/i.test(mig3), 'the queue accepts pharmacy messages; every earlier kind is kept; nothing removed');
   ok(/\['admin', 'supervisor', 'senior'\]\.includes\(me\.role\)/.test(fnSrc), 'only a Supervisor / Senior / Admin uses the team actions');
   const S2 = V.stats([{ id: 1, cycle: '2027-01-01', slot_date: '2027-01-05', rating: 4, stage: 'delivered' }, { id: 2, cycle: '2027-01-01', slot_date: '2027-01-04', rating: null, stage: 'ready' }],
     [{ case_id: 1, to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { case_id: 1, to_stage: 'ready', at: '2027-01-02T14:00:00Z' }, { case_id: 1, to_stage: 'delivered', at: '2027-01-05T10:00:00Z' },
@@ -1851,7 +1867,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/01012345678/.test(txt) && /Tmp9xYz23k/.test(txt) && /https:\/\/example\.test\/provider\.html/.test(txt) && /ثروة لايف للتأمين/.test(txt) && !/ساروا/.test(txt), 'the password message: link, user name, temporary password, the company name');
   const adm = grab(app, 'dlvPortalAdmin');
   ok(/isAdm \? el\('button'/.test(adm) && /save\('dlvPortal'/.test(adm) && /if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvpPassDialog')), 'the portal switch is Admin only; passwords are set by a Supervisor / Senior / Admin');
-  ok(/The pharmacy is off: it cannot sign in/.test(grab(app, 'dlvpPassDialog')) && /cannot sign in – Edit › Active/.test(adm) && /off – switch it on \(Edit\)/.test(adm), 'a pharmacy that is off says so (13 Dec: the test pharmacy was off and the screen did not say why)');
+  ok(/The pharmacy is off: it cannot sign in/.test(grab(app, 'dlvpPassDialog')) && /'cannot sign in'/.test(adm) && /'Switch on'\)/.test(adm) && /Switch the pharmacy on \(it is off and cannot sign in\)/.test(grab(app, 'dlvpSendDialog')) && /off – switch it on \(Edit\)/.test(adm), 'a pharmacy that is off says so (13 Dec: the test pharmacy was off and the screen did not say why)');
   ok(/type: 'password', autocomplete: ac/.test(page) && /'current-password'/.test(page) && /'new-password'/.test(page) && !/one-time-code|'verify'|request_code/.test(page) && /j\.must_change\) \{ changePw\(true/.test(page), 'the portal: number + password, a password manager can fill it, a temporary password must be changed first');
   ok(/\['dlvportal', 'Pharmacy portal'\]/.test(app) && /dlvportal\(\) \{ return dlvPortalAdmin\(save\); \}/.test(app), 'Admin › Pharmacy portal is listed');
   const dlvpBlock = app.slice(app.indexOf('const DLVP_URL = () =>'), app.indexOf('function pspAdmin(save) {'));

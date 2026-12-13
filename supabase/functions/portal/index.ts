@@ -1013,11 +1013,48 @@ async function dlvHealthLine(now: number) {
   const { count: made } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).in('what', ['password set', 'password reset']).gte('at', since);
   const { count: wrong } = await db.from('dlv_admin_log').select('id', { count: 'exact', head: true }).eq('what', 'sign-in refused').gte('at', since);
   const { count: locked } = await db.from('dlv_portal_login').select('id', { count: 'exact', head: true }).gt('locked_until', new Date(now).toISOString());
+  const { data: pj } = await db.from('wa_outbox').select('status').eq('kind', 'pharmacy').gte('created_at', since);
+  const PJ = (pj || []) as any[], pjSent = PJ.filter((j) => j.status === 'sent').length, pjBad = PJ.filter((j) => j.status === 'failed' || j.status === 'cancelled').length;
   return `<p>Chronic delivery (${month.slice(0, 7)}): ${C.length} case(s) · ${n(['prepared', 'offered', 'no_reply', 'call_list'])} to contact · ${n(['agreed'])} need details · `
     + `${n(['details_confirmed', 'at_provider', 'received', 'preparing', 'ready'])} on the way to / at the pharmacy · <b>${n(['item_missing'])} item missing</b> · <b>${n(['delivery_failed'])} delivery failed</b> · `
     + `${n(['delivered', 'rated', 'closed'])} delivered · ${n(['not_needed'])} not needed${stuck ? ` · <b>${stuck} waiting at the pharmacy for more than 48 h</b>` : ''}</p>`
     + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made || 0} password(s) set by the team · `
-    + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} – nothing is sent to a pharmacy automatically</p>`;
+    + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} · WhatsApp passwords (${on && setEv && (setEv[0] as any)?.d?.value?.waSend ? 'automatic' : 'off'}): ${pjSent} sent${pjBad ? ` · <b>${pjBad} not sent</b>` : ''} – nothing else is sent to a pharmacy</p>`;
+}
+// 13 Dec 2026 – pharmacy portal passwords by WhatsApp (kind 'pharmacy', queued by the 'provider' function). The queued text holds
+// •••••••••• instead of the password; it is made here, only when the Chronic PC takes the job, kept as a hash (temp_*, 60 min)
+// next to the pharmacy's current password, and handed to the PC once. Checked again first: portal on, "send by WhatsApp" on,
+// the pharmacy active and the number still one of its numbers – otherwise the job is cancelled.
+const DLV_PW_MASK = '••••••••••';
+async function dlvPwHash(pw: string, saltHex: string, iter: number) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const salt = new Uint8Array((saltHex.match(/../g) || []).map((x) => parseInt(x, 16)));
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256);
+  return [...new Uint8Array(bits)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function dlvTempPassword(): string {
+  const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint32Array(10));
+  let p = ''; for (const x of r) p += A[x % A.length];
+  return /\d/.test(p) && /[a-z]/i.test(p) ? p : dlvTempPassword();
+}
+async function dlvPwCheck(r: any): Promise<string> {   // '' = may be sent; otherwise why not
+  const { data: ev } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
+  const pc = ((ev && ev[0] && (ev[0] as any).d && (ev[0] as any).d.value) || {}) as any;
+  if (pc.on !== true || pc.waSend !== true) return 'the pharmacy portal or "send passwords by WhatsApp" was switched off';
+  if (!waTicketChatOk(r.chat_id)) return 'not a mobile number';
+  if (!String(r.text || '').includes(DLV_PW_MASK)) return 'the message has no password place';
+  const phone = '0' + String(r.chat_id).replace(/@c\.us$/, '').slice(2);
+  const { data: acc } = await db.from('dlv_portal_login').select('id,provider_id').eq('phone', phone).maybeSingle();
+  const { data: p } = acc ? await db.from('dlv_provider').select('active,phones').eq('id', (acc as any).provider_id).maybeSingle() : { data: null };
+  if (!acc || !p || !(p as any).active || !(((p as any).phones || []) as string[]).includes(phone)) return 'the pharmacy is off or the number is no longer one of its numbers';
+  return '';
+}
+async function dlvPwForJob(r: any): Promise<string> {   // the text to send, with a new temporary password in it
+  const phone = '0' + String(r.chat_id).replace(/@c\.us$/, '').slice(2), pw = dlvTempPassword();
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const { error } = await db.from('dlv_portal_login').update({ temp_hash: await dlvPwHash(pw, salt, 100000), temp_salt: salt, temp_iter: 100000, temp_until: new Date(Date.now() + 60 * 60000).toISOString(), temp_by: (r.created_by_name || 'WhatsApp') + ' · WhatsApp' }).eq('phone', phone);
+  if (error) throw new Error(error.message);
+  return String(r.text).replace(DLV_PW_MASK, pw);
 }
 // ---- WhatsApp – the team number as a LINKED DEVICE on the Chronic PC (wa-bridge.mjs, 5–6 Dec 2026) ----
 // The team scanned a QR once (Admin › WhatsApp & SMS). An agent presses "Send to the group" on a PSP approval; the server checks it
@@ -1386,19 +1423,22 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (joins.length) { for (const x of joins) Object.assign(x, { state: 'taken', takenAt: nowIso(), tries: (x.tries || 0) + 1 }); await setState('wa_joins', { list: jl }); }
       const jOut = joins.map((x) => ({ code: x.code }));
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
-      const { data } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll').or(`status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`).order('id').limit(1);
+      const { data } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name').or(`status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`).order('id').limit(1);
       const out: unknown[] = [];
       for (const r of (data || []) as any[]) {
         const fail = async (why: string) => { await db.from('wa_outbox').update({ status: 'failed', error: why }).eq('id', r.id); };
         if (r.kind === 'psp' && !allowedGroups.has(String(r.chat_id))) { await fail('group no longer linked to a provider'); continue; }
         if (r.kind === 'member') { const m = waMemberOk(cfg, String(r.chat_id).replace(/@c\.us$/, '')); if (!m.ok) { await fail('not sent: ' + m.why); continue; } }
         if (r.kind === 'ticket' && !waTicketChatOk(r.chat_id)) { await fail('not a member mobile'); continue; }
+        if (r.kind === 'pharmacy') { const why = await dlvPwCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
         if (r.media_path) { const { data: s, error: se } = await db.storage.from(BUCKET).createSignedUrl(r.media_path, 600); if (se || !s?.signedUrl) { await fail('the approval PDF could not be read: ' + str(se?.message, 120)); continue; } media = { url: s.signedUrl, name: r.media_name || 'approval.pdf', mime: 'application/pdf' }; }
         const q = db.from('wa_outbox').update({ status: 'sending', taken_at: nowIso(), tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
-        if (u) out.push({ id: r.id, chat_id: r.chat_id, text: r.text, media, card: waCardOf(cfg, r), poll: r.poll && Array.isArray(r.poll.options) ? { q: str(r.poll.q, 250), options: r.poll.options.slice(0, 12).map((x: unknown) => str(x, 100)) } : null });
+        let text = r.text;
+        if (u && r.kind === 'pharmacy') { try { text = await dlvPwForJob(r); } catch (e) { await fail('the password could not be made: ' + str(errMsg(e), 150)); continue; } }
+        if (u) out.push({ id: r.id, chat_id: r.chat_id, text, media, card: waCardOf(cfg, r), poll: r.poll && Array.isArray(r.poll.options) ? { q: str(r.poll.q, 250), options: r.poll.options.slice(0, 12).map((x: unknown) => str(x, 100)) } : null });
       }
       return { ok: true, jobs: out, joins: jOut, refreshGroups };
     }
@@ -1423,11 +1463,13 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.issue_id && r.purpose === 'approval') await db.from('psp_issue').update({ wa_sent_at: at, wa_sent_by: (r.created_by_name || '') + ' · WhatsApp (team number)' }).eq('id', r.issue_id);
         if (r.issue_id && /^member_(approval|contacted|delivered)$/.test(r.purpose)) { const { data: i } = await db.from('psp_issue').select('member_msgs').eq('id', r.issue_id).maybeSingle(); await db.from('psp_issue').update({ member_msgs: { ...((i && i.member_msgs) || {}), [r.purpose.slice(7)]: at } }).eq('id', r.issue_id); }
         if (r.kind === 'ticket' && r.ticket && r.ref) { const link = await getState('wa_link'); await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state: 'Sent', from: link.phone || '', at }).catch(() => {}); }
+        if (r.kind === 'pharmacy') await db.from('dlv_admin_log').insert({ what: 'password sent by WhatsApp', actor_name: 'WhatsApp (team number)', changes: { to: r.chat_name, job: r.id, asked_by: r.created_by_name } }).then(() => {}, () => {});
         await log({ direction: 'out', action: 'wa_sent', ok: true, ticket: r.ticket || null, detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, group: r.kind === 'member' || r.kind === 'ticket' ? 'member' : r.chat_name, auto: r.auto, warn: body.warn ? str(body.warn, 250) : undefined } });
       } else {
         const again = body.retry === true && (r.tries || 0) < 3;
         await db.from('wa_outbox').update({ status: again ? 'queued' : 'failed', error: str(body.error, 300) }).eq('id', r.id);
         if (!again && r.kind === 'ticket' && r.ticket && r.ref) await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state: 'Failed', error: str(body.error, 300) }).catch(() => {});
+        if (!again && r.kind === 'pharmacy') await db.from('dlv_admin_log').insert({ what: 'password WhatsApp failed', actor_name: 'WhatsApp (team number)', changes: { to: r.chat_name, job: r.id, error: str(body.error, 200) } }).then(() => {}, () => {});
         await log({ direction: 'out', action: 'wa_failed', ok: false, error: str(body.error, 300), detail: { id: r.id, kind: r.kind, purpose: r.purpose, issue: r.issue_id, retry: again } });
       }
       return { ok: true };
