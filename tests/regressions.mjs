@@ -1876,4 +1876,25 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const portalFn = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   ok(/await dlvHealthLine\(now\)/.test(portalFn) && /Pharmacy portal: <b>/.test(portalFn) && /password request\(s\) waiting/.test(portalFn) && /number\(s\) locked for wrong passwords/.test(portalFn), 'the daily health report has the Chronic delivery and pharmacy portal lines');
 }
+// 14 Dec 2026 – CHR-002508: Gmail sent 9 pictures as Google Drive links (no attachments); the ticket showed broken icons only
+{
+  const A = load(app, ['GD_FILE_RE', 'gdLinks']);
+  const ID = 'B'.repeat(33), m = { links: ['https://drive.google.com/file/d/' + ID, 'https://drive.google.com/open?id=' + ID, 'https://contoso.sharepoint.com/:i:/g/x', 'https://drive.google.com/drive/folders/' + ID] };
+  ok(A.gdLinks(m).length === 2, 'the app tells Google Drive FILE links from OneDrive / folder links');
+  const srv2 = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/const ids = \[\.\.\.new Set\(\(\(\(ev as any\)\.d \|\| \{\}\)\.links \|\| \[\]\)\.map\(gdFileId\)/.test(srv2) && !/body\.links/.test(grab(srv2, 'cloudFetch')), 'the server takes the links from the saved email only – never a link sent by the browser');
+  const gdf = srv2.slice(srv2.indexOf('async function gdFetch('), srv2.indexOf('async function cloudCfg('));
+  ok(/redirect: 'manual'/.test(gdf) && /!GD_HOST\.test\(to\.hostname\)/.test(gdf) && /CLOUD_MAX = 25 \* 1048576/.test(srv2) && /cloudMagicOk\(mime, bytes\)/.test(gdf), 'downloads only from Google’s servers, at most 25 MB, and the file must really be what it says');
+  ok(/if \(!who \|\| who\.kind !== 'user'\) return \{ error: 'Sign in first'/.test(grab(srv2, 'cloudFetch')) && /\(await cloudCfg\(\)\)\.on === false/.test(grab(srv2, 'cloudFetch')), 'only signed-in users, and the Admin switch stops it');
+  ok(/'\/gd_' \+ tag \+ '_'/.test(grab(srv2, 'cloudFetch')) && /upsert: true/.test(grab(srv2, 'cloudFetch')), 'the same Drive file always gets the same place – fetching twice never makes two copies');
+  ok(/insertEv\('Google Drive', 'att\.add', no, \{ msg, atts: saved, source: 'drive' \}\)/.test(srv2) && /insertEv\('Google Drive', 'att\.cloud'/.test(srv2) && /action: 'cloud_fetch'/.test(srv2) && /Files sent as Google Drive links: fetching/.test(srv2), 'saved files, the result, the audit log and the daily health report line');
+  ok(!/sendMail|wa_outbox|smtp/i.test(grab(srv2, 'cloudFetch') + gdf), 'nothing is sent to anyone (no email, no WhatsApp)');
+  ok((app.match(/cloudAuto\([^)]*await emit\('msg\.in'/g) || []).length === 3, 'every new email (new ticket, reply, resumed) starts the fetch');
+  ok(/if \(ev && d && !d\.historical && gdLinks\(d\)\.length\)/.test(app), 'the history import never fetches');
+  ok(/img\[src\^="https:\/\/drive-thirdparty\.googleusercontent\.com\/"\]/.test(grab(app, 'origDoc')), 'the Drive file icons are no longer broken pictures in the original view');
+  const cb = grab(app, 'cloudBox');
+  ok(/'⚠ ' \+ head/.test(cb) && /Try again/.test(cb) && /Copy a request to attach the files/.test(cb) && /navigator\.clipboard\.writeText\(CLOUD_ASK_AR\)/.test(cb) && !/emit\('msg\.out'|portalCall\(\{ action: 'reply/.test(cb), 'a file that needs permission: warning, Try again, a request the agent copies – never sent automatically');
+  ok(/ثروة لايف للتأمين/.test(load(app, ['CLOUD_ASK_AR']).CLOUD_ASK_AR) && !/ساروا/.test(load(app, ['CLOUD_ASK_AR']).CLOUD_ASK_AR), 'the request carries the company name ثروة لايف للتأمين');
+  ok(/case 'att\.cloud':/.test(app) && /save\('cloudFiles', \{ on: !on \}\)/.test(app), 'the result shows in the ticket and the switch is in Admin › General');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

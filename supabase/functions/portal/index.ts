@@ -565,6 +565,9 @@ async function healthHtml(now: number) {
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await waHealthLine(now).catch((e) => '<p>WhatsApp: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await (async () => { const on = (await cloudCfg()).on !== false; const { data: cl } = await db.from('portal_sync_log').select('ok,detail').eq('action', 'cloud_fetch').gte('at', new Date(now - DAY).toISOString()).limit(500);
+      const L = (cl || []) as any[], sv = L.reduce((a, x) => a + (+x.detail?.saved || 0), 0), ac = L.reduce((a, x) => a + (+x.detail?.access || 0), 0), fl = L.reduce((a, x) => a + (+x.detail?.failed || 0), 0);
+      return `<p>Files sent as Google Drive links: fetching <b>${on ? 'on' : 'off'}</b> · ${L.length} email(s) · ${sv} file(s) saved in the ticket${ac ? ` · <b>${ac} need permission</b> (the ticket asks the agent to request them)` : ''}${fl ? ` · <b>${fl} could not be fetched</b>` : ''}</p>`; })().catch((e) => '<p>Google Drive files: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const ar = await getState('aml_report'); const { count: mi } = await db.from('member_icare').select('member', { count: 'exact', head: true }); return `<p>AML report: ${ar.to ? 'monthly to ' + esc2(String(ar.to).split(';').length) + ' internal address(es), threshold ' + (+ar.threshold || 10) + '%' + (ar.lastMonth ? ', last sent for ' + esc2(ar.lastMonth) + ' (' + (ar.lastRows ?? '?') + ' members)' : '') : '<b>no address set yet</b> (Needs attention › AML report › Settings)'} · ${mi || 0} member(s) with an i-CARE read${ar.lastError ? ' · last error: ' + esc2(ar.lastError) : ''}</p>`; })()
     + await (async () => { const dc = { ...DOCREQ_DEFAULT, ...(await getState('docreq')) }; const { data: dr } = await db.from('events').select('d').eq('type', 'docreq').gte('ts', new Date(now - DAY).toISOString()).limit(500);
       const n = (s: string) => ((dr || []) as any[]).filter((x) => x.d?.stage === s).length;
@@ -1270,6 +1273,90 @@ async function pspImport(who: any, body: any) {
   }
   await log({ direction: 'system', action: 'psp_import', ok: !errs.length, actor, detail: { plans: np, approvals: ni, amounts: nm, problems: errs.length, sheet: str(body.source, 120) } });
   return { ...res, insertedPlans: np, insertedIssues: ni, withAmounts: nm, problems: errs.slice(0, 200) };
+}
+/* ---- files sent as Google Drive links (14 Dec 2026, after CHR-002508) ----
+   Gmail sends large pictures as Google Drive links, not as attachments: the email holds only a small file icon (a broken
+   picture in Outlook and in the ticket) and the files were not in the ticket. The links of an email (msg.in › links) are read
+   HERE from the saved email itself (never a link sent by the browser): each Google Drive file that anyone with the link can open
+   is downloaded and saved in the ticket as a normal attachment (att.add, source 'drive'). One that needs permission is listed
+   (att.cloud) so the ticket says so. Only Google's own servers (https), at most 15 files of up to 25 MB each, pictures / PDF /
+   Office files only, and a picture or PDF must really be one. Switch: Admin › General › "Fetch files sent as Google Drive links"
+   (settings section cloudFiles, on unless switched off). Nothing is ever sent anywhere. */
+const GD_FILE = /^https:\/\/(?:drive|docs)\.google\.com\/(?:file\/d\/([A-Za-z0-9_-]{20,90})(?:[/?#][^\s]*)?|(?:open|uc)\?(?:[^\s#]*&)?id=([A-Za-z0-9_-]{20,90})(?:[&#][^\s]*)?)$/;
+export function gdFileId(u: unknown) { const m = String(u || '').replace(/&amp;/g, '&').trim().match(GD_FILE); return m ? (m[1] || m[2]) : ''; }
+const GD_HOST = /^(?:drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
+const CLOUD_MAX = 25 * 1048576;
+const CLOUD_OK = /^(image\/(jpeg|png|webp|gif|heic|heif)|application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet)|application\/vnd\.ms-excel)$/;
+// the file really is what it says (a web page or a program renamed .jpg is refused) – pure; tested
+export function cloudMagicOk(mime: string, b: Uint8Array) {
+  const h = (n: number) => [...b.subarray(0, n)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  if (mime === 'image/jpeg') return h(3) === 'ffd8ff'; if (mime === 'image/png') return h(4) === '89504e47'; if (mime === 'image/gif') return h(3) === '474946';
+  if (mime === 'application/pdf') return h(4) === '25504446'; if (mime === 'image/webp') return h(4) === '52494646';
+  if (/heic|heif/.test(mime)) return new TextDecoder().decode(b.subarray(4, 8)) === 'ftyp';
+  if (/openxmlformats/.test(mime)) return h(2) === '504b'; if (/msword|ms-excel/.test(mime)) return h(4) === 'd0cf11e0';
+  return false;
+}
+export function cdName(cd: string | null) {
+  const v = String(cd || ''); const a = v.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/); if (a) { try { return decodeURIComponent(a[1].trim()); } catch { /* plain */ } }
+  const b = v.match(/filename\s*=\s*"([^"]+)"/) || v.match(/filename\s*=\s*([^;]+)/); return b ? b[1].trim() : '';
+}
+async function gdFetch(id: string): Promise<{ ok: true; bytes: Uint8Array; mime: string; name: string } | { ok: false; why: string; access?: boolean }> {
+  let url = 'https://drive.usercontent.google.com/download?id=' + encodeURIComponent(id) + '&export=download&confirm=t';
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(25000), headers: { 'User-Agent': 'Mozilla/5.0 (Sarwa Chronic helpdesk)' } });
+    if (r.status >= 300 && r.status < 400) {
+      const to = new URL(r.headers.get('location') || '', url); await r.body?.cancel();
+      if (to.hostname === 'accounts.google.com') return { ok: false, why: 'needs permission (Google sign-in)', access: true };
+      if (to.protocol !== 'https:' || !GD_HOST.test(to.hostname)) return { ok: false, why: 'sent to a server outside Google – not opened' };
+      url = to.toString(); continue;
+    }
+    if (r.status === 401 || r.status === 403) { await r.body?.cancel(); return { ok: false, why: 'needs permission', access: true }; }
+    if (r.status === 404) { await r.body?.cancel(); return { ok: false, why: 'not found (deleted or the link is wrong)' }; }
+    if (!r.ok) { await r.body?.cancel(); return { ok: false, why: 'Google answered ' + r.status }; }
+    const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (ct === 'text/html') { await r.body?.cancel(); return { ok: false, why: 'needs permission (Google shows a page, not the file)', access: true }; }
+    if (+(r.headers.get('content-length') || 0) > CLOUD_MAX) { await r.body?.cancel(); return { ok: false, why: 'larger than 25 MB' }; }
+    const name = cdName(r.headers.get('content-disposition')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'drive-file';
+    const mime = mimeOf(name, ct);
+    if (!CLOUD_OK.test(mime)) { await r.body?.cancel(); return { ok: false, why: 'file type not accepted (' + str(mime, 60) + ')' }; }
+    const rd = r.body!.getReader(); const parts: Uint8Array[] = []; let n = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (n > CLOUD_MAX) { await rd.cancel(); return { ok: false, why: 'larger than 25 MB' }; } parts.push(value); }
+    const bytes = new Uint8Array(n); let o = 0; for (const x of parts) { bytes.set(x, o); o += x.length; }
+    if (!n) return { ok: false, why: 'empty file' };
+    if (!cloudMagicOk(mime, bytes)) return { ok: false, why: 'the file is not really a ' + mime.split('/').pop() };
+    return { ok: true, bytes, mime, name };
+  }
+  return { ok: false, why: 'too many redirects' };
+}
+async function cloudCfg() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'cloudFiles').order('seq', { ascending: false }).limit(1);
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean };
+}
+async function cloudFetch(who: any, body: any) {
+  if (!who || who.kind !== 'user') return { error: 'Sign in first', status: 403 };
+  if ((await cloudCfg()).on === false) return { ok: true, off: true };
+  const no = str(body.no, 30).trim(), msg = str(body.msg, 60).trim();
+  if (!/^[A-Z]{2,8}-\d{1,9}$/.test(no) || !/^[0-9]{6,20}_[a-z0-9]{3,12}$/i.test(msg)) return { error: 'Ticket or email missing', status: 400 };
+  const { data: ev } = await db.from('events').select('id,type,d').eq('id', msg).maybeSingle();
+  if (!ev || (ev as any).type !== 'msg.in') return { error: 'Email not found', status: 404 };
+  const ids = [...new Set((((ev as any).d || {}).links || []).map(gdFileId).filter(Boolean))].slice(0, 15) as string[];
+  if (!ids.length) return { ok: true, saved: [], access: [], none: true };
+  const saved: any[] = [], access: any[] = [], failed: any[] = [];
+  for (const id of ids) {
+    const tag = (await sha256('gd:' + id)).slice(0, 10);
+    try {
+      const f = await gdFetch(id);
+      if (!f.ok) { (f.access ? access : failed).push({ tag, why: f.why, link: 'https://drive.google.com/file/d/' + id + '/view' }); continue; }
+      const path = 'hd/files/' + no + '/gd_' + tag + '_' + (f.name.replace(/[^A-Za-z0-9._()-]+/g, '_').replace(/^_+|_+$/g, '') || 'file').slice(-80);
+      const { error } = await db.storage.from(BUCKET).upload(path, new Blob([f.bytes], { type: f.mime }), { upsert: true, contentType: f.mime });
+      if (error) { failed.push({ tag, why: 'could not be saved: ' + str(error.message, 120), link: 'https://drive.google.com/file/d/' + id + '/view' }); continue; }
+      saved.push({ name: f.name, mime: f.mime, size: f.bytes.length, path, cls: readable(f.mime) ? 'readable' : 'other', inline: false, via: 'Google Drive link', src: tag });
+    } catch (e) { failed.push({ tag, why: 'could not be downloaded: ' + str(errMsg(e), 120), link: 'https://drive.google.com/file/d/' + id + '/view' }); }
+  }
+  if (saved.length) await insertEv('Google Drive', 'att.add', no, { msg, atts: saved, source: 'drive' });
+  await insertEv('Google Drive', 'att.cloud', no, { msg, links: ids.length, saved: saved.length, access, failed, by: who.name });
+  await log({ direction: 'in', action: 'cloud_fetch', ok: !failed.length, actor: who.name, ticket: no, detail: { links: ids.length, saved: saved.length, access: access.length, failed: failed.length } });
+  return { ok: true, saved: saved.map((x) => x.name), access: access.length, failed: failed.length };
 }
 async function waAction(who: any, body: any, isTok: boolean) {
   const cfg = await waCfg(); const actor = who.kind === 'user' ? who.name : 'token';
@@ -3036,6 +3123,7 @@ Deno.serve(async (req) => {
     // ---- WhatsApp linked device (team number): the app (status / settings / send) and the Chronic PC (portal token) ----
     if (body.action === 'psp_icare_check' || body.action === 'psp_icare_status') { const r: any = body.action === 'psp_icare_check' ? await pspIcareCheck(who, body) : await pspIcareStatus(who); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'psp_import') { const r: any = await pspImport(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
+    if (body.action === 'cloud_fetch') { const r: any = await cloudFetch(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (typeof body.action === 'string' && body.action.startsWith('wa_')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
     if (body.action === 'otp_status') return json(await otpStatus());

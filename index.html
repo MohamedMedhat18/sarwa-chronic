@@ -1310,8 +1310,15 @@ function applyEv(S, e) {
         if (i >= 0) m.atts[i] = a; else if (!m.atts.some(x => x.path && x.path === a.path)) m.atts.push(a);
         if (m.attCheck && m.attCheck.missing) { const mi = m.attCheck.missing.findIndex(x => attKey(x.name) === attKey(a.name)); if (mi >= 0) m.attCheck = { ...m.attCheck, missing: m.attCheck.missing.filter((_, j) => j !== mi) }; }
       }
-      t.timeline.push({ ts: e.ts, by: e.by, text: (e.type === 'att.fix' ? 'Attachment saved again: ' : d.source === 'retry' ? 'Attachment loaded again from the email: ' : 'Attachment recovered from Outlook: ') + (d.atts || []).map(a => a.name).join(', ') });
+      t.timeline.push({ ts: e.ts, by: e.by, text: (e.type === 'att.fix' ? 'Attachment saved again: ' : d.source === 'retry' ? 'Attachment loaded again from the email: ' : d.source === 'drive' ? 'Saved from the Google Drive links of the email: ' : 'Attachment recovered from Outlook: ') + (d.atts || []).map(a => a.name).join(', ') });
       t.updated = e.ts; break;
+    }
+    // 14 Dec 2026 (CHR-002508): the result of fetching the Google Drive links of an email (the server does it – see cloudAuto)
+    case 'att.cloud': {
+      if (!t) return; const m = t.msgs.find(x => x.id === d.msg); if (!m) return;
+      m.cloud = { links: +d.links || 0, saved: +d.saved || 0, access: d.access || [], failed: d.failed || [], at: e.ts, by: d.by || '' };
+      if ((d.access || []).length || (d.failed || []).length) t.timeline.push({ ts: e.ts, by: e.by, text: 'Google Drive links: ' + (d.saved || 0) + ' file(s) saved, ' + ((d.access || []).length + (d.failed || []).length) + ' could not be fetched' });
+      break;
     }
     case 'msg.recips': { if (!t) return; const m = t.msgs.find(x => x.kind === 'in' && ((d.mid && normMid(x.mid) === normMid(d.mid)) || (d.key && x.key === d.key))); if (m) { if (d.to) m.to = d.to; if (d.cc != null) m.cc = d.cc; } break; }
     case 'note': if (!t) return; t.msgs.push({ kind: 'note', id: e.id, at: e.ts, by: e.by, html: d.html, desc: !!d.desc, atts: d.atts || [] }); t.updated = e.ts; if (!d.auto) clearCR(t);
@@ -1864,6 +1871,43 @@ async function saveAtts(no, list) {
 }
 // OneDrive / SharePoint / Google Drive / Dropbox / WeTransfer links in the email: shown as links in the ticket
 const CLOUD_LINK = /https?:\/\/[^\s"'<>()]*(?:sharepoint\.com|1drv\.ms|onedrive\.live\.com|drive\.google\.com|docs\.google\.com|dropbox\.com|wetransfer\.com|we\.tl)[^\s"'<>()]*/gi;
+/* ---- files sent as Google Drive links (14 Dec 2026, after CHR-002508) ----
+   Gmail sends large pictures as Google Drive links instead of attachments: the email shows only small file icons (broken
+   pictures, also in Outlook) and the files were not in the ticket. Now the server (portal › cloud_fetch) downloads every Drive
+   file anyone with the link can open and saves it in the ticket as a normal attachment – automatically when the email arrives,
+   and when a ticket with such an email is opened and was never fetched. A file that needs permission is shown with a warning,
+   "Try again" and a ready request to the member (the agent sends it – nothing is sent automatically). */
+const GD_FILE_RE = /^https:\/\/(?:drive|docs)\.google\.com\/(?:file\/d\/[A-Za-z0-9_-]{20,90}|(?:open|uc)\?(?:[^\s#]*&)?id=[A-Za-z0-9_-]{20,90})/;
+const gdLinks = m => ((m && m.links) || []).filter(u => GD_FILE_RE.test(String(u)));
+const cloudOn = () => !(DB && DB.settings && DB.settings.cloudFiles && DB.settings.cloudFiles.on === false);
+const CLOUD_TRIED = new Set();
+async function cloudFetchNow(no, msgId, quiet) {
+  if (!msgId || !cloudOn()) return null; CLOUD_TRIED.add(msgId);
+  try { const r = await portalCall({ action: 'cloud_fetch', no, msg: msgId }); if (!quiet) toast(r.off ? 'Fetching Google Drive files is switched off (Admin › General)' : (r.saved || []).length + ' file(s) saved from Google Drive' + (r.access ? ' · ' + r.access + ' need permission' : '') + (r.failed ? ' · ' + r.failed + ' could not be fetched' : '')); return r; }
+  catch (x) { if (!quiet) toast('Google Drive files: ' + x.message); return null; }
+}
+// right after an email is saved: its Drive files are fetched in the background (the import does not wait)
+function cloudAuto(no, ev, d) { if (ev && d && !d.historical && gdLinks(d).length) cloudFetchNow(no, ev.id, true); return ev; }
+const CLOUD_ASK_AR = 'برجاء إرسال الصور والمستندات كمرفقات مباشرة في البريد الإلكتروني (وليس كروابط Google Drive)، حيث لا يمكننا فتح هذه الروابط. شكراً لكم.\nثروة لايف للتأمين';
+function cloudBox(m, t) {
+  const gd = gdLinks(m), other = (m.links || []).filter(u => !gd.includes(u));
+  const otherRow = other.length ? el('div', { class: 'small', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '🔗 Files shared as a link (OneDrive / SharePoint / cloud – open them, they are not in the ticket): ', other.map((u, i) => [i ? ' · ' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, u.length > 70 ? u.slice(0, 67) + '…' : u)])) : null;
+  if (!gd.length) return otherRow;
+  const c = m.cloud, bad = c ? [...(c.access || []), ...(c.failed || [])] : [];
+  // a ticket opened with an email whose Drive files were never fetched (e.g. it arrived before this existed): fetch once now
+  if (!c && cloudOn() && !m.historical && !CLOUD_TRIED.has(m.id) && Date.now() - Date.parse(m.at || 0) < 60 * 86400000) setTimeout(() => cloudFetchNow(t.no, m.id, true), 50);
+  const again = el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; await cloudFetchNow(t.no, m.id, false); e.target.disabled = false; } }, c ? '↻ Try again' : '↻ Fetch now');
+  const ask = el('button', { class: 'btn sm', type: 'button', title: 'Copies a short Arabic request – paste it in your reply', onclick: async () => { try { await navigator.clipboard.writeText(CLOUD_ASK_AR); toast('Copied – paste it in the reply to the member'); } catch { prompt('Copy this text:', CLOUD_ASK_AR); } } }, '✉ Copy a request to attach the files');
+  const head = '☁ ' + gd.length + ' file(s) were sent as Google Drive links, not as attachments';
+  if (!cloudOn() && !c) return [el('div', { class: 'small', style: 'padding:0 14px 8px 54px' }, head + ' – fetching is switched off (Admin › General): ', gd.map((u, i) => [i ? ' · ' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, 'file ' + (i + 1))])), otherRow];
+  if (!c) return [el('div', { class: 'small muted', style: 'padding:0 14px 8px 54px' }, head + ' – saving them in the ticket… ', again), otherRow];
+  if (!bad.length) return [el('div', { class: 'small', style: 'padding:0 14px 8px 54px' }, el('span', { class: 'pill p-ok' }, '✓ ' + c.saved + ' file(s) saved'), ' ' + head + ' – they are now in the ticket’s attachments.'), otherRow];
+  return [el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 10px 54px' },
+    el('b', {}, '⚠ ' + head + ': ' + c.saved + ' saved, ' + bad.length + ' could not be fetched. '),
+    el('div', { class: 'small', style: 'margin-top:4px' }, bad.map((b, i) => [i ? ' · ' : '', el('a', { href: b.link, target: '_blank', rel: 'noopener noreferrer' }, 'file ' + (i + 1)), ' – ' + b.why])),
+    el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap' }, again, ask,
+      el('span', { class: 'small muted' }, 'The member’s Google Drive does not let us open these – ask them to attach the files, or to share the link with “Anyone with the link”.'))), otherRow];
+}
 function cloudLinks(text, html) { return [...new Set((String(text || '') + ' ' + String(html || '').replace(/&amp;/g, '&')).match(CLOUD_LINK) || [])].map(u => u.replace(/[.,;]+$/, '')).slice(0, 10); }
 // automatic check after every import: the attachments Outlook lists for the email (sent by the Outlook PC) vs the files saved.
 // Attached emails (.msg / .eml) are opened as forwarded emails, so they are not counted.
@@ -2003,7 +2047,7 @@ async function importFile(name, opts) {
   const half = opts.dir !== 'out' ? halfTicket(name) : null;
   if (half) {   // finish a half-done import: the email goes into the ticket that was already created for it (no new ticket, no email sent)
     const d = await buildMsgIn(half.no, name, email, flat, atts, counted, opts.meta || {}); d.initial = true; d.conv = (opts.meta || {}).conv || ''; d.resumed = true;
-    await emit('msg.in', half.no, d); await autoEOB(half.no, atts, d.atts); return;
+    cloudAuto(half.no, await emit('msg.in', half.no, d), d); await autoEOB(half.no, atts, d.atts); return;
   }
   if (mid && DB.mids.has(mid) && !opts.force) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'duplicate email', silent: true }); return; }
   const text = flat.bodies.join('\n'); const meta = opts.meta || {};
@@ -2022,7 +2066,7 @@ async function importFile(name, opts) {
   }
   if (th) {
     const d = await buildMsgIn(th.t.no, name, email, flat, atts, counted, meta);
-    await emit('msg.in', th.t.no, { ...d, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutomatedMail(email) ? { automated: true } : {}) }); await autoEOB(th.t.no, atts, d.atts);
+    { const d2 = { ...d, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutomatedMail(email) ? { automated: true } : {}) }; cloudAuto(th.t.no, await emit('msg.in', th.t.no, d2), d2); } await autoEOB(th.t.no, atts, d.atts);
     return;
   }
   // Every real email becomes a ticket – also without attachments (renewals, report requests, follow-ups; e.g. "#Systics Trade
@@ -2056,7 +2100,7 @@ async function importFile(name, opts) {
   const { seq, no } = await nextNo();
   await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(opts.fromIgnored ? { fromIgnored: true } : {}), ...(intake ? { intake } : {}) });
   const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
-  await emit('msg.in', no, d); await autoEOB(no, atts, d.atts);
+  cloudAuto(no, await emit('msg.in', no, d), d); await autoEOB(no, atts, d.atts);
   if (sameAs) {   // a new email with the subject of an open ticket from the same sender: both tickets say so
     await emit('note', no, { auto: true, html: `New email with the same subject and sender as <b>${esc(sameAs)}</b> (still open). It was kept as its own ticket because it is not a reply. If it is the same request, merge this ticket into ${esc(sameAs)}.` }).catch(() => { });
     await emit('note', sameAs, { auto: true, html: `A new email with the same subject from the same sender became <b>${esc(no)}</b> (it is not a reply, so it was not added here). If it is the same request, merge ${esc(no)} into this ticket.` }).catch(() => { });
@@ -2834,7 +2878,7 @@ function msgCard(m, t, fromNo) {
       return [pics.length && !origOn(m) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
         pics.length && origOn(m) && (m.portal || m.mcc) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
         files.length ? el('div', { class: 'atts' }, files.map(attChip)) : null]; })(),
-    m.links && m.links.length ? el('div', { class: 'small', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '🔗 Files shared as a link (OneDrive / SharePoint / cloud): ', m.links.map((u, i) => [i ? ' · ' : '', el('a', { href: u, target: '_blank', rel: 'noopener noreferrer' }, u.length > 70 ? u.slice(0, 67) + '…' : u)])) : null,
+    cloudBox(m, t),
     attProblemBox(m, t),
     el('div', { style: 'padding:0 14px 10px 54px' },
       (() => { const hid = (m.atts || []).filter(a => a.path && picHidden(a)); const n = hid.length || m.ignoredAtts || 0;
@@ -3017,6 +3061,8 @@ async function origDoc(m, t, remote, extrasInside = true) {
   const rich = !!html; if (!html) html = textToThreadHtml(m.text || '');
   const doc = cleanEmailHtml(html);
   foldNotices(doc); const quoted = foldThread(doc);
+  // Gmail's Google Drive file chips: the small file-type icon is not a picture of the email (it showed as a broken picture)
+  for (const im of doc.querySelectorAll('img[src^="https://drive-thirdparty.googleusercontent.com/"], img[src^="https://ssl.gstatic.com/docs/doclist/images/"]')) { const sp = doc.createElement('span'); sp.textContent = '☁ '; sp.setAttribute('title', 'Google Drive file'); im.replaceWith(sp); }
   const imgs = [...doc.querySelectorAll('img[src^="cid:" i], img[src^="CID:"]')];
   const atts = cidMatch(imgs.map(i => i.getAttribute('src')), m.atts);
   for (let i = 0; i < imgs.length; i++) {
@@ -4081,7 +4127,8 @@ function describeEv(e) {
     case 'docreq': return ['change', DOCREQ_STAGE[d.stage] || 'Documents check', [d.why || '', ...(d.with || []).map(x => x.no + ': ' + x.why), ...(d.checked || []).map(x => 'Checked: ' + x), d.hold ? 'Held: ' + d.hold : '', d.into ? 'Merged into ' + d.into : ''].filter(Boolean).join('\n')];
     case 'msg.out': return ['message', d.outlook ? 'Reply sent from Outlook' : d.docreq ? 'Documents request sent (card number + medical attachments)' : d.auto ? 'Auto-acknowledgement sent' : d.forward ? 'Forwarded' : 'Reply sent', `To: ${d.to || ''}${d.cc ? '  Cc: ' + d.cc : ''}\nSubject: ${d.subject || ''}\n${clip(d.text || stripHtml(d.html))}`];
     case 'out.status': return ['message', 'Email ' + (d.status === 'error' ? 'could not be sent' : d.status || 'status'), d.error || (d.sentAt ? 'Sent ' + fmtDate(d.sentAt) : '')];
-    case 'att.add': return ['message', 'Attachment recovered' + (d.source === 'retry' ? ' (Retry)' : ' from Outlook'), (d.atts || []).map(a => a.name + ' (' + fmtSize(a.size || 0) + ')').join('\n')];
+    case 'att.cloud': return ['message', 'Google Drive links of the email: ' + (d.saved || 0) + ' of ' + (d.links || 0) + ' file(s) saved', [...(d.access || []), ...(d.failed || [])].map((b, i) => 'file ' + (i + 1) + ': ' + b.why).join('\n')];
+    case 'att.add': return ['message', d.source === 'drive' ? 'Files saved from Google Drive links' : 'Attachment recovered' + (d.source === 'retry' ? ' (Retry)' : ' from Outlook'), (d.atts || []).map(a => a.name + ' (' + fmtSize(a.size || 0) + ')').join('\n')];
     case 'att.fix': return ['message', 'Attachment saved again (Retry)', (d.atts || []).map(a => a.name).join('\n')];
     case 'att.check': return ['message', 'Attachment check: file(s) missing', (d.missing || []).map(a => a.name).join('\n') + (d.why ? '\n' + d.why : '')];
     case 'note': return ['message', d.desc ? 'Description added' : 'Private note', clip(stripHtml(d.html))];
@@ -4988,7 +5035,11 @@ function adminView(r) {
         el('label', { class: 'blk' }, 'Default type', sel('defaultType', S.types)),
         el('label', { class: 'blk' }, 'Default group', sel('defaultGroup', S.groups)),
         el('label', { class: 'blk' }, 'Mailbox that sends replies', el('input', { type: 'email', value: g.mailbox, onchange: e => g.mailbox = e.target.value.trim() })),
-        el('button', { class: 'btn primary', type: 'button', onclick: () => save('general', g) }, 'Save')];
+        el('button', { class: 'btn primary', type: 'button', onclick: () => save('general', g) }, 'Save'),
+        el('h2', { style: 'margin-top:22px' }, 'Files sent as Google Drive links'),
+        el('p', { class: 'small muted' }, 'Gmail sends large pictures as Google Drive links instead of attachments. When on, every Drive file that anyone with the link can open is saved in the ticket as a normal attachment as soon as the email arrives (only Google’s servers, pictures / PDF / Office files up to 25 MB). A file that needs permission is shown in the ticket with “Try again” and a ready request to the member. Nothing is sent to anyone.'),
+        el('div', { class: 'row', style: 'gap:10px' }, el('span', {}, 'Fetching: ', el('b', {}, cloudOn() ? 'on' : 'off')),
+          el('button', { class: 'btn sm', type: 'button', onclick: async () => { const on = cloudOn(); if (!confirm(on ? 'Stop fetching files sent as Google Drive links? The links are then only shown in the ticket.' : 'Fetch files sent as Google Drive links automatically?')) return; await save('cloudFiles', { on: !on }); } }, cloudOn() ? 'Switch off' : 'Switch on'))];
     },
     ai() {
       const a = Object.assign({ enabled: false, model: 'claude-opus-5-5' }, clone(S.ai || {}));
@@ -11195,7 +11246,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-13c';
+const APP_VERSION = '2026-12-14a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
