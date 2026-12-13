@@ -1896,5 +1896,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/'⚠ ' \+ head/.test(cb) && /Try again/.test(cb) && /Copy a request to attach the files/.test(cb) && /navigator\.clipboard\.writeText\(CLOUD_ASK_AR\)/.test(cb) && !/emit\('msg\.out'|portalCall\(\{ action: 'reply/.test(cb), 'a file that needs permission: warning, Try again, a request the agent copies – never sent automatically');
   ok(/ثروة لايف للتأمين/.test(load(app, ['CLOUD_ASK_AR']).CLOUD_ASK_AR) && !/ساروا/.test(load(app, ['CLOUD_ASK_AR']).CLOUD_ASK_AR), 'the request carries the company name ثروة لايف للتأمين');
   ok(/case 'att\.cloud':/.test(app) && /save\('cloudFiles', \{ on: !on \}\)/.test(app), 'the result shows in the ticket and the switch is in Admin › General');
+  ok(/t\.msgs\.map\(m => \(m\.atts \? m\.atts\.length : 0\) \+ \(m\.cloud \? '~' \+ m\.cloud\.at : ''\)\)/.test(app), 'an open ticket redraws when files are added to an email (no reload needed)');
+  ok(/a\.via === 'forwarded' \? ' · forwarded' : a\.via \? ' · ' \+ a\.via : ''/.test(app), 'a file from a Drive link says so (not "forwarded")');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

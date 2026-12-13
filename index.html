@@ -2686,7 +2686,7 @@ function attChip(a) {
   if (isImg) fileUrl(a.path).then(u => th.replaceChildren(el('img', { src: u, alt: a.name, loading: 'lazy' }))).catch(() => { });
   const save = el('a', { class: 'btn sm', href: '#', onclick: async e => { e.preventDefault(); try { const u = await fileUrl(a.path); const x = el('a', { href: u, download: a.name }); document.body.append(x); x.click(); x.remove(); } catch { toast('File not available yet'); } } }, 'Save');
   return el('div', { class: 'att' }, th, el('div', { class: 'nm', dir: 'auto' }, a.name),
-    el('div', { class: 'small muted', style: 'padding:0 7px 4px' }, fmtSize(a.size || 0), a.cls === 'unreadable' ? ' · open in Outlook/Word' : '', a.via ? ' · forwarded' : '', a.inline && a.cls === 'readable' ? ' · in email body' : ''),
+    el('div', { class: 'small muted', style: 'padding:0 7px 4px' }, fmtSize(a.size || 0), a.cls === 'unreadable' ? ' · open in Outlook/Word' : '', a.via === 'forwarded' ? ' · forwarded' : a.via ? ' · ' + a.via : '', a.inline && a.cls === 'readable' ? ' · in email body' : ''),
     picOcrLine(a),
     el('div', { class: 'ac' }, el('button', { class: 'btn sm', type: 'button', onclick: open }, 'Open'), save),
     isImg ? el('div', { class: 'ac', style: 'gap:4px' },
@@ -4491,7 +4491,8 @@ function ticketView(r) {
   let sideDirty = false, threadSig = '';
   side.addEventListener('input', () => { sideDirty = true; }); side.addEventListener('change', e => { if (!e.target.closest('.tags')) sideDirty = true; });
   side.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { sideDirty = false; }, 0); });
-  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => m.state || '').join('') + '|' + t.mergedFrom.join(',') + '|' + t.mergedFrom.map(n => (DB.tickets.get(n) || { msgs: [] }).msgs.length).join(',');
+  // 14 Dec 2026: also when files are added to an email (Google Drive links, Outlook PC recovery, Retry) – the open ticket showed them only after a reload
+  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => m.state || '').join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + t.mergedFrom.join(',') + '|' + t.mergedFrom.map(n => (DB.tickets.get(n) || { msgs: [] }).msgs.length).join(',');
   const drawThreadIfChanged = () => { const s = sigOf(DB.tickets.get(no)); if (s !== threadSig) { threadSig = s; drawThread(); } };
   drawTop(); drawThreadIfChanged(); drawEditor(); drawSide();
   const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawMccCount(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); if (!sideDirty && !side.contains(document.activeElement)) drawSide(); }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
@@ -11246,7 +11247,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-14a';
+const APP_VERSION = '2026-12-14b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
