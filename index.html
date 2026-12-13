@@ -6367,12 +6367,17 @@ async function portalJobAction(btn, action, id) {
 // problem, or a Pending portal request has no ticket. Replies waiting are counted (they go out by themselves when it is back).
 // the Outlook PC as its bridge loop reports it (27 Nov 2026): the waiting-replies banner says WHY and what to do
 var MAIL_HEALTH = null;
+// the mail PC reports that its Windows user can no longer open the Chronic mailbox (mail-web.mjs exit 5): no email comes in or goes out
+const mailAccessLost = () => !!MAIL_HEALTH && !MAIL_HEALTH.stale && /^mailbox_access/.test(String(MAIL_HEALTH.web || ''));
 function mailReason() {
   const m = MAIL_HEALTH, pc = (m && m.pc) || 'the Chronic PC';
   if (!m) return 'check that Outlook is open and connected on the Chronic PC';
   if (m.stale) return 'the mail PC (' + pc + ') has not reported for ' + m.ageMin + ' min – it may be off, asleep or signed out';
   // 8 Dec 2026: replies sent through the mail server itself – Outlook is not involved, so there is nothing to answer at the PC
-  if (m.send === 'web') return m.state === 'run_stuck' ? 'the mail link on ' + pc + ' is busy for ' + Math.round((m.run_secs || 0) / 60) + ' min – it goes on by itself' : 'the mail link on ' + pc + ' reports OK (through the mail server, no Outlook) – the replies should go out in a moment';
+  // 13 Dec 2026: the mail PC's Windows user lost its access to the Chronic mailbox (Full Access removed on the mail server, 22:22).
+  // The banner said "reports OK – should go out in a moment" for 40 min. Now the real cause and what to do are shown.
+  if (mailAccessLost()) return m.detail || ('the mail PC (' + pc + ') can no longer open the Chronic@sarwa.life mailbox – ask the mailbox admin to give its Windows user Full Access and Send As again');
+  if (m.send === 'web') return m.state === 'run_stuck' ? 'the mail link on ' + pc + ' has a problem for ' + Math.round((m.run_secs || 0) / 60) + ' min – ' + (m.web || m.detail || 'see log.txt on that PC') : 'the mail link on ' + pc + ' reports it is working (through the mail server, no Outlook), but these replies have not gone out yet – if this stays more than a few minutes, check log.txt on ' + pc;
   if (m.state === 'security_prompt') return 'Outlook on ' + pc + ' is showing a security question ("A program is trying to access email address information") – someone at that PC must answer it; replies go out by themselves after that. Cause: ' + (m.av || 'the antivirus is out of date') + ' (IT)';
   if (m.state === 'outlook_closed') return 'Outlook is closed on ' + pc + ' – open Outlook; replies go out by themselves';
   if (m.state === 'not_responding') return 'Outlook is not responding on ' + pc + ' – wait a minute or restart Outlook';
@@ -7655,13 +7660,15 @@ async function outboxWatch() {
   const undone = viewTickets('portalundone');   // answered here with a decision, still open on the portal (7 Dec 2026)
   let waDown = ''; try { waDown = waDownNote(await waStatus()); } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026)
   const held = mailHeld();   // emails the antivirus of the mail PC did not let out (8 Dec 2026)
+  const noMbx = mailAccessLost();   // the mail PC cannot open the Chronic mailbox: shown at once, not after 5 minutes (13 Dec 2026)
   let box = document.getElementById('outboxAlert');
-  if (!stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !held.length) { if (box) box.remove(); return; }
+  if (!noMbx && !stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !held.length) { if (box) box.remove(); return; }
   if (!box) { box = el('div', { id: 'outboxAlert', class: 'banner', role: 'alert', style: 'margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap' }); const v = document.querySelector('.view'); if (v) v.before(box); }
   box.replaceChildren(
+    noMbx ? el('span', { style: 'color:var(--bad)' }, '⛔ ', el('b', {}, 'No emails in or out: the mail PC has lost access to the Chronic mailbox'), ' – ' + mailReason() + (stuck.length ? ' (' + stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting: ' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')' : '')) : null,
     waDown ? el('a', { href: '#/psp', style: 'font-weight:600' }, '⚠ ' + waDown) : null,
     held.length ? el('a', { href: '#', style: 'font-weight:600', onclick: e => { e.preventDefault(); heldDialog(); } }, '⚠ ' + held.length + ' email(s) held back by the antivirus of the mail PC – no ticket was made; open to see which') : null,
-    stuck.length ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the mail PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
+    stuck.length && !noMbx ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the mail PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
     failed.length ? el('a', { href: '#/tickets?view=notsent&expect=' + failed.length, style: 'font-weight:600' }, '✕ ' + failed.length + ' repl' + (failed.length > 1 ? 'ies' : 'y') + ' not sent – open the ticket › Try again') : null,
     missed.length ? el('a', { href: '#/tickets?view=recipmiss&expect=' + missed.length, style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
     undone.length ? el('a', { href: '#/tickets?view=portalundone&expect=' + undone.length, style: 'font-weight:600' }, '⚠ Portal: ' + undone.length + ' ticket(s) answered here with a decision, but still open on the portal – open › Post the decision') : null,
@@ -11427,7 +11434,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-14c';
+const APP_VERSION = '2026-12-14d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
