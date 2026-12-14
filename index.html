@@ -461,6 +461,15 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-code{font-weight:700;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;white-space:nowrap}
 .pspx-main{font-weight:600;color:var(--text)}
 .pspx-sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+.chr-grid{display:grid;grid-template-columns:minmax(240px,310px) 1fr;gap:12px;align-items:start}
+.chr-tree{position:sticky;top:8px;max-height:calc(100vh - 140px);overflow:auto;border:1px solid var(--border);border-radius:10px;padding:8px;background:var(--surface)}
+.chr-node{display:flex;align-items:center;gap:2px;border-radius:6px;min-height:28px}.chr-node:hover{background:var(--surface-2)}.chr-node.on{background:var(--surface-2);box-shadow:inset 3px 0 0 var(--accent,#2f6fdb)}
+.chr-tog{width:20px;flex:none;border:0;background:none;color:var(--muted);cursor:pointer;font:inherit;padding:0}
+.chr-lbl{flex:1;min-width:0;text-align:start;border:0;background:none;font:inherit;font-size:12.5px;color:var(--text);cursor:pointer;padding:4px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chr-n{flex:none;font-size:11px;color:var(--muted);padding-inline-end:4px;font-variant-numeric:tabular-nums}
+.chr-act{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin-top:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);z-index:2}
+.chr .pspx-t tr.sel td{background:var(--surface-2)}
+@media (max-width:900px){.chr-grid{grid-template-columns:1fr}.chr-tree{position:static;max-height:40vh}}
 .pspx-mono{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
 .pspx-clamp{max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (min-width:1600px){.pspx-clamp{max-width:380px}}
@@ -9062,9 +9071,9 @@ const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' +
 
 function dlvView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
-  const tabs = [['board', '🗂 Cases'], ['calls', '☎ To contact'], ['providers', '🏥 Providers'], ['reasons', '✖ Not needed']];
+  const tabs = [['board', '🗂 Cases'], ['all', '📋 All chronic'], ['calls', '☎ To contact'], ['providers', '🏥 Providers'], ['reasons', '✖ Not needed']];
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : 'board'; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
-  let q = '', group = r.params.get('g') || 'all', prov = '', mine = false;
+  let q = '', group = r.params.get('g') || 'all', prov = '', mine = false, chr = null;
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), reqBox = el('div');
   const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider…', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
@@ -9073,6 +9082,8 @@ function dlvView(r) {
     problem: ['Problems', c => DLV_ST[c.stage][2] === 'problem'], way: ['On the way', c => DLV_ST[c.stage][2] === 'way'], done: ['Delivered', c => !!dlvFirst(c, 'delivered')], notneeded: ['Not needed', c => c.decision === 'not_needed'],
     renew: ['Renewal due', c => (c.renewals || []).length > 0], closed: ['Closed / cancelled', c => DLV_ST[c.stage][2] === 'closed'] };
   function draw() {
+    const tabSeg = () => el('div', { class: 'pspx-seg', role: 'tablist', style: 'margin:4px 0 8px' }, tabs.map(([k, l]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l)));
+    if (tab === 'all') { if (!chr) chr = chrView(() => month, () => load()); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
     const all = DLV.cases; const L = all.filter(c => match(c) && (!prov || pspProvKey(c.provider) === prov) && (!mine || c.agent === me()));
     const n = k => all.filter(GROUPS[k][1]).length; const rated = all.filter(c => c.rating); const avg = dlvAvg(rated.map(c => +c.rating));
     const agreedN = all.filter(c => c.decision === 'agreed').length, decided = all.filter(c => c.decision).length;
@@ -9131,6 +9142,206 @@ function dlvView(r) {
       el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), reqBox, body);
   load();
   return { el: root, update: () => { } };   // the app's page shape (render() puts .el on the screen)
+}
+/* ---- Chronic Delivery v3, A-2 (16 Dec 2026): 📋 All chronic ----
+   Every member of the newest GlobeMed file (chronic_member, rebuilt after the nightly sync), by Risk Carrier → Policy holder →
+   Contract, with search, filters and pages of 50 read from the server. Tick members or "select all that match" (at most one
+   cycle run, 3,000); "Check & create cases" puts exactly that selection through the New-cycle check (limits, coverage,
+   dispensed, mobile, opt-out) – nothing is made before the confirmation there, and nothing is sent from this tab.
+   Mobiles are masked; "📞" opens one member's full number with a reason (logged). "🚫" puts a member on the opt-out list. */
+const CHR_PAGE = 50, CHR_EXPORT_MAX = 5000;
+const CHR_SEL = {
+  mobile: [['', 'Any mobile'], ['yes', 'Has a mobile'], ['no', 'No mobile']],
+  items: [['', 'Any items'], ['ready', 'Items ready this month'], ['dispensed', 'All dispensed this month']],
+  cycle: [['', 'In the cycle or not'], ['out', 'Not in this month’s cycle'], ['in', 'Already in the cycle']],
+  optout: [['', 'Contact or not'], ['no', 'May be contacted'], ['yes', 'Asked not to be contacted']] };
+const CHR_OPTOUT_REASONS = { member_asked: 'The member asked not to be contacted', wrong_number: 'Wrong number', deceased: 'Deceased', complaint: 'Complaint', other: 'Other' };
+const CHR_CHANNELS = { call: 'Call', whatsapp: 'WhatsApp', page: 'Member page', email: 'Email', ticket: 'Ticket', other: 'Other' };
+const CHR_MOB_SRC = { icare: 'i-CARE', psp: 'PSP register', file: 'GlobeMed file' };
+// the tree from chronic_tree rows [carrier, carrier name, holder, contract, members, with mobile, ready, in cycle, opted out] (pure; tested)
+function chrTree(rows) {
+  const C = new Map(); const add = (x, n, mob, rdy, inc, oo) => { x.n += n; x.mob += mob; x.rdy += rdy; x.inc += inc; x.oo += oo; };
+  for (const [rc, rn, h, c, n, mob, rdy, inc, oo] of rows || []) {
+    let a = C.get(rc); if (!a) C.set(rc, a = { id: rc, name: rn || rc || 'No Risk Carrier', n: 0, mob: 0, rdy: 0, inc: 0, oo: 0, holders: new Map() });
+    let b = a.holders.get(h); if (!b) a.holders.set(h, b = { name: h, n: 0, mob: 0, rdy: 0, inc: 0, oo: 0, contracts: [] });
+    b.contracts.push({ id: c, n: +n || 0, mob: +mob || 0, rdy: +rdy || 0, inc: +inc || 0, oo: +oo || 0 });
+    add(a, +n || 0, +mob || 0, +rdy || 0, +inc || 0, +oo || 0); add(b, +n || 0, +mob || 0, +rdy || 0, +inc || 0, +oo || 0);
+  }
+  return [...C.values()].sort((x, y) => y.n - x.n || String(x.name).localeCompare(String(y.name)))
+    .map(a => ({ ...a, holders: [...a.holders.values()].sort((x, y) => y.n - x.n || String(x.name).localeCompare(String(y.name))).map(b => ({ ...b, contracts: b.contracts.sort((x, y) => y.n - x.n) })) }));
+}
+// the filter the server gets: empty values left out (pure; tested)
+function chrFilter(s) {
+  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'items', 'cycle', 'optout']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
+  return f;
+}
+// a short line for the run record and the check dialog (pure; tested)
+function chrFilterLabel(f, carrierName) {
+  const p = []; if (f.carrier) p.push(carrierName || 'Carrier ' + f.carrier); if (f.holder) p.push(f.holder); if (f.contract) p.push('contract ' + f.contract);
+  if (f.q) p.push('“' + f.q + '”'); if (f.provider) p.push('provider ' + f.provider); if (f.medicine) p.push('medicine ' + f.medicine);
+  for (const k of ['mobile', 'items', 'cycle', 'optout']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
+  return p.length ? p.join(' › ') : 'all members';
+}
+// a member's medicines this month as short lines (pure; tested)
+function chrMeds(r) {
+  return (r.meds || []).map(x => { const s = String(x.s || ''); const k = /totally/i.test(s) ? 'dispensed' : /partial/i.test(s) ? 'partial' : 'available';
+    return { medicine: x.m || '', state: k, qty: x.q ?? null, qty_type: x.t || '', cov_end: x.e || null }; });
+}
+async function chrRpc(fn, args) { const { data, error } = await SB.rpc(fn, args); if (error) throw new Error(error.message); return data; }
+
+function chrMobileDialog(r) {
+  const why = el('input', { type: 'text', placeholder: 'Why you need the number (for example: calling about this month’s delivery)', style: 'width:100%;box-sizing:border-box', maxlength: 200 });
+  const out = el('div');
+  openDialog('📞 ' + (r.name || r.member), [el('p', { class: 'small muted', style: 'margin-top:0' }, 'The full number is shown to you once and the opening is logged (who, when, why). At most 60 numbers an hour.'), why, out],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      if (why.value.trim().length < 3) return toast('Write why you need the number');
+      e.target.disabled = true;
+      try { const m = await chrRpc('member_mobile', { p_member: r.member, p_why: why.value.trim() });
+        out.replaceChildren(m ? el('div', { class: 'pspx-pbox ok' }, el('b', { class: 'pspx-mono', style: 'font-size:16px' }, m), el('div', {}, el('a', { href: 'tel:' + m }, 'Call'), ' · from ' + (CHR_MOB_SRC[r.mobile_src] || 'the records')))
+          : el('div', { class: 'pspx-pbox warn' }, 'No valid mobile for this member.')); }
+      catch (x) { e.target.disabled = false; toast(x.message); }
+    } }, 'Show the number')], 'min(460px, calc(100vw - 24px))');
+}
+function chrOptoutDialog(r, done) {
+  const rs = el('select', {}, Object.entries(CHR_OPTOUT_REASONS).map(([k, v]) => opt(k, v, 'member_asked')));
+  const ch = el('select', {}, Object.entries(CHR_CHANNELS).map(([k, v]) => opt(k, v, 'call')));
+  const note = el('input', { type: 'text', placeholder: 'Note (optional)', maxlength: 500, style: 'width:100%;box-sizing:border-box' });
+  openDialog('🚫 Do not contact · ' + (r.name || r.member), [el('p', { class: 'small', style: 'margin-top:0' }, 'The member is left out of every cycle and no offer is queued or sent to them. Only a Supervisor / Senior / Admin can take them off the list (with a note).'),
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('label', {}, 'Why ', rs), el('label', {}, 'How we heard ', ch)), el('div', { style: 'margin-top:8px' }, note)],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      e.target.disabled = true;
+      try { await chrRpc('dlv_optout_add', { p_member: r.member, p_reason: rs.value, p_channel: ch.value, p_note: note.value }); closeDialog(); toast('On the opt-out list – not contacted'); done && done(); }
+      catch (x) { e.target.disabled = false; toast(x.message); }
+    } }, 'Add to the opt-out list')], 'min(520px, calc(100vw - 24px))');
+}
+async function chrOptoutList(box, refresh) {
+  box.replaceChildren(el('p', { class: 'muted small' }, 'Loading…'));
+  const { data, error } = await SB.from('dlv_optout').select('*').order('added_at', { ascending: false }).limit(1000);
+  if (error) return box.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the opt-out list: ' + error.message));
+  const act = data.filter(x => !x.removed_at), old = data.filter(x => x.removed_at);
+  const rm = x => async e => {
+    const n = prompt('Why may ' + x.member + ' be contacted again? (required)'); if (!n || n.trim().length < 3) return;
+    e.target.disabled = true; try { await chrRpc('dlv_optout_remove', { p_id: x.id, p_note: n.trim() }); toast('Taken off the list'); chrOptoutList(box, refresh); refresh && refresh(); } catch (y) { e.target.disabled = false; toast(y.message); }
+  };
+  box.replaceChildren(el('div', { class: 'pspx-pbox info' }, act.length + ' member(s) asked not to be contacted. They are left out of every cycle; the server checks the list again before each offer is queued and before it is sent.'),
+    pspT(['Card', 'Why', 'How', 'Note', 'Added', ''], act.map(x => el('tr', {}, el('td', { class: 'pspx-mono' }, x.member), el('td', {}, CHR_OPTOUT_REASONS[x.reason] || x.reason), el('td', {}, CHR_CHANNELS[x.channel] || x.channel),
+      el('td', { dir: 'auto' }, x.note || ''), el('td', { class: 'small' }, fmtDate(x.added_at) + ' · ' + (x.added_by_name || '')),
+      el('td', {}, isMgr() ? el('button', { class: 'btn sm', type: 'button', onclick: rm(x) }, 'Remove') : null))), 'Nobody is on the list.'),
+    old.length ? el('details', {}, el('summary', { class: 'small' }, old.length + ' taken off the list'), pspT(['Card', 'Why', 'Added', 'Taken off'], old.map(x => el('tr', {}, el('td', { class: 'pspx-mono' }, x.member),
+      el('td', {}, CHR_OPTOUT_REASONS[x.reason] || x.reason), el('td', { class: 'small' }, fmtDate(x.added_at) + ' · ' + (x.added_by_name || '')),
+      el('td', { class: 'small', dir: 'auto' }, fmtDate(x.removed_at) + ' · ' + (x.removed_by_name || '') + (x.remove_note ? ' – ' + x.remove_note : '')))), '')) : null);
+}
+
+// the tab: built once per page, keeps its state while the page redraws
+function chrView(getMonth, onCases) {
+  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', page: 0, mode: 'members' };
+  const T = { data: null, tree: [], open: new Set(), q: '', month: '' };
+  let ticked = new Set(), res = null, seq = 0, timer = 0;
+  const root = el('div', { class: 'chr' }), treeBox = el('div', { class: 'chr-tree' }), main = el('div', { class: 'chr-main' }), listBox = el('div'), actBox = el('div', { class: 'chr-act' });
+  const cyc = () => getMonth() + '-01';
+  const carrierName = id => (T.tree.find(a => a.id === id) || {}).name || '';
+  const inp = (k, ph, w) => el('input', { type: 'search', value: S[k], placeholder: ph, style: 'min-width:' + (w || 160) + 'px', oninput: e => { S[k] = e.target.value; S.page = 0; soon(); } });
+  const sel = k => el('select', { onchange: e => { S[k] = e.target.value; S.page = 0; load(); } }, CHR_SEL[k].map(([v, l]) => opt(v, l, S[k])));
+  const soon = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
+  const pick = (carrier, holder, contract) => { S.carrier = carrier; S.holder = holder; S.contract = contract; S.page = 0; S.mode = 'members'; draw(); drawTree(); load(); };
+  const cnt = x => el('span', { class: 'chr-n', title: x.n + ' member(s) · ' + x.mob + ' with a mobile · ' + x.rdy + ' with items ready · ' + x.inc + ' already in the cycle' + (x.oo ? ' · ' + x.oo + ' opted out' : '') }, x.n.toLocaleString() + (x.inc ? ' · ' + x.inc + '✓' : ''));
+  function drawTree() {
+    const q = T.q.trim().toLowerCase(); const hit = s => !q || String(s || '').toLowerCase().includes(q);
+    const node = (label, x, on, click, depth, toggle, isOpen) => el('div', { class: 'chr-node' + (on ? ' on' : ''), style: 'padding-inline-start:' + (6 + depth * 14) + 'px' },
+      toggle ? el('button', { class: 'chr-tog', type: 'button', 'aria-label': isOpen ? 'Close' : 'Open', onclick: toggle }, isOpen ? '▾' : '▸') : el('span', { class: 'chr-tog' }),
+      el('button', { class: 'chr-lbl', type: 'button', dir: 'auto', title: label, onclick: click }, label), cnt(x));
+    const all = T.tree.reduce((s, a) => ({ n: s.n + a.n, mob: s.mob + a.mob, rdy: s.rdy + a.rdy, inc: s.inc + a.inc, oo: s.oo + a.oo }), { n: 0, mob: 0, rdy: 0, inc: 0, oo: 0 });
+    const kids = [node('All members', all, !S.carrier && !S.holder && !S.contract, () => pick('', '', ''), 0)];
+    for (const a of T.tree) {
+      const hs = a.holders.filter(b => hit(b.name) || hit(a.name) || b.contracts.some(c => hit(c.id))); if (!hs.length) continue;
+      const ka = 'c:' + a.id, oa = T.open.has(ka) || !!q;
+      kids.push(node(a.name, a, S.carrier === a.id && !S.holder && !S.contract, () => { T.open.add(ka); pick(a.id, '', ''); }, 0, () => { T.open.has(ka) ? T.open.delete(ka) : T.open.add(ka); drawTree(); }, oa));
+      if (!oa) continue;
+      for (const b of hs.slice(0, q ? 200 : 400)) {
+        const kb = 'h:' + a.id + '|' + b.name, ob = T.open.has(kb);
+        kids.push(node(b.name || '—', b, S.carrier === a.id && S.holder === b.name && !S.contract, () => pick(a.id, b.name, ''), 1, b.contracts.length > 1 ? () => { T.open.has(kb) ? T.open.delete(kb) : T.open.add(kb); drawTree(); } : null, ob));
+        if (ob) for (const c of b.contracts) kids.push(node('Contract ' + c.id, c, S.contract === c.id, () => pick(a.id, b.name, c.id), 2));
+      }
+      if (hs.length > (q ? 200 : 400)) kids.push(el('div', { class: 'small muted', style: 'padding:4px 20px' }, (hs.length - (q ? 200 : 400)) + ' more – search to find them'));
+    }
+    treeBox.replaceChildren(el('input', { type: 'search', placeholder: 'Find a carrier, holder or contract…', value: T.q, style: 'width:100%;box-sizing:border-box;margin-bottom:6px', oninput: e => { T.q = e.target.value; drawTree(); } }),
+      T.data ? el('div', { class: 'small muted', style: 'margin:0 0 6px' }, 'GlobeMed file of ' + (T.data.month ? dmyMonth(T.data.month) : '—') + (T.data.refreshed ? ' · updated ' + fmtDate(T.data.refreshed) : '') + ' · ✓ = in ' + dmyMonth(getMonth())) : null,
+      el('div', { class: 'chr-nodes' }, kids));
+  }
+  async function loadTree() {
+    T.month = getMonth();
+    try { T.data = await chrRpc('chronic_tree', { p_cycle: cyc() }); T.tree = chrTree(T.data.rows); drawTree(); }
+    catch (x) { treeBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the tree: ' + x.message)); }
+  }
+  async function load() {
+    const my = ++seq; listBox.replaceChildren(el('p', { class: 'muted small' }, 'Loading…'));
+    try { const d = await chrRpc('chronic_browse', { f: chrFilter(S), p_cycle: cyc(), p_offset: S.page * CHR_PAGE, p_limit: CHR_PAGE }); if (my !== seq) return; res = d; drawList(); }
+    catch (x) { if (my === seq) listBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the members: ' + x.message)); }
+  }
+  const stageOf = r => r.optout ? el('span', { class: 'pill p-over' }, '🚫 Do not contact') : r.stage ? el('span', { class: 'pill ' + ((DLV_ST[r.stage] || [])[1] || 'p-muted') }, (DLV_ST[r.stage] || [r.stage])[0]) : el('span', { class: 'muted small' }, '—');
+  function drawList() {
+    if (!res) return; const rows = res.rows || [], total = +res.total || 0, pages = Math.max(1, Math.ceil(total / CHR_PAGE));
+    const allOn = rows.length && rows.every(r => ticked.has(r.member));
+    const head = el('input', { type: 'checkbox', 'aria-label': 'Tick this page', checked: allOn, onchange: e => { for (const r of rows) e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawList(); } });
+    listBox.replaceChildren(
+      pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract', 'Medicines this month', 'Mobile', dmyMonth(getMonth()), ''], rows.map(r => el('tr', { class: ticked.has(r.member) ? 'sel' : '' },
+        el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · '))),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-sub pspx-clamp', title: r.carrier || '' }, r.carrier || '—'), el('div', { class: 'pspx-clamp', title: r.holder || '' }, r.holder || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.contract || ''),
+          r.contract_expiry ? el('div', { class: 'pspx-sub' + (r.contract_expiry < cyc() ? ' bad' : '') }, 'contract ends ' + dmy(r.contract_expiry)) : null),
+        el('td', { dir: 'auto' }, chrMeds(r).slice(0, 4).map(i => el('div', { class: 'pspx-sub pspx-clamp', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : ''))),
+          (r.meds || []).length > 4 ? el('div', { class: 'pspx-sub muted' }, '+' + ((r.meds || []).length - 4) + ' more') : null, el('div', { class: 'pspx-sub' }, (r.provider || ''))),
+        el('td', {}, r.has_mobile ? [el('div', { class: 'pspx-mono' }, r.mobile), el('div', { class: 'pspx-sub' }, CHR_MOB_SRC[r.mobile_src] || ''), el('button', { class: 'btn ghost sm', type: 'button', title: 'Show the full number (logged)', onclick: () => chrMobileDialog(r) }, '📞')]
+          : el('span', { class: 'pspx-flag warn' }, 'No mobile')),
+        el('td', {}, stageOf(r)),
+        el('td', {}, r.optout ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'The member asked not to be contacted', onclick: () => chrOptoutDialog(r, () => { load(); loadTree(); }) }, '🚫')))),
+        total ? '' : 'No member matches.'),
+      el('div', { class: 'row', style: 'gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:6px' },
+        el('span', { class: 'small muted' }, total ? (S.page * CHR_PAGE + 1).toLocaleString() + '–' + Math.min(total, (S.page + 1) * CHR_PAGE).toLocaleString() + ' of ' + total.toLocaleString() + ' member(s)' : ''),
+        el('span', { class: 'row', style: 'gap:4px' }, el('button', { class: 'btn sm', type: 'button', disabled: S.page <= 0, onclick: () => { S.page--; load(); } }, '‹ Previous'),
+          el('span', { class: 'small' }, 'Page ' + (S.page + 1) + ' of ' + pages), el('button', { class: 'btn sm', type: 'button', disabled: S.page + 1 >= pages, onclick: () => { S.page++; load(); } }, 'Next ›'))));
+    drawAct();
+  }
+  function drawAct() {
+    const total = res ? +res.total || 0 : 0, f = chrFilter(S), label = chrFilterLabel(f, carrierName(S.carrier));
+    actBox.replaceChildren(
+      el('span', { class: 'small' }, el('b', {}, ticked.size.toLocaleString()), ' ticked'),
+      total ? el('button', { class: 'btn sm', type: 'button', title: 'Tick every member that matches (' + label + ')', onclick: async e => {
+        e.target.disabled = true;
+        try { const d = await chrRpc('chronic_ids', { f, p_cycle: cyc(), p_max: DLV_RUN_MAX }); for (const id of d.ids || []) ticked.add(id);
+          if (+d.total > (d.ids || []).length) toast((d.ids || []).length.toLocaleString() + ' of ' + (+d.total).toLocaleString() + ' ticked – one cycle run takes at most ' + DLV_RUN_MAX.toLocaleString() + '; narrow the selection'); drawList(); }
+        catch (x) { e.target.disabled = false; toast(x.message); }
+      } }, 'Tick all ' + Math.min(total, DLV_RUN_MAX).toLocaleString() + ' that match') : null,
+      ticked.size ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { ticked = new Set(); drawList(); } }, 'Clear') : null,
+      el('span', { style: 'flex:1' }),
+      total ? el('button', { class: 'btn sm', type: 'button', title: 'Every matching member (up to ' + CHR_EXPORT_MAX.toLocaleString() + '), masked mobiles', onclick: e => chrExport(e, f, label) }, '⬇ Excel') : null,
+      isMgr() ? el('button', { class: 'btn primary', type: 'button', disabled: !ticked.size || ticked.size > DLV_RUN_MAX, title: 'The New-cycle check: limits, coverage, dispensed, mobile, opt-out – nothing is made before you confirm',
+        onclick: () => dlvCycleDialog(getMonth(), () => { ticked = new Set(); load(); loadTree(); onCases && onCases(); }, { cards: [...ticked], label: ticked.size + ' ticked · ' + label, filter: f }) }, '✅ Check & create cases (' + ticked.size.toLocaleString() + ')')
+        : el('span', { class: 'small muted' }, 'A Supervisor / Senior / Admin creates the cases'));
+  }
+  async function chrExport(e, f, label) {
+    e.target.disabled = true; const rows = [];
+    try {
+      for (let off = 0; off < CHR_EXPORT_MAX; off += 200) { const d = await chrRpc('chronic_browse', { f, p_cycle: cyc(), p_offset: off, p_limit: 200 }); rows.push(...(d.rows || [])); if ((d.rows || []).length < 200) break; }
+      await xlsxDownload('All-chronic-' + getMonth(), [{ name: 'Members', rows: rows.map(r => ({ 'Card': r.member, 'Member': r.name || '', 'Relation': r.relation || '', 'Age': r.age ?? '', 'Risk carrier': r.carrier || '', 'Policy holder': r.holder || '',
+        'Contract': r.contract || '', 'Contract ends': r.contract_expiry ? new Date(r.contract_expiry) : '', 'Provider': r.provider || '', 'Ready': r.ready, 'Partially dispensed': r.partial, 'Dispensed': r.dispensed,
+        'Medicines': chrMeds(r).map(i => i.medicine + ' (' + DLV_ITEM[i.state][1] + ')').join(' | '), 'Mobile (masked)': r.mobile || '', 'Mobile from': CHR_MOB_SRC[r.mobile_src] || '',
+        ['In ' + getMonth()]: r.stage ? (DLV_ST[r.stage] || [r.stage])[0] : '', 'Do not contact': r.optout ? 'yes' : '' })) }, { name: 'Selection', rows: [{ 'Selection': label, 'Members': rows.length, 'Made': new Date() }] }]);
+    } catch (x) { toast(x.message); }
+    e.target.disabled = false;
+  }
+  function draw() {
+    if (T.month !== getMonth()) { T.month = getMonth(); loadTree(); load(); }
+    const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => el('button', { type: 'button', class: S.mode === k ? 'on' : '', onclick: () => { S.mode = k; draw(); } }, l)));
+    if (S.mode === 'optout') { const box = el('div'); main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg), box); chrOptoutList(box, () => { load(); loadTree(); }); root.replaceChildren(main); return; }
+    main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg, inp('q', 'Name, card, contract, holder…', 220), inp('medicine', 'Medicine', 140), inp('provider', 'Provider', 130), sel('items'), sel('mobile'), sel('cycle'), sel('optout'),
+      (S.carrier || S.holder || S.contract) ? el('span', { class: 'chip', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), ' ', el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Clear', onclick: () => pick('', '', '') }, '✕')) : null),
+      listBox, actBox);
+    root.replaceChildren(el('div', { class: 'chr-grid' }, treeBox, main));
+    drawList();
+  }
+  T.month = getMonth(); loadTree(); load();
+  return { el: root, draw };
 }
 const dmyMonth = month => new Date(month + '-01T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 function dlvTable(list, empty) {
@@ -9280,15 +9491,15 @@ async function dlvCycleLoad(C, by, values) {
 const DLV_BY = { contract: ['Contract', 'Contract number(s) – one per line or separated by commas'], holder: ['Policy holder', 'Part of the policy holder name'], cards: ['Member cards', 'Card number(s) – one per line or separated by commas'],
   provider: ['Provider', 'Part of the provider name'], medicine: ['Medicine', 'Part of the medicine name'] };
 // New cycle: select → check → preview (three lists) → one confirmation creates the cases; nothing is sent
-function dlvCycleDialog(month0, done) {
+function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } – a selection from 📋 All chronic
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin starts a cycle');
-  let by = 'contract', C = month0, res = null, tab = 'go', busy = false;
+  let by = pre ? 'cards' : 'contract', C = month0, res = null, tab = 'go', busy = false;
   const mIn = el('input', { type: 'month', value: C, onchange: () => { C = mIn.value || month0; res = null; draw(); } });
   const txt = el('textarea', { rows: 2, style: 'width:100%;box-sizing:border-box', placeholder: DLV_BY[by][1] });
   const out = el('div'), foot = el('div', { class: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' });
   const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Select by' });
   const segDraw = () => seg.replaceChildren(...Object.entries(DLV_BY).map(([k, [l]]) => el('button', { type: 'button', class: k === by ? 'on' : '', onclick: () => { by = k; txt.placeholder = DLV_BY[k][1]; segDraw(); } }, l)));
-  segDraw();
+  segDraw(); if (pre) txt.value = (pre.cards || []).join('\n');
   const lst = b => res ? res.R.filter(r => r.e.bucket === b) : [];
   const chips = r => [...r.e.items.map(i => el('div', { class: 'pspx-sub pspx-clamp', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : '') + (i.ends_soon ? ' ⚠ ends ' + dmy(i.cov_end) : ''))),
     ...r.e.later.map(i => el('div', { class: 'pspx-sub pspx-clamp muted', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + ' – ' + DLV_ITEM[i.state][1] + (i.state === 'not_due' && i.cov_start ? ' ' + dmy(i.cov_start) : '')))];
@@ -9331,7 +9542,7 @@ function dlvCycleDialog(month0, done) {
   async function confirm(e) {
     const go = lst('go'); if (!go.length || busy) return; busy = true; e.target.disabled = true;
     try {
-      const { data: run, error } = await SB.from('dlv_run').insert({ cycle: res.C + '-01', export_month: res.E, created_by_name: me(), scope: { by: res.by, values: res.values.slice(0, 200) },
+      const { data: run, error } = await SB.from('dlv_run').insert({ cycle: res.C + '-01', export_month: res.E, created_by_name: me(), scope: { by: res.by, values: res.values.slice(0, 200), n: res.values.length, ...(pre ? { from: 'all_chronic', label: pre.label, filter: pre.filter } : {}) },
         counts: { go: go.length, out: lst('out').length, person: lst('person').length, items: go.reduce((s, r) => s + r.e.items.length, 0) },
         excluded: res.R.filter(r => r.e.bucket !== 'go').map(r => ({ member: r.member, bucket: r.e.bucket, reasons: [...r.e.out, ...r.e.person] })) }).select('id').single();
       if (error) throw new Error(error.message);
@@ -9347,8 +9558,9 @@ function dlvCycleDialog(month0, done) {
     } catch (x) { busy = false; e.target.disabled = false; toast('Not created: ' + x.message); }
   }
   draw();
-  openDialog('New delivery cycle', [el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, 'Delivery month ', mIn), el('span', { class: 'small muted' }, 'Select by'), seg),
-    el('div', { style: 'margin-top:8px' }, txt), out], [foot], 'min(1100px, calc(100vw - 24px))');
+  openDialog('New delivery cycle', [el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, 'Delivery month ', mIn), pre ? el('span', { class: 'small', dir: 'auto' }, '📋 From All chronic: ', el('b', {}, pre.label)) : [el('span', { class: 'small muted' }, 'Select by'), seg]),
+    pre ? null : el('div', { style: 'margin-top:8px' }, txt), out], [foot], 'min(1100px, calc(100vw - 24px))');
+  if (pre) check();   // the selection is already made: go straight to the check
 }
 function dlvCheckRows(R) {
   return R.map(r => ({ 'List': { go: 'Will be contacted', out: 'Excluded', person: 'Needs a person' }[r.e.bucket], 'Card': r.member, 'Member': r.m.name || '', 'Policy holder': r.m.holder || '', 'Contract': r.m.contract || '',
@@ -11649,7 +11861,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-15d';
+const APP_VERSION = '2026-12-16a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

@@ -2179,4 +2179,44 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/SB\.rpc\('dlv_mobiles', \{ p_members: part \}\)/.test(ld) && /from\('dlv_optout'\)\.select\('member'\)\.in\('member', part\)\.is\('removed_at', null\)/.test(ld) && /dlvChunks\(\[\.\.\.ids\], 150\)/.test(ld), 'cycle check: file mobiles and opt-outs, 150 members a call (under the 500 limit)');
   ok(ld.indexOf("'PSP register'") < ld.indexOf("'GlobeMed file'") && ld.indexOf("'GlobeMed file'") < ld.indexOf("m.mobileSrc = 'i-CARE'"), 'cycle check: the file number is used only when PSP has none, and i-CARE still wins');
 }
+// ---- 16 Dec 2026: Chronic delivery A-2 – 📋 All chronic: tree, search, filters, pages, select all, check & create, opt-out screen ----
+{
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261216090000_chronic_browse.sql'), 'utf8');
+  const C = load(app, ['CHR_SEL', 'chrTree', 'chrFilter', 'chrFilterLabel', 'chrMeds']);
+  // the tree: carrier → holder → contract, with the counts added up
+  const t = C.chrTree([['10', 'CARRIER A', 'HOLDER X', '501', 5, 4, 3, 1, 0], ['10', 'CARRIER A', 'HOLDER X', '502', 2, 1, 2, 0, 1], ['10', 'CARRIER A', 'HOLDER Y', '503', 9, 9, 0, 2, 0], ['20', 'CARRIER B', 'HOLDER Z', '601', 1, 0, 1, 0, 0], ['', '', 'HOLDER W', '701', 3, 3, 3, 0, 0]]);
+  ok(t.length === 3 && t[0].id === '10' && t[0].n === 16 && t[0].mob === 14 && t[0].inc === 3 && t[0].oo === 1, 'tree: the biggest carrier first, counts added up');
+  ok(t[0].holders[0].name === 'HOLDER Y' && t[0].holders[1].contracts.length === 2 && t[0].holders[1].contracts[0].id === '501' && t[0].holders[1].n === 7, 'tree: holders by size, contracts under their holder');
+  ok(t.find(a => a.id === '').name === 'No Risk Carrier', 'tree: members without a carrier are grouped, not lost');
+  ok(C.chrTree(null).length === 0 && C.chrTree([]).length === 0, 'tree: nothing in → nothing out');
+  // the filter sent to the server
+  ok(JSON.stringify(C.chrFilter({ carrier: '10', holder: '', q: '  ali ', page: 3, mode: 'members', mobile: 'no' })) === '{"carrier":"10","q":"ali","mobile":"no"}', 'filter: empty values and page state left out, text trimmed');
+  ok(C.chrFilterLabel({}) === 'all members' && C.chrFilterLabel({ carrier: '10', contract: '501', items: 'ready' }, 'CARRIER A') === 'CARRIER A › contract 501 › items ready this month', 'filter label for the run record');
+  const md = C.chrMeds({ meds: [{ m: 'A', s: 'Ready for dispense' }, { m: 'B', s: 'Totally dispensed' }, { m: 'C', s: 'Partially dispensed', q: 2, t: 'Box' }] });
+  ok(md.map(x => x.state).join() === 'available,dispensed,partial' && md[2].qty === 2 && C.chrMeds({}).length === 0, 'medicines: GlobeMed status → available / dispensed / partial');
+  // the server functions: read only, as the signed-in person, nobody signed out
+  ok((mig.replace(/--.*$/gm, '').match(/security invoker/g) || []).length === 4 && !/security definer/.test(mig), 'browse functions run as the signed-in person (row rules apply), none as definer');
+  for (const fn of ['chronic_match(jsonb, date)', 'chronic_tree(date)', 'chronic_browse(jsonb, date, int, int)', 'chronic_ids(jsonb, date, int)'])
+    ok(mig.includes('revoke all on function public.' + fn + ' from public, anon;') && mig.includes('grant execute on function public.' + fn + ' to authenticated;'), fn.split('(')[0] + ': not for anon, granted to signed-in users');
+  ok(!/\b(insert|update|delete)\b\s/i.test(mig.replace(/--.*$/gm, '')), 'browse migration writes nothing');
+  ok(!/member_contact/.test(mig.replace(/--.*$/gm, '')) && /'mobile', pg\.mobile_masked/.test(mig), 'browse never reads the restricted mobile table – masked mobile only');
+  ok(/least\(greatest\(coalesce\(p_limit, 50\), 1\), 200\)/.test(mig) && /least\(greatest\(coalesce\(p_max, 3000\), 1\), 3000\)/.test(mig), 'a page is at most 200 rows; select all at most 3,000 (one cycle run)');
+  ok(/public\.like_esc\(btrim\(f->>'q'\)\)/.test(mig) && /replace\(replace\(replace\(coalesce\(t, ''\), '\\', '\\\\'\), '%', '\\%'\), '_', '\\_'\)/.test(mig), 'search text is escaped (% and _ are not wildcards)');
+  ok(/m\.member in \(select l\.member from member_meds l/.test(mig), 'medicine filter: one pass over this month’s lines (not one check per member)');
+  // the page
+  const dv = grab(app, 'dlvView'), cv = grab(app, 'chrView'), cd = grab(app, 'dlvCycleDialog');
+  ok(/\['all', '📋 All chronic'\]/.test(dv) && /chrView\(\(\) => month, \(\) => load\(\)\)/.test(dv), 'delivery page has the 📋 All chronic tab');
+  ok(/chrRpc\('chronic_tree'/.test(cv) && /chrRpc\('chronic_browse'/.test(cv) && /chrRpc\('chronic_ids', \{ f, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)/.test(cv), 'the tab reads the tree, the pages and select-all from the server');
+  ok(/my !== seq/.test(cv), 'an older answer never overwrites a newer search');
+  ok(/isMgr\(\) \? el\('button'/.test(cv) && /dlvCycleDialog\(getMonth\(\), /.test(cv) && /ticked\.size > DLV_RUN_MAX/.test(cv), 'only a Supervisor / Senior / Admin creates cases, through the New-cycle check, at most one run');
+  ok(/function dlvCycleDialog\(month0, done, pre\)/.test(cd) && /if \(pre\) check\(\);/.test(cd) && /from: 'all_chronic', label: pre\.label, filter: pre\.filter/.test(cd), 'the check runs on the selection and the run record keeps where it came from');
+  ok(!/chrRpc\('dlv_offer|dlvpCall|wa_send|SB\.from\('dlv_case'\)\.insert/.test(cv), 'the tab itself sends nothing and creates no case');
+  const ml = grab(app, 'chrMobileDialog'), oa = grab(app, 'chrOptoutDialog'), ol = grab(app, 'chrOptoutList');
+  ok(/chrRpc\('member_mobile', \{ p_member: r\.member, p_why: why\.value\.trim\(\) \}\)/.test(ml) && /why\.value\.trim\(\)\.length < 3/.test(ml), 'full number only through member_mobile, with a reason');
+  ok(/chrRpc\('dlv_optout_add', \{ p_member: r\.member, p_reason: rs\.value, p_channel: ch\.value, p_note: note\.value \}\)/.test(oa), 'opt-out add through the server function');
+  ok(/isMgr\(\) \? el\('button', \{ class: 'btn sm', type: 'button', onclick: rm\(x\) \}, 'Remove'\)/.test(ol) && /chrRpc\('dlv_optout_remove', \{ p_id: x\.id, p_note: n\.trim\(\) \}\)/.test(ol), 'opt-out remove: Supervisor+ only, with a note');
+  const ex = cv.slice(cv.indexOf('async function chrExport'));
+  ok(/'Mobile \(masked\)': r\.mobile/.test(ex) && !/member_mobile|dlv_mobiles/.test(ex), 'Excel export has masked mobiles only');
+  ok(/\.chr-grid\{/.test(app) && /@media \(max-width:900px\)\{\.chr-grid\{grid-template-columns:1fr\}/.test(app), 'tab layout works on a narrow screen');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
