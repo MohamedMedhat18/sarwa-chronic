@@ -2037,7 +2037,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/eq\('ref', 'dlv:' \+ c\.id \+ ':offer'\)\.in\('status', \['queued', 'sending'\]\)/.test(offerFn) && /wa_outbox_dlv_open on public\.wa_outbox \(ref\) where status in \('queued', 'sending'\)/.test(mig), 'never two offers waiting for one case (checked and a unique index)');
   ok(/await sha256\(token\)/.test(offerFn) && !/token_hash: token/.test(offerFn) && /token_hash\s+text not null unique/.test(mig), 'only the SHA-256 of the link is stored');
   const next = srvP.slice(srvP.indexOf("case 'wa_next'"), srvP.indexOf("case 'wa_joined'"));
-  ok(/purpose === 'dlv_offer'\) \{ const why = await dlvOfferCheck\(r\)/.test(next) && next.indexOf('dlvOfferCheck') < next.indexOf("update({ status: 'sending'"), 'the PC gets an offer only after the switch, the test numbers, the case and the link are checked again');
+  ok(/DLV_MEMBER_PURPOSES\.includes\(r\.purpose\)\) \{ const why = await dlvOfferCheck\(r\)/.test(next) && next.indexOf('dlvOfferCheck') < next.indexOf("update({ status: 'sending'"), 'the PC gets an offer or reminder only after the switch, the test numbers, the case and the link are checked again');
   const chk = grab(srvP, 'dlvOfferCheck');
   ok(/revoked_at/.test(chk) && /\['offered', 'no_reply', 'call_list'\]/.test(chk), 'a newer link or a case that moved on cancels a waiting offer');
   ok(/dlvOfferHealth\(now\)/.test(srvP) && /Member offers: <b>/.test(grab(srvP, 'dlvOfferHealth')), 'member offers have a line in the daily health report');
@@ -2218,5 +2218,72 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const ex = cv.slice(cv.indexOf('async function chrExport'));
   ok(/'Mobile \(masked\)': r\.mobile/.test(ex) && !/member_mobile|dlv_mobiles/.test(ex), 'Excel export has masked mobiles only');
   ok(/\.chr-grid\{/.test(app) && /@media \(max-width:900px\)\{\.chr-grid\{grid-template-columns:1fr\}/.test(app), 'tab layout works on a narrow screen');
+}
+// ---- 16 Dec 2026: Chronic delivery A-3 – offers at a safe pace (daily limit, hours, pause, Fridays), 2 reminders, then "No reply" ----
+{
+  const { stripTypeScriptTypes } = await import('node:module');
+  const srvS = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/^export /gm, '');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261217090000_delivery_pacing.sql'), 'utf8');
+  const names = ['DLV_PACE_DEF', 'DLV_MONTHS_AR', 'dlvMonthAr', 'CO_AR_SRV', 'dlvPaceCfg', 'cairoOffsetMs', 'cairoDayStart', 'dlvPaceWhy', 'hoursExFri', 'dlvRemindStep', 'dlvRemindText', 'dlvPaceDays', 'dlvCaseOfRef', 'dlvRemindN'];
+  const S = load(stripTypeScriptTypes(names.map((n) => grab(srvS, n)).join('\n')), names);
+  const A = load(app, ['dlvPaceDays', 'dlvPaceInput', 'DLV_OFFER_STAGES', 'DLV_OFFER_GROUPS']);
+  // settings with limits
+  const d = S.dlvPaceCfg({});
+  ok(d.dailyCap === 300 && d.sendFrom === 10 && d.sendTo === 20 && d.gapMin === 30 && d.gapMax === 90 && d.noFriday && d.remind, 'pace defaults: 300 a day, 10:00–20:00, 30–90 s, not Fridays, reminders on');
+  const bad = S.dlvPaceCfg({ dailyCap: 999999, sendFrom: 21, sendTo: 9, gapMin: 1, gapMax: 2, noFriday: false, remind: false });
+  ok(bad.dailyCap === 5000 && bad.sendFrom === 10 && bad.sendTo === 20 && bad.gapMin === 5 && bad.gapMax === 5 && !bad.noFriday && !bad.remind, 'pace settings out of range are pulled back into range');
+  // Cairo time (winter UTC+2, summer UTC+3)
+  ok(S.cairoOffsetMs(Date.UTC(2026, 11, 16, 10)) === 2 * 3600e3 && S.cairoOffsetMs(Date.UTC(2026, 6, 15, 10)) === 3 * 3600e3, 'Cairo offset: +2 in winter, +3 in summer');
+  const off = 2 * 3600e3, at = (dd, h, m = 0) => Date.UTC(2026, 11, dd, h - 2, m);   // Cairo wall time in December 2026 (16 Dec = Wednesday, 18 Dec = Friday)
+  ok(S.dlvPaceWhy(d, at(16, 9, 59), off, 0, 0).startsWith('outside the sending hours') && S.dlvPaceWhy(d, at(16, 10), off, 0, 0) === '' && S.dlvPaceWhy(d, at(16, 20), off, 0, 0).startsWith('outside'), 'sending hours 10:00–20:00 Cairo');
+  ok(S.dlvPaceWhy(d, at(18, 12), off, 0, 0) === 'no member messages on Fridays' && S.dlvPaceWhy({ ...d, noFriday: false }, at(18, 12), off, 0, 0) === '', 'no member messages on Fridays (unless the Admin allows it)');
+  ok(/limit of 300/.test(S.dlvPaceWhy(d, at(16, 12), off, 300, 0)) && S.dlvPaceWhy(d, at(16, 12), off, 299, 0) === '', 'the daily limit stops member messages');
+  ok(S.dlvPaceWhy(d, at(16, 12), off, 0, at(16, 12, 1)) === 'pause between two member messages' && S.dlvPaceWhy(d, at(16, 12, 2), off, 0, at(16, 12, 1)) === '', 'a pause between two member messages');
+  ok(S.cairoDayStart(at(16, 1), off) === at(16, 0) && S.cairoDayStart(at(16, 23, 59), off) === at(16, 0), '"today" starts at midnight Cairo');
+  // hours without Fridays
+  ok(S.hoursExFri(at(16, 12), at(17, 12), off) === 24 && S.hoursExFri(at(17, 12), at(19, 12), off) === 24 && S.hoursExFri(at(18, 3), at(18, 20), off) === 0, 'hours are counted without Fridays');
+  // the reminder steps
+  const c = (h, r = 0, rh = null, x = {}) => ({ stage: 'offered', answer_at: null, offer_sent_at: new Date(at(14, 10)).toISOString(), reminders: r, reminded_at: rh == null ? null : new Date(at(14, 10) + rh * 3600e3).toISOString(), ...x });
+  const now = (h) => at(14, 10) + h * 3600e3;   // 14 Dec (Monday) 10:00 → no Friday within 72 h
+  ok(S.dlvRemindStep(c(), now(23), off) === '' && S.dlvRemindStep(c(), now(24), off) === 'r1', 'reminder 1 after 24 h without an answer');
+  ok(S.dlvRemindStep(c(0, 1, 30), now(48), off) === '' && S.dlvRemindStep(c(0, 1, 26), now(48), off) === 'r2', 'reminder 2 after 48 h, at least 20 h after reminder 1');
+  ok(S.dlvRemindStep(c(0, 2, 50), now(72), off) === 'no_reply' && S.dlvRemindStep(c(0, 2, 60), now(72), off) === '', '"No reply" at 72 h, at least 20 h after reminder 2');
+  ok(S.dlvRemindStep(c(0, 0, null, { answer_at: '2026-12-14T12:00:00Z' }), now(30), off) === '' && S.dlvRemindStep(c(0, 0, null, { stage: 'agreed' }), now(30), off) === '' && S.dlvRemindStep(c(0, 0, null, { offer_sent_at: null }), now(30), off) === '', 'no reminder after an answer, another stage, or before the offer was really sent');
+  const fri = { stage: 'offered', answer_at: null, offer_sent_at: new Date(at(17, 12)).toISOString(), reminders: 0 };
+  ok(S.dlvRemindStep(fri, at(18, 13), off) === '' && S.dlvRemindStep(fri, at(19, 12), off) === 'r1', 'a Friday in between is not counted (Thursday 12:00 → Saturday 12:00)');
+  // the reminder text
+  const t1 = S.dlvRemindText({ member_name: 'Test Member', cycle: '2027-01-01' }, 'https://x/m.html#abc', 1, true), t2 = S.dlvRemindText({ member_name: '', cycle: '2027-01-01' }, 'https://x/m.html#abc', 2, false);
+  ok(t1.includes('https://x/m.html#abc') && t1.includes('يناير 2027') && t1.includes('مجاناً') && t1.startsWith('أهلاً Test'), 'reminder 1: the same link, the month, "free" only when set');
+  ok(t2.includes('آخر تذكير') && !t2.includes('مجان') && t2.includes('ثروة لايف للتأمين') && !/ساروا/.test(t1 + t2), 'reminder 2: the last one, company name right');
+  // how long the queue takes (server and page the same)
+  for (const [w, s, cap, days] of [[0, 0, 300, 0], [100, 0, 300, 1], [300, 0, 300, 1], [301, 0, 300, 2], [1031, 0, 300, 4], [10, 295, 300, 2], [600, 300, 300, 3]])
+    ok(S.dlvPaceDays(w, s, cap) === days && A.dlvPaceDays(w, s, cap) === days, `queue of ${w} (sent today ${s}, ${cap}/day) → about ${days} day(s)`);
+  // refs
+  ok(S.dlvCaseOfRef('dlv:42:offer') === 42 && S.dlvCaseOfRef('dlv:42:remind2:900') === 42 && S.dlvCaseOfRef('psp:1') === 0 && S.dlvRemindN('dlv:42:remind2:900') === 2 && S.dlvRemindN('dlv:42:offer') === 0, 'offer / reminder refs');
+  // the Admin input check
+  ok(A.dlvPaceInput('300', '10', '20', '30', '90').dailyCap === 300 && A.dlvPaceInput('0', '10', '20', '30', '90').error && A.dlvPaceInput('300', '20', '10', '30', '90').error && A.dlvPaceInput('300', '10', '20', '90', '30').error && A.dlvPaceInput('', '10', '20', '30', '90').error, 'Admin pace input is checked');
+  // the status tabs
+  const G = A.DLV_OFFER_GROUPS, has = (k, x) => G[k][1](x);
+  ok(has('queued', { stage: 'offered', offer_status: 'queued' }) && !has('queued', { stage: 'agreed', offer_status: 'queued' }), 'tab: waiting to be sent');
+  ok(has('waiting', { stage: 'offered', offer_status: 'reminder 1 sent' }) && has('waiting', { stage: 'offered', offer_status: 'sent' }) && !has('waiting', { stage: 'offered', offer_status: 'sent', answer_at: 'x' }), 'tab: waiting for the answer');
+  ok(has('noreply', { stage: 'no_reply' }) && has('failed', { stage: 'offered', offer_status: 'failed: not on WhatsApp' }) && !has('failed', { stage: 'offered', offer_status: 'reminder 1 failed: x' }), 'tabs: no reply, message failed (a failed reminder is not a failed offer)');
+  ok(has('some', { decision: 'agreed', items: [1, 2, 3], chosen: [0] }) && !has('some', { decision: 'agreed', items: [1, 2], chosen: [0, 1] }), 'tab: some items only');
+  // the queue: every other message first, offers only at the pace, reminders before new offers
+  const next = srvS.slice(srvS.indexOf("case 'wa_next'"), srvS.indexOf("case 'wa_joined'"));
+  ok(/\.not\('purpose', 'in', '\(' \+ DLV_MEMBER_PURPOSES\.join\(','\) \+ '\)'\)\.order\('id'\)/.test(next) && next.indexOf(".not('purpose', 'in'") < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)"), 'pharmacy passwords, PSP and ticket messages are picked before member offers');
+  ok(/paced = dlvPaceWhy\(pc, now, off, await dlvSentToday\(now, off\)/.test(next) && /if \(!paced\) \{ data = m;/.test(next) && /if \(hold > now\) paced = /.test(next) && next.indexOf('hold > now') < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)") && /order\('purpose', \{ ascending: false \}\)/.test(next), 'a member offer is handed out only when the pace allows it; reminders before offers');
+  ok(/await dlvReminders\(Date\.now\(\)\)\.catch/.test(next), 'reminders run every 10 minutes with the WhatsApp follow-ups');
+  const chk = grab(srvS, 'dlvOfferCheck');
+  ok(/if \(rem && !dlvPaceCfg\(cfg\)\.remind\) return/.test(chk) && /if \(rem && \(\(c as any\)\.stage !== 'offered' \|\| \(c as any\)\.answer_at\)\)/.test(chk) && chk.indexOf("cfg.on !== true") < chk.indexOf('rem &&'), 'a reminder is checked again when the PC takes it: switches, still no answer');
+  const rmd = grab(srvS, 'dlvReminders');
+  ok(/if \(cfg\.on !== true \|\| !p\.remind\) return;/.test(rmd) && /purpose: 'dlv_remind', ref: w\.ref/.test(rmd) && /st\.every\(\(s\) => s === 'failed' \|\| s === 'cancelled'\)/.test(rmd), 'reminders: only while offers and reminders are on; one per offer; a failed one counts as given');
+  ok(/dlv:\$\{x\.c\.id\}:remind\$\{x\.s === 'r1' \? 1 : 2\}:\$\{o\.id\}/.test(rmd) && /\.eq\('status', 'sent'\)/.test(rmd), 'a reminder belongs to the offer that was really sent (a new offer starts its own reminders)');
+  const res = srvS.slice(srvS.indexOf("case 'wa_result'"), srvS.indexOf("case 'wa_polls'"));
+  ok(/purpose === 'dlv_offer'\) await dlvOfferMark\(r, 'offer', 'sent'\)/.test(res) && /purpose === 'dlv_remind'\) await dlvOfferMark\(r, 'remind'/.test(res), 'the sent time of the offer / reminder is kept (the hours count from it)');
+  // the database part
+  ok(/security definer/.test(mig) && /revoke all on function public\.dlv_offer_mark\(bigint, text, text\) from public, anon, authenticated;/.test(mig) && /grant execute on function public\.dlv_offer_mark\(bigint, text, text\) to service_role;/.test(mig), 'dlv_offer_mark: server only');
+  ok(/update dlv_case set stage = 'no_reply', offer_status = left\(p_status, 200\) where id = p_case and stage = 'offered' and answer_at is null;/.test(mig) && /'Reminders \(no answer\)'/.test(mig), '"No reply" only from "offered" without an answer; the history names the reminders');
+  ok(!/\b(delete|drop)\b/i.test(mig.replace(/--.*$/gm, '')), 'pacing migration deletes nothing');
+  ok(/Offer pace: \$\{today\} of \$\{p\.dailyCap\}/.test(srvS), 'the daily health report has the offer pace line');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

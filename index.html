@@ -9078,7 +9078,7 @@ function dlvView(r) {
   const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider…', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
   const match = c => !q.trim() || [c.member, c.member_name, c.provider, c.holder, c.mobile, c.agent, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(q.trim().toLowerCase());
-  const GROUPS = { all: ['All', () => true], contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreed: ['Details needed', c => c.stage === 'agreed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
+  const GROUPS = { all: ['All', () => true], ...DLV_OFFER_GROUPS, contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreed: ['Details needed', c => c.stage === 'agreed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
     problem: ['Problems', c => DLV_ST[c.stage][2] === 'problem'], way: ['On the way', c => DLV_ST[c.stage][2] === 'way'], done: ['Delivered', c => !!dlvFirst(c, 'delivered')], notneeded: ['Not needed', c => c.decision === 'not_needed'],
     renew: ['Renewal due', c => (c.renewals || []).length > 0], closed: ['Closed / cancelled', c => DLV_ST[c.stage][2] === 'closed'] };
   function draw() {
@@ -9123,7 +9123,9 @@ function dlvView(r) {
         pspT(['Reason', ['Members', 'num']], [...cnt.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => el('tr', {}, el('td', {}, DLV_REASONS[k] || k), el('td', { class: 'num' }, v))), 'Nobody said not needed.'),
         dlvTable(nn, '')];
     }
-    body.replaceChildren(kpis, el('div', { class: 'pspx-seg', role: 'tablist', style: 'margin:4px 0 8px' }, tabs.map(([k, l]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l))), bar, ...[content].flat());
+    const qN = all.filter(DLV_OFFER_GROUPS.queued[1]).length, ocfg = dlvOfferCfg();
+    const paceBox = qN ? el('div', { class: 'pspx-pbox info' }, el('b', {}, qN + ' offer(s) waiting to be sent'), ' – about ' + dlvPaceDays(qN, 0, ocfg.dailyCap) + ' day(s): ' + dlvPaceText(ocfg) + '. Pharmacy passwords and PSP messages go first.') : null;
+    body.replaceChildren(kpis, paceBox, el('div', { class: 'pspx-seg', role: 'tablist', style: 'margin:4px 0 8px' }, tabs.map(([k, l]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l))), bar, ...[content].flat());
   }
   async function load() {
     body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
@@ -9349,7 +9351,7 @@ function dlvTable(list, empty) {
     el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, c.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, c.member), (c.renewals || []).length ? el('div', { class: 'pspx-flag warn' }, '⚠ ' + c.renewals.map(x => DLV_RENEW[x.kind] || x.kind).filter((v, i, a) => a.indexOf(v) === i).join(' · ')) : null),
     el('td', { dir: 'auto' }, (c.items || []).map(i => el('div', { class: 'pspx-sub pspx-clamp', title: i.medicine }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.late ? ' ⛔' : '')))),
     el('td', { dir: 'auto' }, el('div', { class: 'pspx-clamp' }, pspProv(c.provider) || c.provider || '—')),
-    el('td', {}, dlvPill(c), el('div', { class: 'pspx-sub' }, 'since ' + fmtDate(c.stage_at)), c.attempts ? el('div', { class: 'pspx-sub' }, c.attempts + ' attempt(s) without answer') : null, c.offer_status ? el('div', {}, dlvOfferPill(c)) : null, c.answer_via === 'page' ? el('div', { class: 'pspx-sub' }, 'answered on the page') : null),
+    el('td', {}, dlvPill(c), el('div', { class: 'pspx-sub' }, 'since ' + fmtDate(c.stage_at)), c.attempts ? el('div', { class: 'pspx-sub' }, c.attempts + ' attempt(s) without answer') : null, c.offer_status ? el('div', {}, dlvOfferPill(c)) : null, c.reminders ? el('div', { class: 'pspx-sub' }, '🔔 ' + c.reminders + ' reminder(s)' + (c.reminded_at ? ' · last ' + fmtDate(c.reminded_at) : '')) : null, c.answer_via === 'page' ? el('div', { class: 'pspx-sub' }, 'answered on the page') : null),
     el('td', {}, el('div', { class: 'small' }, dlvWhere(c))),
     el('td', {}, c.agent || el('span', { class: 'muted small' }, '—')))), empty);
 }
@@ -9574,7 +9576,20 @@ function dlvCheckRows(R) {
    Member offers is on; while "test numbers only" is on (the default), only to the WhatsApp test numbers. "🔗 Link only" makes a new
    link for one case and shows it (nothing is sent; the old link stops). The member's answer comes back on the case ("Member (page)"). */
 const DLV_OFFER_STAGES = ['prepared', 'offered', 'no_reply', 'call_list'];
-const DLV_OFFER_DEFAULT = { on: false, testOnly: true, free: false, leadDays: 2, closedDays: [5], linkDays: 3 };
+const DLV_OFFER_DEFAULT = { on: false, testOnly: true, free: false, leadDays: 2, closedDays: [5], linkDays: 3, dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true };
+// A-3: about how many days the waiting offers need at this pace (pure; tested – the server has the same)
+function dlvPaceDays(waiting, sentToday, cap) {
+  if (!(waiting > 0)) return 0; const c = Math.max(1, cap || 1), today = Math.max(0, c - Math.max(0, sentToday || 0));
+  return waiting <= today ? 1 : 1 + Math.ceil((waiting - today) / c);
+}
+const dlvPaceText = cfg => 'at most ' + cfg.dailyCap + ' a day, ' + cfg.sendFrom + ':00–' + cfg.sendTo + ':00 Cairo' + (cfg.noFriday !== false ? ', not on Fridays' : '') + ', a pause of ' + cfg.gapMin + '–' + cfg.gapMax + ' s between two';
+// the offer's place in the A-3 status tabs (pure; tested)
+const DLV_OFFER_GROUPS = {
+  queued: ['Waiting to be sent', c => DLV_OFFER_STAGES.includes(c.stage) && /^queued/.test(String(c.offer_status || ''))],
+  waiting: ['Waiting for the answer', c => c.stage === 'offered' && !c.answer_at && /^(sent|reminder)/.test(String(c.offer_status || ''))],
+  noreply: ['No reply → call', c => c.stage === 'no_reply' || c.stage === 'call_list'],
+  failed: ['Message failed', c => DLV_OFFER_STAGES.includes(c.stage) && /^failed/.test(String(c.offer_status || ''))],
+  some: ['Some items only', c => c.decision === 'agreed' && (c.chosen || []).length > 0 && (c.chosen || []).length < (c.items || []).length] };
 const DLV_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DLVM_URL = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'm.html';
 const dlvOfferCfg = () => ({ ...DLV_OFFER_DEFAULT, ...(DB.settings.dlvOffer || {}) });
@@ -9614,7 +9629,8 @@ async function dlvOfferDialog(month, done) {
     el('p', {}, el('b', {}, go.length), ' case(s) will get the offer: the Sarwa Life card with a short Arabic message and their link, then the PDF with this month’s items. Each case moves to “Offered – waiting”.'),
     Object.keys(left).length ? el('div', { class: 'small' }, el('b', {}, 'Left out:'), Object.entries(left).map(([k, L]) => el('div', {}, '· ' + k + ': ' + L.length))) : null,
     go.length ? el('details', {}, el('summary', {}, 'The cases'), el('div', { class: 'small', style: 'max-height:200px;overflow:auto' }, go.slice(0, 300).map(c => el('div', {}, c.member + ' · ' + (c.member_name || '') + ' · ' + (c.items || []).length + ' item(s)')))) : null,
-    el('p', { class: 'small muted' }, 'One message per case; never twice while one waits. The team WhatsApp sends them one by one (hourly limit applies). Nothing is written to i-CARE.')
+    el('p', { class: 'small muted' }, 'One message per case; never twice while one waits. The team WhatsApp sends them at a safe pace – ' + dlvPaceText(cfg) + (go.length ? ' (about ' + dlvPaceDays(go.length, 0, cfg.dailyCap) + ' day(s) for these)' : '') + '; pharmacy passwords and PSP messages go first.'
+      + (cfg.remind !== false ? ' No answer: reminder after 24 h and 48 h, then “No reply → call” at 72 h (Fridays not counted).' : ' Reminders are off.') + ' Nothing is written to i-CARE.')
   ], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'),
     el('button', { class: 'btn primary', type: 'button', disabled: off || !go.length, onclick: async e => {
       if (!confirm('Send the offer to ' + go.length + ' member(s) by WhatsApp from the team number?')) return;
@@ -9656,12 +9672,24 @@ function dlvAnswerBox(c) {
       + (c.delivery_code ? ' · code ' + c.delivery_code : '') + (c.alt_phone ? ' · other number ' + c.alt_phone : '')) : null,
     c.not_needed_reason === 'bad_experience' ? el('div', {}, 'Bad experience before – open a ticket and call the member.') : null);
 }
+// the pace an Admin typed, checked (pure; tested)
+function dlvPaceInput(cap, from, to, gMin, gMax) {
+  const n = v => (v === '' || v == null ? NaN : Math.round(+v));
+  const P = { dailyCap: n(cap), sendFrom: n(from), sendTo: n(to), gapMin: n(gMin), gapMax: n(gMax) };
+  if (!(P.dailyCap >= 1 && P.dailyCap <= 5000)) return { error: 'Messages a day: 1 to 5,000' };
+  if (!(P.sendFrom >= 0 && P.sendTo <= 24 && P.sendFrom < P.sendTo)) return { error: 'Sending hours: from must be before to (0–24)' };
+  if (!(P.gapMin >= 5 && P.gapMax <= 900 && P.gapMin <= P.gapMax)) return { error: 'Pause: 5 to 900 seconds, the first not more than the second' };
+  return P;
+}
 function dlvOfferAdmin(save) {
   const S = dlvOfferCfg(); const isAdm = ME && ME.role === 'admin';
   const lead = el('input', { type: 'number', min: 1, max: 10, value: S.leadDays, disabled: !isAdm, style: 'width:70px' });
   const linkD = el('input', { type: 'number', min: 1, max: 10, value: S.linkDays, disabled: !isAdm, style: 'width:70px' });
   const closed = DLV_WEEKDAYS.map((d, i) => el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', value: i, checked: (S.closedDays || []).includes(i), disabled: !isAdm }), d));
-  const flip = (k, ask) => async () => { if (!confirm(ask)) return; await save('dlvOffer', { ...S, [k]: !S[k] }); };
+  const flip = (k, ask) => async () => { if (!confirm(ask)) return; await save('dlvOffer', { ...S, [k]: k === 'remind' ? S.remind === false : !S[k] }); };
+  const num = (v, min, max, w) => el('input', { type: 'number', min, max, value: v, disabled: !isAdm, style: 'width:' + (w || 64) + 'px' });
+  const cap = num(S.dailyCap, 1, 5000, 80), from = num(S.sendFrom, 0, 23), to = num(S.sendTo, 1, 24), gMin = num(S.gapMin, 5, 600), gMax = num(S.gapMax, 5, 900);
+  const noFri = el('input', { type: 'checkbox', checked: S.noFriday !== false, disabled: !isAdm });
   return [el('h3', { style: 'margin-top:18px' }, 'Member offers (WhatsApp + the member’s page)'),
     el('p', { class: 'small' }, '“📲 Send offers” on the delivery board sends each member one WhatsApp message from the team number: the Sarwa Life card, a short Arabic message with their own link, and a PDF of this month’s items. On the page (', el('a', { href: DLVM_URL(), target: '_blank', rel: 'noopener' }, 'm.html'), ') the member chooses delivery (items, day, time window, place) or “I collect it myself”; the answer shows on the case as “Member (page)”. Nothing is written to i-CARE.'),
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'Member offers are ', el('b', {}, S.on ? 'on' : 'off')),
@@ -9673,8 +9701,16 @@ function dlvOfferAdmin(save) {
     el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, 'First possible day: today + ', lead, ' day(s)'),
       el('label', { class: 'row', style: 'gap:6px' }, 'Links work until the month ends + ', linkD, ' day(s)')),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:6px 0' }, el('span', {}, 'No delivery on:'), closed),
-    isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => save('dlvOffer', { ...S, leadDays: Math.max(1, Math.min(10, +lead.value || 2)), linkDays: Math.max(1, Math.min(10, +linkD.value || 3)),
-      closedDays: closed.map(l => l.querySelector('input')).filter(x => x.checked).map(x => +x.value) }) }, 'Save') : null];
+    el('h4', { style: 'margin:14px 0 4px' }, 'Safe pace (until the official WhatsApp platform)'),
+    el('p', { class: 'small', style: 'margin:0 0 6px' }, 'Many identical messages from the team number in one day can get it blocked by WhatsApp – that would also stop pharmacy passwords and PSP messages. Offers and reminders therefore wait in the queue and go out ' + dlvPaceText(S) + '; every other WhatsApp message goes first.'),
+    el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' member messages a day'),
+      el('label', { class: 'row', style: 'gap:6px' }, 'from ', from, ':00 to ', to, ':00 Cairo'), el('label', { class: 'row', style: 'gap:6px' }, 'pause ', gMin, '–', gMax, ' seconds'),
+      el('label', { class: 'row', style: 'gap:4px' }, noFri, 'not on Fridays')),
+    el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'Reminders: ', el('b', {}, S.remind !== false ? 'on – no answer: reminder after 24 h and 48 h, then “No reply → call” at 72 h (Fridays not counted)' : 'off')),
+      isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('remind', S.remind !== false ? 'Switch the reminders off? Waiting reminders are not sent; cases stay “Offered – waiting”.' : 'Switch the reminders on? Members without an answer get up to 2 short reminders (same link), then the case goes to “No reply → call”.') }, S.remind !== false ? 'Switch off' : 'Switch on') : null),
+    isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => { const P = dlvPaceInput(cap.value, from.value, to.value, gMin.value, gMax.value); if (P.error) return toast(P.error);
+      save('dlvOffer', { ...S, ...P, noFriday: noFri.checked, leadDays: Math.max(1, Math.min(10, +lead.value || 2)), linkDays: Math.max(1, Math.min(10, +linkD.value || 3)),
+      closedDays: closed.map(l => l.querySelector('input')).filter(x => x.checked).map(x => +x.value) }); } }, 'Save') : null];
 }
 function dlvCaseDialog(c) {
   const reopen = () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); };
@@ -11861,7 +11897,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-16a';
+const APP_VERSION = '2026-12-16b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
