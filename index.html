@@ -1941,12 +1941,20 @@ const isReplySubj = s => /^\s*(re|fw|fwd|aw|wg|sv|vs|tr|رد|إعادة توجي
 // live = a new email arriving now (not one the team sent, not the history import)
 function findThread(email, meta, text, dir, live) {
   const hop = (no, how) => { let t = DB.tickets.get(no), g = 0; while (t && t.mergedInto && g++ < 10) t = DB.tickets.get(t.mergedInto); return t ? { t, how } : null; };
-  const m = normDigits(email.subject).match(TICKET_RE) || normDigits(text).match(TICKET_RE);
-  if (m) { const r = hop('CHR-' + m[1], 'ticket number'); if (r) return r; }
+  // 14 Dec 2026 – the ticket number is no longer added to the subject (see replySubject). In this order:
+  // 1) "[CHR-…]" in the subject (threads started before 14 Dec)  2) our reference line quoted in the email ("Our reference: CHR-…")
+  // 3) the mail headers (In-Reply-To / References = the Message-ID of one of our emails)  4) Outlook's conversation
+  // 5) a ticket number anywhere else in the text (a forwarded chain can quote OTHER tickets, so it comes after the headers)  6) same subject
+  const ms = normDigits(email.subject).match(TICKET_RE);
+  if (ms) { const r = hop('CHR-' + ms[1], 'ticket number'); if (r) return r; }
+  const mr = normDigits(text).match(/(?:our\s+reference|رقم\s+الطلب\s+لدينا)\s*[:：]?\s*CHR\s*-?\s*(\d{6})/i);
+  if (mr) { const r = hop('CHR-' + mr[1], 'ticket reference'); if (r) return r; }
   const chain = [email.inReplyTo, meta.inReplyTo, email.refs, meta.refs].join(' ');
   const ids = (chain.match(/<[^>\s]+>/g) || chain.split(/\s+/).filter(x => x.includes('@'))).reverse();
   for (const id of ids) { const no = DB.midTicket.get(normMid(id)); if (no) { const r = hop(no, 'reply chain'); if (r) return r; } }
   if (meta.conv) { const no = DB.convTicket.get(String(meta.conv).toUpperCase()); if (no) { const r = hop(no, 'Outlook conversation'); if (r) return r; } }
+  const mt = normDigits(text).match(TICKET_RE);
+  if (mt) { const r = hop('CHR-' + mt[1], 'ticket number'); if (r) return r; }
   const ns = normSubj(email.subject);
   if (ns.length >= 6) {
     const people = new Set(dir === 'out' ? emailsIn([meta.to, meta.cc, email.to, email.cc].join(' ')) : [String(email.fromEmail || '').toLowerCase()]);
@@ -3433,7 +3441,7 @@ function smoRemindDialog(t, c) {
       if (!/@/.test(to.value)) return to.focus(); e.target.disabled = true;
       try { const mid = (lastSmo && lastSmo.mid) || (lastOut && lastOut.mid) || '';
         const html = '<div dir="auto" style="font-family:Arial,sans-serif;font-size:11pt">' + textToHtml(body.value) + '<br><br>' + fillPlaceholders(DB.settings.signature.EN || '', t) + '</div>';
-        await queueReply(t, { to: to.value.trim(), cc: '', subject: 'RE: ' + ((lastSmo && lastSmo.subject) || c.subject || 'SMO case').replace(/^\s*(re|fw|fwd)\s*:\s*/i, '') + (String((lastSmo && lastSmo.subject) || '').includes(t.no) ? '' : ' [' + t.no + ']'), html, files: [], exact: true, newEmail: !mid, fixedId: 'out_smorem_' + t.no.replace(/\W/g, '') + '_' + Date.now().toString(36) });
+        await queueReply(t, { to: to.value.trim(), cc: '', subject: 'RE: ' + ((lastSmo && lastSmo.subject) || c.subject || 'SMO case').replace(/^\s*(re|fw|fwd)\s*:\s*/i, '') + (DB.settings.general.subjectTag === true && !String((lastSmo && lastSmo.subject) || '').includes(t.no) ? ' [' + t.no + ']' : ''), html, files: [], exact: true, newEmail: !mid, fixedId: 'out_smorem_' + t.no.replace(/\W/g, '') + '_' + Date.now().toString(36) });
         closeDialog(); toast('Reminder queued for Outlook');
       } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); } } }, 'Send')], 'min(720px,calc(100vw - 16px))');
 }
@@ -4057,7 +4065,26 @@ function smoView() {
   load().then(() => { if (R && R.config) rTo.value = R.config.to || ''; });
   return { el: root, update: () => { } };
 }
-function replySubject(t) { let s = String(t.subject || '').trim(); if (!/^(re|رد)\s*:/i.test(s)) s = 'RE: ' + s; if (!s.includes(t.no)) s += ` [${t.no}]`; return s; }
+// 14 Dec 2026: the subject of a reply is the client's OWN subject (of the email being answered) with one "RE:" – nothing added.
+// Outlook and Gmail keep one conversation by its subject (and the mail headers): " [CHR-…]" in the subject started a new thread on
+// the client's side. The ticket number now travels INSIDE the email (reference line under the signature, see withRef), the way
+// Salesforce / ServiceNow do, and replies are joined to the ticket by the mail headers first (see findThread).
+// Settings › general.subjectTag = true brings the old " [CHR-…]" back.
+function replySubject(t) {
+  const lastIn = (t.msgs || []).filter(m => m.kind === 'in' && m.subject).sort((a, b) => a.at < b.at ? -1 : 1).pop();
+  let s = String((lastIn && lastIn.subject) || t.subject || '').trim();
+  if (!/^(re|رد)\s*[:：]/i.test(s)) s = 'RE: ' + s;
+  if (DB.settings.general.subjectTag === true && !s.includes(t.no)) s += ` [${t.no}]`;
+  return s;
+}
+// the ticket reference inside the email, under the signature (small, grey): "Our reference: CHR-002657" / "رقم الطلب لدينا: …".
+// A client's reply quotes it, so the ticket is found even when the mail headers were lost (forwarded, new email, other mail program).
+const REF_LABEL = { EN: 'Our reference', AR: 'رقم الطلب لدينا' };
+function withRef(t, html) {
+  const h = String(html || ''); if (!t || !t.no || h.includes(REF_LABEL.EN + ': ' + t.no) || h.includes(REF_LABEL.AR + ': ' + t.no)) return h;
+  const ar = /dir="rtl"/i.test(h.slice(0, 400)) || (!/dir="ltr"/i.test(h.slice(0, 400)) && t.lang === 'AR');
+  return h + `<p dir="${ar ? 'rtl' : 'ltr'}" style="margin:14px 0 0;font-family:Arial,sans-serif;font-size:10pt;color:#8a9494">${ar ? REF_LABEL.AR : REF_LABEL.EN}: ${t.no}</p>`;
+}
 // who of the proposed Reply All list is not in the typed To / Cc (the agent removed them in the reply box)
 function removedFrom(prop, to, cc) {
   const typed = recipTokens([to, cc].join(';')); const keys = new Set(typed.map(recipKey)), names = new Set(typed.map(x => String(x.name || '').toLowerCase()).filter(Boolean));
@@ -4081,6 +4108,7 @@ function dupSendsOf(t) {
 }
 async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq }) {
   if (!forward && !hasMailAddr([to, cc, bcc].join(' ')) && !ticketHasEmail(t)) throw new Error('This request has no email address (' + (t.mcc ? 'Call Center / Info Desk' : 'Portal') + ' request) – answer it through the ' + (t.mcc ? 'Call Center' : 'Portal') + ', nothing was emailed');
+  html = withRef(t, html);   // 14 Dec 2026: the ticket number inside the email (not in the subject) – see replySubject
   if (!forward) { const dup = recentSameReply(t, to, html); if (dup) throw new Error('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); }
   // Reply All: the Outlook PC keeps Outlook's own Reply All list and adds what is typed here. Only people an agent REMOVED in the
   // reply box are left out (job.removed) – "Try again", reminders and the acknowledgement never remove anyone.
@@ -11544,7 +11572,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-15a';
+const APP_VERSION = '2026-12-15b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
