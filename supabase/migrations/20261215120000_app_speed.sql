@@ -26,6 +26,7 @@ create table if not exists public.app_speed (
 );
 create index if not exists app_speed_at on public.app_speed (at desc);
 alter table public.app_speed enable row level security;
+revoke all on public.app_speed from anon;
 drop policy if exists app_speed_read on public.app_speed;
 create policy app_speed_read on public.app_speed for select to authenticated using (public.is_member());
 -- no insert / update / delete policy: only app_speed_report() writes it
