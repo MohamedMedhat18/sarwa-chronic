@@ -10,6 +10,19 @@ const BUCKET = 'chronic';
 const READABLE = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/;
 const IMAGE = /^image\/(jpeg|png|webp|gif)$/;
 const DRUG_EYE_SINCE = '2026-11-15T11:25:00Z';
+// 15 Dec 2026 (Chronic delivery A-1): the sync's mobiles → member_contact rows; only valid Egyptian mobiles, one row per member
+function contactRows(rows: any[]) {
+  const out = new Map<string, { member: string; mobile: string; seen: string | null; updated_at: string }>(); const at = new Date().toISOString();
+  for (const r of rows || []) {
+    const member = String((r && r.member) || '').trim(); if (!/^\d{4,12}$/.test(member)) continue;
+    let d = String((r && r.mobile) || '').replace(/\D/g, '').replace(/^(00)?20(?=1[0125]\d{8}$)/, ''); if (/^1[0125]\d{8}$/.test(d)) d = '0' + d;
+    if (!/^01[0125]\d{8}$/.test(d)) continue;
+    out.set(member, { member, mobile: d, seen: /^\d{4}-\d{2}-\d{2}$/.test(String(r.seen || '')) ? String(r.seen) : null, updated_at: at });
+  }
+  return [...out.values()];
+}
+// the sync sent something: the chronic_member table is rebuilt once the sync has been quiet for 10 minutes (job chronic_member_refresh)
+async function chronicDue() { try { await db.from('chronic_member_state').update({ due_at: new Date().toISOString() }).eq('id', 1); } catch { /* the table may not exist yet */ } }
 const MED_COLS = 'member,med_code,med_desc,member_name,policy_holder,relation,diseases,status,qty,qty_type,daily,monthly,cov_start,cov_end,provider,first_dist,last_dist,months';
 const PAGE = 1000;   // the database returns at most 1000 rows per request: always read in pages
 // the real type of an attachment: some mail programs label pictures 'application/octet-stream' (e.g. CHR-000129's .jpeg files);
@@ -345,6 +358,7 @@ Deno.serve(async (req) => {
         if (!clean.length) return json({ ok: true, n: 0 });
         const { error } = await db.from('member_meds').upsert(clean, { onConflict: 'member,med_code' });
         if (error) return json({ error: error.message }, 400);
+        await chronicDue();
         return json({ ok: true, n: clean.length });
       }
 
@@ -360,11 +374,23 @@ Deno.serve(async (req) => {
           .map((r: Record<string, unknown>) => ({ contract: String(r.contract), policy_holder: String(r.policy_holder || '').slice(0, 200), policy_no: String(r.policy_no || '').replace(/\D/g, '').slice(0, 12),
             effective: /^\d{4}-\d{2}-\d{2}$/.test(String(r.effective || '')) ? r.effective : '', expiry: /^\d{4}-\d{2}-\d{2}$/.test(String(r.expiry || '')) ? r.expiry : '', seen: /^\d{4}-\d{2}-\d{2}$/.test(String(r.seen || '')) ? r.seen : '',
             // the standard starting day, counted by the sync on the Chronic PC
+            risk_carrier: String(r.risk_carrier || '').replace(/\D/g, '').slice(0, 12), risk_carrier_name: String(r.risk_carrier_name || '').trim().slice(0, 120),
             start_day: +r.start_day >= 1 && +r.start_day <= 31 ? +r.start_day : '', day_share: +r.day_share >= 0 && +r.day_share <= 1 ? +r.day_share : '', members: +r.members > 0 ? Math.round(+r.members) : '', second_day: +r.second_day >= 1 && +r.second_day <= 31 ? +r.second_day : '' }));
         if (!clean.length) return json({ ok: true, n: 0 });
         const { data, error } = await db.rpc('contracts_merge', { rows: clean });
         if (error) return json({ error: error.message }, 400);
+        await chronicDue();
         return json({ ok: true, n: data });
+      }
+
+      case 'contacts_upsert': {   // 15 Dec 2026: members' mobiles from the GlobeMed files → member_contact (restricted: nobody reads the table directly)
+        const rows = Array.isArray(body.rows) ? body.rows.slice(0, 1000) : [];
+        const clean = contactRows(rows);
+        if (!clean.length) return json({ ok: true, n: 0 });
+        const { error } = await db.from('member_contact').upsert(clean, { onConflict: 'member' });
+        if (error) return json({ error: error.message }, 400);
+        await chronicDue();
+        return json({ ok: true, n: clean.length });
       }
 
       case 'member_cost_upsert': {   // each active member's monthly treatment cost (counted by the history sync from the GlobeMed files)

@@ -1948,7 +1948,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(r.bucket === 'person' && r.person.includes('partial') && r.items[0].state === 'partial', 'partially dispensed this month → a person checks the quantity');
   ok(ev(M({ icare: null, hasCase: true })).bucket === 'out', 'an exclusion wins over “needs a person”');
   ok(ev(M({ icare: read([{ level: 'Sub Category', desc: 'Doctors Visit', balance: 0 }]) })).warn.some(w => /No AML or chronic limit/.test(w)), 'no AML / chronic line in the read → warned');
-  ok(Object.keys(F.DLV_OUT).length === 8 && Object.keys(F.DLV_PERSON).length === 6 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
+  ok(Object.keys(F.DLV_OUT).length === 9 && Object.keys(F.DLV_PERSON).length === 6 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
   ok(F.dlvChunks([1, 2, 3, 4, 5], 2).map(x => x.length).join() === '2,2,1', 'requests in chunks');
   // the screen and the database
   const dlg = grab(app, 'dlvCycleDialog'), ld = grab(app, 'dlvCycleLoad');
@@ -2112,5 +2112,71 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/alter table public\.app_speed enable row level security/.test(msp) && !/for (insert|update|delete)/i.test(msp) && /security definer/.test(msp) && /revoke all on function public\.app_speed_report\(jsonb\) from public, anon/.test(msp), 'app_speed: RLS on, no write policy, written only by the function, not by anon');
   ok(/interval '25 minutes'/.test(msp) && /interval '60 days'/.test(msp) && /auth\.uid\(\) is null or not public\.is_member\(\)/.test(msp), 'at most one report per person and PC every 25 min, kept 60 days, team members only');
   ok(/member_meds_member_last on public\.member_meds \(member, last_dist desc nulls last\)/.test(msp), 'index for the member → policy holder lookup');
+}
+// ---- 15 Dec 2026: Chronic delivery A-1 – Risk Carrier, mobiles from the GlobeMed file (restricted), chronic_member, opt-out list ----
+{
+  const { stripTypeScriptTypes } = await import('node:module');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261215150000_chronic_members.sql'), 'utf8');
+  const brS = fs.readFileSync(path.join(root, 'supabase/functions/bridge/index.ts'), 'utf8'), srvS = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/^export /gm, '');
+  const sync = fs.readFileSync(path.join(root, 'tools/mail-bridge/Sync-ChronicHistory.ps1'), 'utf8');
+  // the restricted mobile table: nobody reads it directly
+  const mcBlock = mig.slice(mig.indexOf('create table if not exists public.member_contact ('), mig.indexOf('create table if not exists public.member_contact_view'));
+  ok(/enable row level security/.test(mcBlock) && /revoke all on public\.member_contact from public, anon, authenticated/.test(mcBlock) && !/create policy/.test(mcBlock) && !/grant select/.test(mcBlock), 'member_contact: RLS on, no policy, no grant – only the server functions read it');
+  ok(/mobile\s+text not null check \(mobile ~ '\^01\[0125\]\\d\{8\}\$'\)/.test(mig), 'only valid Egyptian mobiles are kept');
+  const mm = mig.slice(mig.indexOf('function public.member_mobile('), mig.indexOf('function public.dlv_mobiles('));
+  ok(/is_member\(\)/.test(mm) && /length\(w\) < 3/.test(mm) && />= 60/.test(mm) && /insert into member_contact_view/.test(mm), 'one full number: team members only, a reason required, at most 60 an hour, every opening logged');
+  ok(/i\.d->'admin'->>'mobile'.*psp_plan.*k\.mobile/s.test(mm), 'i-CARE first, then the PSP register, then the GlobeMed file');
+  const dm = mig.slice(mig.indexOf('function public.dlv_mobiles('), mig.indexOf('-- ---------- 4.'));
+  ok(/is_psp_mgr\(\)/.test(dm) && /> 500/.test(dm) && /insert into member_contact_view .*'Delivery cycle check'/.test(dm), 'cycle-check mobiles: Supervisor / Senior / Admin, at most 500 a call, one audit row a call');
+  ok(/revoke all on function public\.member_mobile\(text, text\) from public, anon/.test(mig) && /revoke all on function public\.dlv_mobiles\(text\[\]\) from public, anon/.test(mig), 'visitors who are not signed in cannot call them');
+  ok(/create policy "managers read contact views" on public\.member_contact_view for select to authenticated using \(public\.is_psp_mgr\(\)\)/.test(mig), 'the audit of opened numbers is read by Supervisors / Seniors / Admins');
+  // opt-out list
+  const oo = mig.slice(mig.indexOf('create table if not exists public.dlv_optout'), mig.indexOf('-- ---------- 3.'));
+  ok(/dlv_optout_active on public\.dlv_optout \(member\) where removed_at is null/.test(oo) && !/for (insert|update|delete)/i.test(oo) && !/delete from/i.test(oo), 'opt-out: one open entry per member; no write policy; nothing is deleted');
+  ok(/function public\.dlv_optout_add[\s\S]*is_member\(\)[\s\S]*already on the list/.test(oo) && /function public\.dlv_optout_remove[\s\S]*is_psp_mgr\(\)[\s\S]*length\(w\) < 3/.test(oo), 'any team member adds (twice = no change); only a Supervisor / Senior / Admin removes, with a note');
+  // chronic_member + the rebuild
+  ok(/create policy "members read chronic_member" on public\.chronic_member for select to authenticated using \(public\.is_member\(\)\)/.test(mig) && /mobile_masked\s+text/.test(mig) && !/chronic_member \([^;]*\bmobile\s+text/.test(mig), 'chronic_member holds the masked number only');
+  ok(/is distinct from/.test(mig) && /delete from chronic_member m where not exists/.test(mig), 'the rebuild writes only changed rows and drops members no longer in the newest file');
+  ok(/due_at < now\(\) - interval '10 minutes'/.test(mig) && /interval '23 hours'/.test(mig) && /cron\.schedule\('chronic_member_refresh', '7,22,37,52 \* \* \* \*'/.test(mig) && /statement_timeout = '5min'/.test(mig), 'rebuilt 10 min after the sync goes quiet, at least daily, checked every 15 min');
+  ok(/risk_carrier = coalesce\(excluded\.risk_carrier, c\.risk_carrier\)/.test(mig) && /revoke all on function public\.contracts_merge\(jsonb\) from public, anon, authenticated/.test(mig), 'contracts keep the Risk Carrier; contracts_merge stays server-only');
+  ok(/revoke all on function public\.chronic_member_refresh\(\) from public, anon, authenticated/.test(mig), 'only the database job rebuilds the table');
+  // bridge
+  const CR = new Function(stripTypeScriptTypes(grab(brS, 'contactRows')) + '; return contactRows;')();
+  const rows = CR([{ member: '9000001', mobile: '01012345678', seen: '2026-12-01' }, { member: '9000002', mobile: '+20 111 234 5678' }, { member: '9000003', mobile: '0223456789' },
+    { member: 'x1', mobile: '01012345678' }, { member: '9000004', mobile: '1512345678', seen: 'bad' }, { member: '9000001', mobile: '01099999999' }]);
+  ok(rows.length === 3 && rows.find(r => r.member === '9000002').mobile === '01112345678' && rows.find(r => r.member === '9000004').mobile === '01512345678' && rows.find(r => r.member === '9000004').seen === null,
+    'bridge: +20 / missing 0 written as 01…; landlines and bad cards dropped; a bad date is not kept');
+  ok(rows.find(r => r.member === '9000001').mobile === '01099999999', 'bridge: one row per member (the last one wins)');
+  ok(/case 'contacts_upsert'[\s\S]{0,400}slice\(0, 1000\)[\s\S]{0,300}from\('member_contact'\)\.upsert\(clean, \{ onConflict: 'member' \}\)[\s\S]{0,200}chronicDue\(\)/.test(brS), 'bridge: contacts_upsert (≤1000 a call) → member_contact, then the table is marked for a rebuild');
+  ok(/risk_carrier: String\(r\.risk_carrier \|\| ''\)\.replace\(\/\\D\/g, ''\)/.test(brS) && (brS.match(/await chronicDue\(\);/g) || []).length === 3, 'bridge: contracts carry the Risk Carrier; history, contracts and mobiles all mark the rebuild');
+  // the sync on the Chronic PC
+  ok(/\$cver = '5'/.test(sync) && /risk_carrier = \(& \$g \$c 'Risk Carrier'\)/.test(sync) && /risk_carrier = \$_\.risk_carrier/.test(sync), 'sync: the Risk Carrier goes with the contract (sent once again: version 5)');
+  ok(/\$ksend\.Count -gt \$BigContacts -and -not \(\$hour -ge 22 -or \$hour -lt 6\)/.test(sync) && /action = 'contacts_upsert'/.test(sync) && /Start-Sleep/.test(sync.slice(sync.indexOf("contacts_upsert"))), 'sync: more than 2,000 changed numbers wait for the night; sent paced');
+  const histRow = (sync.match(/\$row = \[ordered\]@\{ member = \$v\.member;[^\n]*/) || [''])[0];
+  ok(histRow && !/mobile/i.test(histRow) && /never the number itself/.test(sync), 'sync: the medicine lines still carry no mobile; the PC keeps only a short hash per number');
+  ok(/\$kstate\.ksig -eq \$ksigWant/.test(sync.slice(0, sync.indexOf("Log 'no file changed"))), 'sync: a run that still owes numbers is not skipped as "no file changed"');
+  // the portal server: never an offer to a member on the opt-out list
+  ok(/if \(eo\) \{ skipped\.push\(\{ id: c\.id, why: 'the opt-out list could not be read' \}\); continue; \}/.test(srvS) && /optOut\.has\(String\(c\.member \|\| ''\)\)/.test(srvS), 'Send offers: opted-out members are skipped; if the list cannot be read nothing is queued');
+  const chk = grab(srvS, 'dlvOfferCheck');
+  ok(/from\('dlv_optout'\)/.test(chk) && /if \(eo\) return 'the opt-out list could not be read'/.test(chk), 'the last check before sending reads the opt-out list again (and stops if it cannot)');
+  const CS = new Function(stripTypeScriptTypes(grab(srvS, 'chronicSummary')) + '; return chronicSummary;')();
+  const now = Date.parse('2026-12-15T08:00:00Z');
+  let x = CS({ last_at: '2026-12-15T04:07:00Z', last: { month: '2026-12', members: 48398, mobile: { icare: 35, psp: 37, file: 42000, none: 6326 }, carrier_missing: 0 } }, 2, [{ member: '9000001', n: 1 }, { member: null, n: 150 }, { member: null, n: 40 }], now);
+  ok(x.members === 48398 && x.file === 42000 && x.none === 6326 && !x.old && x.optouts === 2 && x.one === 1 && x.bulk === 190, 'health: members, where mobiles come from, opt-outs, numbers opened (one by one / in cycle checks)');
+  x = CS({ last_at: '2026-12-13T04:07:00Z', last: {} }, 0, [], now); ok(x.old && x.members === null, 'health: a rebuild more than a day old is flagged');
+  ok(CS(null, 0, null, now).old && CS(null, 0, null, now).at === null, 'health: never rebuilt');
+  ok(/\+ await chronicHealth\(now\)\.catch/.test(srvS), 'the daily health report has the Chronic members line');
+  // the app's cycle check
+  const F2 = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvItemState', 'dlvEvalMember', 'dlvChunks']);
+  const L1 = { member: '9000001', med_code: 'A', med_desc: 'TEST MED A', qty: 1, qty_type: 'Box', status: 'Ready to be dispensed', cov_start: '2026-06-01', cov_end: '2027-06-30', last_dist: '2026-12-01' };
+  const lim = [{ level: 'AML', desc: 'Annual Maximum Limit', limit: 100000, used: 0, balance: 100000 }];
+  const base = { member: '9000001', lines: [L1], icare: { d: { admin: { name: 'TEST' }, limits: lim }, read_at: '2026-12-13T20:00:00Z' }, mobile: '01000000001', hasCase: false, contractExpiry: '2027-06-30' };
+  const NOW2 = Date.parse('2026-12-14T10:00:00Z');
+  ok(F2.dlvEvalMember(base, '2026-12', '2026-12', NOW2).bucket === 'go', 'test member with everything in order → contacted');
+  const r1 = F2.dlvEvalMember({ ...base, optout: true }, '2026-12', '2026-12', NOW2);
+  ok(r1.bucket === 'out' && r1.out.includes('optout') && F2.DLV_OUT.optout, 'a member on the opt-out list → excluded, with the reason');
+  const ld = grab(app, 'dlvCycleLoad');
+  ok(/SB\.rpc\('dlv_mobiles', \{ p_members: part \}\)/.test(ld) && /from\('dlv_optout'\)\.select\('member'\)\.in\('member', part\)\.is\('removed_at', null\)/.test(ld) && /dlvChunks\(\[\.\.\.ids\], 150\)/.test(ld), 'cycle check: file mobiles and opt-outs, 150 members a call (under the 500 limit)');
+  ok(ld.indexOf("'PSP register'") < ld.indexOf("'GlobeMed file'") && ld.indexOf("'GlobeMed file'") < ld.indexOf("m.mobileSrc = 'i-CARE'"), 'cycle check: the file number is used only when PSP has none, and i-CARE still wins');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

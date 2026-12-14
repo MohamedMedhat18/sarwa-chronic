@@ -9181,7 +9181,8 @@ const DLV_FRESH_DAYS = 7;   // a limits read older than this is read again
 const DLV_SOON_DAYS = 45;   // an approval ending within this many days after the month is flagged for renewal
 const DLV_RUN_MAX = 3000;   // members in one run
 const DLV_OUT = { has_case: 'Already has a case this month', aml: 'Annual limit (AML) used up', chronic: 'Chronic & Pre-existing limit used up', prex: 'Prescription Medicine limit used up',
-  blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the delivery month', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)' };
+  blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the delivery month', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)',
+  optout: 'Asked not to be contacted (opt-out list)' };
 const DLV_PERSON = { no_read: 'Limits not read from i-CARE yet', stale: 'Limits read more than ' + DLV_FRESH_DAYS + ' days ago', notfound: 'Not found in i-CARE', no_mobile: 'No valid mobile number',
   prex_acute: '“Prescription Medicine/Acute” limit used up – check if it applies', partial: 'Partially dispensed this month – check the quantity' };
 const DLV_ITEM = { available: ['✓', 'available', 'ok'], partial: ['◐', 'partially dispensed', 'warn'], dispensed: ['⏭', 'dispensed – next cycle', ''], not_due: ['⏳', 'starts later', ''], ended: ['✖', 'approval ended', 'bad'], stopped: ['✖', 'not in the newest file', 'bad'] };
@@ -9206,6 +9207,7 @@ function dlvEvalMember(m, C, E, now = Date.now()) {
     monthly: l.monthly ?? null, provider: l.provider || '', state: st, cov_end: l.cov_end || null, ends_soon: !!(l.cov_end && l.cov_end <= soon) }));
   const later = all.filter(x => x.st !== 'available' && x.st !== 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, state: st, cov_start: l.cov_start || null, cov_end: l.cov_end || null }));
   if (m.hasCase) out.push('has_case');
+  if (m.optout) out.push('optout');
   if (!items.length) out.push(all.some(x => x.st === 'dispensed') ? 'dispensed' : 'nothing_due');
   if (items.some(i => i.state === 'partial')) person.push('partial');
   const ic = m.icare && m.icare.d; let checks = {};
@@ -9242,22 +9244,27 @@ async function dlvCycleLoad(C, by, values) {
   if (by === 'cards' || by === 'contract') { for (const part of dlvChunks(V.map(v => v.replace(/\D/g, '')).filter(Boolean), 150)) await findIds(() => base().in(by === 'cards' ? 'member' : 'contract', part)); }
   else { const col = { holder: 'policy_holder', provider: 'provider', medicine: 'med_desc' }[by]; if (!col) throw new Error('Choose how to select'); for (const v of V.slice(0, 5)) { const s = v.replace(/[%_,()]/g, ' ').trim(); if (s.length < 3) throw new Error('Write at least 3 letters'); await findIds(() => base().ilike(col, '%' + s + '%')); } }
   if (ids.size > DLV_RUN_MAX) return { E, tooMany: ids.size, members: [] };
-  const M = new Map([...ids].map(id => [id, { member: id, lines: [], icare: null, notFound: false, waiting: false, mobile: '', mobileSrc: '', hasCase: false, contractExpiry: null }]));
+  const M = new Map([...ids].map(id => [id, { member: id, lines: [], icare: null, notFound: false, waiting: false, mobile: '', mobileSrc: '', hasCase: false, optout: false, contractExpiry: null }]));
   const cols = 'member,med_code,med_desc,member_name,policy_holder,contract,status,qty,qty_type,monthly,cov_start,cov_end,provider,last_dist';
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
   for (const part of dlvChunks([...ids], 150)) {
-    const [L, I, Q, K, P] = await Promise.all([
+    // (15 Dec 2026) O: the opt-out list; F: the mobiles of the GlobeMed file (restricted – one audit row per call, Supervisor / Senior / Admin)
+    const [L, I, Q, K, P, O, F] = await Promise.all([
       SB.from('member_meds').select(cols).in('member', part).gte('last_dist', E + '-01').limit(5000),
       SB.from('member_icare').select('member,d,read_at').in('member', part).limit(1000),
       SB.from('icare_queue').select('member,status').in('member', part).eq('ticket', '').gte('requested_at', since).in('status', ['queued', 'taken', 'notfound']).limit(2000),
       SB.from('dlv_case').select('member').eq('cycle', C + '-01').in('member', part).limit(2000),
-      SB.from('psp_plan').select('member,mobile').in('member', part).neq('status', 'removed').limit(2000)]);
+      SB.from('psp_plan').select('member,mobile').in('member', part).neq('status', 'removed').limit(2000),
+      SB.from('dlv_optout').select('member').in('member', part).is('removed_at', null).limit(2000),
+      SB.rpc('dlv_mobiles', { p_members: part })]);
     for (const [n, r] of [['member_meds', L], ['member_icare', I], ['dlv_case', K]]) if (r.error) throw new Error(n + ': ' + r.error.message);
     for (const l of L.data) { const m = M.get(l.member); if (m) m.lines.push(l); }
     for (const r of I.data) { const m = M.get(r.member); if (m) m.icare = { d: r.d || {}, read_at: r.read_at }; }
     for (const r of Q.data || []) { const m = M.get(r.member); if (m) { if (r.status === 'notfound') m.notFound = true; else m.waiting = true; } }
     for (const r of K.data) { const m = M.get(r.member); if (m) m.hasCase = true; }
     for (const r of P.data || []) { const m = M.get(r.member); if (m && !m.mobile && /^01[0125]\d{8}$/.test(phoneLocal(r.mobile))) { m.mobile = phoneLocal(r.mobile); m.mobileSrc = 'PSP register'; } }
+    for (const r of F.data || []) { const m = M.get(r.member); if (m && !m.mobile && /^01[0125]\d{8}$/.test(phoneLocal(r.mobile))) { m.mobile = phoneLocal(r.mobile); m.mobileSrc = 'GlobeMed file'; } }
+    for (const r of O.data || []) { const m = M.get(r.member); if (m) m.optout = true; }
   }
   const contracts = new Set();
   for (const m of M.values()) {
@@ -11642,7 +11649,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-15c';
+const APP_VERSION = '2026-12-15d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

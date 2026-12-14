@@ -566,6 +566,7 @@ async function healthHtml(now: number) {
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvOfferHealth(now).catch((e) => '<p>Member offers: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await appSpeedHealth(now).catch((e) => '<p>App speed: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await chronicHealth(now).catch((e) => '<p>Chronic members: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await waHealthLine(now).catch((e) => '<p>WhatsApp: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const on = (await cloudCfg()).on !== false; const { data: cl } = await db.from('portal_sync_log').select('ok,detail').eq('action', 'cloud_fetch').gte('at', new Date(now - DAY).toISOString()).limit(500);
       const L = (cl || []) as any[], sv = L.reduce((a, x) => a + (+x.detail?.saved || 0), 0), ac = L.reduce((a, x) => a + (+x.detail?.access || 0), 0), fl = L.reduce((a, x) => a + (+x.detail?.failed || 0), 0);
@@ -1069,8 +1070,11 @@ async function dlvOfferCheck(r: any): Promise<string> {
   const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
   if (cfg.testOnly !== false && !((await waCfg()).testNumbers || []).includes(to)) return 'test numbers only (Admin › Member offers)';
   const id = +(String(r.ref || '').match(/^dlv:(\d+):offer$/) || [])[1] || 0; if (!id) return 'no case';
-  const { data: c } = await db.from('dlv_case').select('stage').eq('id', id).maybeSingle();
+  const { data: c } = await db.from('dlv_case').select('stage,member').eq('id', id).maybeSingle();
   if (!c || !['offered', 'no_reply', 'call_list'].includes((c as any).stage)) return 'the case moved on (' + ((c as any)?.stage || 'removed') + ')';
+  const { data: oo, error: eo } = await db.from('dlv_optout').select('id').eq('member', String((c as any).member || '')).is('removed_at', null).limit(1);
+  if (eo) return 'the opt-out list could not be read';
+  if ((oo || []).length) return 'the member asked not to be contacted (opt-out list)';
   const tok = (String(r.text || '').match(/m\.html#([A-Za-z0-9_-]{32,64})/) || [])[1]; if (!tok) return 'no link in the message';
   const { data: L } = await db.from('dlv_link').select('revoked_at,expires_at').eq('token_hash', await sha256(tok)).maybeSingle();
   if (!L || (L as any).revoked_at || Date.parse((L as any).expires_at) < Date.now()) return 'a newer link was made / the link ended';
@@ -1094,10 +1098,15 @@ async function dlvOffer(who: any, body: any) {
   }
   const { data: cases } = await db.from('dlv_case').select('*').in('id', ids);
   const sent: number[] = [], skipped: { id: number; why: string }[] = []; let url = '';
+  const mems = [...new Set(((cases || []) as any[]).map((c) => String(c.member || '')).filter(Boolean))];
+  const { data: oo, error: eo } = mems.length ? await db.from('dlv_optout').select('member').in('member', mems).is('removed_at', null) : { data: [], error: null };
+  const optOut = new Set(((oo || []) as any[]).map((r) => r.member));
   for (const c of (cases || []) as any[]) {
     const to = waLocal(c.mobile);
     if (!['prepared', 'offered', 'no_reply', 'call_list'].includes(c.stage) && !(mode === 'link' && ['agreed', 'not_needed', 'details_confirmed'].includes(c.stage))) { skipped.push({ id: c.id, why: 'stage ' + c.stage }); continue; }
     if (!(c.items || []).length) { skipped.push({ id: c.id, why: 'no items' }); continue; }
+    if (eo) { skipped.push({ id: c.id, why: 'the opt-out list could not be read' }); continue; }
+    if (optOut.has(String(c.member || ''))) { skipped.push({ id: c.id, why: 'asked not to be contacted (opt-out list)' }); continue; }
     if (mode === 'whatsapp') {
       if (!/^01[0125]\d{8}$/.test(to)) { skipped.push({ id: c.id, why: 'no valid mobile' }); continue; }
       if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'test numbers only (Admin › Member offers)' }); continue; }
@@ -1132,6 +1141,23 @@ export function speedSummary(rows: any[]) {
   return { browsers: L.length, starts: starts.length, startMed: med(starts.map((r) => +r.start_ms)), startMax: max(starts.map((r) => +r.start_ms)),
     cacheMed: med(starts.map((r) => +r.cache_ms)), foldMed: med(L.map((r) => +r.fold_ms)), late: L.reduce((a, r) => a + (+r.full_late || 0), 0),
     inc: L.reduce((a, r) => a + (+r.inc || 0), 0), events: max(L.map((r) => +r.events)), old: L.filter((r) => r.version && r.version !== L.map((x) => x.version).sort().pop()).length, s };
+}
+// 15 Dec 2026 (Chronic delivery A-1): the members table, where the mobiles come from, the opt-out list, and how many full numbers were opened
+export function chronicSummary(st: any, optouts: number, views: any[], now: number) {
+  const L = (st && st.last) || {}, M = L.mobile || {};
+  const at = st && st.last_at ? Date.parse(st.last_at) : NaN, old = !(now - at <= 26 * 3600e3);
+  const one = (views || []).filter((x) => x && x.member).length, bulk = (views || []).filter((x) => x && !x.member).reduce((a, x) => a + (+x.n || 0), 0);
+  return { members: L.members ?? null, month: L.month || '', icare: +M.icare || 0, psp: +M.psp || 0, file: +M.file || 0, none: M.none ?? null, noCarrier: +L.carrier_missing || 0, at: isNaN(at) ? null : at, old, optouts: +optouts || 0, one, bulk };
+}
+async function chronicHealth(now: number) {
+  const { data: st, error } = await db.from('chronic_member_state').select('last_at,last').eq('id', 1).maybeSingle();
+  if (error) throw new Error(error.message);
+  const { count: oo } = await db.from('dlv_optout').select('id', { count: 'exact', head: true }).is('removed_at', null);
+  const { data: v } = await db.from('member_contact_view').select('member,n').gte('at', new Date(now - DAY).toISOString()).limit(5000);
+  const x = chronicSummary(st, oo || 0, (v || []) as any[], now);
+  return `<p>Chronic members: ${x.members ?? '–'} in the ${x.month || '–'} GlobeMed file · mobile from i-CARE ${x.icare}, PSP ${x.psp}, file ${x.file} · <b>no mobile ${x.none ?? '–'}</b>`
+    + `${x.noCarrier ? ` · ${x.noCarrier} without a Risk Carrier` : ''} · rebuilt ${x.at ? cairo(new Date(x.at)) : 'never'}${x.old ? ' (<b>more than a day ago</b>)' : ''}`
+    + ` · asked not to be contacted: ${x.optouts} · full numbers opened in 24 h: ${x.one} one by one, ${x.bulk} in cycle checks</p>`;
 }
 async function appSpeedHealth(now: number) {
   const { data, error } = await db.from('app_speed').select('at,who,pc,version,start_ms,cache_ms,events,fold_ms,full_late,inc,up_min').gte('at', new Date(now - DAY).toISOString()).limit(5000);

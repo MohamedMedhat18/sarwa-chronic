@@ -3,7 +3,10 @@
   Reads the monthly exports in "Chronic Validations\All chronic Sarwa" (the same files the
   "Chronic Validation Dashboard" Power BI report uses), keeps one line per member + medicine
   (the most recent month wins) and uploads only what changed since the last run.
-  Not uploaded: mobile numbers, dates of birth, staff codes.
+  Not uploaded: dates of birth, staff codes.
+  Mobile numbers (15 Dec 2026, decided "Upload, restricted"): each member's newest valid Egyptian mobile goes to a separate
+  table (member_contact) that nobody reads directly - the helpdesk shows it masked; a full number is opened one at a time,
+  with a reason, and every opening is logged. Only changed numbers are sent; more than 2,000 changed ones wait for the night.
   Usage: powershell -NoProfile -ExecutionPolicy Bypass -File Sync-ChronicHistory.ps1 [-Force]
 #>
 param(
@@ -11,12 +14,14 @@ param(
   [switch]$Force,
   [int]$BigUpload = 20000,   # more changed lines than this: uploaded only at night (22:00-06:00)
   [int]$BatchSize = 500,     # lines per call
-  [int]$PauseSec = 3         # pause after each call (30 s when the server is slow)
+  [int]$PauseSec = 3,        # pause after each call (30 s when the server is slow)
+  [int]$BigContacts = 2000   # more changed mobile numbers than this: sent only at night (22:00-06:00)
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Home2 = Join-Path $env:LOCALAPPDATA 'ChronicIntake'
 $StateFile = Join-Path $Home2 'history_state.json'
+$ContactFile = Join-Path $Home2 'contact_state.json'   # ksig + one short hash per member's number (never the number itself)
 $LogFile = Join-Path $Home2 'log.txt'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Cfg = [IO.File]::ReadAllText((Join-Path $Home2 'bridge.json'), $Utf8) | ConvertFrom-Json
@@ -35,9 +40,13 @@ try {
   # csig: the files the contract dates were last sent from (28 Nov 2026: contract dates added - sent once even if no file changed;
   # version 2: the policy number is the "Certificate NBR" column - the "Policy Number" column holds the holder's name;
   # version 3: the starting day of each contract is counted here and sent with the dates;
-  # version 4: each member's monthly treatment cost is sent too)
-  $cver = '4'; $csigWant = "$cver|$sig"
-  if (-not $Force -and $state.sig -eq $sig -and $state.csig -eq $csigWant) { Log 'no file changed - nothing to do'; return }
+  # version 4: each member's monthly treatment cost is sent too;
+  # version 5 (15 Dec 2026): the Risk Carrier (code + name) is sent with each contract - one carrier per contract in the files)
+  $cver = '5'; $csigWant = "$cver|$sig"
+  $kstate = @{ ksig = ''; hashes = @{} }
+  if (Test-Path $ContactFile) { try { $s2 = Get-Content $ContactFile -Raw -Encoding UTF8 | ConvertFrom-Json; $kstate.ksig = "$($s2.ksig)"; foreach ($p in $s2.hashes.PSObject.Properties) { $kstate.hashes[$p.Name] = $p.Value } } catch { } }
+  $kver = '1'; $ksigWant = "$kver|$sig"
+  if (-not $Force -and $state.sig -eq $sig -and $state.csig -eq $csigWant -and $kstate.ksig -eq $ksigWant) { Log 'no file changed - nothing to do'; return }
   # a big upload already found for these same files waits for the night - do not read all the files again every 30 minutes
   $WaitFile = Join-Path $Home2 'history_wait.json'; $hour = (Get-Date).Hour; $night = ($hour -ge 22 -or $hour -lt 6)
   if (-not $Force -and -not $night -and (Test-Path $WaitFile)) { try { $w = Get-Content $WaitFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($w.sig -eq $sig) { Log ("{0:N0} changed lines still wait for the night upload (22:00-06:00)" -f [int]$w.count); return } } catch { } }
@@ -52,6 +61,8 @@ try {
   $agg = @{}   # key member|code -> hashtable row
   $con = @{}   # contract -> dates of its newest line (Effective / Expiry DATE, Policy Number, holder)
   $cmd = @{}   # contract|member -> starting day (the server is too slow to work this out from 290,000 lines)
+  $mob = @{}   # member -> newest line's mobile (d = distribution date, m = 01xxxxxxxxx or '' when not valid)
+  function EgMobile($t) { $d = ("$t" -replace '\D', '') -replace '^(00)?20(?=1[0125]\d{8}$)', ''; if ($d -match '^1[0125]\d{8}$') { $d = '0' + $d }; if ($d -match '^01[0125]\d{8}$') { return $d }; return '' }
   $since = (Get-Date).AddDays(-400).ToString('yyyy-MM-dd')
   $rowsRead = 0
   foreach ($f in $files) {
@@ -75,7 +86,8 @@ try {
       $cn = & $g $c 'Contract'
       # starting day: per contract + member the day of the month of the newest line's Start Date (lines of the last 13 months)
       if ($cn -match '^\d{4,12}$' -and $dist -and $dist -ge $since) { $sd = D (& $g $c 'Start Date'); if ($sd) { $mk = "$cn|$member"; $o = $cmd[$mk]; if (-not $o -or $dist -ge $o.d) { $cmd[$mk] = @{ d = $dist; day = [int]$sd.Substring(8, 2) } } } }
-      if ($cn -match '^\d{4,12}$') { $cc = $con[$cn]; if (-not $cc -or ($dist -and (-not $cc.seen -or $dist -gt $cc.seen))) { $con[$cn] = @{ contract = $cn; policy_holder = (& $g $c 'Policy Holder Name'); policy_no = $(if ((& $g $c 'Certificate NBR') -match '^\d{6,12}$') { & $g $c 'Certificate NBR' } else { & $g $c 'Policy Number' }); effective = (D (& $g $c 'Effective DATE')); expiry = (D (& $g $c 'Expiry DATE')); seen = $dist } } }
+      if ($cn -match '^\d{4,12}$') { $cc = $con[$cn]; if (-not $cc -or ($dist -and (-not $cc.seen -or $dist -gt $cc.seen))) { $con[$cn] = @{ contract = $cn; policy_holder = (& $g $c 'Policy Holder Name'); policy_no = $(if ((& $g $c 'Certificate NBR') -match '^\d{6,12}$') { & $g $c 'Certificate NBR' } else { & $g $c 'Policy Number' }); risk_carrier = (& $g $c 'Risk Carrier'); risk_carrier_name = (& $g $c 'Risk Carrier NAME'); effective = (D (& $g $c 'Effective DATE')); expiry = (D (& $g $c 'Expiry DATE')); seen = $dist } } }
+      if ($ix.ContainsKey('Mobile')) { $om = $mob[$member]; if (-not $om -or -not $dist -or -not $om.d -or $dist -ge $om.d) { $mob[$member] = @{ d = $dist; m = (EgMobile (& $g $c 'Mobile')) } } }
       $cur = $agg[$key]
       if ($cur) {
         if ($dist) { if (-not $cur.first_dist -or $dist -lt $cur.first_dist) { $cur.first_dist = $dist }; [void]$cur.mset.Add($dist.Substring(0, 7)) }
@@ -137,7 +149,7 @@ try {
   try {
     $days = @{}; foreach ($k in $cmd.Keys) { $cn = $k.Split('|')[0]; if (-not $days[$cn]) { $days[$cn] = @{} }; $dd = $cmd[$k].day; $days[$cn][$dd] = 1 + [int]$days[$cn][$dd] }
     $cl = @($con.Values | ForEach-Object {
-      $row = [ordered]@{ contract = $_.contract; policy_holder = $_.policy_holder; policy_no = $_.policy_no; effective = $_.effective; expiry = $_.expiry; seen = $_.seen }
+      $row = [ordered]@{ contract = $_.contract; policy_holder = $_.policy_holder; policy_no = $_.policy_no; risk_carrier = $_.risk_carrier; risk_carrier_name = $_.risk_carrier_name; effective = $_.effective; expiry = $_.expiry; seen = $_.seen }
       $dm = $days[$_.contract]
       if ($dm) { $r = @($dm.GetEnumerator() | Sort-Object { -$_.Value }, { $_.Key }); $tot = ($dm.Values | Measure-Object -Sum).Sum
         $row.start_day = [int]$r[0].Key; $row.day_share = [Math]::Round($r[0].Value / $tot, 3); $row.members = [int]$tot; if ($r.Count -gt 1) { $row.second_day = [int]$r[1].Key } }
@@ -149,6 +161,33 @@ try {
     $csig = $csigWant
   } catch { Log ('contract dates / member costs not sent: ' + $_.Exception.Message) }
   [IO.File]::WriteAllText($StateFile, ([pscustomobject]@{ sig = $sig; csig = $csig; at = (Get-Date).ToString('o'); hashes = $newHashes } | ConvertTo-Json -Depth 3 -Compress), $Utf8)
+  # mobile numbers (restricted table): only new / changed ones, paced; a big first upload waits for the night
+  try {
+    $ksend = New-Object System.Collections.Generic.List[object]; $kNew = @{}; $kBad = 0
+    foreach ($k in $mob.Keys) { $v = $mob[$k]; if (-not $v.m) { $kBad++; continue }
+      $hh = [Convert]::ToBase64String($sha.ComputeHash($Utf8.GetBytes($k + '|' + $v.m))).Substring(0, 10); $kNew[$k] = $hh
+      if ($Force -or $kstate.hashes[$k] -ne $hh) { $ksend.Add([ordered]@{ member = $k; mobile = $v.m; seen = $v.d }) } }
+    $hour = (Get-Date).Hour
+    if (-not $Force -and $ksend.Count -gt $BigContacts -and -not ($hour -ge 22 -or $hour -lt 6)) {
+      Log ("mobiles: {0:N0} members with a valid number ({1:N0} without), {2:N0} new or changed - waits for the night (22:00-06:00)" -f $kNew.Count, $kBad, $ksend.Count)
+      [IO.File]::WriteAllText($WaitFile, ([pscustomobject]@{ sig = $sig; count = $ksend.Count; what = 'mobiles'; at = (Get-Date).ToString('o') } | ConvertTo-Json -Compress), $Utf8)
+    } else {
+      $kdone = 0; $slowRow = 0
+      function Save-Contacts($ks) { [IO.File]::WriteAllText($ContactFile, ([pscustomobject]@{ ksig = $ks; at = (Get-Date).ToString('o'); hashes = $kstate.hashes } | ConvertTo-Json -Depth 3 -Compress), $Utf8) }
+      for ($i = 0; $i -lt $ksend.Count; $i += $BatchSize) {
+        $n = [Math]::Min($BatchSize, $ksend.Count - $i); $batch = $ksend.GetRange($i, $n); $t0 = Get-Date
+        $res = Bridge @{ action = 'contacts_upsert'; rows = @($batch) } 60; if ($res.error) { throw $res.error }
+        foreach ($b in $batch) { $kstate.hashes[$b.member] = $kNew[$b.member] }
+        $kdone += $n; $secs = ((Get-Date) - $t0).TotalSeconds
+        if ($secs -gt 8) { $slowRow++ } else { $slowRow = 0 }
+        if ($slowRow -ge 3) { Save-Contacts ''; throw ("the server is slow - stopped after {0:N0} of {1:N0} numbers; the rest goes in a later run" -f $kdone, $ksend.Count) }
+        if ((($i / $BatchSize) % 20) -eq 19) { Save-Contacts '' }
+        Start-Sleep -Seconds $(if ($secs -gt 4) { 30 } else { $PauseSec })
+      }
+      Save-Contacts $ksigWant
+      Log ("mobiles: {0:N0} members with a valid number ({1:N0} without), {2:N0} sent" -f $kNew.Count, $kBad, $kdone)
+    }
+  } catch { Log ('mobiles not sent: ' + $_.Exception.Message) }
   Log ("done: {0:N0} uploaded, server has {1:N0} lines" -f $done, (Bridge @{ action = 'history_stats' }).rows)
   try { $cr = Bridge @{ action = 'catalog_refresh' }; Log ("medicine search list: {0:N0} medicines" -f $cr.medicines) } catch { Log ('medicine list refresh failed: ' + $_.Exception.Message) }
 }
