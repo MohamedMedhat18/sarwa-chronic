@@ -1711,7 +1711,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     const ld = grab(app, 'loadEvents'), gp = grab(app, 'fillSeqGaps');
     ok(/n \+= await fillSeqGaps\(fresh\)/.test(ld) && /STORE\.seqs\.add\(r\.seq\)/.test(ld), 'every load also looks for skipped event numbers');
     ok(/\.gt\('seq', Math\.max\(0, STORE\.maxSeq - 300\)\)\.lte\('seq', STORE\.maxSeq\)/.test(gp) && /\.in\('seq', missing\)/.test(gp) && /< 30000\) return 0/.test(gp), 'the gap check compares the last 300 numbers, at most every 30 s, and loads only the missing ones');
-    ok(/STORE\.seqs\.add\(e\.seq\)/.test(app) && /STORE\.seqs\.add\(x\.e\.seq\)/.test(app) && /STORE\.seqs\.clear\(\)/.test(app), 'live events and the browser cache count as loaded; a reset clears the list');
+    ok(/STORE\.seqs\.add\(e\.seq\)/.test(app) && /for \(const \[n, e\] of r\.list\) \{ STORE\.events\.set\(n, e\); STORE\.maxSeq = Math\.max\(STORE\.maxSeq, e\.seq \|\| 0\); if \(e\.seq\) STORE\.seqs\.add\(e\.seq\)/.test(app) && /STORE\.seqs\.clear\(\)/.test(app), 'live events and the browser cache count as loaded; a reset clears the list');
   }
   { // portal Retry
     const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
@@ -2066,5 +2066,51 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the team WhatsApp number');
   ok(/location\.hash/.test(page) && /\^\[A-Za-z0-9_-\]\{32,64\}\$/.test(page) && !/localStorage/.test(page), 'the link token is read from the part after # and never stored in the browser');
   ok(M.SELF_REASONS.every((k) => page.includes("['" + k + "'")), 'the page offers exactly the reasons the server accepts');
+}
+// 14 Dec 2026: P1 speed – colleagues' changes added one by one, the packed browser cache, the speed report
+{
+  // catchUp: new events after the newest one in DB are added one by one; an older one or a team setting rebuilds everything
+  const env = 'let applied = [], folds = 0; const STORE = { pend: [] }, SPEED = { full: 0, inc: 0, incMs: 0 }; let DB = null;' +
+    'function applyEv(S, e) { applied.push(e.id); } function fold() { folds++; STORE.pend.length = 0; return { lastKey: "2026-12-14T10:00:00.000Z|z", rebuilt: folds }; }';
+  const K = new Function(env + ['evKey', 'FULL_FOLD_TYPES', 'dbApply', 'catchUp'].map((n) => grab(app, n)).join('\n') +
+    '\nreturn { evKey, catchUp, get DB() { return DB; }, STORE, get applied() { return applied; }, get folds() { return folds; } };')();
+  const ev = (ts, id, type = 'update') => ({ id, ts, type, t: 'CHR-1', d: {} });
+  K.catchUp(); ok(K.folds === 1 && K.DB.rebuilt === 1, 'no DB yet → one full build');
+  K.STORE.pend.push(ev('2026-12-14T10:00:05.000Z', 'b'), ev('2026-12-14T10:00:01.000Z', 'a'));
+  K.catchUp(); ok(K.folds === 1 && K.applied.join() === 'a,b' && K.DB.lastKey === '2026-12-14T10:00:05.000Z|b', 'newer events are added one by one, in time order – no rebuild');
+  K.STORE.pend.push(ev('2026-12-14T09:59:00.000Z', 'late')); K.catchUp();
+  ok(K.folds === 2 && !K.applied.includes('late'), 'an event older than the newest in DB (late / out of order) → full rebuild, as before');
+  K.STORE.pend.push(ev('2026-12-14T10:01:00.000Z', 's', 'settings')); K.catchUp(); ok(K.folds === 3, 'a team setting → full rebuild (agents, groups)');
+  K.STORE.pend.push(ev('2026-12-14T10:02:00.000Z', 'p', 'agent.presence')); K.catchUp(); ok(K.folds === 4, 'availability / presence → full rebuild');
+  const n0 = K.applied.length; K.catchUp(); ok(K.folds === 4 && K.applied.length === n0, 'nothing new → nothing done');
+  ok(K.evKey(ev('2026-12-14T10:00:00.000Z', 'a')) < K.evKey(ev('2026-12-14T10:00:00.000Z', 'b')), 'same second: the id decides the order (as in fold)');
+  // every place that loaded events and rebuilt now catches up; our own changes and views use the same one-by-one path
+  ok(!/if \(await loadEvents\(\)\) DB = fold\(\)/.test(app) && (app.match(/if \(await loadEvents\(\)\) catchUp\(\)/g) || []).length === 6, 'after loading events: catch up (6 places), never a blind full rebuild');
+  ok(/if \(FULL_FOLD_TYPES\.has\(type\)\) DB = fold\(\); else dbApply\(e\);/.test(grab(app, 'emit')) && /STORE\.events\.set\(id, e\); dbApply\(e\);/.test(grab(app, 'logView')), 'own changes and views keep DB.lastKey');
+  ok(/STORE\.pend\.push\(e\); refoldSoon\(\)/.test(app) && /catchUp\(\); scheduleRender\(\); updateBadges\(\)/.test(grab(app, 'refoldSoon')), 'a live event from a colleague is queued and caught up');
+  ok(/S\.lastKey = evs\.length \? evKey\(evs\[evs\.length - 1\]\) : ''/.test(grab(app, 'fold')) && /STORE\.pend\.length = 0/.test(grab(app, 'fold')), 'a full rebuild records the newest event and empties the queue');
+  // the packed cache
+  const idb = app.slice(app.indexOf('const IDB = {'), app.indexOf('const HD = '));
+  ok(/this\.db\.transaction\(\['kv', 'ev'\], 'readwrite'\)/.test(idb) && /inPack\.has\(k\)\) ev\.delete\(k\)/.test(idb) && !/ev'\)\.delete\(IDBKeyRange/.test(idb), 'packing: copy + removal of ONLY the packed records, in one step');
+  ok(/out\.length !== pack\.n\) throw/.test(idb) && /return \{ list: \[\], loose: 0, packed: 0, bad: true \}/.test(idb), 'a damaged copy is not used at all (load from the server, never a gap)');
+  ok(/slice\(i, i \+ 5000\)/.test(idb) && /JSON\.stringify/.test(idb), 'the copy is text pieces of 5,000 events (fast to write and read)');
+  ok(/IDB\.evClearAll\(STORE\.rootId\)/.test(app) && !/await IDB\.evClear\(\); location\.reload\(\)/.test(app), 'Clear this browser cache also clears the packed copy');
+  ok(/if \(loose > 300 \|\| !SPEED\.cached\) setTimeout\(packCache, 20000\)/.test(grab(app, 'connect')), 'packed 20 s after start-up, only when many single records piled up');
+  // the speed report: numbers only, through the function
+  const sp = new Function('const MACHINE = "pc-test", APP_VERSION = "x"; const SPEED = { startMs: 1000, cacheMs: 80, cached: 10, foldMs: 200, folds: 1, full: 0, inc: 3, incMs: 0.42 }; const STORE = { events: { size: 12 } }; const performance = { now: () => 31000 };' + grab(app, 'speedPayload') + '; return speedPayload;')()(true);
+  ok(sp.upMin === 0 && sp.first === true && sp.incMs === 0.4 && Object.keys(sp).sort().join() === 'cacheMs,cached,events,first,foldMs,folds,full,inc,incMs,pc,startMs,upMin,version', 'the report has timings and counts only');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const srvS = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/^export /gm, '');
+  const SS = new Function(stripTypeScriptTypes(grab(srvS, 'speedSummary')) + '; return speedSummary;')();
+  const rows = [{ at: '1', who: 'u1', pc: 'a', version: '2026-12-15c', start_ms: 600, cache_ms: 90, events: 48000, fold_ms: 200, full_late: 0, inc: 5, up_min: 0 },
+    { at: '2', who: 'u1', pc: 'a', version: '2026-12-15c', start_ms: 600, cache_ms: 90, events: 48100, fold_ms: 210, full_late: 1, inc: 40, up_min: 30 },
+    { at: '1', who: 'u2', pc: 'b', version: '2026-12-15b', start_ms: 6200, cache_ms: 3100, events: 47000, fold_ms: 300, full_late: 0, inc: 2, up_min: 0 }];
+  const x = SS(rows);
+  ok(x.browsers === 2 && x.starts === 2 && x.startMed === 600 && x.startMax === 6200 && x.inc === 42 && x.late === 1 && x.old === 1 && x.events === 48100, 'health line: browsers, starts, median / slowest, live updates, older versions');
+  ok(/appSpeedHealth\(now\)\.catch/.test(srvS), 'the App speed line is in the daily health report');
+  const msp = fs.readFileSync(path.join(root, 'supabase/migrations/20261215120000_app_speed.sql'), 'utf8');
+  ok(/alter table public\.app_speed enable row level security/.test(msp) && !/for (insert|update|delete)/i.test(msp) && /security definer/.test(msp) && /revoke all on function public\.app_speed_report\(jsonb\) from public, anon/.test(msp), 'app_speed: RLS on, no write policy, written only by the function, not by anon');
+  ok(/interval '25 minutes'/.test(msp) && /interval '60 days'/.test(msp) && /auth\.uid\(\) is null or not public\.is_member\(\)/.test(msp), 'at most one report per person and PC every 25 min, kept 60 days, team members only');
+  ok(/member_meds_member_last on public\.member_meds \(member, last_dist desc nulls last\)/.test(msp), 'index for the member → policy holder lookup');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

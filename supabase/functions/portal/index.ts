@@ -565,6 +565,7 @@ async function healthHtml(now: number) {
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvOfferHealth(now).catch((e) => '<p>Member offers: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await appSpeedHealth(now).catch((e) => '<p>App speed: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await waHealthLine(now).catch((e) => '<p>WhatsApp: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await (async () => { const on = (await cloudCfg()).on !== false; const { data: cl } = await db.from('portal_sync_log').select('ok,detail').eq('action', 'cloud_fetch').gte('at', new Date(now - DAY).toISOString()).limit(500);
       const L = (cl || []) as any[], sv = L.reduce((a, x) => a + (+x.detail?.saved || 0), 0), ac = L.reduce((a, x) => a + (+x.detail?.access || 0), 0), fl = L.reduce((a, x) => a + (+x.detail?.failed || 0), 0);
@@ -1121,6 +1122,25 @@ async function dlvOffer(who: any, body: any) {
 }
 // 15 Dec 2026 – member offers: on / off, test numbers only, offers in 24 h (sent / waiting / failed), links opened, answers
 // (delivery / self) and cases offered more than 2 days ago with no answer. Counts only.
+// 14 Dec 2026 (P1 speed): how fast the helpdesk was in the team's browsers in the last 24 hours (app_speed – numbers only)
+export function speedSummary(rows: any[]) {
+  const med = (a: number[]) => { const v = a.filter((x) => Number.isFinite(x)).sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+  const max = (a: number[]) => { const v = a.filter((x) => Number.isFinite(x)); return v.length ? Math.max(...v) : null; };
+  const starts = rows.filter((r) => r.up_min === 0 || r.up_min === null), last = new Map<string, any>();
+  for (const r of rows) { const k = (r.who || '') + '|' + (r.pc || ''); const p = last.get(k); if (!p || r.at > p.at) last.set(k, r); }
+  const L = [...last.values()], s = (ms: number | null) => ms === null ? '–' : (ms / 1000).toFixed(1) + ' s';
+  return { browsers: L.length, starts: starts.length, startMed: med(starts.map((r) => +r.start_ms)), startMax: max(starts.map((r) => +r.start_ms)),
+    cacheMed: med(starts.map((r) => +r.cache_ms)), foldMed: med(L.map((r) => +r.fold_ms)), late: L.reduce((a, r) => a + (+r.full_late || 0), 0),
+    inc: L.reduce((a, r) => a + (+r.inc || 0), 0), events: max(L.map((r) => +r.events)), old: L.filter((r) => r.version && r.version !== L.map((x) => x.version).sort().pop()).length, s };
+}
+async function appSpeedHealth(now: number) {
+  const { data, error } = await db.from('app_speed').select('at,who,pc,version,start_ms,cache_ms,events,fold_ms,full_late,inc,up_min').gte('at', new Date(now - DAY).toISOString()).limit(5000);
+  if (error) throw new Error(error.message);
+  const x = speedSummary((data || []) as any[]); if (!x.browsers) return '<p>App speed: no app reported in 24 h</p>';
+  return `<p>App speed (24 h): ${x.browsers} browser(s) · ${x.starts} start(s): median ${x.s(x.startMed)}${x.startMax !== null && x.startMax > 5000 ? ` · <b>slowest ${x.s(x.startMax)}</b>` : ` · slowest ${x.s(x.startMax)}`}`
+    + ` · cache read ${x.cacheMed === null ? '–' : x.cacheMed + ' ms'} · full rebuild ${x.foldMed === null ? '–' : x.foldMed + ' ms'} (${x.events || 0} events) · ${x.inc} live update(s) one by one, ${x.late} full rebuild(s) for late events`
+    + `${x.old ? ` · <b>${x.old} browser(s) on an older app version</b>` : ''}</p>`;
+}
 async function dlvOfferHealth(now: number) {
   const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
   const { data: j } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_offer').gte('created_at', since);

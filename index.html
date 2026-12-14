@@ -1059,7 +1059,35 @@ const IDB = {
   set(k, v) { return this.req('kv', 'readwrite', s => s.put(v, k)); },
   evAll(rootId) { return this.req('ev', 'readonly', s => s.getAll(IDBKeyRange.bound(rootId + '|', rootId + '|￿'))); },
   evPut(rootId, list) { return this.req('ev', 'readwrite', s => { let r; for (const [name, e] of list) r = s.put({ n: name, e }, rootId + '|' + name); return r; }); },
-  evClear() { return this.req('ev', 'readwrite', s => s.clear()); }
+  evClear() { return this.req('ev', 'readwrite', s => s.clear()); },
+  // 14 Dec 2026 (speed): 48,000 small records took 0.8-3.6 s to read at every start. Now the events are kept as ONE packed copy
+  // (text pieces of 5,000) + the few events saved since, which read in ~0.2 s. Packing writes the copy and removes the single
+  // records it contains in one step (both or neither), so nothing is lost if the browser closes in between. Only the records
+  // that ARE in the copy are removed (another tab may have saved a newer one meanwhile). A damaged copy is not used at all:
+  // the browser then loads everything from the server again (a gap in the cache would hide events \u2013 never risked).
+  packKey: rootId => 'evpack|' + rootId,
+  async evLoad(rootId) {
+    const out = []; let pack = null;
+    try { pack = await this.get(this.packKey(rootId)); } catch { }
+    if (pack) {
+      try { if (pack.v !== 1 || !Array.isArray(pack.chunks)) throw new Error('version'); for (const c of pack.chunks) for (const x of JSON.parse(c)) out.push(x); if (out.length !== pack.n) throw new Error('count'); }
+      catch (e) { console.warn('cache copy not usable \u2013 loading from the server', e); return { list: [], loose: 0, packed: 0, bad: true }; }
+    }
+    const loose = (await this.evAll(rootId)) || [];
+    for (const x of loose) out.push([x.n, x.e]);
+    return { list: out, loose: loose.length, packed: out.length - loose.length };
+  },
+  evPack(rootId, entries) {
+    if (!this.db) return Promise.resolve(false);
+    const chunks = []; for (let i = 0; i < entries.length; i += 5000) chunks.push(JSON.stringify(entries.slice(i, i + 5000)));
+    const inPack = new Set(entries.map(x => rootId + '|' + x[0]));
+    return new Promise((res, rej) => { const t = this.db.transaction(['kv', 'ev'], 'readwrite'), ev = t.objectStore('ev');
+      t.objectStore('kv').put({ v: 1, at: Date.now(), n: entries.length, chunks }, this.packKey(rootId));
+      const kr = ev.getAllKeys(IDBKeyRange.bound(rootId + '|', rootId + '|\uffff'));
+      kr.onsuccess = () => { for (const k of kr.result || []) if (inPack.has(k)) ev.delete(k); };
+      t.oncomplete = () => res(true); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+  },
+  evClearAll(rootId) { return Promise.all([this.evClear(), this.req('kv', 'readwrite', s => s.delete(this.packKey(rootId)))]); }
 };
 
 /* =====================================================================
@@ -1067,7 +1095,9 @@ const IDB = {
    (append-only, so the whole team can work at once without conflicts; new rows arrive live)
    ===================================================================== */
 const HD = 'hd';
-const STORE = { events: new Map(), seqs: new Set(), rootId: 'sb-dqjkmhorcusaynbmjcxx', maxSeq: 0, polling: false, connected: false, live: false };
+const STORE = { events: new Map(), seqs: new Set(), rootId: 'sb-dqjkmhorcusaynbmjcxx', maxSeq: 0, polling: false, connected: false, live: false, pend: [] };
+// speed of this browser (14 Dec 2026): start-up, cache, rebuilds – reported once per start and hourly (app_speed, no member data)
+const SPEED = { folds: 0, foldMs: 0, full: 0, inc: 0, incMs: 0, startMs: 0, cacheMs: 0, cached: 0, packedAt: 0 };
 const MACHINE = lsGet('hd-machine', '') || (() => { const m = 'pc-' + rand(8); lsSet('hd-machine', m); return m; })();
 const me = () => (ME && (ME.name || ME.email)) || '';
 // 12 Dec 2026: agent presence (Online / Away / Offline) and "a reply on a ticket whose agent is not there goes to Unassigned".
@@ -1148,13 +1178,30 @@ async function emit(type, t, d) {
   const { error } = await SB.from('events').insert({ id, ts, actor: e.by, pc: e.pc, type, t: e.t, d: e.d });
   if (error) { toast('Could not save: ' + error.message); throw new Error(error.message); }
   STORE.events.set(id, e);
-  if (type === 'settings' || type === 'agent.avail' || type === 'agent.presence') DB = fold(); else applyEv(DB, e);   // team-wide settings: rebuild so agents/groups update at once
+  if (FULL_FOLD_TYPES.has(type)) DB = fold(); else dbApply(e);   // team-wide settings: rebuild so agents/groups update at once
   scheduleRender();
   return e;
 }
+/* ---- 14 Dec 2026 (speed): every change by a colleague made every open browser rebuild ALL events (48,000 in a month,
+   ~0.2 s of frozen screen each time, more every day). Now new events that come after the newest one already in DB are added one
+   by one – the way our own changes were always added (emit). A team setting / availability / presence change, or an event older
+   than the newest one in DB (a late or out-of-order arrival), still rebuilds everything, exactly as before. ---- */
+const evKey = e => e.ts + '|' + e.id;
+const FULL_FOLD_TYPES = new Set(['settings', 'agent.avail', 'agent.presence']);
+function dbApply(e) { applyEv(DB, e); const k = evKey(e); if (!DB.lastKey || k > DB.lastKey) DB.lastKey = k; }
+function catchUp() {
+  const pend = STORE.pend.splice(0); if (!pend.length && DB) return DB;
+  if (!DB) return (DB = fold());
+  pend.sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
+  if (pend.some(e => FULL_FOLD_TYPES.has(e.type) || !DB.lastKey || evKey(e) <= DB.lastKey)) { SPEED.full++; return (DB = fold()); }
+  const t0 = performance.now();
+  for (const e of pend) { try { dbApply(e); } catch (err) { console.warn('event', e, err); } }
+  SPEED.inc++; SPEED.incMs += performance.now() - t0;
+  return DB;
+}
 const rowToEv = r => ({ id: r.id, ts: new Date(r.ts).toISOString(), by: r.actor, pc: r.pc, type: r.type, t: r.t, d: r.d || {}, seq: r.seq });
 let refoldT = null;
-function refoldSoon() { clearTimeout(refoldT); refoldT = setTimeout(() => { DB = fold(); scheduleRender(); updateBadges(); }, 120); }
+function refoldSoon() { clearTimeout(refoldT); refoldT = setTimeout(() => { catchUp(); scheduleRender(); updateBadges(); }, 120); }
 async function nextNo() { const { data, error } = await SB.rpc('next_ticket'); if (error) throw new Error('Could not get a ticket number: ' + error.message); return data; }
 function newState() { return { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), settings: clone(DEFAULTS), maxSeq: 0, avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map() }; }
 // the Outlook PC's "sent / error" confirmation can be replayed BEFORE the reply itself (an agent PC clock ahead of the server, or a
@@ -1411,9 +1458,12 @@ function applyEv(S, e) {
   }
 }
 function fold() {
+  const t0 = performance.now(); STORE.pend.length = 0;   // everything is in this rebuild
   const S = newState(); S.team = TEAM;
   const evs = [...STORE.events.values()].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (a.id < b.id ? -1 : 1));
   for (const e of evs) { try { applyEv(S, e); } catch (err) { console.warn('event', e, err); } }
+  S.lastKey = evs.length ? evKey(evs[evs.length - 1]) : '';
+  SPEED.folds++; SPEED.foldMs = Math.round(performance.now() - t0);
   // agents = the team's sign-in accounts (groups per agent are a team setting; auto-assign is each agent's own switch)
   S.settings.agents = TEAM.map(p => { const g = agentGroupsOf(S.settings, p.id); return { id: p.id, name: p.name || p.email, email: p.email, groups: g, group: g[0] || '', active: p.active !== false, avail: !!(S.avail[p.id] && S.avail[p.id].on), presence: (S.presence[p.id] || {}).state || 'unknown', online: presenceOk(S.settings, (S.presence[p.id] || {}).state) }; });
   return S;
@@ -1504,7 +1554,7 @@ async function loadEvents() {
     for (const r of data || []) {
       STORE.maxSeq = Math.max(STORE.maxSeq, r.seq); STORE.seqs.add(r.seq);
       const e = rowToEv(r); const known = STORE.events.get(e.id);
-      STORE.events.set(e.id, e); fresh.push([e.id, e]); if (!known) n++;
+      STORE.events.set(e.id, e); fresh.push([e.id, e]); if (!known) { n++; STORE.pend.push(e); }
     }
     if (!data || data.length < 1000) break;
   }
@@ -1526,7 +1576,7 @@ async function fillSeqGaps(fresh) {
   const { data: rows, error: e2 } = await SB.from('events').select('id,ts,actor,pc,type,t,d,seq').in('seq', missing);
   if (e2 || !rows) return 0;
   let n = 0;
-  for (const r of rows) { STORE.seqs.add(r.seq); const e = rowToEv(r); if (!STORE.events.has(e.id)) n++; STORE.events.set(e.id, e); fresh.push([e.id, e]); }
+  for (const r of rows) { STORE.seqs.add(r.seq); const e = rowToEv(r); if (!STORE.events.has(e.id)) { n++; STORE.pend.push(e); } STORE.events.set(e.id, e); fresh.push([e.id, e]); }
   if (n) console.info('[events] loaded ' + n + ' event(s) that an earlier load had skipped');
   return n;
 }
@@ -1535,7 +1585,7 @@ function goLive() {
   SB.channel('events-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, p => {
     const e = rowToEv(p.new); STORE.maxSeq = Math.max(STORE.maxSeq, e.seq || 0); if (e.seq) STORE.seqs.add(e.seq);
     const known = STORE.events.has(e.id); STORE.events.set(e.id, e); IDB.evPut(STORE.rootId, [[e.id, e]]).catch(() => { });
-    if (!known) refoldSoon();
+    if (!known) { STORE.pend.push(e); refoldSoon(); }
   }).subscribe(st => { STORE.liveOk = st === 'SUBSCRIBED'; if (st === 'SUBSCRIBED') setSync('ok', 'Live'); else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setSync('err', 'Reconnecting…'); });
   SB.channel('mail-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mail_inbox' }, () => setTimeout(() => runImporter(), 300)).subscribe();
 }
@@ -1543,7 +1593,7 @@ async function poll() {
   if (STORE.polling || !STORE.connected) return; STORE.polling = true;
   try {
     const n = await loadEvents();
-    if (n) { DB = fold(); scheduleRender(); }
+    if (n) { catchUp(); scheduleRender(); }
     await syncClock();
     await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); autoSnapshots().catch(e => console.warn('snapshots', e)); needIdAuto().catch(e => console.warn('needs member ID', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
     setSync('ok', (STORE.liveOk ? 'Live · ' : 'Synced ') + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -1612,7 +1662,7 @@ async function runImporter() {
       const { data, error } = await SB.rpc('claim_mail4', { n: 5 });
       if (error) throw new Error(error.message);
       if (!data || !data.length) break;
-      if (await loadEvents()) DB = fold();   // see what other devices did just now (duplicates, replies)
+      if (await loadEvents()) catchUp();   // see what other devices did just now (duplicates, replies)
       // oldest first: the first email of a conversation opens the ticket, later ones join it (the server returns them unordered)
       data.sort((a, b) => String(a.received_at || '').localeCompare(String(b.received_at || '')) || a.id - b.id);
       for (let i = 0; i < data.length; i++) {
@@ -1648,7 +1698,7 @@ async function autoFillMembers() {
   const ids = [...new Set(need.map(t => normDigits(t.member || formNo(t)).trim()).filter(m => /^\d{6,10}$/.test(m)))].slice(0, 150);
   const names = new Map();
   if (ids.length) { const { data } = await SB.from('member_meds').select('member,member_name').in('member', ids).limit(2000); for (const r of data || []) if (r.member_name && !names.has(r.member)) names.set(r.member, r.member_name); }
-  if (await loadEvents()) DB = fold();   // another device may have filled them meanwhile
+  if (await loadEvents()) catchUp();   // another device may have filled them meanwhile
   for (const t0 of need.slice(0, 30)) {
     const t = DB.tickets.get(t0.no); if (!t) continue; const ch = {};
     if (!t.member && /^\d{6,10}$/.test(formNo(t))) { ch.member = formNo(t); ch._memberAuto = true; ch._memberWhy = 'card no. on the form (AI reader)'; }
@@ -1777,7 +1827,7 @@ async function autoCardFix() {
     const top = r && r.cands[0]; if (!top || top.no === t.member || top.conf !== 'high') continue;
     const cur = r.cands.find(c => c.no === t.member);
     if (t.member && cur && (cur.known || top.score < cur.score + 30)) continue;
-    if (await loadEvents()) DB = fold(); const t2 = DB.tickets.get(t.no); if (!t2 || t2.member !== t.member || t2.memberAuto === false) continue;
+    if (await loadEvents()) catchUp(); const t2 = DB.tickets.get(t.no); if (!t2 || t2.member !== t.member || t2.memberAuto === false) continue;
     const ch = { member: top.no, _memberAuto: true, _memberWhy: top.from + (top.known ? ', in the GlobeMed files' : '') + (t.member ? ' – replaced ' + t.member : '') };
     if (t.memberName && t.memberSrc === 'GlobeMed history') ch.memberName = (top.known && top.known.name) || '';
     try { await emit('update', t.no, ch); CARDS.cache.delete(t.no); } catch { }
@@ -1813,7 +1863,7 @@ async function needIdAuto() {
       if (isPic(a) && !picHidden(a) && reads < 3 && AI.on() && picFp(a) && !IMGOCR.get(picFp(a))) { reads++; readPicture(a, false).catch(() => { }); } }
     CARDS.cache.delete(t.no); let r; try { r = await cardCheck(t); } catch { continue; } if (!r) continue;
     const ok = bothAgree(t, r.cands, cardCtx(t).known);
-    if (ok) { if (await loadEvents()) DB = fold(); const t2 = DB.tickets.get(t.no); if (!t2 || !needsMemberId(t2)) continue;
+    if (ok) { if (await loadEvents()) catchUp(); const t2 = DB.tickets.get(t.no); if (!t2 || !needsMemberId(t2)) continue;
       const ch = { _memberConfirm: { no: ok.no, by: 'Automatic (' + ok.why + ')', at: new Date().toISOString(), auto: true } }; if (ok.no !== t2.member) { ch.member = ok.no; ch._memberAuto = true; ch._memberWhy = ok.why; }
       try { await emit('update', t.no, ch); await emit('note', t.no, { auto: true, html: '<b>Member card confirmed automatically</b>: ' + esc(ok.no) + ' – ' + esc(ok.why) + '.' }); done++; } catch { } continue; }
     const top = r.cands.find(c => c.known); const ask = top ? top.no : (/^\d{6,10}$/.test(String(t.member || '')) && CARDS.known.get(String(t.member)) ? String(t.member) : '');
@@ -3242,7 +3292,7 @@ function docreqWhyNot(t) {
   return '';
 }
 async function docreqSendNow(t, how) {
-  if (await loadEvents()) DB = fold(); t = DB.tickets.get(t.no);
+  if (await loadEvents()) catchUp(); t = DB.tickets.get(t.no);
   const why = docreqWhyNot(t); if (why) { toast('Not sent: ' + why); return false; }
   const R = replyAllOf(t); const to = R.to || t.requester.email; if (!to) { toast('No client address on this ticket'); return false; }
   const outId = await queueReply(t, { to, cc: R.cc, subject: replySubject(t), html: fillPlaceholders(docreqBody(), t) + fillPlaceholders(docreqSig(), t), files: [], auto: true, docreq: true, fixedId: 'out_docreq_' + t.no.replace(/\W/g, '') });
@@ -4143,7 +4193,7 @@ async function logView(no) {   // quietly, at most once per agent per ticket eve
   const t = DB.tickets.get(no); const mine = (t && t.views || []).filter(v => v.by === me()).pop(); if (mine && now - new Date(mine.ts) < 15 * 60000) return;
   const ts = nowIso(); const id = ts.replace(/\D/g, '').slice(0, 17) + '_' + rand(6); const e = { id, ts, by: me(), pc: MACHINE, type: 'view', t: no, d: {} };
   const { error } = await SB.from('events').insert({ id, ts, actor: e.by, pc: e.pc, type: 'view', t: no, d: {} }); if (error) return;
-  STORE.events.set(id, e); applyEv(DB, e);
+  STORE.events.set(id, e); dbApply(e);
 }
 const stripHtml = h => { const d = document.createElement('div'); d.innerHTML = sanitize(String(h || '')); return (d.innerText || d.textContent || '').replace(/\n{3,}/g, '\n\n').trim(); };
 const clip = (s, n = 400) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
@@ -5250,7 +5300,7 @@ function adminView(r) {
       return [el('h2', {}, 'Data'), el('p', { class: 'small muted' }, 'Stored in Sarwa Chronic’s private cloud database (EU, Frankfurt), visible only to signed-in team members.'),
         el('p', { class: 'small muted' }, `${STORE.events.size} change records · ${DB.tickets.size} tickets · ${DB.processed.size} emails processed.`),
         el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => exportCsv([...DB.tickets.values()]) }, 'Export all tickets (CSV)'),
-          el('button', { class: 'btn', type: 'button', onclick: async () => { await IDB.evClear(); location.reload(); } }, 'Clear this browser\'s cache & reload'))];
+          el('button', { class: 'btn', type: 'button', onclick: async () => { await IDB.evClearAll(STORE.rootId); location.reload(); } }, 'Clear this browser\'s cache & reload'))];
     }
   };
   panel.append(...b[sec]());
@@ -7629,7 +7679,7 @@ async function cycleHousekeeping() {
   const due = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical && !isPortal(t) && !(isPSP(t) && !(t.eobs || []).length) && !refused.has(t.no) && pendingStage(t) === 'close');
   if (due.length && Date.now() - (cycleHousekeeping.at || 0) > 5 * 60000) {
     cycleHousekeeping.at = Date.now();
-    if (await loadEvents()) DB = fold();
+    if (await loadEvents()) catchUp();
     for (const t0 of due.slice(0, 10)) {
       const t = DB.tickets.get(t0.no); if (!t || pendingStageOk(t) !== 'close') continue;
       const R = PR_RULES();
@@ -11460,16 +11510,36 @@ async function connect() {
   $('#view').replaceChildren(el('div', { class: 'empty' }, 'Loading tickets…'));
   try {
     await loadTeam();
-    STORE.events.clear(); STORE.seqs.clear(); STORE.maxSeq = 0;
-    try { for (const x of (await IDB.evAll(STORE.rootId)) || []) { STORE.events.set(x.n, x.e); STORE.maxSeq = Math.max(STORE.maxSeq, x.e.seq || 0); if (x.e.seq) STORE.seqs.add(x.e.seq); } } catch { }
+    STORE.events.clear(); STORE.seqs.clear(); STORE.maxSeq = 0; STORE.pend.length = 0;
+    const c0 = performance.now(); let loose = 0;
+    try { const r = await IDB.evLoad(STORE.rootId); loose = r.loose; for (const [n, e] of r.list) { STORE.events.set(n, e); STORE.maxSeq = Math.max(STORE.maxSeq, e.seq || 0); if (e.seq) STORE.seqs.add(e.seq); } } catch { }
+    SPEED.cacheMs = Math.round(performance.now() - c0); SPEED.cached = STORE.events.size;
     await loadEvents(); STORE.connected = true;
     DB = fold(); presenceStart();
-    clearTimeout(serverDownCard.t); render(true); setSync('ok', 'Synced'); goLive(); poll();
+    if (loose > 300 || !SPEED.cached) setTimeout(packCache, 20000);   // once the first screen is up and quiet
+    clearTimeout(serverDownCard.t); render(true); setSync('ok', 'Synced'); SPEED.startMs = Math.round(performance.now()); goLive(); poll();
+    setTimeout(() => speedReport(true), 30000);
   } catch (e) {
     $('#view').replaceChildren(el('div', { class: 'setup card' }, el('h2', {}, 'Could not load the helpdesk'), el('p', {}, e.message), el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: connect }, 'Try again'), el('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out'))));
     setSync('err', 'Error');
   }
 }
+// the browser cache as one packed copy (see IDB.evPack); single records are written again as events arrive
+async function packCache() {
+  if (!STORE.connected || STORE.events.size < 100) return;
+  try { await IDB.evPack(STORE.rootId, [...STORE.events.entries()]); SPEED.packedAt = Date.now(); } catch (e) { console.warn('cache pack', e); }
+}
+// this browser's speed for the daily health report (numbers only – no member, ticket or message data); the server keeps at most
+// one report per person and PC every 25 minutes
+function speedPayload(first) {
+  return { first: !!first, pc: MACHINE, version: APP_VERSION, startMs: SPEED.startMs, cacheMs: SPEED.cacheMs, cached: SPEED.cached, events: STORE.events.size,
+    foldMs: SPEED.foldMs, folds: SPEED.folds, full: SPEED.full, inc: SPEED.inc, incMs: Math.round(SPEED.incMs * 10) / 10, upMin: Math.floor((performance.now() - SPEED.startMs) / 60000) };
+}
+async function speedReport(first) {
+  if (!SB || !ME || !STORE.connected || !SPEED.startMs) return;
+  try { await SB.rpc('app_speed_report', { p: speedPayload(first) }); } catch { }
+}
+setInterval(() => speedReport(false), 30 * 60000);
 // 9 Dec 2026 (b): with a very slow database start-up could hang for minutes on an empty page ("Not connected", "Set your
 // name"). One start-up runs at a time; after 15 s without an answer the "server busy" card shows (it keeps trying).
 function start() {
@@ -11572,7 +11642,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-15b';
+const APP_VERSION = '2026-12-15c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
