@@ -2363,6 +2363,11 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/Pharmacy batches: in 24 h \$\{casesN\(sent\)\} case\(s\) sent/.test(srv) && /await dlvBatchHealth\(now\)\.catch\(/.test(srv), 'the daily health report has the pharmacy batches line');
   ok(isNaN(A.dlvDayStartMs('')) && !A.dlvBatchRule(0, 1, '', now, {}).ok && A.dlvPharmCheck(ph(), '', 1, cnt, now, {}).why === 'the day has passed', 'a case without a day does not break the dialog (it cannot be sent)');
   ok(/S\.best \? null : el\('option', \{ value: '', selected: true, disabled: true \}, '— no pharmacy fits this day —'\)/.test(app), 'when no pharmacy fits, the list says so');
+  // the release test on the database found it: a PL/pgSQL variable named like a column ("n") makes every Take back fail
+  const fix = fs.readFileSync(path.join(root, 'supabase/migrations/20261218100000_delivery_take_back_fix.sql'), 'utf8').replace(/--.*$/gm, '');
+  const vars = (sql, fn) => { const s = sql.slice(sql.indexOf('function public.' + fn + '(')); return [...s.slice(s.indexOf('declare') + 7, s.indexOf('begin')).matchAll(/(?:^|[;,])\s*([a-z_]+)(?=[\s,])/g)].map(x => x[1]); };
+  ok(vars(fix, 'dlv_take_back').includes('back_n') && !vars(fix, 'dlv_take_back').includes('n') && !vars(migC, 'dlv_send_pharmacy').includes('n') && /set n = greatest\(0, b\.n - cardinality\(r\.cs\)\) where b\.id = r\.batch_id/.test(fix), 'take back: no variable is named like the column dlv_batch.n');
+  ok(vars(migC, 'dlv_take_back').includes('n'), 'the check above does see the old mistake');
   ok(/const APP_VERSION = '2026-12-17a'/.test(app), 'app version 2026-12-17a');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
