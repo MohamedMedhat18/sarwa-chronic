@@ -127,14 +127,15 @@ async function session(token: unknown) {
   return { s, p, acc };
 }
 
-const CASE_COLS = 'id,cycle,provider,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating';
+const CASE_COLS = 'id,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating';
 async function myCases(p: any, ids: number[] | null = null) {
   const keys = new Set<string>((p.match_keys || []).map(provKey));
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);
   let q = db.from('dlv_case').select(CASE_COLS).in('stage', VISIBLE).gte('cycle', since.toISOString().slice(0, 10)).order('slot_date', { ascending: true }).limit(2000);
   if (ids) q = q.in('id', ids);
   const { data, error } = await q; if (error) throw new Error(error.message);
-  let rows = ((data || []) as any[]).filter((c) => keys.has(provKey(c.provider)));
+  // a case sent with "📤 Send to pharmacy" belongs to that pharmacy only (pharmacy_id); older cases by the PSP provider name
+  let rows = ((data || []) as any[]).filter((c) => c.pharmacy_id != null ? Number(c.pharmacy_id) === Number(p.id) : keys.has(provKey(c.provider)));
   // a cancelled case only if it had reached the pharmacy
   const canc = rows.filter((c) => c.stage === 'cancelled').map((c) => c.id);
   if (canc.length) {

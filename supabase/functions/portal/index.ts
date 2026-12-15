@@ -565,6 +565,7 @@ async function healthHtml(now: number) {
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvOfferHealth(now).catch((e) => '<p>Member offers: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await dlvBatchHealth(now).catch((e) => '<p>Pharmacy batches: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await appSpeedHealth(now).catch((e) => '<p>App speed: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await chronicHealth(now).catch((e) => '<p>Chronic members: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await waHealthLine(now).catch((e) => '<p>WhatsApp: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -1292,6 +1293,18 @@ async function dlvOfferHealth(now: number) {
         const { count: nrN } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'no_reply').eq('offer_status', 'no answer after 2 reminders').gte('stage_at', since);
         return `<p>Offer pace: ${today} of ${p.dailyCap} member message(s) today · ${p.sendFrom}:00–${p.sendTo}:00 Cairo${p.noFriday ? ', not on Fridays' : ''} · pause ${p.gapMin}–${p.gapMax} s · ${waitN || 0} waiting${waitN ? ` (about ${dlvPaceDays(waitN, today, p.dailyCap)} day(s))` : ''}`
           + ` · reminders ${p.remind ? 'on' : '<b>off</b>'}: ${remN || 0} sent in 24 h · ${nrN || 0} moved to No reply</p>`; })();
+}
+// ---- Chronic Delivery v3, A-4 (17 Dec 2026): pharmacy batches (📤 Send to pharmacy, the 40 / 48 h rule) ----
+async function dlvBatchHealth(now: number) {
+  const since = new Date(now - DAY).toISOString(), off = cairoOffsetMs(now);
+  const today = new Date(now + off).toISOString().slice(0, 10), tomorrow = new Date(now + off + DAY).toISOString().slice(0, 10);
+  const { data: lg, error } = await db.from('dlv_batch_log').select('kind,cases,batch_id').gte('at', since); if (error) throw new Error(error.message);
+  const L = (lg || []) as any[], sent = L.filter((x) => x.kind === 'send'), back = L.filter((x) => x.kind === 'back');
+  const casesN = (A: any[]) => A.reduce((t, x) => t + ((x.cases || []) as any[]).length, 0);
+  const { data: w } = await db.from('dlv_case').select('slot_date').eq('stage', 'details_confirmed').limit(5000);
+  const W = (w || []) as any[], late = W.filter((c) => c.slot_date && String(c.slot_date) <= tomorrow).length, past = W.filter((c) => c.slot_date && String(c.slot_date) < today).length;
+  return `<p>Pharmacy batches: in 24 h ${casesN(sent)} case(s) sent in ${new Set(sent.map((x) => x.batch_id)).size} batch(es)${back.length ? ` · ${casesN(back)} taken back` : ''}`
+    + ` · ${W.length} confirmed, not sent yet${late ? ` · <b>${late} for today / tomorrow${past ? ` (${past} day already passed)` : ''} – send them or choose another day</b>` : ''}</p>`;
 }
 async function dlvHealthLine(now: number) {
   const month = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-').slice(0, 7) + '-01';

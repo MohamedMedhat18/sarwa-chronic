@@ -2060,7 +2060,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(A2.dlvOfferSplit([mk({ mobile: '01000000002' })], A2.DLV_OFFER_DEFAULT, null).go.length === 1, 'a Senior (no test-number list) leaves the test-number check to the server');
   ok(A2.DLV_OFFER_DEFAULT.on === false && A2.DLV_OFFER_DEFAULT.testOnly === true && A2.DLV_OFFER_DEFAULT.free === false, 'member offers start off, test numbers only, not “free”');
   ok(A2.dlvOfferState({ offer_status: 'sent' }).cls === 'p-ok' && A2.dlvOfferState({ offer_status: 'failed: x' }).cls === 'p-over' && A2.dlvOfferState({}) === null, 'the offer state shows on the case');
-  ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvOfferAdmin\(save\)\]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
+  ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvOfferAdmin\(save\)[,\]]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
   // the page
   ok(/<meta name="referrer" content="no-referrer">/.test(page) && /noindex, nofollow/.test(page) && !/service_role/.test(page), 'the member page: no referrer, not indexed, no secret key');
   ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the team WhatsApp number');
@@ -2285,5 +2285,84 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/update dlv_case set stage = 'no_reply', offer_status = left\(p_status, 200\) where id = p_case and stage = 'offered' and answer_at is null;/.test(mig) && /'Reminders \(no answer\)'/.test(mig), '"No reply" only from "offered" without an answer; the history names the reminders');
   ok(!/\b(delete|drop)\b/i.test(mig.replace(/--.*$/gm, '')), 'pacing migration deletes nothing');
   ok(/Offer pace: \$\{today\} of \$\{p\.dailyCap\}/.test(srvS), 'the daily health report has the offer pace line');
+}
+// ---- 17 Dec 2026: Chronic delivery A-4 – 📤 Send to pharmacy in batches (one pharmacy + one day), the 40 / 48 h rule, suggestions ----
+{
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261218090000_delivery_batches.sql'), 'utf8'), migC = mig.replace(/--.*$/gm, '');
+  const prov = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const A = load(app, ['pspProvKey', 'DLV_WEEKDAYS', 'DLV_BATCH_DEFAULT', 'DLV_WORK_DAYS', 'dlvCairoOffset', 'dlvDayStartMs', 'dlvCairoToday', 'dlvAddDays', 'dlvDow', 'dlvBatchRule', 'dlvPharmClosed',
+    'dlvAreaKey', 'dlvServes', 'dlvPharmCheck', 'dlvSuggest', 'dlvSendGroups', 'dlvSendDue', 'dlvParseDays', 'dlvBatchInput', 'dlvPharmSummary']);
+  const H = 36e5, start = A.dlvDayStartMs('2026-12-20');
+  // the day starts at 00:00 Cairo (winter UTC+2, summer UTC+3)
+  ok(start === Date.parse('2026-12-19T22:00:00Z') && A.dlvDayStartMs('2026-07-10') === Date.parse('2026-07-09T21:00:00Z'), 'the hours are counted to 00:00 Cairo of the delivery day (winter and summer time)');
+  ok(A.dlvCairoToday(Date.parse('2026-12-14T22:30:00Z')) === '2026-12-15' && A.dlvCairoToday(Date.parse('2026-12-14T21:30:00Z')) === '2026-12-14', '"today" is the Cairo date');
+  ok(A.dlvDow('2026-12-18') === 5 && A.dlvAddDays('2026-12-31', 1) === '2027-01-01', 'weekday and next day');
+  // the rule – boundaries 40 / 41 and 47.9 / 48 h, 23.9 / 24 h
+  const R = (b, n, h) => A.dlvBatchRule(b, n, '2026-12-20', start - h * H, {});
+  ok(R(0, 40, 24).ok && !R(0, 40, 23.9).ok && R(0, 40, 24).need === 24 && !R(0, 40, 24).big, '40 cases: the 24 h rule (24 h ok, 23.9 h too late)');
+  ok(R(0, 41, 48).ok && !R(0, 41, 47.9).ok && R(0, 41, 48).need === 48 && R(0, 41, 48).big, '41 cases: the 48 h rule (48 h ok, 47.9 h too late)');
+  ok(!R(35, 6, 30).ok && R(35, 5, 30).ok && R(35, 6, 30).nAfter === 41, 'cases already in the batch count: 35 + 6 = 41 needs 48 h, 35 + 5 = 40 needs 24 h');
+  ok(A.dlvBatchRule(0, 41, '2026-12-20', start - 30 * H, { big: 50 }).ok && !A.dlvBatchRule(0, 41, '2026-12-20', start - 30 * H, { smallLeadH: 36 }).ok, 'the Admin settings change the rule');
+  // the pharmacy's days
+  const ph = (o) => ({ id: 1, name: 'Test Pharmacy', active: true, match_keys: ['test pharmacy'], areas: [], work_days: [0, 1, 2, 3, 4, 6], holidays: [], daily_cap: null, ...o });
+  ok(A.dlvPharmClosed(ph(), '2026-12-18') === 'does not work on Fri' && A.dlvPharmClosed(ph(), '2026-12-19') === '' && A.dlvPharmClosed(ph({ holidays: ['2026-12-19'] }), '2026-12-19') === 'holiday', 'closed on its days off and holidays');
+  ok(A.dlvPharmClosed({ id: 1 }, '2026-12-18') && !A.dlvPharmClosed({ id: 1 }, '2026-12-17'), 'no working days saved yet = every day but Friday');
+  const now = Date.parse('2026-12-15T08:00:00Z'), cnt = new Map([['1|2026-12-20', 55], ['2|2026-12-20', 10]]);
+  const chk = (p, day, n) => A.dlvPharmCheck(p, day, n, cnt, now, {});
+  ok(chk(ph({ daily_cap: 60 }), '2026-12-20', 5).ok && /^full: 55 of 60/.test(chk(ph({ daily_cap: 60 }), '2026-12-20', 6).why), 'daily capacity: 55 + 5 fits 60, 55 + 6 does not');
+  ok(chk(ph({ active: false }), '2026-12-20', 1).why === 'not active on the portal' && chk(ph(), '2026-12-14', 1).why === 'the day has passed' && chk(ph(), '2026-12-18', 1).why === 'does not work on Fri', 'inactive pharmacy, past day and day off are refused');
+  ok(/^too late: 3 case\(s\) that day need 24 h/.test(chk(ph({ id: 9 }), '2026-12-16', 3).why), 'too late for the day is explained (hours needed / left)');
+  // areas (Arabic spelling variants)
+  ok(A.dlvServes(ph(), 'anything') && A.dlvServes(ph({ areas: ['مدينة نصر'] }), 'مدينه نصر – الحي السابع') && !A.dlvServes(ph({ areas: ['Maadi'] }), 'Nasr City') && !A.dlvServes(ph({ areas: ['Maadi'] }), ''), 'areas: empty = all; ة/ه and أ/ا spellings match; another area does not');
+  // suggestions
+  const P1 = ph({ id: 1, name: 'B Usual', match_keys: ['usual pharmacy'], daily_cap: 60 }), P2 = ph({ id: 2, name: 'A Other', match_keys: ['other'] }), P3 = ph({ id: 3, name: 'C Off', active: false });
+  let S = A.dlvSuggest({ day: '2026-12-20', provKey: 'usual pharmacy', area: '', n: 5 }, [P2, P1, P3], cnt, now, {});
+  ok(S.best && S.best.p.id === 1 && S.opts.length === 2 && S.opts[0].usual, 'the member\'s usual pharmacy first when it fits (inactive ones not offered)');
+  S = A.dlvSuggest({ day: '2026-12-20', provKey: 'usual pharmacy', area: '', n: 8 }, [P2, P1], cnt, now, {});
+  ok(S.best && S.best.p.id === 2 && !S.opts.find(o => o.p.id === 1).ok, 'usual pharmacy full → another pharmacy is suggested');
+  S = A.dlvSuggest({ day: '2026-12-18', provKey: 'usual pharmacy', area: '', n: 3 }, [P1, P2], cnt, now, {});
+  ok(!S.best && S.next && S.next.day === '2026-12-19' && S.next.p.id === 1, 'no pharmacy works that day → the next possible day (usual pharmacy first)');
+  S = A.dlvSuggest({ day: '2026-12-16', provKey: 'usual pharmacy', area: '', n: 45 }, [P1, P2], new Map(), now, {});
+  ok(!S.best && S.next && S.next.day === '2026-12-19', '45 cases too close to the day → first day that keeps the 48 h rule (Friday skipped)');
+  ok(A.dlvSuggest({ day: '2026-12-20', provKey: 'x', area: 'Maadi', n: 1 }, [ph({ id: 5, name: 'Z', areas: ['Maadi'] }), ph({ id: 6, name: 'A', areas: ['Giza'] })], new Map(), now, {}).best.p.id === 5, 'a pharmacy serving the area comes before one that does not');
+  // groups and the board warning
+  const cs = [{ id: 1, stage: 'details_confirmed', slot_date: '2026-12-20', provider: 'Usual Pharmacy', area: 'Maadi' }, { id: 2, stage: 'details_confirmed', slot_date: '2026-12-20', provider: 'usual  pharmacy', area: 'maadi' },
+    { id: 3, stage: 'details_confirmed', slot_date: '2026-12-21', provider: 'Usual Pharmacy' }, { id: 4, stage: 'at_provider', slot_date: '2026-12-20', provider: 'Usual Pharmacy' }];
+  const Gs = A.dlvSendGroups(cs);
+  ok(Gs.length === 2 && Gs[0].n === 2 && Gs[0].day === '2026-12-20' && Gs[0].area === 'maadi' && Gs[1].n === 1, 'cases grouped by day and PSP provider; only "Details confirmed"');
+  const due = A.dlvSendDue([{ stage: 'details_confirmed', slot_date: '2026-12-14' }, { stage: 'details_confirmed', slot_date: '2026-12-16' }, { stage: 'details_confirmed', slot_date: '2026-12-17' }, { stage: 'details_confirmed', slot_date: '2026-12-25' }, { stage: 'agreed', slot_date: '2026-12-16' }], now, {});
+  ok(due.past === 1 && due.late === 1 && due.soon === 1, 'board warning: day passed / too close / must go today');
+  // Admin input
+  const pd = A.dlvParseDays('25/12/2026\n2026-12-25, 1/1/2027\n31/02/2026\nsoon');
+  ok(pd.days.join() === '2026-12-25,2027-01-01' && pd.bad.join() === '31/02/2026,soon', 'holidays: 25/12/2026 or 2026-12-25; impossible dates refused');
+  ok(A.dlvBatchInput('40', '48', '24').big === 40 && A.dlvBatchInput('0', '48', '24').error && A.dlvBatchInput('40', '12', '24').error && A.dlvBatchInput('40', '', '24').error && A.dlvBatchInput('4.5', '48', '24').error && A.dlvBatchInput('40', '200', '24').error, 'batch settings are checked before saving');
+  ok(A.dlvPharmSummary(ph({ daily_cap: 60, areas: ['Maadi'], holidays: ['2026-12-25'] })) === 'Sun Mon Tue Wed Thu Sat · 60 a day · areas: Maadi · 1 holiday(s)', 'Admin list shows the days, capacity, areas and holidays');
+  // the database decides with the same rule
+  ok(/'big', 40, 'bigLeadH', 48, 'smallLeadH', 24/.test(mig) && A.DLV_BATCH_DEFAULT.big === 40 && A.DLV_BATCH_DEFAULT.bigLeadH === 48 && A.DLV_BATCH_DEFAULT.smallLeadH === 24, 'the same defaults in the app and the database (40 / 48 h / 24 h)');
+  ok(/lead := round\(\(extract\(epoch from \(\(p_day::timestamp at time zone 'Africa\/Cairo'\) - now\(\)\)\) \/ 3600\)::numeric, 1\);/.test(mig) && /need := case when n_after > big then big_h else small_h end;/.test(mig) && /if lead < need then/.test(mig), 'the database counts the hours to 00:00 Cairo; more than 40 → 48 h');
+  ok(/n_after := b\.n \+ n_add;/.test(mig) && /pv\.daily_cap is not null and n_after > pv\.daily_cap/.test(mig) && /extract\(dow from p_day\)::smallint = any \(pv\.work_days\)/.test(mig) && /p_day = any \(pv\.holidays\)/.test(mig), 'the database checks the batch so far, capacity, working day and holiday');
+  ok(/pg_advisory_xact_lock\(734001, p_provider::int\)/.test(mig) && mig.indexOf('pg_advisory_xact_lock') < mig.indexOf('n_after := b.n + n_add') && /for update;/.test(mig), 'one send at a time per pharmacy – two agents cannot both pass the 40');
+  ok(/stage <> 'details_confirmed'/.test(mig) && /slot_date is distinct from p_day/.test(mig) && /if not p_new_day then/.test(mig), 'only confirmed cases, and only for the member\'s day unless the agent ticked that the member agreed');
+  ok(/if not public\.is_member\(\) then raise exception/.test(mig) && /grant execute on function public\.dlv_send_pharmacy\(bigint\[\], bigint, date, boolean\) to authenticated;/.test(mig) && /revoke all on function public\.dlv_send_pharmacy\(bigint\[\], bigint, date, boolean\) from public, anon;/.test(mig)
+    && /revoke all on function public\.dlv_batch_cfg\(\) from public, anon, authenticated;/.test(mig), 'team members only; not without a sign-in');
+  ok(/if not via_batch and \(new\.pharmacy_id is distinct from old\.pharmacy_id or new\.batch_id is distinct from old\.batch_id\)/.test(mig) && /if new\.stage = 'at_provider' and not via_batch and exists \(select 1 from dlv_provider p where p\.active and dlv_prov_key\(new\.provider\) = any \(p\.match_keys\)\)/.test(mig),
+    'a portal pharmacy gets a case only through Send to pharmacy (a direct change is refused); other pharmacies move as before');
+  ok(/old\.stage = 'at_provider' and new\.stage = 'details_confirmed' and not via_batch/.test(mig) && /length\(trim\(coalesce\(p_reason, ''\)\)\) < 3/.test(mig) && /stage <> 'at_provider' or batch_id is null/.test(mig) && /update dlv_batch set n = greatest\(0, n - cardinality\(r\.cs\)\)/.test(mig), 'take back: only before the pharmacy received it, with the reason; the batch count goes down');
+  ok(/old\.stage = 'at_provider' and old\.batch_id is not null and new\.slot_date is distinct from old\.slot_date/.test(mig), 'the day of a case in a batch cannot be edited – take it back first');
+  ok(/case when c\.pharmacy_id is not null then c\.pharmacy_id = pv\.id else dlv_prov_key\(c\.provider\) = any \(pv\.match_keys\) end/.test(mig)
+    && /c\.pharmacy_id != null \? Number\(c\.pharmacy_id\) === Number\(p\.id\) : keys\.has\(provKey\(c\.provider\)\)/.test(prov) && /CASE_COLS = 'id,cycle,provider,pharmacy_id,/.test(prov), 'a sent case is seen and moved only by its pharmacy (portal and database); older cases by the PSP name as before');
+  ok(/insert into dlv_batch_log \(batch_id, kind, by_name, cases, n_before, n_after, lead_h, need_h, new_day\)/.test(mig) && /'back', who, r\.cs/.test(mig) && /create policy "members read dlv_batch_log"/.test(mig) && !/policy[^;]*dlv_batch[^;]*for (insert|update|delete)/.test(migC), 'every send and take-back is logged (who, cases, rule); the tables are written by the functions only');
+  ok(!/delete from|drop table|drop column|drop function|truncate/i.test(migC), 'the batches migration deletes nothing');
+  ok(/agreed', 'details_confirmed'\), \('agreed', 'not_needed'\)/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261213090000_delivery_cases.sql'), 'utf8')) && /insert into public\.dlv_moves \(from_stage, to_stage\) values \('at_provider', 'details_confirmed'\) on conflict do nothing;/.test(mig), 'the one new move: at the pharmacy → details confirmed (take back)');
+  // the app
+  ok(/\['pharmdays', '📅 Pharmacy days'\]/.test(app) && /tosend: \['Ready for the pharmacy', c => c\.stage === 'details_confirmed'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, '📤 Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(kpis, paceBox, dueBox, /.test(app), 'board: Ready for the pharmacy, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
+  ok(/SB\.rpc\('dlv_send_pharmacy', \{ p_cases: ids, p_provider: o\.p\.id, p_day: day, p_new_day: moved \}\)/.test(app) && /disabled: !o \|\| !o\.ok \|\| !n \|\| \(moved && !told\)/.test(app), 'Send only with a pharmacy that fits, and a new day only when the member agreed');
+  ok(/if \(s === 'at_provider'\) return dlvSendFromCase\(c, reopen\);/.test(app) && /if \(\/Send to pharmacy\/\.test\(x\.message\)\) return dlvSendDialog\(\[c\]/.test(app) && /c\.stage === 'at_provider' && c\.batch_id \? el\('button'[^\n]*'↩ Take back'\)/.test(app) && /SB\.rpc\('dlv_take_back', \{ p_cases: \[c\.id\], p_reason: r \}\)/.test(app), 'case: "Sent to the provider" goes through the batch check for a portal pharmacy; ↩ Take back with a reason');
+  ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)\]/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
+  ok(/Pharmacy batches: in 24 h \$\{casesN\(sent\)\} case\(s\) sent/.test(srv) && /await dlvBatchHealth\(now\)\.catch\(/.test(srv), 'the daily health report has the pharmacy batches line');
+  ok(isNaN(A.dlvDayStartMs('')) && !A.dlvBatchRule(0, 1, '', now, {}).ok && A.dlvPharmCheck(ph(), '', 1, cnt, now, {}).why === 'the day has passed', 'a case without a day does not break the dialog (it cannot be sent)');
+  ok(/S\.best \? null : el\('option', \{ value: '', selected: true, disabled: true \}, '— no pharmacy fits this day —'\)/.test(app), 'when no pharmacy fits, the list says so');
+  ok(/const APP_VERSION = '2026-12-17a'/.test(app), 'app version 2026-12-17a');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
