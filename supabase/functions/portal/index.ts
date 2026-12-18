@@ -679,7 +679,7 @@ async function pspIcareResult(b: any, id: number, member: string, status: string
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
     const limits = (Array.isArray(b.limits) ? b.limits : []).slice(0, 60).map((l: any) => ({ level: cleanStr(l.level, 60), desc: cleanStr(l.desc, 160), curr: cleanStr(l.curr, 6), limit: cleanNum(l.limit), used: cleanNum(l.used), balance: cleanNum(l.balance), perTransaction: !!l.perTransaction, pool: cleanStr(l.pool, 40) }));
     const cv = b.cover || {};
-    await db.from('member_icare').upsert({ member, d: { admin: { name: admin.name, holder: admin.holder, contract: admin.contract, start: admin.start, expiry: admin.expiry }, limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso() });
+    await db.from('member_icare').upsert({ member, d: { admin: { name: admin.name, holder: admin.holder, contract: admin.contract, start: admin.start, expiry: admin.expiry }, limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, meds: icareMeds(b.meds), fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso() });
     const mob = phoneLocal(admin.mobile); const vals: Record<string, string> = { member_name: admin.name, holder: admin.holder, mobile: /^01[0125]\d{8}$/.test(mob) ? mob : '' };
     const touched = new Set<number>();
     for (const [k, v] of Object.entries(vals)) {
@@ -717,6 +717,13 @@ function icareKeep(admin: Record<string, string>) {
   return { name: admin.name, holder: admin.holder, contract: admin.contract, start: admin.start, expiry: admin.expiry,
     mobile: /^01[0125]\d{8}$/.test(mob) ? mob : '', blacklistDate: admin.blacklistDate || '', blacklistReason: admin.blacklistReason || '' };
 }
+// 18 Dec 2026: the medicines i-CARE's Snapshot shows approved lately (code, date, qty) – kept with the member's read so the
+// delivery cycle never offers twice in the same period (null = the Snapshot was not read; pure; tested)
+function icareMeds(x: unknown) {
+  if (!Array.isArray(x)) return null;
+  return x.slice(0, 80).map((m: any) => ({ code: cleanStr(m && m.code, 16).toUpperCase().replace(/[^A-Z0-9]/g, ''), item: cleanStr(m && m.item, 160), svc: cleanStr(m && m.svc, 40),
+    qty: cleanNum(m && m.qty), date: /^\d{4}-\d{2}-\d{2}$/.test(String(m && m.date)) ? String(m.date) : '', disp: cleanStr(m && m.disp, 30) })).filter((m) => m.code && m.date);
+}
 async function icareResult(b: any) {
   const id = +b.id, ticket = cleanStr(b.ticket, 12), member = cleanStr(b.member, 12).replace(/\D/g, '');
   const { data: job } = await db.from('icare_queue').select('id,ticket,member,status').eq('id', id).maybeSingle();
@@ -729,7 +736,7 @@ async function icareResult(b: any) {
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
     const limits = (Array.isArray(b.limits) ? b.limits : []).slice(0, 60).map((l: any) => ({ level: cleanStr(l.level, 60), desc: cleanStr(l.desc, 160), curr: cleanStr(l.curr, 6), limit: cleanNum(l.limit), used: cleanNum(l.used), balance: cleanNum(l.balance), perTransaction: !!l.perTransaction, pool: cleanStr(l.pool, 40) }));
     const cv = b.cover || {};
-    await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso(), ticket: '' });
+    await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, meds: icareMeds(b.meds), fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso(), ticket: '' });
   } else if (status === 'done') {
     const a = b.admin || {}; const admin: Record<string, string> = {}; for (const k of ICARE_ADMIN_KEYS) admin[k] = cleanStr(a[k], 160);
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
@@ -742,7 +749,7 @@ async function icareResult(b: any) {
     const d = { admin, limits, cover, dependants: table(b.dependants, 15), exclusions: table(b.exclusions, 30), notes: cleanStr(b.notes, 600), verdict: 'read by the i-CARE reader', issues: [], via: 'bridge', fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso(), limitsNote: cleanStr(b.limitsNote, 200) };
     await insertEv('i-CARE reader', 'icare.check', ticket, d);
     // the member's latest read (for the monthly AML report – members with tickets and the night reads together)
-    await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cover.effective, expiry: cover.expiry }, fetchedAt: d.fetchedAt }, read_at: nowIso(), ticket });
+    await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cover.effective, expiry: cover.expiry }, meds: icareMeds(b.meds), fetchedAt: d.fetchedAt }, read_at: nowIso(), ticket });
     // the member's name and mobile from i-CARE, like the manual check (a name set from i-CARE before is kept up to date)
     const { data: evs } = await db.from('events').select('type,d').eq('t', ticket).in('type', ['ticket.create', 'update']).order('seq', { ascending: true });
     let name = '', nameSrc = '', mobile = '';

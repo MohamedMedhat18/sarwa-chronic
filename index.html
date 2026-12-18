@@ -9510,10 +9510,14 @@ function dlvCarriers(st) { const v = st && st.dlvCarriers; return Array.isArray(
 const dlvCarrierOk = (list, code) => !list.length || list.includes(String(code || ''));
 function dlvEvalMember(m, C, E, now = Date.now()) {
   const sp = m.span || null, start = sp ? sp.start : C + '-01', end = sp ? sp.end : dlvMonthEnd(C), soon = dlvAddDays(end, DLV_SOON_DAYS); const out = [], person = [], warn = [];
-  const all = (m.lines || []).map(l => ({ l, st: dlvItemState(l, C, E, sp) }));
+  // 18 Dec 2026: i-CARE's Snapshot (the member's latest read) – a medicine approved inside this member's own period is already
+  // dispensed: never offered twice in the same period, whatever the GlobeMed file says
+  const icm = m.icare && m.icare.d && Array.isArray(m.icare.d.meds) ? m.icare.d.meds : null;
+  const icAt = new Map(); for (const x of icm || []) if (x && x.code && x.date >= start && x.date <= end && (!icAt.has(x.code) || x.date > icAt.get(x.code))) icAt.set(x.code, x.date);
+  const all = (m.lines || []).map(l => ({ l, st: icAt.has(l.med_code) ? 'dispensed' : dlvItemState(l, C, E, sp), icare: icAt.get(l.med_code) || null }));
   const items = all.filter(x => x.st === 'available' || x.st === 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, qty: l.qty ?? null, qty_type: l.qty_type || '',
     monthly: l.monthly ?? null, provider: l.provider || '', state: st, cov_end: l.cov_end || null, ends_soon: !!(l.cov_end && l.cov_end <= soon) }));
-  const later = all.filter(x => x.st !== 'available' && x.st !== 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, state: st, cov_start: l.cov_start || null, cov_end: l.cov_end || null }));
+  const later = all.filter(x => x.st !== 'available' && x.st !== 'partial').map(({ l, st, icare }) => ({ medicine: l.med_desc, med_code: l.med_code, state: st, cov_start: l.cov_start || null, cov_end: l.cov_end || null, icare }));
   if (m.carriers && !dlvCarrierOk(m.carriers, m.carrier)) out.push('carrier');
   if (m.hasCase) out.push('has_case');
   if (m.optout) out.push('optout');
@@ -9532,7 +9536,8 @@ function dlvEvalMember(m, C, E, now = Date.now()) {
     if (CL.kind === 'unknown') warn.push('No AML or chronic limit in the i-CARE read');
     if (ic.admin && ic.admin.blacklistDate) out.push('blacklisted');
     const age = (now - Date.parse(m.icare.read_at)) / 864e5; if (!(age <= DLV_FRESH_DAYS)) person.push('stale');
-    checks = { readAt: m.icare.read_at, aml: CL.aml ? CL.aml.balance : null, chronic: CL.kind === 'combined' ? CL.balance : null, prex: prex ? prex.balance : null };
+    if (icm == null) warn.push('i-CARE Snapshot not read yet – the dispensed items come from the GlobeMed file only');
+    checks = { readAt: m.icare.read_at, snapshot: icm != null, aml: CL.aml ? CL.aml.balance : null, chronic: CL.kind === 'combined' ? CL.balance : null, prex: prex ? prex.balance : null };
   }
   const exp = m.contractExpiry || null;
   // 18 Dec 2026: a contract ending the day before the cycle starts is the yearly renewal day (SLI SFP) – a person checks it
@@ -9608,7 +9613,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
   segDraw(); if (pre) txt.value = (pre.cards || []).join('\n');
   const lst = b => res ? res.R.filter(r => r.e.bucket === b) : [];
   const chips = r => [...r.e.items.map(i => el('div', { class: 'pspx-sub pspx-clamp', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : '') + (i.ends_soon ? ' ⚠ ends ' + dmy(i.cov_end) : ''))),
-    ...r.e.later.map(i => el('div', { class: 'pspx-sub pspx-clamp muted', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + ' – ' + DLV_ITEM[i.state][1] + (i.state === 'not_due' && i.cov_start ? ' ' + dmy(i.cov_start) : '')))];
+    ...r.e.later.map(i => el('div', { class: 'pspx-sub pspx-clamp muted', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + ' – ' + (i.icare ? 'approved in i-CARE ' + dmy(i.icare) + ' – not offered again this period' : DLV_ITEM[i.state][1]) + (i.state === 'not_due' && i.cov_start ? ' ' + dmy(i.cov_start) : '')))];
   const why = r => [...r.e.out.map(k => el('div', { class: 'pspx-flag bad' }, '✖ ' + DLV_OUT[k])), ...r.e.person.map(k => el('div', { class: 'pspx-flag warn' }, '☎ ' + DLV_PERSON[k] + (k === 'no_read' && r.m.waiting ? ' (read waiting)' : ''))),
     ...r.e.warn.map(w => el('div', { class: 'pspx-sub' }, '⚠ ' + w))];
   const lim = r => { const c = r.e.checks; if (!c.readAt) return el('span', { class: 'muted small' }, r.m.waiting ? 'i-CARE read waiting' : 'not read');
@@ -12214,7 +12219,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-18d';
+const APP_VERSION = '2026-12-18e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

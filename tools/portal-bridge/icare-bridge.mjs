@@ -10,7 +10,7 @@
 //   - the account comes from Set-IcareCredential.ps1 (Windows DPAPI) through Start-IcareBridge.ps1, only in this process's memory
 import { chromium } from 'playwright';
 import { join } from 'node:path';
-import { parseAdmin, parseClasses, pdfItems, parseCoverage } from './icare-parse.mjs';
+import { parseAdmin, parseClasses, pdfItems, parseCoverage, parseSnapshotRows, snapshotMeds } from './icare-parse.mjs';
 import { webcrypto, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { uptime } from 'node:os';
@@ -383,9 +383,28 @@ async function readMember(page, member) {
     if (C.problems.length) { limitsNote = 'coverage report: ' + C.problems.join('; '); if (C.problems.includes('limits table not found')) await health('layout_changed', 'coverage report: the limits table (Level / Description / Financial Limit / Used / Balance) was not found'); }
     cov = C;
   }
-  return { status: 'done', admin: A.admin, dependants: A.dependants, exclusions: A.exclusions, notes: A.notes, limits: cov ? cov.limits : [], cover: cov ? { ...cov.cover, classes } : { classes }, limitsNote: cov ? limitsNote : (limitsNote || 'limits not available'), fetchedAt: new Date().toISOString() };
+  // the medicines approved lately (Snapshot) – what the delivery cycle must not offer twice in the same period
+  let meds = null, medsNote = '';
+  try { const sn = await readSnapshot(page, member, m[2]); if (sn.signedOut) throw new SignedOut('signed out'); if (sn.error) medsNote = sn.error; else meds = snapshotMeds(parseSnapshotRows(sn.rows)); }
+  catch (e) { if (e instanceof SignedOut) throw e; medsNote = 'Snapshot not read (' + safe(e.message) + ')'; }
+  return { status: 'done', meds, medsNote, admin: A.admin, dependants: A.dependants, exclusions: A.exclusions, notes: A.notes, limits: cov ? cov.limits : [], cover: cov ? { ...cov.cover, classes } : { classes }, limitsNote: cov ? limitsNote : (limitsNote || 'limits not available'), fetchedAt: new Date().toISOString() };
 }
 
+// 18 Dec 2026: Snapshot – the medicines i-CARE shows approved in the last 70 days (read-only: the same data call the Snapshot page
+// makes when it opens; never Enter Claim, never a submit). null = could not be read (the rest of the read still counts).
+async function readSnapshot(page, member, contnbr) {
+  return page.evaluate(async ({ member, contnbr }) => {
+    const h = await (await fetch('/common/snapshot_new.cfm?indnbr=' + member + '&contnbr=' + contnbr, { credentials: 'same-origin' })).text();
+    if (/j_password|type=["']?password/i.test(h)) return { signedOut: true };
+    const v = (n) => (h.match(new RegExp('id="' + n + '"[^>]*value="([^"]*)"')) || [])[1] || '';
+    if (v('indnbr') !== member) return { error: 'the Snapshot page showed another member' };
+    const md = (d) => String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0') + '/' + d.getFullYear();
+    const to = new Date(), from = new Date(Date.now() - 70 * 864e5);
+    const body = new URLSearchParams({ sEcho: '1', iColumns: '14', iDisplayStart: '0', iDisplayLength: '-1', txtStartDate: md(from), txtEndDate: md(to), dbname: v('tstdb'), contnbr: v('contnbr'), indnbr: v('indnbr'), usercode: v('usercode'), country: v('country') });
+    const r = await fetch('/cfc/get_snapshot_claims.cfm', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
+    const t = await r.text(); try { const j = JSON.parse(t); return { rows: Array.isArray(j.aaData) ? j.aaData : [] }; } catch { return { error: 'the Snapshot answer was not a table (' + r.status + ')' }; }
+  }, { member, contnbr });
+}
 class TooSlow extends Error {}
 const MEMBER_MS = 3 * 60000;   // the most one member may take (search + Administrative Info + coverage report)
 const withTimeout = (p, ms) => { let tm; p.catch(() => { });   // the abandoned read may still fail later – never an unhandled error

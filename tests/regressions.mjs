@@ -2426,7 +2426,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-18d'/.test(app), 'app version 2026-12-18d');
+  ok(/const APP_VERSION = '2026-12-18e'/.test(app), 'app version 2026-12-18e');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2501,5 +2501,34 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const r1 = F.dlvEvalMember(M('2027-01-05'), '2027-01', '2026-12'), r2 = F.dlvEvalMember(M('2027-01-04'), '2027-01', '2026-12');
   ok(!r1.out.includes('contract_ended') && r1.person.includes('renewal'), "contract ends 05/01, cycle from 06/01 → kept, a person checks the renewal");
   ok(r2.out.includes('contract_ended') && !r2.person.includes('renewal'), "contract ended earlier → still left out");
+}
+// ---- 18 Dec 2026: i-CARE Snapshot – medicines already approved in the member's period are never offered again ----
+{
+  const P = await import(new URL('../tools/portal-bridge/icare-parse.mjs', import.meta.url));
+  const hid = (v) => " <input type='hidden' value='" + v + "' id='subcateg_desc' name='subcateg_desc'>";
+  const row = (svc, cat, item, qa, claim, st, date) => [svc + hid(cat), 'TEST PHARMACY', 'I10-Test', item, '1', String(qa), claim, st, 'Dr Test', date + ' 10:00:00.0', '999', '1', '<a>View</a>', ''];
+  const aa = [row('Chronic', 'Medication', 'TESTA1-TESTMED A 10 MG', 1, 'approved/ Submitted', 'Approved', '2026-12-10'),
+    row('Prescription Medicine<p><font class=\'tbl_labels\'>Partially Dispensed</font></p>', 'Medication', 'TESTB2-TESTMED B', 2, 'approved/ Submitted', "Approved<p><font class='tbl_labels'>Fully Dispensed</font></p>", '2026-11-04'),
+    row('Chronic', 'Medication', 'TESTC3-TESTMED C', 0, 'rejected/ Submitted', 'Rejected', '2026-12-11'),
+    row('Doctors Visit', 'E-prescrition', 'Consultation', 1, 'approved/ Submitted', 'Approved', '2026-12-01'), ['bad']];
+  const R = P.parseSnapshotRows(aa), M = P.snapshotMeds(R);
+  ok(R.length === 4 && R[0].code === 'TESTA1' && R[0].cat === 'Medication' && R[0].service === 'Chronic' && R[0].date === '2026-12-10' && R[1].disp === 'Fully Dispensed', 'Snapshot rows: service, category, medicine code, date, dispense label');
+  ok(M.map((x) => x.code).join() === 'TESTA1,TESTB2', 'only approved medication rows count (rejected, zero quantity and doctor visits left out)');
+  const br = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8'); const rs = br.slice(br.indexOf('async function readSnapshot'), br.indexOf('class TooSlow'));
+  ok(/fetch\('\/cfc\/get_snapshot_claims\.cfm', \{ method: 'POST'/.test(rs) && (rs.match(/fetch\(/g) || []).length === 2 && !/Enter Claim|src=FC|submit|approve\(|\.click\(/i.test(rs), 'the reader only reads the Snapshot page and its table (no Enter Claim, no submit, no click)');
+  ok(/if \(v\('indnbr'\) !== member\) return \{ error:/.test(rs) && /meds = snapshotMeds\(parseSnapshotRows\(sn\.rows\)\)/.test(br), 'the Snapshot is checked to be this member before it is used');
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok((srv.match(/meds: icareMeds\(b\.meds\)/g) || []).length === 3, 'every i-CARE read keeps the medicines with the member');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const I = new Function(stripTypeScriptTypes([grab(srv, 'cleanStr'), grab(srv, 'cleanNum'), grab(srv, 'icareMeds')].join('\n')) + '\nreturn { icareMeds };')();
+  ok(I.icareMeds(null) === null && I.icareMeds([{ code: 'test-a1 ', date: '2026-12-10', qty: '1' }, { code: 'X', date: 'bad' }]).map((x) => x.code + x.date).join() === 'TESTA12026-12-10', 'the server keeps clean codes and real dates only');
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);
+  const L = (c) => ({ med_code: c, med_desc: 'TESTMED ' + c, status: 'Ready to be dispensed', last_dist: '2026-12-05', cov_start: '2026-01-01', cov_end: '2027-12-31' });
+  const read = (meds) => ({ read_at: '2026-12-18T10:00:00Z', d: { admin: {}, limits: [], meds } });
+  const ev = (meds) => F.dlvEvalMember({ lines: [L('TESTA1'), L('TESTX9')], icare: read(meds), mobile: '01000000000', span: F.dlvCycleSpan('2026-12', 5) }, '2026-12', '2026-12', Date.parse('2026-12-18T12:00:00Z'));
+  const r1 = ev([{ code: 'TESTA1', date: '2026-12-10' }]);
+  ok(r1.items.map((i) => i.med_code).join() === 'TESTX9' && r1.later[0].state === 'dispensed' && r1.later[0].icare === '2026-12-10', 'approved in i-CARE inside the period (5 Dec – 4 Jan) → not offered; the other medicine still is');
+  ok(ev([{ code: 'TESTA1', date: '2026-11-04' }]).items.length === 2, 'an approval from the period before does not block this one');
+  ok(ev(null).warn.some((w) => /Snapshot not read yet/.test(w)) && ev(null).items.length === 2, 'no Snapshot yet → the GlobeMed file decides, with a note');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

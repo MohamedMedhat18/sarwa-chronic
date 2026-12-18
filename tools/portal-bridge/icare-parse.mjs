@@ -174,3 +174,28 @@ export function parseCoverage(items) {
   for (const l of limits) if (l.limit == null || !l.level) problems.push('a limit row could not be read');
   return { cover, limits, problems, lines, cells };   // cells: the table pieces only (layout checks; never sent)
 }
+
+// ---------------- Snapshot (common/snapshot_new.cfm → cfc/get_snapshot_claims.cfm) ----------------
+// Studied read-only on the live i-CARE on 18 Dec 2026. The Snapshot page loads its table with a POST to
+// ../cfc/get_snapshot_claims.cfm (DataTables: sEcho, iDisplayStart, iDisplayLength -1, txtStartDate / txtEndDate mm/dd/yyyy and
+// the page's hidden dbname / contnbr / indnbr / usercode / country). The answer is { aaData: [[service, provider, ICD, item,
+// qty claimed, qty approved, claim status, item status, doctor, date, ref, pkey, view, …]] }. The item starts with the medicine
+// code used in the GlobeMed file ("ALDOM2-ALDOMET …"); a hidden subcateg_desc input in the service cell says "Medication".
+const txt = (h) => String(h ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+export function parseSnapshotRows(aaData) {
+  const out = [];
+  for (const r of Array.isArray(aaData) ? aaData : []) {
+    if (!Array.isArray(r) || r.length < 10) continue;
+    const s0 = String(r[0] ?? ''), s7 = String(r[7] ?? '');
+    const item = txt(r[3]); const code = (item.match(/^([A-Z0-9]{2,15})-/) || [])[1] || '';
+    out.push({ service: txt(s0.split('<')[0]), cat: ((s0.match(/value=['"]([^'"]*)['"][^>]*name=['"]subcateg_desc['"]/i) || s0.match(/name=['"]subcateg_desc['"][^>]*value=['"]([^'"]*)['"]/i) || [])[1] || '').trim(),
+      code, item: item.slice(0, 160), qtyClaimed: +txt(r[4]) || 0, qtyAppr: +txt(r[5]) || 0, claim: txt(r[6]).toLowerCase(), itemStatus: txt(s7.split('<')[0]).toLowerCase(),
+      disp: txt((s7.match(/tbl_labels['"]?>([^<]*)</i) || [])[1] || ''), date: (String(txt(r[9])).match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '' });
+  }
+  return out;
+}
+// the medicines i-CARE shows approved (not rejected) – what the delivery cycle must not offer again in the same period (pure; tested)
+export function snapshotMeds(rows) {
+  return (rows || []).filter((x) => /medication/i.test(x.cat) && x.code && x.date && /approved/.test(x.itemStatus) && !/reject/.test(x.claim) && x.qtyAppr > 0)
+    .slice(0, 80).map((x) => ({ code: x.code, item: x.item, svc: x.service.slice(0, 40), qty: x.qtyAppr, date: x.date, disp: x.disp.slice(0, 30) }));
+}
