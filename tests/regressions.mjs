@@ -2412,6 +2412,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/coalesce\(f->>'ended', ''\) = 'show' or m\.contract_expiry is null or m\.contract_expiry >= public\.cycle_start_of\(p_cycle, cd\.day\)/.test(sdc), 'chronic_match: active contracts unless "show"');
   ok(/jsonb_build_array\(rc, rn, h, c, n, mob, rdy, inc, oo, day, active\)/.test(sdc) && /'day', coalesce/.test(sdc) && /'cycle_start', public\.cycle_start_of/.test(sdc), 'tree and page give the Starting Day (and active / cycle start)');
   ok((sdc.match(/security invoker/g) || []).length === 4 && !/security definer/.test(sdc) && /revoke all on function public\.chronic_cycle_days\(\) from public, anon;/.test(sdc), 'the new functions run as the signed-in person; not for anon');
+  ok(/\) as day, bool_or\(/.test(sdc) && /\) as active\n/.test(sdc), 'tree: day and active are named with AS (day is an SQL keyword; the release test found it)');
   ok(!/\bdrop (table|function)\b/i.test(sdc) && !/\bdelete\b/i.test(sdc), 'the migration deletes nothing');
   ok(/'contractDays'/.test(sdc) && /'holderDays'/.test(sdc) && /ci\.members, 0\) >= 1 then ci\.start_day/.test(sdc) && /from holder_days h/.test(sdc), 'the database uses the same day order as the app');
   // the member page: delivery days inside the member's cycle

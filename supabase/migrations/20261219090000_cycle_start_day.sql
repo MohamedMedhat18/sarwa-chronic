@@ -60,7 +60,7 @@ language sql stable security invoker set search_path = public as $$
   from (select coalesce(m.risk_carrier, '') rc, coalesce(max(m.risk_carrier_name), '') rn, coalesce(m.policy_holder, '') h, coalesce(m.contract, '') c, count(*) n,
           count(*) filter (where m.has_mobile) mob, count(*) filter (where m.ready + m.partial > 0) rdy,
           count(*) filter (where i.member is not null) inc, count(*) filter (where o.member is not null) oo,
-          coalesce(max(d.day), 1) day, bool_or(m.contract_expiry is null or m.contract_expiry >= public.cycle_start_of(p_cycle, d.day)) active
+          coalesce(max(d.day), 1) as day, bool_or(m.contract_expiry is null or m.contract_expiry >= public.cycle_start_of(p_cycle, d.day)) as active
         from chronic_member m left join inc i on i.member = m.member left join oo o on o.member = m.member left join cd d on d.contract = m.contract
         group by 1, 3, 4) t
 $$;
