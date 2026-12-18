@@ -1191,7 +1191,7 @@ function dlvToken() { const b = new Uint8Array(32); crypto.getRandomValues(b); r
 async function dlvOfferCheck(r: any): Promise<string> {
   const cfg = await dlvOfferCfg(); if (cfg.on !== true) return 'delivery offers are switched off (Admin › Member offers)';
   const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
-  if (cfg.testOnly !== false && !((await waCfg()).testNumbers || []).includes(to)) return 'test numbers only (Admin › Member offers)';
+  if (cfg.testOnly !== false && !((await waCfg()).testNumbers || []).includes(to)) return 'not a WhatsApp test number – add it in Admin › WhatsApp & SMS › Test numbers (while “test numbers only” is on in Admin › Pharmacy portal › Member offers)';
   const rem = dlvRemindN(r.ref), id = rem ? dlvCaseOfRef(r.ref) : +(String(r.ref || '').match(/^dlv:(\d+):offer$/) || [])[1] || 0; if (!id) return 'no case';
   if (rem && !dlvPaceCfg(cfg).remind) return 'reminders are switched off (Admin › Member offers)';
   const { data: c } = await db.from('dlv_case').select('stage,member,answer_at').eq('id', id).maybeSingle();
@@ -1244,7 +1244,7 @@ async function dlvOffer(who: any, body: any) {
     if (optOut.has(String(c.member || ''))) { skipped.push({ id: c.id, why: 'asked not to be contacted (opt-out list)' }); continue; }
     if (mode === 'whatsapp') {
       if (!/^01[0125]\d{8}$/.test(to)) { skipped.push({ id: c.id, why: 'no valid mobile' }); continue; }
-      if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'test numbers only (Admin › Member offers)' }); continue; }
+      if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'not a WhatsApp test number – add it in Admin › WhatsApp & SMS › Test numbers (while “test numbers only” is on in Admin › Pharmacy portal › Member offers)' }); continue; }
       const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ref', 'dlv:' + c.id + ':offer').in('status', ['queued', 'sending']);
       if (count) { skipped.push({ id: c.id, why: 'an offer is already waiting to be sent' }); continue; }
     }
@@ -1261,7 +1261,7 @@ async function dlvOffer(who: any, body: any) {
     sent.push(c.id);
   }
   for (const id of ids) if (!sent.includes(id) && !skipped.some((s) => s.id === id)) skipped.push({ id, why: 'case not found' });
-  await log({ direction: 'out', action: 'dlv_offer', ok: true, actor: who.name, detail: { mode, sent: sent.length, skipped: skipped.length, test: cfg.testOnly !== false } });
+  await log({ direction: 'out', action: 'dlv_offer', ok: true, actor: who.name, detail: { mode, sent: sent.length, skipped: skipped.length, test: cfg.testOnly !== false, why: [...new Set(skipped.map((x) => x.why))].slice(0, 5) } });
   return { ok: true, mode, sent: sent.length, skipped, ...(mode === 'link' ? { url } : {}) };
 }
 // 15 Dec 2026 – member offers: on / off, test numbers only, offers in 24 h (sent / waiting / failed), links opened, answers

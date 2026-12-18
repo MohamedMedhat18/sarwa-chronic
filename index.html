@@ -9792,7 +9792,7 @@ function dlvOfferButtons(c, reopen) {
   return el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:6px 0' }, dlvOfferPill(c),
     canSend ? el('button', { class: 'btn sm', type: 'button', onclick: async e => {
       if (!confirm('Send the delivery offer to this member by WhatsApp from the team number?')) return; e.target.disabled = true;
-      try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id] }); toast(r.sent ? 'Offer queued' : 'Not sent: ' + ((r.skipped || [])[0] || {}).why, 7000); await dlvLoad(DLV.month, true); reopen(); DLV_VIEW && DLV_VIEW(); }
+      try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id] }); r.sent ? toast('Offer queued – WhatsApp sends it within a few minutes', 7000) : openDialog('Offer not sent', [el('p', { class: 'pspx-pbox warn' }, 'Nothing was sent: ' + (((r.skipped || [])[0] || {}).why || 'unknown reason') + '.')], [el('button', { class: 'btn primary', type: 'button', onclick: closeDialog }, 'OK')]); await dlvLoad(DLV.month, true); reopen(); DLV_VIEW && DLV_VIEW(); }
       catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); } } }, '📲 Send offer') : null,
     el('button', { class: 'btn sm', type: 'button', title: 'A new link for this member (the old link stops). Nothing is sent.', onclick: async e => {
       if (!confirm('Make a new link for this member? The previous link stops working. Nothing is sent – you send it by hand.')) return; e.target.disabled = true;
@@ -12250,7 +12250,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-18f';
+const APP_VERSION = '2026-12-18g';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
