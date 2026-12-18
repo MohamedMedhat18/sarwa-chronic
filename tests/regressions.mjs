@@ -2368,6 +2368,63 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const vars = (sql, fn) => { const s = sql.slice(sql.indexOf('function public.' + fn + '(')); return [...s.slice(s.indexOf('declare') + 7, s.indexOf('begin')).matchAll(/(?:^|[;,])\s*([a-z_]+)(?=[\s,])/g)].map(x => x[1]); };
   ok(vars(fix, 'dlv_take_back').includes('back_n') && !vars(fix, 'dlv_take_back').includes('n') && !vars(migC, 'dlv_send_pharmacy').includes('n') && /set n = greatest\(0, b\.n - cardinality\(r\.cs\)\) where b\.id = r\.batch_id/.test(fix), 'take back: no variable is named like the column dlv_batch.n');
   ok(vars(migC, 'dlv_take_back').includes('n'), 'the check above does see the old mistake');
-  ok(/const APP_VERSION = '2026-12-17a'/.test(app), 'app version 2026-12-17a');
+}
+// 18 Dec 2026: each member's cycle starts on the contract's Starting Day; All chronic opens on SLI SFP › Sarwa Life Insurance and
+// shows active contracts only (a switch for the others)
+{
+  const sd = fs.readFileSync(path.join(root, 'supabase/migrations/20261219090000_cycle_start_day.sql'), 'utf8'), sdc = sd.replace(/--.*$/gm, '');
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvMemberDay', 'dlvItemState', 'dlvEvalMember', 'CHR_SEL', 'CHR_DEFAULT', 'chrDefaultPick', 'chrTree', 'chrFilter', 'chrFilterLabel']);
+  const sp = (C, d) => { const s = F.dlvCycleSpan(C, d); return s.start + '/' + s.end; };
+  ok(sp('2027-01', 15) === '2027-01-15/2027-02-14', 'Starting Day 15: the January cycle is 15 Jan – 14 Feb');
+  ok(sp('2027-01', 1) === '2027-01-01/2027-01-31' && sp('2027-01', 0) === '2027-01-01/2027-01-31', 'Starting Day 1 (or unknown): the calendar month, as before');
+  ok(sp('2026-12', 20) === '2026-12-20/2027-01-19', 'a December cycle runs into January');
+  ok(sp('2027-02', 31) === '2027-02-28/2027-03-30' && sp('2027-01', 31) === '2027-01-31/2027-02-27', 'day 31: the month\'s last day, the next cycle on the last day of the next month');
+  const md = o => F.dlvMemberDay({ contract: '501', holder: 'HOLDER X', ...o });
+  ok(md({ contractDays: { 501: 9 }, holderDays: { 'HOLDER X': 3 }, ci: { start_day: 5, members: 4 }, hd: { start_day: 2 } }).day === 9, 'day: the team\'s day for the contract wins');
+  ok(md({ holderDays: { 'HOLDER X': 3 }, ci: { start_day: 5, members: 4 }, hd: { start_day: 2 } }).day === 3, 'day: then the team\'s day for the holder');
+  ok(md({ ci: { start_day: 5, members: 4 }, hd: { start_day: 2 } }).day === 5 && md({ ci: { start_day: 5, members: 0 }, hd: { start_day: 2 } }).day === 2, 'day: then the contract\'s GlobeMed day (with members), else the holder\'s');
+  ok(md({}).day === 1 && md({ contractDays: { 501: 40 } }).day === 1, 'day: nothing known (or nonsense) → the 1st');
+  const line = (x = {}) => ({ member: '9000001', med_code: 'A', med_desc: 'TEST MED A', qty: 1, qty_type: 'Box', status: 'Ready to be dispensed', cov_start: '2026-06-01', cov_end: '2027-06-30', last_dist: '2026-12-01', ...x });
+  const read = { d: { admin: { name: 'TEST', mobile: '01000000001' }, limits: [{ level: 'AML', desc: 'Annual Maximum Limit', limit: 100000, used: 0, balance: 100000 }, { level: 'Disease Related Condition', desc: 'Combined DRC Limitation for: • Chronic related conditions - Egypt • Pre-existing conditions - Egypt', limit: 20000, used: 0, balance: 20000 }] }, read_at: '2026-12-17T20:00:00Z' };
+  const M = (x = {}) => ({ member: '9000001', lines: [line()], icare: read, mobile: '01000000001', hasCase: false, contractExpiry: '2027-06-30', ...x });
+  const NOW = Date.parse('2026-12-18T10:00:00Z'), ev = (m, day) => F.dlvEvalMember({ ...m, span: day ? F.dlvCycleSpan('2027-01', day) : undefined }, '2027-01', '2026-12', NOW);
+  ok(ev(M({ contractExpiry: '2027-01-05' }), 6).out.includes('contract_ended'), 'contract ends 05/01, Starting Day 6 → the January cycle (6 Jan) is after it: excluded');
+  ok(ev(M({ contractExpiry: '2027-01-05' }), 1).warn.some(w => /Contract ends 05\/01\/2027, during the cycle/.test(w)), 'same contract, Starting Day 1 → contacted, with a warning');
+  ok(ev(M({ contractExpiry: '2027-01-05' })).warn.some(w => /during the month/.test(w)), 'no cycle known (old way) → the calendar month, as before');
+  ok(ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 15).out.includes('nothing_due') && ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 1).bucket === 'go', 'approval ends 10 Jan: not due for a cycle from 15 Jan, due for one from 1 Jan');
+  ok(ev(M({ lines: [line({ cov_start: '2027-02-05' })] }), 15).bucket === 'go' && ev(M({ lines: [line({ cov_start: '2027-02-05' })] }), 1).out.includes('nothing_due'), 'approval starts 5 Feb: inside a 15 Jan – 14 Feb cycle, not inside January');
+  ok(F.DLV_OUT.contract_ended === 'Contract ends before the member’s cycle starts', 'the reason says which date counts');
+  // All chronic
+  const tr = F.chrTree([['7', 'SLI SFP', 'Sarwa Life insurance', '50042177', 3, 3, 2, 0, 0, 6, true], ['7', 'SLI SFP', 'OTHER', '501', 2, 2, 2, 0, 0, 1, false], ['8', 'Sarwa Life Insurance', 'Y', '601', 9, 9, 9, 0, 0, 1, true]]);
+  ok(tr.length === 2 && tr.find(a => a.id === '7').n === 3 && !tr.find(a => a.id === '7').holders.some(b => b.name === 'OTHER'), 'tree: a contract that ends before the cycle is left out (counts too)');
+  ok(F.chrTree([['7', 'SLI SFP', 'OTHER', '501', 2, 2, 2, 0, 0, 1, false]], true).length === 1 && F.chrTree([['7', 'SLI SFP', 'OLD', '501', 2, 2, 2, 0, 0]]).length === 1, 'tree: shown with "ended contracts too"; rows of the old server (no flag) kept');
+  ok(tr.find(a => a.id === '7').holders[0].contracts[0].day === 6, 'tree: the contract keeps its Starting Day');
+  const dp = F.chrDefaultPick(tr); ok(dp && dp.carrier === '7' && dp.holder === 'Sarwa Life insurance', 'default branch: SLI SFP › Sarwa Life Insurance (not the carrier named Sarwa Life Insurance)');
+  ok(F.chrDefaultPick([{ id: '8', name: 'Sarwa Life Insurance', holders: [] }]) === null && F.chrDefaultPick(null) === null, 'default branch: no SLI SFP → All members, as before');
+  ok(JSON.stringify(F.chrFilter({ ended: 'show', page: 1 })) === '{"ended":"show"}' && F.chrFilterLabel({ ended: 'show' }) === 'ended contracts too', 'filter: the switch goes to the server and into the run record');
+  ok(/T\.open\.add\('c:' \+ d\.carrier\); return pick\(d\.carrier, d\.holder, ''\)/.test(app) && /loadTree\(\)\.finally\(\(\) => \{ if \(!seq\) load\(\); \}\)/.test(app), 'the tab opens on the default branch once, and counts all members only when there is none');
+  ok(/sel\('optout'\), sel\('ended'\)/.test(app) && /Starting day ' \+ r\.day/.test(app), 'the switch is in the filter bar; each member shows the Starting Day');
+  // the loader and the case
+  ok(/select\('contract,expiry,start_day,members'\)/.test(app) && /from\('holder_days'\)\.select\('policy_holder,start_day'\)/.test(app) && /m\.span = dlvCycleSpan\(C, m\.day\.day\)/.test(app), 'New cycle reads each contract\'s day and works out the member\'s cycle');
+  ok(/cycle: res\.C \+ '-01', cycle_start: r\.m\.span \? r\.m\.span\.start : null/.test(app) && /cycleDay: r\.m\.span\.day, cycleEnd: r\.m\.span\.end/.test(app), 'the case keeps the member\'s cycle start (and day, end in its checks)');
+  // the database
+  ok(/add column if not exists cycle_start date/.test(sdc) && /check \(cycle_start is null or \(cycle_start >= cycle and cycle_start < cycle \+ interval '1 month'\)\)/.test(sdc), 'dlv_case.cycle_start: inside the delivery month');
+  ok(/coalesce\(f->>'ended', ''\) = 'show' or m\.contract_expiry is null or m\.contract_expiry >= public\.cycle_start_of\(p_cycle, cd\.day\)/.test(sdc), 'chronic_match: active contracts unless "show"');
+  ok(/jsonb_build_array\(rc, rn, h, c, n, mob, rdy, inc, oo, day, active\)/.test(sdc) && /'day', coalesce/.test(sdc) && /'cycle_start', public\.cycle_start_of/.test(sdc), 'tree and page give the Starting Day (and active / cycle start)');
+  ok((sdc.match(/security invoker/g) || []).length === 4 && !/security definer/.test(sdc) && /revoke all on function public\.chronic_cycle_days\(\) from public, anon;/.test(sdc), 'the new functions run as the signed-in person; not for anon');
+  ok(!/\bdrop (table|function)\b/i.test(sdc) && !/\bdelete\b/i.test(sdc), 'the migration deletes nothing');
+  ok(/'contractDays'/.test(sdc) && /'holderDays'/.test(sdc) && /ci\.members, 0\) >= 1 then ci\.start_day/.test(sdc) && /from holder_days h/.test(sdc), 'the database uses the same day order as the app');
+  // the member page: delivery days inside the member's cycle
+  const { stripTypeScriptTypes } = await import('node:module');
+  const ms = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
+  const MM = load(stripTypeScriptTypes(['addDays', 'monthEnd', 'nextSameDay', 'offerDays'].map(n => grab(ms, n)).join('\n')), ['addDays', 'monthEnd', 'nextSameDay', 'offerDays']);
+  let D = MM.offerDays('2027-01-01', '2026-12-18', { leadDays: 2, closedDays: [] }, '2027-01-15');
+  ok(D[0] === '2027-01-15' && D[D.length - 1] === '2027-02-14' && D.length === 31, 'member page: Starting Day 15 → days 15 Jan – 14 Feb');
+  D = MM.offerDays('2027-01-01', '2026-12-18', { leadDays: 2, closedDays: [] });
+  ok(D[0] === '2027-01-01' && D[D.length - 1] === '2027-01-31', 'member page: an older case (no cycle start) → the calendar month, as before');
+  ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
+  ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
+  ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
+  ok(/const APP_VERSION = '2026-12-18a'/.test(app), 'app version 2026-12-18a');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

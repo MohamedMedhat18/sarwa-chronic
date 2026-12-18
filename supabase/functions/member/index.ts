@@ -33,12 +33,16 @@ export function normPhone(s: unknown) {
 }
 export const cairoToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+// the same day one month later (31 Jan → 28 Feb): the start of the next cycle
+export const nextSameDay = (iso: string) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7), d = +iso.slice(8, 10); const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10); };
 const monthEnd = (cycle: string) => { const y = +cycle.slice(0, 4), m = +cycle.slice(5, 7); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
-// the days a member may choose: from (today + lead days) or the 1st of the month, to the month's last day, without closed weekdays
-export function offerDays(cycle: string, today: string, cfg: { leadDays?: number; closedDays?: number[] } = {}) {
+// the days a member may choose: from (today + lead days) or the start of the member's cycle, to the cycle's last day, without closed
+// weekdays. (18 Dec 2026) The cycle starts on the contract's Starting Day (cycleStart, e.g. 15 Jan → to 14 Feb); old cases: the month.
+export function offerDays(cycle: string, today: string, cfg: { leadDays?: number; closedDays?: number[] } = {}, cycleStart = '') {
   const lead = Math.max(1, Math.min(10, Number.isFinite(+(cfg.leadDays as number)) ? +(cfg.leadDays as number) : 2));
   const closed = Array.isArray(cfg.closedDays) ? cfg.closedDays.map(Number) : [5];   // Friday
-  const start = cycle.slice(0, 7) + '-01', end = monthEnd(cycle); const out: string[] = [];
+  const own = /^\d{4}-\d{2}-\d{2}$/.test(cycleStart) && cycleStart.slice(0, 7) === cycle.slice(0, 7);
+  const start = own ? cycleStart : cycle.slice(0, 7) + '-01', end = own ? addDays(nextSameDay(cycleStart), -1) : monthEnd(cycle); const out: string[] = [];
   for (let d = [addDays(today, lead), start].sort()[1]; d <= end; d = addDays(d, 1)) if (!closed.includes(new Date(d + 'T00:00:00Z').getUTCDay())) out.push(d);
   return out;
 }
@@ -104,7 +108,7 @@ Deno.serve(async (req) => {
     if (!c || c.stage === 'cancelled') return json({ gone: true, why: GONE });
     const cfg = await offerCfg();
     const windows = Array.isArray(cfg.windows) && cfg.windows.length ? cfg.windows.map((w) => clean(w, 20)).filter(Boolean).slice(0, 6) : DEFAULT_WINDOWS;
-    const days = offerDays(String(c.cycle), cairoToday(), cfg);
+    const days = offerDays(String(c.cycle), cairoToday(), cfg, c.cycle_start ? String(c.cycle_start) : '');
     if (a === 'open') {
       await db.from('dlv_link').update({ opens: L.opens + 1, last_open_at: new Date().toISOString(), first_open_at: L.first_open_at || new Date().toISOString() }).eq('id', L.id);
       return json({ ok: true, view: viewOf(c, days, windows) });

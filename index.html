@@ -9164,32 +9164,41 @@ const CHR_SEL = {
   mobile: [['', 'Any mobile'], ['yes', 'Has a mobile'], ['no', 'No mobile']],
   items: [['', 'Any items'], ['ready', 'Items ready this month'], ['dispensed', 'All dispensed this month']],
   cycle: [['', 'In the cycle or not'], ['out', 'Not in this month’s cycle'], ['in', 'Already in the cycle']],
-  optout: [['', 'Contact or not'], ['no', 'May be contacted'], ['yes', 'Asked not to be contacted']] };
+  optout: [['', 'Contact or not'], ['no', 'May be contacted'], ['yes', 'Asked not to be contacted']],
+  ended: [['', 'Active contracts'], ['show', 'Ended contracts too']] };
 const CHR_OPTOUT_REASONS = { member_asked: 'The member asked not to be contacted', wrong_number: 'Wrong number', deceased: 'Deceased', complaint: 'Complaint', other: 'Other' };
 const CHR_CHANNELS = { call: 'Call', whatsapp: 'WhatsApp', page: 'Member page', email: 'Email', ticket: 'Ticket', other: 'Other' };
 const CHR_MOB_SRC = { icare: 'i-CARE', psp: 'PSP register', file: 'GlobeMed file' };
 // the tree from chronic_tree rows [carrier, carrier name, holder, contract, members, with mobile, ready, in cycle, opted out] (pure; tested)
-function chrTree(rows) {
+function chrTree(rows, showEnded) {
   const C = new Map(); const add = (x, n, mob, rdy, inc, oo) => { x.n += n; x.mob += mob; x.rdy += rdy; x.inc += inc; x.oo += oo; };
-  for (const [rc, rn, h, c, n, mob, rdy, inc, oo] of rows || []) {
+  for (const [rc, rn, h, c, n, mob, rdy, inc, oo, day, active] of rows || []) {
+    if (active === false && !showEnded) continue;   // (18 Dec 2026) a contract that ends before the member's cycle starts
     let a = C.get(rc); if (!a) C.set(rc, a = { id: rc, name: rn || rc || 'No Risk Carrier', n: 0, mob: 0, rdy: 0, inc: 0, oo: 0, holders: new Map() });
     let b = a.holders.get(h); if (!b) a.holders.set(h, b = { name: h, n: 0, mob: 0, rdy: 0, inc: 0, oo: 0, contracts: [] });
-    b.contracts.push({ id: c, n: +n || 0, mob: +mob || 0, rdy: +rdy || 0, inc: +inc || 0, oo: +oo || 0 });
+    b.contracts.push({ id: c, n: +n || 0, mob: +mob || 0, rdy: +rdy || 0, inc: +inc || 0, oo: +oo || 0, day: +day || 0, active: active !== false });
     add(a, +n || 0, +mob || 0, +rdy || 0, +inc || 0, +oo || 0); add(b, +n || 0, +mob || 0, +rdy || 0, +inc || 0, +oo || 0);
   }
   return [...C.values()].sort((x, y) => y.n - x.n || String(x.name).localeCompare(String(y.name)))
     .map(a => ({ ...a, holders: [...a.holders.values()].sort((x, y) => y.n - x.n || String(x.name).localeCompare(String(y.name))).map(b => ({ ...b, contracts: b.contracts.sort((x, y) => y.n - x.n) })) }));
 }
+// the branch All chronic opens on: SLI SFP › Sarwa Life Insurance (the team's choice, 18 Dec 2026), else nothing (pure; tested)
+const CHR_DEFAULT = { carrier: /^\s*SLI\s*SFP\s*$/i, holder: /^\s*sarwa\s+life\s+insurance\s*$/i };
+function chrDefaultPick(tree) {
+  const a = (tree || []).find(x => CHR_DEFAULT.carrier.test(x.name || '')); if (!a) return null;
+  const b = (a.holders || []).find(x => CHR_DEFAULT.holder.test(x.name || ''));
+  return { carrier: a.id, holder: b ? b.name : '' };
+}
 // the filter the server gets: empty values left out (pure; tested)
 function chrFilter(s) {
-  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'items', 'cycle', 'optout']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
+  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'items', 'cycle', 'optout', 'ended']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
   return f;
 }
 // a short line for the run record and the check dialog (pure; tested)
 function chrFilterLabel(f, carrierName) {
   const p = []; if (f.carrier) p.push(carrierName || 'Carrier ' + f.carrier); if (f.holder) p.push(f.holder); if (f.contract) p.push('contract ' + f.contract);
   if (f.q) p.push('“' + f.q + '”'); if (f.provider) p.push('provider ' + f.provider); if (f.medicine) p.push('medicine ' + f.medicine);
-  for (const k of ['mobile', 'items', 'cycle', 'optout']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
+  for (const k of ['mobile', 'items', 'cycle', 'optout', 'ended']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
   return p.length ? p.join(' › ') : 'all members';
 }
 // a member's medicines this month as short lines (pure; tested)
@@ -9244,14 +9253,14 @@ async function chrOptoutList(box, refresh) {
 
 // the tab: built once per page, keeps its state while the page redraws
 function chrView(getMonth, onCases) {
-  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', page: 0, mode: 'members' };
-  const T = { data: null, tree: [], open: new Set(), q: '', month: '' };
+  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', ended: '', page: 0, mode: 'members' };
+  const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: false };
   let ticked = new Set(), res = null, seq = 0, timer = 0;
   const root = el('div', { class: 'chr' }), treeBox = el('div', { class: 'chr-tree' }), main = el('div', { class: 'chr-main' }), listBox = el('div'), actBox = el('div', { class: 'chr-act' });
   const cyc = () => getMonth() + '-01';
   const carrierName = id => (T.tree.find(a => a.id === id) || {}).name || '';
   const inp = (k, ph, w) => el('input', { type: 'search', value: S[k], placeholder: ph, style: 'min-width:' + (w || 160) + 'px', oninput: e => { S[k] = e.target.value; S.page = 0; soon(); } });
-  const sel = k => el('select', { onchange: e => { S[k] = e.target.value; S.page = 0; load(); } }, CHR_SEL[k].map(([v, l]) => opt(v, l, S[k])));
+  const sel = k => el('select', { onchange: e => { S[k] = e.target.value; S.page = 0; if (k === 'ended' && T.data) { T.tree = chrTree(T.data.rows, S.ended === 'show'); drawTree(); } load(); } }, CHR_SEL[k].map(([v, l]) => opt(v, l, S[k])));
   const soon = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
   const pick = (carrier, holder, contract) => { S.carrier = carrier; S.holder = holder; S.contract = contract; S.page = 0; S.mode = 'members'; draw(); drawTree(); load(); };
   const cnt = x => el('span', { class: 'chr-n', title: x.n + ' member(s) · ' + x.mob + ' with a mobile · ' + x.rdy + ' with items ready · ' + x.inc + ' already in the cycle' + (x.oo ? ' · ' + x.oo + ' opted out' : '') }, x.n.toLocaleString() + (x.inc ? ' · ' + x.inc + '✓' : ''));
@@ -9270,7 +9279,7 @@ function chrView(getMonth, onCases) {
       for (const b of hs.slice(0, q ? 200 : 400)) {
         const kb = 'h:' + a.id + '|' + b.name, ob = T.open.has(kb);
         kids.push(node(b.name || '—', b, S.carrier === a.id && S.holder === b.name && !S.contract, () => pick(a.id, b.name, ''), 1, b.contracts.length > 1 ? () => { T.open.has(kb) ? T.open.delete(kb) : T.open.add(kb); drawTree(); } : null, ob));
-        if (ob) for (const c of b.contracts) kids.push(node('Contract ' + c.id, c, S.contract === c.id, () => pick(a.id, b.name, c.id), 2));
+        if (ob) for (const c of b.contracts) kids.push(node('Contract ' + c.id + (c.day ? ' · day ' + c.day : '') + (c.active ? '' : ' · ended'), c, S.contract === c.id, () => pick(a.id, b.name, c.id), 2));
       }
       if (hs.length > (q ? 200 : 400)) kids.push(el('div', { class: 'small muted', style: 'padding:4px 20px' }, (hs.length - (q ? 200 : 400)) + ' more – search to find them'));
     }
@@ -9280,7 +9289,11 @@ function chrView(getMonth, onCases) {
   }
   async function loadTree() {
     T.month = getMonth();
-    try { T.data = await chrRpc('chronic_tree', { p_cycle: cyc() }); T.tree = chrTree(T.data.rows); drawTree(); }
+    try {
+      T.data = await chrRpc('chronic_tree', { p_cycle: cyc() }); T.tree = chrTree(T.data.rows, S.ended === 'show');
+      if (!T.defaulted) { T.defaulted = true; const d = !S.carrier && !S.holder && !S.contract ? chrDefaultPick(T.tree) : null; if (d) { T.open.add('c:' + d.carrier); return pick(d.carrier, d.holder, ''); } }
+      drawTree();
+    }
     catch (x) { treeBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the tree: ' + x.message)); }
   }
   async function load() {
@@ -9298,7 +9311,8 @@ function chrView(getMonth, onCases) {
         el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · '))),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-sub pspx-clamp', title: r.carrier || '' }, r.carrier || '—'), el('div', { class: 'pspx-clamp', title: r.holder || '' }, r.holder || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.contract || ''),
-          r.contract_expiry ? el('div', { class: 'pspx-sub' + (r.contract_expiry < cyc() ? ' bad' : '') }, 'contract ends ' + dmy(r.contract_expiry)) : null),
+          r.day ? el('div', { class: 'pspx-sub', title: 'The contract’s Starting Day: this member’s cycle starts ' + (r.cycle_start ? dmy(r.cycle_start) : 'on day ' + r.day) }, 'Starting day ' + r.day) : null,
+          r.contract_expiry ? el('div', { class: 'pspx-sub' + (r.contract_expiry < (r.cycle_start || cyc()) ? ' bad' : '') }, 'contract ends ' + dmy(r.contract_expiry)) : null),
         el('td', { dir: 'auto' }, chrMeds(r).slice(0, 4).map(i => el('div', { class: 'pspx-sub pspx-clamp', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : ''))),
           (r.meds || []).length > 4 ? el('div', { class: 'pspx-sub muted' }, '+' + ((r.meds || []).length - 4) + ' more') : null, el('div', { class: 'pspx-sub' }, (r.provider || ''))),
         el('td', {}, r.has_mobile ? [el('div', { class: 'pspx-mono' }, r.mobile), el('div', { class: 'pspx-sub' }, CHR_MOB_SRC[r.mobile_src] || ''), el('button', { class: 'btn ghost sm', type: 'button', title: 'Show the full number (logged)', onclick: () => chrMobileDialog(r) }, '📞')]
@@ -9344,13 +9358,13 @@ function chrView(getMonth, onCases) {
     if (T.month !== getMonth()) { T.month = getMonth(); loadTree(); load(); }
     const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => el('button', { type: 'button', class: S.mode === k ? 'on' : '', onclick: () => { S.mode = k; draw(); } }, l)));
     if (S.mode === 'optout') { const box = el('div'); main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg), box); chrOptoutList(box, () => { load(); loadTree(); }); root.replaceChildren(main); return; }
-    main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg, inp('q', 'Name, card, contract, holder…', 220), inp('medicine', 'Medicine', 140), inp('provider', 'Provider', 130), sel('items'), sel('mobile'), sel('cycle'), sel('optout'),
+    main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg, inp('q', 'Name, card, contract, holder…', 220), inp('medicine', 'Medicine', 140), inp('provider', 'Provider', 130), sel('items'), sel('mobile'), sel('cycle'), sel('optout'), sel('ended'),
       (S.carrier || S.holder || S.contract) ? el('span', { class: 'chip', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), ' ', el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Clear', onclick: () => pick('', '', '') }, '✕')) : null),
       listBox, actBox);
     root.replaceChildren(el('div', { class: 'chr-grid' }, treeBox, main));
     drawList();
   }
-  T.month = getMonth(); loadTree(); load();
+  T.month = getMonth(); loadTree().finally(() => { if (!seq) load(); });   // the default branch first, so the 48,000 are not counted twice
   return { el: root, draw };
 }
 const dmyMonth = month => new Date(month + '-01T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -9402,7 +9416,7 @@ const DLV_FRESH_DAYS = 7;   // a limits read older than this is read again
 const DLV_SOON_DAYS = 45;   // an approval ending within this many days after the month is flagged for renewal
 const DLV_RUN_MAX = 3000;   // members in one run
 const DLV_OUT = { has_case: 'Already has a case this month', aml: 'Annual limit (AML) used up', chronic: 'Chronic & Pre-existing limit used up', prex: 'Prescription Medicine limit used up',
-  blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the delivery month', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)',
+  blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the member’s cycle starts', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)',
   optout: 'Asked not to be contacted (opt-out list)' };
 const DLV_PERSON = { no_read: 'Limits not read from i-CARE yet', stale: 'Limits read more than ' + DLV_FRESH_DAYS + ' days ago', notfound: 'Not found in i-CARE', no_mobile: 'No valid mobile number',
   prex_acute: '“Prescription Medicine/Acute” limit used up – check if it applies', partial: 'Partially dispensed this month – check the quantity' };
@@ -9411,9 +9425,27 @@ const dlvAddDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUT
 // the Prescription Medicine sub-limit (i-CARE "Sub Category › Prescription Medicine"); the "/Acute" one is only flagged
 const dlvPrexKind = l => !/disease/i.test(String((l && l.level) || '')) && /prescription\s*medicine/i.test(String((l && l.desc) || '')) ? (/acute/i.test(String(l.desc)) ? 'prex_acute' : 'prex') : '';
 const dlvUsedUp = l => !!l && l.balance != null && l.balance !== '' && +l.balance <= 0;
-// one medicine line of the newest file → its state for the delivery month C (E = the month of the newest file)
-function dlvItemState(line, C, E) {
-  const start = C + '-01', end = dlvMonthEnd(C);
+// (18 Dec 2026) a member's cycle in the delivery month C (YYYY-MM) starts on the contract's Starting Day and ends the day before
+// the next one – day 15 → 15 Jan – 14 Feb; day 31 → the month's last day (pure; tested)
+function dlvCycleSpan(C, day) {
+  const d = Math.max(1, Math.min(31, +day || 1)), y = +C.slice(0, 4), m = +C.slice(5, 7) - 1;
+  const at = (yy, mm) => { if (mm > 11) { mm -= 12; yy++; } return yy + '-' + pad(mm + 1) + '-' + pad(Math.min(d, new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate())); };
+  return { day: d, start: at(y, m), end: dlvAddDays(at(y, m + 1), -1) };
+}
+// the Starting Day of a member's contract, the same order as contractDay() on the approval screen: the team's day for the
+// contract, the team's day for the holder, the contract's GlobeMed day, the holder's GlobeMed day, else 1 (pure; tested)
+function dlvMemberDay(o) {
+  const ok = v => Number.isInteger(+v) && +v >= 1 && +v <= 31 ? +v : 0;
+  const cm = ok(((o.contractDays || {})[o.contract])), hm = ok(((o.holderDays || {})[o.holder]));
+  if (o.contract && cm) return { day: cm, src: 'the team’s day for contract ' + o.contract };
+  if (o.holder && hm) return { day: hm, src: 'the team’s day for ' + o.holder };
+  if (o.ci && ok(o.ci.start_day) && (+o.ci.members || 0) >= 1) return { day: ok(o.ci.start_day), src: 'contract ' + o.contract };
+  if (o.hd && ok(o.hd.start_day)) return { day: ok(o.hd.start_day), src: o.holder };
+  return { day: 1, src: 'not known – the 1st' };
+}
+// one medicine line of the newest file → its state for the delivery month C (E = the month of the newest file); sp = the member's cycle
+function dlvItemState(line, C, E, sp) {
+  const start = sp ? sp.start : C + '-01', end = sp ? sp.end : dlvMonthEnd(C);
   if (String(line.last_dist || '').slice(0, 7) !== E) return 'stopped';
   if (line.cov_end && line.cov_end < start) return 'ended';
   if (line.cov_start && line.cov_start > end) return 'not_due';
@@ -9422,8 +9454,8 @@ function dlvItemState(line, C, E) {
 }
 // one member { lines, icare: { d, read_at } | null, notFound, mobile, hasCase, contractExpiry } → where it goes and why (pure)
 function dlvEvalMember(m, C, E, now = Date.now()) {
-  const start = C + '-01', end = dlvMonthEnd(C), soon = dlvAddDays(end, DLV_SOON_DAYS); const out = [], person = [], warn = [];
-  const all = (m.lines || []).map(l => ({ l, st: dlvItemState(l, C, E) }));
+  const sp = m.span || null, start = sp ? sp.start : C + '-01', end = sp ? sp.end : dlvMonthEnd(C), soon = dlvAddDays(end, DLV_SOON_DAYS); const out = [], person = [], warn = [];
+  const all = (m.lines || []).map(l => ({ l, st: dlvItemState(l, C, E, sp) }));
   const items = all.filter(x => x.st === 'available' || x.st === 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, qty: l.qty ?? null, qty_type: l.qty_type || '',
     monthly: l.monthly ?? null, provider: l.provider || '', state: st, cov_end: l.cov_end || null, ends_soon: !!(l.cov_end && l.cov_end <= soon) }));
   const later = all.filter(x => x.st !== 'available' && x.st !== 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, state: st, cov_start: l.cov_start || null, cov_end: l.cov_end || null }));
@@ -9447,7 +9479,7 @@ function dlvEvalMember(m, C, E, now = Date.now()) {
     checks = { readAt: m.icare.read_at, aml: CL.aml ? CL.aml.balance : null, chronic: CL.kind === 'combined' ? CL.balance : null, prex: prex ? prex.balance : null };
   }
   const exp = m.contractExpiry || null;
-  if (exp && exp < start) out.push('contract_ended'); else if (exp && exp <= end) warn.push('Contract ends ' + dmy(exp) + ', during the month');
+  if (exp && exp < start) out.push('contract_ended'); else if (exp && exp <= end) warn.push('Contract ends ' + dmy(exp) + ', during the ' + (sp ? 'cycle' : 'month'));
   if (!/^01[0125]\d{8}$/.test(phoneLocal(m.mobile || ''))) person.push('no_mobile');
   for (const i of items) if (i.ends_soon) warn.push(i.medicine + ': approval ends ' + dmy(i.cov_end));
   return { bucket: out.length ? 'out' : person.length ? 'person' : 'go', out, person, warn, items, later, checks };
@@ -9493,9 +9525,15 @@ async function dlvCycleLoad(C, by, values) {
     const im = m.icare && m.icare.d && m.icare.d.admin && phoneLocal(m.icare.d.admin.mobile); if (im && /^01[0125]\d{8}$/.test(im)) { m.mobile = im; m.mobileSrc = 'i-CARE'; }   // i-CARE first
     if (m.icare && m.icare.d && m.icare.d.admin && m.icare.d.admin.name) m.name = m.icare.d.admin.name;
   }
-  const exp = new Map();
-  for (const part of dlvChunks([...contracts], 200)) { const { data } = await SB.from('contract_info').select('contract,expiry').in('contract', part); for (const r of data || []) exp.set(r.contract, r.expiry); }
-  for (const m of M.values()) m.contractExpiry = exp.get(m.contract) || null;
+  const CI = new Map(), HD = new Map(), holders = [...new Set([...M.values()].map(m => m.holder).filter(Boolean))];
+  for (const part of dlvChunks([...contracts], 200)) { const { data } = await SB.from('contract_info').select('contract,expiry,start_day,members').in('contract', part); for (const r of data || []) CI.set(r.contract, r); }
+  for (const part of dlvChunks(holders, 100)) { const { data } = await SB.from('holder_days').select('policy_holder,start_day').in('policy_holder', part); for (const r of data || []) HD.set(r.policy_holder, r); }
+  const st = (DB && DB.settings) || {};
+  for (const m of M.values()) {
+    const ci = CI.get(m.contract) || null; m.contractExpiry = ci ? ci.expiry || null : null;
+    m.day = dlvMemberDay({ contract: m.contract, holder: m.holder, ci, hd: HD.get(m.holder) || null, contractDays: st.contractDays, holderDays: st.holderDays });
+    m.span = dlvCycleSpan(C, m.day.day);
+  }
   return { E, members: [...M.values()].sort((a, b) => String(a.name || a.member).localeCompare(String(b.name || b.member))) };
 }
 const DLV_BY = { contract: ['Contract', 'Contract number(s) – one per line or separated by commas'], holder: ['Policy holder', 'Part of the policy holder name'], cards: ['Member cards', 'Card number(s) – one per line or separated by commas'],
@@ -9524,13 +9562,13 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     const needRead = res.R.filter(r => (r.e.person.includes('no_read') || r.e.person.includes('stale')) && !r.m.waiting && !r.e.out.length);
     const why2 = new Map(); for (const r of [...xo, ...pe]) for (const k of [...r.e.out, ...r.e.person]) why2.set(k, (why2.get(k) || 0) + 1);
     out.replaceChildren(...[   // (replaceChildren would write a skipped part as the word "null")
-      el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in ' + dmyMonth(res.C) + ' counts as due.' : '')),
+      el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in the member’s cycle counts as due.' : '') + ' Each member’s cycle starts on the contract’s Starting Day (day 15 → 15th to 14th of the next month).'),
       el('div', { class: 'pspx-kpis' }, pspxKpi('Will be contacted', go.length, go.reduce((s, r) => s + r.e.items.length, 0) + ' item(s)', go.length ? 'good' : '', '✅', () => { tab = 'go'; draw(); }),
         pspxKpi('Excluded', xo.length, 'never contacted', xo.length ? 'bad' : '', '✖', () => { tab = 'out'; draw(); }), pspxKpi('Needs a person', pe.length, needRead.length ? needRead.length + ' to read in i-CARE' : 'check before contact', pe.length ? 'warn' : '', '☎', () => { tab = 'person'; draw(); })),
       why2.size ? el('div', { class: 'small', style: 'margin:4px 0 6px' }, [...why2.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => el('span', { class: 'chip', style: 'margin:0 6px 4px 0' }, (DLV_OUT[k] || DLV_PERSON[k]) + ' · ' + n))) : null,
       el('div', { class: 'pspx-seg', role: 'tablist' }, [['go', 'Will be contacted', go], ['out', 'Excluded', xo], ['person', 'Needs a person', pe]].map(([k, l, a]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l, el('span', { class: 'pspx-n' }, a.length)))),
       el('div', { style: 'max-height:46vh;overflow:auto' }, pspT(['Member', 'Medicines this month', 'Limits (balance)', tab === 'go' ? 'Notes' : 'Why'], L.slice(0, 300).map(r => el('tr', { class: r.e.bucket === 'out' ? 'alarm' : '' },
-        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.m.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.m.member), el('div', { class: 'pspx-sub pspx-clamp' }, [r.m.holder, r.m.contract].filter(Boolean).join(' · ')), el('div', { class: 'pspx-sub' }, r.m.mobile ? '📱 ' + r.m.mobile.slice(0, 4) + '•••' + r.m.mobile.slice(-3) + ' (' + r.m.mobileSrc + ')' : '📱 —')),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.m.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.m.member), el('div', { class: 'pspx-sub pspx-clamp' }, [r.m.holder, r.m.contract].filter(Boolean).join(' · ')), r.m.span ? el('div', { class: 'pspx-sub', title: 'Starting Day ' + r.m.span.day + ' – ' + r.m.day.src }, '🗓 Cycle ' + dmy(r.m.span.start) + ' – ' + dmy(r.m.span.end)) : null, el('div', { class: 'pspx-sub' }, r.m.mobile ? '📱 ' + r.m.mobile.slice(0, 4) + '•••' + r.m.mobile.slice(-3) + ' (' + r.m.mobileSrc + ')' : '📱 —')),
         el('td', {}, chips(r)), el('td', {}, lim(r)), el('td', {}, why(r)))), 'Nobody in this list.')),
       L.length > 300 ? el('p', { class: 'small muted' }, 'The first 300 of ' + L.length + ' are shown – Excel has all of them.') : null].filter(Boolean));
     foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn', type: 'button', onclick: () => { res = null; draw(); } }, '← Change the selection'),
@@ -9556,9 +9594,9 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
         counts: { go: go.length, out: lst('out').length, person: lst('person').length, items: go.reduce((s, r) => s + r.e.items.length, 0) },
         excluded: res.R.filter(r => r.e.bucket !== 'go').map(r => ({ member: r.member, bucket: r.e.bucket, reasons: [...r.e.out, ...r.e.person] })) }).select('id').single();
       if (error) throw new Error(error.message);
-      const rows = go.map(r => ({ cycle: res.C + '-01', member: r.member, member_name: r.m.name || null, holder: r.m.holder || null, mobile: r.m.mobile || null, provider: '', items: r.e.items,
+      const rows = go.map(r => ({ cycle: res.C + '-01', cycle_start: r.m.span ? r.m.span.start : null, member: r.member, member_name: r.m.name || null, holder: r.m.holder || null, mobile: r.m.mobile || null, provider: '', items: r.e.items,
         renewals: r.e.items.filter(i => i.ends_soon).map(i => ({ kind: 'approval', medicine: i.medicine, by: i.cov_end })), source: 'globemed', run_id: run.id,
-        checks: { ...r.e.checks, warn: r.e.warn, mobileSrc: r.m.mobileSrc, contract: r.m.contract || null, exportMonth: res.E } }));
+        checks: { ...r.e.checks, warn: r.e.warn, mobileSrc: r.m.mobileSrc, contract: r.m.contract || null, exportMonth: res.E, ...(r.m.span ? { cycleDay: r.m.span.day, cycleEnd: r.m.span.end, daySrc: r.m.day.src } : {}) } }));
       let made = 0; const errs = [];
       for (const part of dlvChunks(rows, 100)) {
         const { error: e1 } = await SB.from('dlv_case').insert(part); if (!e1) { made += part.length; continue; }
@@ -12101,7 +12139,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-17a';
+const APP_VERSION = '2026-12-18a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
