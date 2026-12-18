@@ -9038,7 +9038,9 @@ const DLV_RENEW = { approval: 'approval period ends – new decision', rx: 'pres
 const dlvMonthEnd = month => { const [y, m] = month.split('-').map(Number); return isoOf(y, m - 1, new Date(y, m, 0).getDate()); };
 const dlvNextMonth = month => { const [y, m] = month.split('-').map(Number); const d = new Date(y, m, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 // the cycle shown first: from the 15th on the team works on next month's deliveries
-const dlvDefaultMonth = (today = pspToday()) => +today.slice(8, 10) >= 15 ? dlvNextMonth(today.slice(0, 7)) : today.slice(0, 7);
+// (18 Dec 2026) the current month: every member's cycle starts on their own day, so on the 18th a day-20 member's cycle of this
+// month is still to come and a day-6 member who has not dispensed yet can still be offered (the next month is one click away)
+const dlvDefaultMonth = (today = pspToday()) => today.slice(0, 7);
 const dlvKey = (member, provider) => String(member || '').trim().toUpperCase() + '|' + pspProvKey(provider);
 // the cases of a cycle from the PSP plans: every active plan due by the end of the month, one case per member and provider,
 // with the renewals that fall due by the end of the NEXT month (one cycle ahead). Pure: rows = [{ p, N }] (N = pspNext(p)).
@@ -9219,16 +9221,22 @@ function chrDefaultPick(tree) {
 }
 // the filter the server gets: empty values left out (pure; tested)
 function chrFilter(s) {
-  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'items', 'cycle', 'optout', 'ended']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
+  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'items', 'cycle', 'optout', 'ended', 'area']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
+  // (18 Dec 2026) the day of the month the member dispenses, from – to (1–31)
+  for (const k of ['dayFrom', 'dayTo']) { const v = String((s && s[k]) ?? '').trim(); if (/^\d{1,2}$/.test(v) && +v >= 1 && +v <= 31) f[k] = String(+v); }
   return f;
 }
 // a short line for the run record and the check dialog (pure; tested)
 function chrFilterLabel(f, carrierName) {
   const p = []; if (f.carrier) p.push(carrierName || 'Carrier ' + f.carrier); if (f.holder) p.push(f.holder); if (f.contract) p.push('contract ' + f.contract);
   if (f.q) p.push('“' + f.q + '”'); if (f.provider) p.push('provider ' + f.provider); if (f.medicine) p.push('medicine ' + f.medicine);
+  if (f.dayFrom || f.dayTo) p.push(f.dayFrom && f.dayTo ? (f.dayFrom === f.dayTo ? 'dispense day ' + f.dayFrom : 'dispense day ' + f.dayFrom + '–' + f.dayTo) : f.dayFrom ? 'dispense day ' + f.dayFrom + ' or later' : 'dispense day up to ' + f.dayTo);
+  if (f.area) p.push('area ' + f.area);
   for (const k of ['mobile', 'items', 'cycle', 'optout', 'ended']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
   return p.length ? p.join(' › ') : 'all members';
 }
+// (18 Dec 2026) the day(s) of the month the member dispenses, from the lines of the newest file (pure; tested)
+function chrDays(r) { return [...new Set((r.meds || []).map(x => +String(x.d || '').slice(8, 10)).filter(d => d >= 1 && d <= 31))].sort((a, b) => a - b); }
 // a member's medicines this month as short lines (pure; tested)
 function chrMeds(r) {
   return (r.meds || []).map(x => { const s = String(x.s || ''); const k = /totally/i.test(s) ? 'dispensed' : /partial/i.test(s) ? 'partial' : 'available';
@@ -9288,7 +9296,8 @@ async function chrOptoutList(box, refresh) {
 
 // the tab: built once per page, keeps its state while the page redraws
 function chrView(getMonth, onCases) {
-  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', ended: '', page: 0, mode: 'members' };
+  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', page: 0, mode: 'members' };
+  let pharms = null;   // the pharmacy branches seen in i-CARE, for the Area box
   const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: false };
   let ticked = new Set(), res = null, seq = 0, timer = 0;
   const root = el('div', { class: 'chr' }), treeBox = el('div', { class: 'chr-tree' }), main = el('div', { class: 'chr-main' }), listBox = el('div'), actBox = el('div', { class: 'chr-act' });
@@ -9362,6 +9371,8 @@ function chrView(getMonth, onCases) {
             g.now.length > 5 ? el('div', { class: 'pspx-sub' }, '+' + (g.now.length - 5) + ' more') : null] : el('div', { class: 'chr-medh warn' }, 'Nothing left to dispense'),
           g.done.length ? el('details', { class: 'chr-done' }, el('summary', { title: 'GlobeMed shows these dispensed – they are not offered again in the same period' }, '⏭ ' + g.done.length + ' dispensed' + (g.doneAt ? ' ' + dmy(g.doneAt) : '') + ' – not offered again'),
             g.done.map(i => el('div', { title: i.medicine }, i.medicine))) : null,
+          (d => d.length ? el('div', { class: 'chr-period', title: 'The day of the month GlobeMed dispenses this member’s medicines' }, '💊 Dispenses on day ' + d.join(', ')) : null)(chrDays(r)),
+          r.pharm ? el('div', { class: 'pspx-sub pspx-clamp', dir: 'auto', title: 'The pharmacy of the latest approval in i-CARE' }, '🏥 ' + r.pharm) : null,
           r.provider ? el('div', { class: 'pspx-sub pspx-clamp', title: r.provider }, r.provider) : null])(chrMedGroups(r))),
         el('td', {}, r.has_mobile ? [el('div', { class: 'row', style: 'gap:4px;flex-wrap:nowrap' }, el('span', { class: 'pspx-mono' }, r.mobile), el('button', { class: 'btn ghost sm', type: 'button', title: 'Show the full number (logged)', 'aria-label': 'Show the full number', onclick: () => chrMobileDialog(r) }, '📞')),
             el('div', {}, el('span', { class: 'chr-src', style: 'margin:0' }, CHR_MOB_SRC[r.mobile_src] || 'records'))]
@@ -9397,7 +9408,7 @@ function chrView(getMonth, onCases) {
     try {
       for (let off = 0; off < CHR_EXPORT_MAX; off += 200) { const d = await chrRpc('chronic_browse', { f, p_cycle: cyc(), p_offset: off, p_limit: 200 }); rows.push(...(d.rows || [])); if ((d.rows || []).length < 200) break; }
       await xlsxDownload('All-chronic-' + getMonth(), [{ name: 'Members', rows: rows.map(r => ({ 'Card': r.member, 'Member': r.name || '', 'Relation': r.relation || '', 'Age': r.age ?? '', 'Risk carrier': r.carrier || '', 'Policy holder': r.holder || '',
-        'Contract': r.contract || '', 'Contract ends': r.contract_expiry ? new Date(r.contract_expiry) : '', 'Provider': r.provider || '', 'Ready': r.ready, 'Partially dispensed': r.partial, 'Dispensed': r.dispensed,
+        'Contract': r.contract || '', 'Contract ends': r.contract_expiry ? new Date(r.contract_expiry) : '', 'Provider': r.provider || '', 'Dispense day': chrDays(r).join(', '), 'Pharmacy (i-CARE)': r.pharm || '', 'Ready': r.ready, 'Partially dispensed': r.partial, 'Dispensed': r.dispensed,
         'Medicines': chrMeds(r).map(i => i.medicine + ' (' + DLV_ITEM[i.state][1] + ')').join(' | '), 'Mobile (masked)': r.mobile || '', 'Mobile from': CHR_MOB_SRC[r.mobile_src] || '',
         ['In ' + getMonth()]: r.stage ? (DLV_ST[r.stage] || [r.stage])[0] : '', 'Do not contact': r.optout ? 'yes' : '' })) }, { name: 'Selection', rows: [{ 'Selection': label, 'Members': rows.length, 'Made': new Date() }] }]);
     } catch (x) { toast(x.message); }
@@ -9407,7 +9418,18 @@ function chrView(getMonth, onCases) {
     if (T.month !== getMonth()) { T.month = getMonth(); loadTree(); load(); }
     const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => el('button', { type: 'button', class: S.mode === k ? 'on' : '', onclick: () => { S.mode = k; draw(); } }, l)));
     if (S.mode === 'optout') { const box = el('div'); main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg), box); chrOptoutList(box, () => { load(); loadTree(); }); root.replaceChildren(main); return; }
+    const dayIn = k => el('input', { type: 'number', min: 1, max: 31, value: S[k], placeholder: k === 'dayFrom' ? 'from' : 'to', 'aria-label': k === 'dayFrom' ? 'Dispense day from' : 'Dispense day to', style: 'width:62px',
+      oninput: e => { S[k] = e.target.value; S.page = 0; soon(); } });
+    const today = pspToday(), thisMonth = today.slice(0, 7) === getMonth();
+    const areaIn = el('input', { type: 'search', value: S.area, placeholder: 'Area / pharmacy (i-CARE)', list: 'chr-pharms', style: 'min-width:170px', title: 'The pharmacy branch of the member’s latest approvals in i-CARE (members read in i-CARE only)',
+      onfocus: () => { if (!pharms) chrRpc('chronic_pharmacies', {}).then(d => { pharms = d || []; dl.replaceChildren(...pharms.map(([p, n]) => el('option', { value: p }, n + ' member(s)'))); }).catch(() => { pharms = []; }); },
+      oninput: e => { S.area = e.target.value; S.page = 0; soon(); } });
+    const dl = el('datalist', { id: 'chr-pharms' }, ...(pharms || []).map(([p, n]) => el('option', { value: p }, n + ' member(s)')));
     main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg, inp('q', 'Name, card, contract, holder…', 220), inp('medicine', 'Medicine', 140), inp('provider', 'Provider', 130), sel('items'), sel('mobile'), sel('cycle'), sel('optout'), sel('ended'),
+      el('span', { class: 'row', style: 'gap:4px;flex-wrap:nowrap', title: 'The day of the month the member dispenses (GlobeMed file)' }, el('span', { class: 'small' }, '🗓 Dispense day'), dayIn('dayFrom'), dayIn('dayTo'),
+        thisMonth ? el('button', { class: 'btn sm', type: 'button', title: 'Members who dispense from today (' + dmy(today) + ') to the month end – still to come this month', onclick: () => { S.dayFrom = String(+today.slice(8, 10)); S.dayTo = ''; S.page = 0; draw(); load(); } }, 'From today') : null,
+        (S.dayFrom || S.dayTo) ? el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Clear the dispense day', onclick: () => { S.dayFrom = S.dayTo = ''; S.page = 0; draw(); load(); } }, '✕') : null),
+      areaIn, dl,
       (S.carrier || S.holder || S.contract) ? el('span', { class: 'chip', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), ' ', el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Clear', onclick: () => pick('', '', '') }, '✕')) : null),
       listBox, actBox);
     root.replaceChildren(el('div', { class: 'chr-grid' }, treeBox, main));
@@ -9605,13 +9627,15 @@ const DLV_BY = { contract: ['Contract', 'Contract number(s) – one per line or 
 function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } – a selection from 📋 All chronic
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin starts a cycle');
   let by = pre ? 'cards' : 'contract', C = month0, res = null, tab = 'go', busy = false;
-  const mIn = el('input', { type: 'month', value: C, onchange: () => { C = mIn.value || month0; res = null; draw(); } });
+  const ok2 = new Set();   // (18 Dec 2026) “Needs a person” members a person checked and took into the cycle
+  const mIn = el('input', { type: 'month', value: C, onchange: () => { C = mIn.value || month0; ok2.clear(); if (pre) check(); else { res = null; draw(); } } });
   const txt = el('textarea', { rows: 2, style: 'width:100%;box-sizing:border-box', placeholder: DLV_BY[by][1] });
   const out = el('div'), foot = el('div', { class: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' });
   const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Select by' });
   const segDraw = () => seg.replaceChildren(...Object.entries(DLV_BY).map(([k, [l]]) => el('button', { type: 'button', class: k === by ? 'on' : '', onclick: () => { by = k; txt.placeholder = DLV_BY[k][1]; segDraw(); } }, l)));
   segDraw(); if (pre) txt.value = (pre.cards || []).join('\n');
   const lst = b => res ? res.R.filter(r => r.e.bucket === b) : [];
+  const goAll = () => [...lst('go'), ...lst('person').filter(r => ok2.has(r.member) && r.e.items.length)];
   const chips = r => [...r.e.items.map(i => el('div', { class: 'pspx-sub pspx-clamp', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : '') + (i.ends_soon ? ' ⚠ ends ' + dmy(i.cov_end) : ''))),
     ...r.e.later.map(i => el('div', { class: 'pspx-sub pspx-clamp muted', dir: 'auto', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + ' – ' + (i.icare ? 'approved in i-CARE ' + dmy(i.icare) + ' – not offered again this period' : DLV_ITEM[i.state][1]) + (i.state === 'not_due' && i.cov_start ? ' ' + dmy(i.cov_start) : '')))];
   const why = r => [...r.e.out.map(k => el('div', { class: 'pspx-flag bad' }, '✖ ' + DLV_OUT[k])), ...r.e.person.map(k => el('div', { class: 'pspx-flag warn' }, '☎ ' + DLV_PERSON[k] + (k === 'no_read' && r.m.waiting ? ' (read waiting)' : ''))),
@@ -9628,16 +9652,20 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
       el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in the member’s cycle counts as due.' : '') + ' Each member’s cycle starts on the contract’s Starting Day (day 15 → 15th to 14th of the next month).'),
       el('div', { class: 'pspx-kpis' }, pspxKpi('Will be contacted', go.length, go.reduce((s, r) => s + r.e.items.length, 0) + ' item(s)', go.length ? 'good' : '', '✅', () => { tab = 'go'; draw(); }),
         pspxKpi('Excluded', xo.length, 'never contacted', xo.length ? 'bad' : '', '✖', () => { tab = 'out'; draw(); }), pspxKpi('Needs a person', pe.length, needRead.length ? needRead.length + ' to read in i-CARE' : 'check before contact', pe.length ? 'warn' : '', '☎', () => { tab = 'person'; draw(); })),
+      (() => { const cur = pspToday().slice(0, 7), n = xo.filter(r => r.e.out.includes('nothing_due')).length;
+        return res.C !== cur && n ? el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 6px' }, el('b', {}, n + ' member(s) have nothing due in ' + dmyMonth(res.C) + '. '), 'Today is ' + dmy(pspToday()) + ': their ' + dmyMonth(cur) + ' cycle may still be open (members who dispense later this month, or have not dispensed yet). ',
+          el('button', { class: 'btn sm', type: 'button', onclick: () => { C = cur; mIn.value = cur; ok2.clear(); check(); } }, 'Check ' + dmyMonth(cur) + ' instead')) : null; })(),
       why2.size ? el('div', { class: 'small', style: 'margin:4px 0 6px' }, [...why2.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => el('span', { class: 'chip', style: 'margin:0 6px 4px 0' }, (DLV_OUT[k] || DLV_PERSON[k]) + ' · ' + n))) : null,
       el('div', { class: 'pspx-seg', role: 'tablist' }, [['go', 'Will be contacted', go], ['out', 'Excluded', xo], ['person', 'Needs a person', pe]].map(([k, l, a]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l, el('span', { class: 'pspx-n' }, a.length)))),
       el('div', { style: 'max-height:46vh;overflow:auto' }, pspT(['Member', 'Medicines this month', 'Limits (balance)', tab === 'go' ? 'Notes' : 'Why'], L.slice(0, 300).map(r => el('tr', { class: r.e.bucket === 'out' ? 'alarm' : '' },
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.m.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.m.member), el('div', { class: 'pspx-sub pspx-clamp' }, [r.m.holder, r.m.contract].filter(Boolean).join(' · ')), r.m.span ? el('div', { class: 'pspx-sub', title: 'Starting Day ' + r.m.span.day + ' – ' + r.m.day.src }, '🗓 Cycle ' + dmy(r.m.span.start) + ' – ' + dmy(r.m.span.end)) : null, el('div', { class: 'pspx-sub' }, r.m.mobile ? '📱 ' + r.m.mobile.slice(0, 4) + '•••' + r.m.mobile.slice(-3) + ' (' + r.m.mobileSrc + ')' : '📱 —')),
-        el('td', {}, chips(r)), el('td', {}, lim(r)), el('td', {}, why(r)))), 'Nobody in this list.')),
+        el('td', {}, chips(r)), el('td', {}, lim(r)), el('td', {}, why(r), r.e.bucket === 'person' && r.e.items.length ? el('label', { class: 'row', style: 'gap:6px;margin-top:6px;font-weight:600' },
+          el('input', { type: 'checkbox', checked: ok2.has(r.member), onchange: e => { e.target.checked ? ok2.add(r.member) : ok2.delete(r.member); draw(); } }), 'Checked – include in the cycle') : null))), 'Nobody in this list.')),
       L.length > 300 ? el('p', { class: 'small muted' }, 'The first 300 of ' + L.length + ' are shown – Excel has all of them.') : null].filter(Boolean));
     foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn', type: 'button', onclick: () => { res = null; draw(); } }, '← Change the selection'),
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-check-' + res.C, [{ name: 'Check', rows: dlvCheckRows(res.R) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
       needRead.length ? el('button', { class: 'btn', type: 'button', title: 'The i-CARE reader reads them tonight (20:00–07:00); check again tomorrow', onclick: e => askRead(e, needRead) }, '🌙 Read ' + needRead.length + ' in i-CARE tonight') : null,
-      el('button', { class: 'btn primary', type: 'button', disabled: !go.length || busy, onclick: confirm }, go.length ? '✅ Confirm – create ' + go.length + ' case(s)' : 'Nobody to contact'));
+      (n => el('button', { class: 'btn primary', type: 'button', disabled: !n || busy, title: 'Creates the cases, then shows the offer for them – nothing is sent before you press Send', onclick: confirm }, n ? '✅ Create ' + n + ' case(s) → send the offers' : 'Nobody to contact'))(goAll().length));
   }
   async function check() {
     busy = true; draw();
@@ -9651,21 +9679,24 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     for (const r of list) r.m.waiting = true; toast((data || 0) + ' i-CARE read(s) asked for tonight – check again tomorrow'); draw();
   }
   async function confirm(e) {
-    const go = lst('go'); if (!go.length || busy) return; busy = true; e.target.disabled = true;
+    const go = goAll(); if (!go.length || busy) return; busy = true; e.target.disabled = true;
     try {
       const { data: run, error } = await SB.from('dlv_run').insert({ cycle: res.C + '-01', export_month: res.E, created_by_name: me(), scope: { by: res.by, values: res.values.slice(0, 200), n: res.values.length, ...(pre ? { from: 'all_chronic', label: pre.label, filter: pre.filter } : {}) },
-        counts: { go: go.length, out: lst('out').length, person: lst('person').length, items: go.reduce((s, r) => s + r.e.items.length, 0) },
-        excluded: res.R.filter(r => r.e.bucket !== 'go').map(r => ({ member: r.member, bucket: r.e.bucket, reasons: [...r.e.out, ...r.e.person] })) }).select('id').single();
+        counts: { go: go.length, out: lst('out').length, person: lst('person').length, personOk: go.filter(r => r.e.bucket === 'person').length, items: go.reduce((s, r) => s + r.e.items.length, 0) },
+        excluded: res.R.filter(r => r.e.bucket !== 'go' && !go.includes(r)).map(r => ({ member: r.member, bucket: r.e.bucket, reasons: [...r.e.out, ...r.e.person] })) }).select('id').single();
       if (error) throw new Error(error.message);
       const rows = go.map(r => ({ cycle: res.C + '-01', cycle_start: r.m.span ? r.m.span.start : null, member: r.member, member_name: r.m.name || null, holder: r.m.holder || null, mobile: r.m.mobile || null, provider: '', items: r.e.items,
         renewals: r.e.items.filter(i => i.ends_soon).map(i => ({ kind: 'approval', medicine: i.medicine, by: i.cov_end })), source: 'globemed', run_id: run.id,
-        checks: { ...r.e.checks, warn: r.e.warn, mobileSrc: r.m.mobileSrc, contract: r.m.contract || null, exportMonth: res.E, ...(r.m.span ? { cycleDay: r.m.span.day, cycleEnd: r.m.span.end, daySrc: r.m.day.src } : {}) } }));
+        checks: { ...r.e.checks, warn: r.e.warn, mobileSrc: r.m.mobileSrc, ...(r.e.bucket === 'person' ? { personOk: { by: me(), at: new Date().toISOString(), reasons: r.e.person } } : {}), contract: r.m.contract || null, exportMonth: res.E, ...(r.m.span ? { cycleDay: r.m.span.day, cycleEnd: r.m.span.end, daySrc: r.m.day.src } : {}) } }));
       let made = 0; const errs = [];
       for (const part of dlvChunks(rows, 100)) {
         const { error: e1 } = await SB.from('dlv_case').insert(part); if (!e1) { made += part.length; continue; }
         for (const c of part) { const { error: e2 } = await SB.from('dlv_case').insert(c); if (e2) { if (!/dlv_case_one|duplicate/.test(e2.message)) errs.push(c.member + ': ' + e2.message); } else made++; }
       }
-      closeDialog(); toast(made + ' case(s) created for ' + dmyMonth(res.C) + ' – nothing was sent' + (errs.length ? ' · ' + errs.length + ' not: ' + errs[0] : '')); done();
+      closeDialog(); toast(made + ' case(s) created for ' + dmyMonth(res.C) + ' – nothing was sent yet' + (errs.length ? ' · ' + errs.length + ' not: ' + errs[0] : ''), 6000); done();
+      // (18 Dec 2026) straight on to the offer for the cases of this run – nothing goes before "Send" is pressed
+      const { data: mine } = await SB.from('dlv_case').select('*').eq('run_id', run.id).order('id').limit(DLV_RUN_MAX);
+      if ((mine || []).length) dlvOfferDialog(res.C, done, mine);
     } catch (x) { busy = false; e.target.disabled = false; toast('Not created: ' + x.message); }
   }
   draw();
@@ -9726,13 +9757,13 @@ function dlvOfferSplit(cases, cfg, testNumbers) {
   }
   return { go, left };
 }
-async function dlvOfferDialog(month, done) {
+async function dlvOfferDialog(month, done, list) {   // list: the cases of one run (just made); else the month's cases
   const cfg = dlvOfferCfg();
   // the test numbers are shown to Supervisors / Admins only; for a Senior the server checks them (null = not known here)
   let tn = null; if (ME && ['admin', 'supervisor'].includes(ME.role)) { try { const r = await portalCall({ action: 'wa_status' }); tn = ((r && r.config && r.config.testNumbers) || []).map(x => String(x)); } catch { } }
-  const { go, left } = dlvOfferSplit(DLV.cases, cfg, tn);
+  const { go, left } = dlvOfferSplit(list || DLV.cases, cfg, tn);
   const off = cfg.on !== true;
-  openDialog('📲 Send offers · ' + dmyMonth(month), [
+  openDialog('📲 Send offers · ' + dmyMonth(month) + (list ? ' · the cases just made' : ''), [
     off ? el('div', { class: 'pspx-pbox bad' }, 'Member offers are switched off. An Admin switches them on in ', el('a', { href: '#/admin/dlvportal', onclick: closeDialog }, 'Admin › Pharmacy portal › Member offers'), '.') : null,
     cfg.testOnly !== false ? el('div', { class: 'pspx-pbox warn' }, 'Test numbers only: offers go only to the WhatsApp test numbers (' + (tn ? (tn.length ? tn.join(', ') : 'none set') : 'the server checks them') + '). Real members get nothing until an Admin switches this off.') : null,
     el('p', {}, el('b', {}, go.length), ' case(s) will get the offer: the Sarwa Life card with a short Arabic message and their link, then the PDF with this month’s items. Each case moves to “Offered – waiting”.'),
@@ -12219,7 +12250,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-18e';
+const APP_VERSION = '2026-12-18f';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

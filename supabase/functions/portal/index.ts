@@ -721,7 +721,7 @@ function icareKeep(admin: Record<string, string>) {
 // delivery cycle never offers twice in the same period (null = the Snapshot was not read; pure; tested)
 function icareMeds(x: unknown) {
   if (!Array.isArray(x)) return null;
-  return x.slice(0, 80).map((m: any) => ({ code: cleanStr(m && m.code, 16).toUpperCase().replace(/[^A-Z0-9]/g, ''), item: cleanStr(m && m.item, 160), svc: cleanStr(m && m.svc, 40),
+  return x.slice(0, 80).map((m: any) => ({ code: cleanStr(m && m.code, 16).toUpperCase().replace(/[^A-Z0-9]/g, ''), item: cleanStr(m && m.item, 160), svc: cleanStr(m && m.svc, 40), prov: cleanStr(m && m.prov, 80),
     qty: cleanNum(m && m.qty), date: /^\d{4}-\d{2}-\d{2}$/.test(String(m && m.date)) ? String(m.date) : '', disp: cleanStr(m && m.disp, 30) })).filter((m) => m.code && m.date);
 }
 async function icareResult(b: any) {

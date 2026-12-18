@@ -1760,7 +1760,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(dbStages.length === Object.keys(F.DLV_ST).length && dbStages.every(x => F.DLV_ST[x] && F.DLV_MOVES[x]), 'every stage of the database has a label and a moves list in the app');
   ok(Object.values(F.DLV_MOVES).flat().every(x => F.DLV_BTN[x]), 'every move has a button label');
   ok(F.dlvMonthEnd('2027-02') === '2027-02-28' && F.dlvMonthEnd('2028-02') === '2028-02-29' && F.dlvNextMonth('2026-12') === '2027-01', 'month end and next month');
-  ok(F.dlvDefaultMonth('2026-12-12') === '2026-12' && F.dlvDefaultMonth('2026-12-20') === '2027-01', 'from the 15th the board opens on next month (the 20–28 calls are for next month)');
+  ok(F.dlvDefaultMonth('2026-12-12') === '2026-12' && F.dlvDefaultMonth('2026-12-20') === '2026-12', 'the board opens on the current month (each member’s cycle starts on their own day)');
   const P = (id, member, provider, due, extra = {}) => ({ p: { id, member, member_name: 'Test ' + member, provider, medicine: 'Med ' + id, qty: 1, qty_type: 'Box', status: 'active', ...extra }, N: { due } });
   const rows = [P(1, 'TST-1', 'Pharmacy A', '2027-01-05'), P(2, 'TST-1', 'pharmacy  a', '2027-01-20', { rx_until: '2027-02-10' }), P(3, 'TST-1', 'Pharmacy B', '2027-01-07'),
     P(4, 'TST-2', 'Pharmacy A', '2027-02-03'), P(5, 'TST-3', 'Pharmacy A', '2026-12-28', { end_date: '2027-01-31' }), P(6, 'TST-4', 'Pharmacy A', '2027-01-10', {}), P(7, 'TST-5', 'Pharmacy A', '2027-01-10', { end_date: '2027-04-30' })];
@@ -1954,9 +1954,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const dlg = grab(app, 'dlvCycleDialog'), ld = grab(app, 'dlvCycleLoad');
   ok(/if \(!isMgr\(\)\) return toast/.test(dlg) && /DLV_RUN_MAX/.test(ld) && /tooMany/.test(dlg), 'only a Supervisor / Senior / Admin; at most 3,000 members a run');
   ok(!/portalCall|wa_outbox|wa_send|sendMail|msg\.out/.test(dlg + ld), 'the New cycle sends nothing to a member or a provider');
-  ok(/from\('dlv_run'\)\.insert/.test(dlg) && /excluded: res\.R\.filter\(r => r\.e\.bucket !== 'go'\)/.test(dlg) && /run_id: run\.id/.test(dlg) && /source: 'globemed'/.test(dlg), 'every run is kept: the selection, the counts, every exclusion with its reason; each case points to its run');
+  ok(/from\('dlv_run'\)\.insert/.test(dlg) && /excluded: res\.R\.filter\(r => r\.e\.bucket !== 'go' && !go\.includes\(r\)\)/.test(dlg) && /run_id: run\.id/.test(dlg) && /source: 'globemed'/.test(dlg), 'every run is kept: the selection, the counts, every exclusion with its reason; each case points to its run');
   ok(/dlv_case_one\|duplicate/.test(dlg) && /\.eq\('cycle', C \+ '-01'\)/.test(ld), 'a member who already has a case is skipped, and a race never makes a second case');
-  ok(/disabled: !go\.length \|\| busy/.test(dlg) && /busy = true; e\.target\.disabled = true/.test(dlg), 'the Confirm button cannot create twice');
+  ok(/disabled: !n \|\| busy/.test(dlg) && /busy = true; e\.target\.disabled = true/.test(dlg), 'the Confirm button cannot create twice');
   ok(/SB\.rpc\('dlv_icare_ask'/.test(dlg) && !/icare_queue'\)\.insert/.test(dlg), 'i-CARE reads are asked through the database function (night reads), never written to i-CARE');
   const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261214100000_delivery_cycle_select.sql'), 'utf8');
   ok(/if not public\.is_psp_mgr\(\) then raise exception/.test(mg) && /select '', m,/.test(mg) && /limit 500/.test(mg) && /on conflict do nothing/.test(mg), 'dlv_icare_ask: managers only, night reads (no ticket), at most 500, one waiting job per member');
@@ -2426,7 +2426,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-18e'/.test(app), 'app version 2026-12-18e');
+  ok(/const APP_VERSION = '2026-12-18f'/.test(app), 'app version 2026-12-18f');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2530,5 +2530,24 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(r1.items.map((i) => i.med_code).join() === 'TESTX9' && r1.later[0].state === 'dispensed' && r1.later[0].icare === '2026-12-10', 'approved in i-CARE inside the period (5 Dec – 4 Jan) → not offered; the other medicine still is');
   ok(ev([{ code: 'TESTA1', date: '2026-11-04' }]).items.length === 2, 'an approval from the period before does not block this one');
   ok(ev(null).warn.some((w) => /Snapshot not read yet/.test(w)) && ev(null).items.length === 2, 'no Snapshot yet → the GlobeMed file decides, with a note');
+}
+// ---- 18 Dec 2026: delivery test feedback – the month, dispense day, area, include after a check, offer right after ----
+{
+  const F = load(app, ['chrFilter', 'chrFilterLabel', 'CHR_SEL', 'chrDays', 'dlvDefaultMonth', 'dlvNextMonth', 'pad']);
+  ok(F.dlvDefaultMonth('2026-12-18') === '2026-12', 'on 18 Dec the delivery month is December (day-20 members still to come)');
+  ok(JSON.stringify(F.chrFilter({ dayFrom: '20', dayTo: '22', area: ' Hurghada ' })) === '{"area":"Hurghada","dayFrom":"20","dayTo":"22"}' && JSON.stringify(F.chrFilter({ dayFrom: '0', dayTo: '40' })) === '{}', 'dispense day 1–31 and area go to the server; nonsense days are dropped');
+  ok(F.chrFilterLabel({ dayFrom: '20', dayTo: '22', area: 'Hurghada' }) === 'dispense day 20–22 › area Hurghada' && F.chrFilterLabel({ dayFrom: '18' }) === 'dispense day 18 or later', 'the run label names the day and the area');
+  ok(F.chrDays({ meds: [{ d: '2026-12-20' }, { d: '2026-12-06' }, { d: '2026-12-20' }, { d: null }] }).join() === '6,20', 'the member’s dispense days come from the newest file');
+  const dlg = app.slice(app.indexOf('function dlvCycleDialog('), app.indexOf('function dlvCheckRows('));
+  ok(/const goAll = \(\) => \[\.\.\.lst\('go'\), \.\.\.lst\('person'\)\.filter\(r => ok2\.has\(r\.member\) && r\.e\.items\.length\)\]/.test(dlg) && !/lst\('out'\)\.filter\(r => ok2/.test(dlg), 'a person can include a checked “Needs a person” member – never an excluded one');
+  ok(/personOk: \{ by: me\(\), at: new Date\(\)\.toISOString\(\), reasons: r\.e\.person \}/.test(dlg), 'who included a checked member, when and over which reasons is kept on the case');
+  ok(/eq\('run_id', run\.id\)/.test(dlg) && /dlvOfferDialog\(res\.C, done, mine\)/.test(dlg) && !/portalCall\(\{ action: 'dlv_offer'/.test(dlg), 'after the cases are made the offer dialog opens for them – nothing is sent from the check itself');
+  ok(/Check ' \+ dmyMonth\(cur\) \+ ' instead'/.test(dlg), 'a check of a later month with nothing due offers the current month');
+  const ms = fs.readFileSync(path.join(root, 'supabase/migrations/20261220120000_delivery_days_area_speed.sql'), 'utf8');
+  ok(/'\\m\(is_member\|is_psp_mgr\)\\\(\\\)', '\(select public\.\\1\(\)\)'/.test(ms) && /q !~\* 'select'/.test(ms) && /alter policy %I on public\.%I/.test(ms) && !/drop policy/i.test(ms), 'the rules are rewritten to check once per query – same functions, nothing dropped');
+  ok(/extract\(day from l\.last_dist\)::int between/.test(ms) && /x->>'prov' ilike/.test(ms) && /'pharm', \(select x->>'prov'/.test(ms) && (ms.match(/^\$\$;$/gm) || []).length === 3, 'the server filters by dispense day and area, and shows the pharmacy branch');
+  const P = await import(new URL('../tools/portal-bridge/icare-parse.mjs', import.meta.url));
+  const R = P.parseSnapshotRows([["Chronic <input type='hidden' value='Medication' name='subcateg_desc'>", 'Test Pharmacy - Test Area', 'I10', 'TESTA1-TEST', '1', '1', 'approved/ Submitted', 'Approved', 'Dr', '2026-12-10 10:00:00.0', '1', '1', '', '']]);
+  ok(P.snapshotMeds(R)[0].prov === 'Test Pharmacy - Test Area', 'the pharmacy branch is kept with each approved medicine');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

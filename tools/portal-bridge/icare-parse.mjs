@@ -188,7 +188,7 @@ export function parseSnapshotRows(aaData) {
     if (!Array.isArray(r) || r.length < 10) continue;
     const s0 = String(r[0] ?? ''), s7 = String(r[7] ?? '');
     const item = txt(r[3]); const code = (item.match(/^([A-Z0-9]{2,15})-/) || [])[1] || '';
-    out.push({ service: txt(s0.split('<')[0]), cat: ((s0.match(/value=['"]([^'"]*)['"][^>]*name=['"]subcateg_desc['"]/i) || s0.match(/name=['"]subcateg_desc['"][^>]*value=['"]([^'"]*)['"]/i) || [])[1] || '').trim(),
+    out.push({ service: txt(s0.split('<')[0]), prov: txt(r[1]).slice(0, 80), cat: ((s0.match(/value=['"]([^'"]*)['"][^>]*name=['"]subcateg_desc['"]/i) || s0.match(/name=['"]subcateg_desc['"][^>]*value=['"]([^'"]*)['"]/i) || [])[1] || '').trim(),
       code, item: item.slice(0, 160), qtyClaimed: +txt(r[4]) || 0, qtyAppr: +txt(r[5]) || 0, claim: txt(r[6]).toLowerCase(), itemStatus: txt(s7.split('<')[0]).toLowerCase(),
       disp: txt((s7.match(/tbl_labels['"]?>([^<]*)</i) || [])[1] || ''), date: (String(txt(r[9])).match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '' });
   }
@@ -197,5 +197,5 @@ export function parseSnapshotRows(aaData) {
 // the medicines i-CARE shows approved (not rejected) – what the delivery cycle must not offer again in the same period (pure; tested)
 export function snapshotMeds(rows) {
   return (rows || []).filter((x) => /medication/i.test(x.cat) && x.code && x.date && /approved/.test(x.itemStatus) && !/reject/.test(x.claim) && x.qtyAppr > 0)
-    .slice(0, 80).map((x) => ({ code: x.code, item: x.item, svc: x.service.slice(0, 40), qty: x.qtyAppr, date: x.date, disp: x.disp.slice(0, 30) }));
+    .slice(0, 80).map((x) => ({ code: x.code, item: x.item, svc: x.service.slice(0, 40), prov: x.prov || '', qty: x.qtyAppr, date: x.date, disp: x.disp.slice(0, 30) }));
 }
