@@ -1922,7 +1922,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(r.bucket === 'person' && r.person.includes('prex_acute') && !r.out.includes('prex'), 'the “/Acute” prescription limit used up → a person checks (not excluded automatically)');
   ok(F.dlvPrexKind({ level: 'Disease Related Condition', desc: 'Mental / Psychiatric related conditions (Prescription Medicine)' }) === '', 'a DRC line that mentions Prescription Medicine is not the prescription sub-limit');
   ok(ev(M({ icare: read(lim(50000, 8000), { admin: { blacklistDate: '01/12/2026' } }) })).out.includes('blacklisted'), 'blacklisted in i-CARE → excluded');
-  ok(ev(M({ contractExpiry: '2026-11-30' })).out.includes('contract_ended'), 'contract ended before the month → excluded');
+  ok(ev(M({ contractExpiry: '2026-11-29' })).out.includes('contract_ended') && ev(M({ contractExpiry: '2026-11-30' })).person.includes('renewal'), 'contract ended before the month → excluded; ending the day before → a person checks the renewal');
   r = ev(M({ contractExpiry: '2026-12-20' })); ok(r.bucket === 'go' && r.warn.some(w => /Contract ends 20\/12\/2026/.test(w)), 'contract ending during the month → contacted, with a warning');
   ok(ev(M({ hasCase: true })).out.includes('has_case'), 'already has a case this month → not twice');
   r = ev(M({ lines: [line('A', { status: 'Totally dispensed' }), line('B', { status: 'Totally dispensed' })] }));
@@ -1948,7 +1948,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(r.bucket === 'person' && r.person.includes('partial') && r.items[0].state === 'partial', 'partially dispensed this month → a person checks the quantity');
   ok(ev(M({ icare: null, hasCase: true })).bucket === 'out', 'an exclusion wins over “needs a person”');
   ok(ev(M({ icare: read([{ level: 'Sub Category', desc: 'Doctors Visit', balance: 0 }]) })).warn.some(w => /No AML or chronic limit/.test(w)), 'no AML / chronic line in the read → warned');
-  ok(Object.keys(F.DLV_OUT).length === 10 && Object.keys(F.DLV_PERSON).length === 6 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
+  ok(Object.keys(F.DLV_OUT).length === 10 && Object.keys(F.DLV_PERSON).length === 7 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
   ok(F.dlvChunks([1, 2, 3, 4, 5], 2).map(x => x.length).join() === '2,2,1', 'requests in chunks');
   // the screen and the database
   const dlg = grab(app, 'dlvCycleDialog'), ld = grab(app, 'dlvCycleLoad');
@@ -2388,7 +2388,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const read = { d: { admin: { name: 'TEST', mobile: '01000000001' }, limits: [{ level: 'AML', desc: 'Annual Maximum Limit', limit: 100000, used: 0, balance: 100000 }, { level: 'Disease Related Condition', desc: 'Combined DRC Limitation for: • Chronic related conditions - Egypt • Pre-existing conditions - Egypt', limit: 20000, used: 0, balance: 20000 }] }, read_at: '2026-12-17T20:00:00Z' };
   const M = (x = {}) => ({ member: '9000001', lines: [line()], icare: read, mobile: '01000000001', hasCase: false, contractExpiry: '2027-06-30', ...x });
   const NOW = Date.parse('2026-12-18T10:00:00Z'), ev = (m, day) => F.dlvEvalMember({ ...m, span: day ? F.dlvCycleSpan('2027-01', day) : undefined }, '2027-01', '2026-12', NOW);
-  ok(ev(M({ contractExpiry: '2027-01-05' }), 6).out.includes('contract_ended'), 'contract ends 05/01, Starting Day 6 → the January cycle (6 Jan) is after it: excluded');
+  ok(!ev(M({ contractExpiry: '2027-01-05' }), 6).out.includes('contract_ended') && ev(M({ contractExpiry: '2027-01-04' }), 6).out.includes('contract_ended'), 'contract ends 05/01, Starting Day 6 → renewal day, kept for a check; ended 04/01 → excluded');
   ok(ev(M({ contractExpiry: '2027-01-05' }), 1).warn.some(w => /Contract ends 05\/01\/2027, during the cycle/.test(w)), 'same contract, Starting Day 1 → contacted, with a warning');
   ok(ev(M({ contractExpiry: '2027-01-05' })).warn.some(w => /during the month/.test(w)), 'no cycle known (old way) → the calendar month, as before');
   ok(ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 15).out.includes('nothing_due') && ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 1).bucket === 'go', 'approval ends 10 Jan: not due for a cycle from 15 Jan, due for one from 1 Jan');
@@ -2426,7 +2426,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-18c'/.test(app), 'app version 2026-12-18c');
+  ok(/const APP_VERSION = '2026-12-18d'/.test(app), 'app version 2026-12-18d');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2489,4 +2489,17 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/select\('id,cycle,cycle_start,member_name,stage/.test(srv) && /m = dlvPeriodAr\(c\)/.test(srv), "reminders name the same period");
 }
 
+// ---- 18 Dec 2026 (live fix): list speed + SLI SFP's renewal day ----
+{
+  const ms = fs.readFileSync(path.join(root, "supabase/migrations/20261220110000_delivery_speed_renewal.sql"), "utf8");
+  ok((ms.match(/m\.risk_carrier = any\(\(select public\.dlv_carriers\(\)\)\)/g) || []).length === 2 && !/cross join cr/.test(ms), "the carrier list is read once per query (no join – the list stays fast)");
+  ok((ms.match(/cycle_start_of\(p_cycle, c?d\.day\) - 1\)/g) || []).length === 2 && (ms.match(/^\$\$;$/gm) || []).length === 3, "a contract ending the day before the cycle (renewal day) stays in the list");
+  ok(/else array\(select distinct m\.risk_carrier from chronic_member m/.test(ms), "an empty Admin list = every carrier");
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);
+  const line = { med_code: 'A', med_desc: 'TESTMED', status: 'Ready to be dispensed', last_dist: '2026-12-06', cov_start: '2026-01-01', cov_end: '2027-12-31' };
+  const M = (exp) => ({ lines: [line], icare: null, mobile: '01000000000', contractExpiry: exp, span: F.dlvCycleSpan('2027-01', 6) });
+  const r1 = F.dlvEvalMember(M('2027-01-05'), '2027-01', '2026-12'), r2 = F.dlvEvalMember(M('2027-01-04'), '2027-01', '2026-12');
+  ok(!r1.out.includes('contract_ended') && r1.person.includes('renewal'), "contract ends 05/01, cycle from 06/01 → kept, a person checks the renewal");
+  ok(r2.out.includes('contract_ended') && !r2.person.includes('renewal'), "contract ended earlier → still left out");
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

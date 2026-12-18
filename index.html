@@ -514,7 +514,7 @@ tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visi
 .pspx-col.click:hover .pspx-bar{filter:brightness(1.15)}
 .pspx-perf tr.click:hover td{background:var(--surface-2)}
 .pspx-t tr.pspx-grp td{background:var(--surface-2);font-weight:700;font-size:12.5px;padding:7px 12px;border-top:2px solid var(--border)} .pspx-t tr.pspx-grp .pspx-n{margin-left:8px;font-weight:600}
-.pspx-sub.bad{color:var(--bad);font-weight:600} .pspx-flag.ok{color:#2f8a4f}
+.pspx-sub.bad{color:var(--bad);font-weight:600} .pspx-sub.warn{color:var(--warn);font-weight:600} .pspx-flag.ok{color:#2f8a4f}
 .pspx-sumline{display:flex;gap:18px;flex-wrap:wrap;align-items:baseline;padding:9px 12px;margin-bottom:10px;border-radius:10px;background:var(--surface-2);font-size:13px}
 .pspx-sumline b{font-size:16px}
 .pspx-dhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--border)}
@@ -9355,7 +9355,8 @@ function chrView(getMonth, onCases) {
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · '))),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-sub pspx-clamp', title: r.carrier || '' }, r.carrier || '—'), el('div', { class: 'pspx-clamp', title: r.holder || '' }, r.holder || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.contract || ''),
           r.day ? (sp => el('div', { class: 'chr-period', title: 'The contract’s Starting Day is ' + r.day + ': one dispense per period' }, '🗓 ' + dmy(sp.start) + ' – ' + dmy(sp.end)))(dlvCycleSpan(getMonth(), r.day)) : null,
-          r.contract_expiry ? el('div', { class: 'pspx-sub' + (r.contract_expiry < (r.cycle_start || cyc()) ? ' bad' : '') }, 'contract ends ' + dmy(r.contract_expiry)) : null),
+          r.contract_expiry ? (st => el('div', { class: 'pspx-sub' + (r.contract_expiry < dlvAddDays(st, -1) ? ' bad' : r.contract_expiry === dlvAddDays(st, -1) ? ' warn' : ''), title: r.contract_expiry === dlvAddDays(st, -1) ? 'The contract ends the day before this cycle – the yearly renewal day; check the renewal' : '' },
+            'contract ends ' + dmy(r.contract_expiry) + (r.contract_expiry === dlvAddDays(st, -1) ? ' · renewal due' : '')))(String(r.cycle_start || cyc()).slice(0, 10)) : null),
         el('td', { dir: 'auto' }, (g => [
           g.now.length ? [el('div', { class: 'chr-medh ok' }, 'Ready · ' + g.now.length), ...g.now.slice(0, 5).map(i => el('div', { class: 'chr-med', title: i.medicine }, (i.state === 'partial' ? '◐ ' : '') + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : ''))),
             g.now.length > 5 ? el('div', { class: 'pspx-sub' }, '+' + (g.now.length - 5) + ' more') : null] : el('div', { class: 'chr-medh warn' }, 'Nothing left to dispense'),
@@ -9467,7 +9468,8 @@ const DLV_OUT = { has_case: 'Already has a case this month', aml: 'Annual limit 
   blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the member’s cycle starts', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)',
   optout: 'Asked not to be contacted (opt-out list)', carrier: 'Risk Carrier not in the delivery cycle (Admin › Delivery carriers)' };
 const DLV_PERSON = { no_read: 'Limits not read from i-CARE yet', stale: 'Limits read more than ' + DLV_FRESH_DAYS + ' days ago', notfound: 'Not found in i-CARE', no_mobile: 'No valid mobile number',
-  prex_acute: '“Prescription Medicine/Acute” limit used up – check if it applies', partial: 'Partially dispensed this month – check the quantity' };
+  prex_acute: '“Prescription Medicine/Acute” limit used up – check if it applies', partial: 'Partially dispensed this month – check the quantity',
+  renewal: 'Contract ends the day before this cycle (the yearly renewal day) – check it is renewed' };
 const DLV_ITEM = { available: ['✓', 'available', 'ok'], partial: ['◐', 'partially dispensed', 'warn'], dispensed: ['⏭', 'dispensed – next cycle', ''], not_due: ['⏳', 'starts later', ''], ended: ['✖', 'approval ended', 'bad'], stopped: ['✖', 'not in the newest file', 'bad'] };
 const dlvAddDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // the Prescription Medicine sub-limit (i-CARE "Sub Category › Prescription Medicine"); the "/Acute" one is only flagged
@@ -9533,7 +9535,8 @@ function dlvEvalMember(m, C, E, now = Date.now()) {
     checks = { readAt: m.icare.read_at, aml: CL.aml ? CL.aml.balance : null, chronic: CL.kind === 'combined' ? CL.balance : null, prex: prex ? prex.balance : null };
   }
   const exp = m.contractExpiry || null;
-  if (exp && exp < start) out.push('contract_ended'); else if (exp && exp <= end) warn.push('Contract ends ' + dmy(exp) + ', during the ' + (sp ? 'cycle' : 'month'));
+  // 18 Dec 2026: a contract ending the day before the cycle starts is the yearly renewal day (SLI SFP) – a person checks it
+  if (exp && exp < dlvAddDays(start, -1)) out.push('contract_ended'); else if (exp && exp === dlvAddDays(start, -1)) person.push('renewal'); else if (exp && exp <= end) warn.push('Contract ends ' + dmy(exp) + ', during the ' + (sp ? 'cycle' : 'month'));
   if (!/^01[0125]\d{8}$/.test(phoneLocal(m.mobile || ''))) person.push('no_mobile');
   for (const i of items) if (i.ends_soon) warn.push(i.medicine + ': approval ends ' + dmy(i.cov_end));
   return { bucket: out.length ? 'out' : person.length ? 'person' : 'go', out, person, warn, items, later, checks };
@@ -12211,7 +12214,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-18c';
+const APP_VERSION = '2026-12-18d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
