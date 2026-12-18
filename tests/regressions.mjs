@@ -2426,6 +2426,22 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-18a'/.test(app), 'app version 2026-12-18a');
+  ok(/const APP_VERSION = '2026-12-18b'/.test(app), 'app version 2026-12-18b');
+}
+
+// ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
+{
+  const { stripTypeScriptTypes } = await import("node:module");
+  const srvL = fs.readFileSync(path.join(root, "supabase/functions/portal/index.ts"), "utf8").replace(/^export /gm, "");
+  const L = load(stripTypeScriptTypes(grab(srvL, "dlvLinkUntil")), ["dlvLinkUntil"]);
+  const iso = (d) => d.toISOString();
+  ok(iso(L.dlvLinkUntil("2026-12-01", "", 3)) === "2027-01-04T00:00:00.000Z", "link life without a cycle start: as before (month end + 3 days, until 4 Jan 00:00)");
+  ok(iso(L.dlvLinkUntil("2026-12-01", "2026-12-06", 3)) === "2027-01-09T00:00:00.000Z", "link life from the Starting Day: cycle 6 Dec – 5 Jan + 3 days");
+  ok(iso(L.dlvLinkUntil("2027-01-01", "2027-01-31", 2)) === "2027-03-02T00:00:00.000Z", "Starting Day 31 in January: cycle ends 27 Feb, + 2 days");
+  ok(iso(L.dlvLinkUntil("2027-01-01", "2027-01-01", 3)) === iso(L.dlvLinkUntil("2027-01-01", "", 3)), "Starting Day 1 is the same as the calendar month");
+  ok(iso(L.dlvLinkUntil("2026-12-01", "2027-01-06", 3)) === "2027-01-04T00:00:00.000Z" && iso(L.dlvLinkUntil("2026-12-01", "bad", 3)) === "2027-01-04T00:00:00.000Z", "a cycle start outside the month or not a date is ignored");
+  ok(iso(L.dlvLinkUntil("2026-12-01", "", 99)) === "2027-01-11T00:00:00.000Z" && iso(L.dlvLinkUntil("2026-12-01", "", null)) === "2027-01-04T00:00:00.000Z", "link days are kept between 1 and 10 (default 3)");
+  ok(/const until = dlvLinkUntil\(String\(c\.cycle\), c\.cycle_start \? String\(c\.cycle_start\) : '', cfg\.linkDays\);/.test(srvL), "the offer opens the link with the member's cycle");
+  ok((app.match(/until the member’s cycle ends \+ /g) || []).length === 2 && !/until the month ends \+ /.test(app), "the app says the link works until the member’s cycle ends");
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

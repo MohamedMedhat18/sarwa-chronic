@@ -1193,6 +1193,16 @@ async function dlvOfferStatus(r: any, status: string) {
   const id = dlvCaseOfRef(r && r.ref) || (typeof r === 'number' ? r : 0); if (!id) return;
   await db.rpc('dlv_offer_status', { p_case: id, p_status: str(status, 200) }).then(() => {}, () => {});
 }
+// 18 Dec 2026: how long a member link works – until the member's own cycle ends (the day before the same day next month,
+// from the Starting Day) + the Admin's link days; without a cycle start: until the delivery month ends + link days, as before (pure; tested)
+export function dlvLinkUntil(cycle: string, cycleStart: string, linkDays: unknown) {
+  const n = Math.max(1, Math.min(10, Number.isFinite(+(linkDays as number)) && linkDays !== null && linkDays !== '' ? Math.round(+(linkDays as number)) : 3));
+  const m = String(cycle).slice(0, 7), ok = /^\d{4}-\d{2}-\d{2}$/.test(cycleStart) && cycleStart.slice(0, 7) === m;
+  const y = +m.slice(0, 4), mo = +m.slice(5, 7), d = ok ? +cycleStart.slice(8, 10) : 1;
+  // the first day after the cycle: the same day next month (cut to that month's last day); for day 1 that is the 1st of next month
+  const after = new Date(Date.UTC(y, mo, Math.min(d, new Date(Date.UTC(y, mo + 1, 0)).getUTCDate())));
+  after.setUTCDate(after.getUTCDate() + n); return after;
+}
 async function dlvOffer(who: any, body: any) {
   if (!who || who.kind !== 'user') return { error: 'Sign in first', status: 403 };
   if (!(isSupervisor(who) || who.role === 'senior')) return { error: 'Only a Supervisor, Senior or Admin sends offers', status: 403 };
@@ -1223,7 +1233,7 @@ async function dlvOffer(who: any, body: any) {
       if (count) { skipped.push({ id: c.id, why: 'an offer is already waiting to be sent' }); continue; }
     }
     const token = dlvToken(), link = DLV_PAGE + '#' + token;
-    const until = new Date(Date.parse(String(c.cycle).slice(0, 7) + '-01T00:00:00Z')); until.setUTCMonth(until.getUTCMonth() + 1); until.setUTCDate(until.getUTCDate() + Math.max(1, Math.min(10, +(cfg.linkDays || 3))));
+    const until = dlvLinkUntil(String(c.cycle), c.cycle_start ? String(c.cycle_start) : '', cfg.linkDays);
     const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : 'queued' });
     if (e1) { skipped.push({ id: c.id, why: str(e1.message, 120) }); continue; }
     if (mode === 'link') { url = link; sent.push(c.id); continue; }

@@ -9704,7 +9704,7 @@ function dlvOfferButtons(c, reopen) {
       if (!confirm('Make a new link for this member? The previous link stops working. Nothing is sent – you send it by hand.')) return; e.target.disabled = true;
       try { const r = await portalCall({ action: 'dlv_offer', mode: 'link', ids: [c.id] }); if (!r.url) throw new Error(((r.skipped || [])[0] || {}).why || 'no link');
         await dlvLoad(DLV.month, true);
-        openDialog('Member link', [el('p', { class: 'small' }, 'Send this to the member yourself (WhatsApp from the team number). It works until the month ends + ' + dlvOfferCfg().linkDays + ' day(s).'),
+        openDialog('Member link', [el('p', { class: 'small' }, 'Send this to the member yourself (WhatsApp from the team number). It works until the member’s cycle ends + ' + dlvOfferCfg().linkDays + ' day(s).'),
           el('input', { type: 'text', readonly: true, value: r.url, style: 'width:100%', dir: 'ltr', onfocus: ev => ev.target.select() })],
           [el('button', { class: 'btn', type: 'button', onclick: () => navigator.clipboard.writeText(r.url).then(() => toast('Copied'), () => toast('Select and copy it')) }, 'Copy'), el('button', { class: 'btn primary', type: 'button', onclick: () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); } }, 'Done')]);
       } catch (x) { e.target.disabled = false; toast('No link: ' + x.message); } } }, '🔗 Link only'));
@@ -9745,7 +9745,7 @@ function dlvOfferAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'The message says delivery is free: ', el('b', {}, S.free ? 'yes' : 'no')),
       isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('free', S.free ? 'Stop saying “free” in the offer?' : 'Say delivery is free (مجاناً) in the offer? Only if Sarwa Life pays the delivery.') }, S.free ? 'Do not say free' : 'Say free') : null),
     el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, 'First possible day: today + ', lead, ' day(s)'),
-      el('label', { class: 'row', style: 'gap:6px' }, 'Links work until the month ends + ', linkD, ' day(s)')),
+      el('label', { class: 'row', style: 'gap:6px' }, 'Links work until the member’s cycle ends + ', linkD, ' day(s)')),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:6px 0' }, el('span', {}, 'No delivery on:'), closed),
     el('h4', { style: 'margin:14px 0 4px' }, 'Safe pace (until the official WhatsApp platform)'),
     el('p', { class: 'small', style: 'margin:0 0 6px' }, 'Many identical messages from the team number in one day can get it blocked by WhatsApp – that would also stop pharmacy passwords and PSP messages. Offers and reminders therefore wait in the queue and go out ' + dlvPaceText(S) + '; every other WhatsApp message goes first.'),
@@ -12139,7 +12139,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-18a';
+const APP_VERSION = '2026-12-18b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
