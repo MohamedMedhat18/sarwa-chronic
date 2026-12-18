@@ -469,6 +469,16 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .chr-n{flex:none;font-size:11px;color:var(--muted);padding-inline-end:4px;font-variant-numeric:tabular-nums}
 .chr-act{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin-top:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);z-index:2}
 .chr .pspx-t tr.sel td{background:var(--surface-2)}
+.chr-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0 0 10px}
+.chr-kpi{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:8px 12px;min-width:0}
+.chr-kpi b{display:block;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.25}
+.chr-kpi>span{font-size:11.5px;color:var(--muted)}
+.chr-bar{height:4px;border-radius:2px;background:var(--surface-3);margin-top:6px;overflow:hidden}.chr-bar>i{display:block;height:100%;border-radius:2px;background:var(--accent)}
+.chr-medh{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:0 0 2px}.chr-medh.ok{color:var(--ok)}.chr-medh.warn{color:var(--warn)}
+.chr-med{font-size:12.5px;line-height:1.4;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chr-done{margin-top:5px;font-size:11.5px;color:var(--muted)}.chr-done summary{cursor:pointer;list-style-position:inside}.chr-done div{padding-inline-start:14px;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chr-src{display:inline-block;font-size:10.5px;line-height:16px;padding:0 6px;border-radius:8px;background:var(--surface-2);color:var(--muted);margin-inline-start:4px;vertical-align:1px}
+.chr-period{font-size:11.5px;color:var(--text);margin-top:3px;font-variant-numeric:tabular-nums}
 @media (max-width:900px){.chr-grid{grid-template-columns:1fr}.chr-tree{position:static;max-height:40vh}}
 .pspx-mono{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
 .pspx-clamp{max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -3400,7 +3410,7 @@ const SMO_PROVIDERS = ['HealPath', 'MIH', 'Salam Kattameya', 'Cairo Specialized'
 const SMO_FIELDS = 'id,ticket,member,member_name,mobile,holder,contract,condition,reason,request,provider,doctor,specialty,status,outcome,member_status,sent_at,replied_at,amount_requested,amount_approved,months,handler,notes,source,created_at,created_by,updated_at,updated_by,subject,sub_status,appointment_at,last_smo_at,attachments,smo_rec,field_conf,our_decision,our_decision_at,our_decision_by,client_replied_at,fee_amount,reopened_at,reopen_why,channel,urgent,linked_tickets,booking_confirmed_at,seen_at,estimate_amount,approved_part,provider_ref';
 async function loadSmo(force) {
   if (!SB || !STORE.connected || (!force && Date.now() - SMO.at < 120000)) return; SMO.at = Date.now();
-  const { data, error } = await SB.from('smo_cases').select(SMO_FIELDS).order('id', { ascending: false }).limit(3000); if (error) throw error;
+  const { data, error } = await SB.from('smo_cases').select(SMO_FIELDS).is('joined_into', null).order('id', { ascending: false }).limit(3000); if (error) throw error;   // a case joined into another is history only (18 Dec 2026)
   SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).flatMap(c => [...(c.linked_tickets || []).map(n => [n, c]), [c.ticket, c]]));   // a linked ticket shows the same case if (force) scheduleRender();
 }
 // a hint from the register (40 of 54 cases "unjustified protocol"; biologics; polypharmacy) – pure, tested
@@ -3926,7 +3936,16 @@ async function smoReadFiles(t, files) {
   const out = { member: String(r.member || ''), memberName: String(r.memberName || '').slice(0, 120), mobile: String(r.mobile || ''), diagnosis: String(r.diagnosis || '').slice(0, 200), medicines: (Array.isArray(r.medicines) ? r.medicines : String(r.medicines || '').split(/[,\n]/)).map(x => String(x).trim()).filter(Boolean).slice(0, 25), confidence: +r.confidence || 0 };
   SMO_READ.set(key, out); return out;
 }
+// 18 Dec 2026 (CHR-002215): the member's SMO cases of the last 60 days on OTHER tickets (or this one) – shown before sending again,
+// so a request SMO already answered is not sent a second time (pure; tested)
+function smoPriorCases(all, member, now = Date.now()) {
+  const card = String(member || '').replace(/\D/g, ''); if (!/^\d{6,10}$/.test(card)) return [];
+  return (all || []).filter(c => c && String(c.member || '') === card && (now - (Date.parse(c.sent_at || c.created_at || '') || 0)) <= 60 * 864e5)
+    .sort((a, b) => String(b.sent_at || b.created_at || '').localeCompare(String(a.sent_at || a.created_at || '')));
+}
+const smoPriorText = c => (c.ticket || 'a case') + ' – ' + (c.status || '?') + (c.sent_at ? ', sent ' + fmtDate(c.sent_at) : '') + (c.replied_at ? ', SMO replied ' + fmtDate(c.replied_at) : '');
 function smoSendDialog(t) {
+  if (t && t.mergedInto) { toast(t.no + ' is merged into ' + t.mergedInto + ' – send to SMO from ' + t.mergedInto, 8000); location.hash = '#/t/' + t.mergedInto; return; }
   const addr = (DB.settings.smo && DB.settings.smo.address) || 'smo@' + SMO_DOMAIN;
   const c0 = SMO.byTicket.get(t.no) || {};
   const files = smoFilesOf(t); const pick = new Set(files.map(a => a.path)); const extra = [];   // extra: files added here (button / drop / paste)
@@ -3996,7 +4015,9 @@ function smoSendDialog(t) {
   }
   const icareLine = t.icare ? null : el('div', { class: 'small', style: 'color:#8a5200' }, 'i-CARE not checked yet for this member – mobile / holder come from the GlobeMed files. ',
     /^\d{6,10}$/.test(String(t.member || '')) ? el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 6px', onclick: async e => { e.target.disabled = true; try { await icareAsk(t); toast('Asked the i-CARE reader – the details fill in within about 10 minutes'); } catch (x) { toast(x.message || x); e.target.disabled = false; } } }, 'Check i-CARE now') : null);
+  const prior = smoPriorCases(SMO.all, t.member || c0.member);
   openDialog('🩺 Send to SMO – ' + t.no, [
+    prior.length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'This member already has ' + (prior.length > 1 ? prior.length + ' SMO cases' : 'an SMO case') + ' in the last 60 days: '), prior.slice(0, 3).map(smoPriorText).join(' · '), '. Open the case and check the SMO emails before sending the same request again.') : null,
     el('div', { class: 'g2' }, el('label', {}, 'To', to), el('label', {}, 'Cc', cc)),
     el('div', { class: 'g2' }, el('label', {}, 'Email type', type), el('label', { style: 'display:flex;gap:6px;align-items:center;align-self:end' }, urgent, 'Urgent')),
     el('label', {}, 'Subject', subj), icareLine,
@@ -4011,6 +4032,7 @@ function smoSendDialog(t) {
       const T = to.value.trim(); if (!/@/.test(T)) return to.focus();
       const miss = [['member', 'card no.'], ['diagnosis', 'diagnosis'], ['medicines', 'medicines / service']].filter(([k]) => !val(k)).map(([, l]) => l);
       if (miss.length && !confirm('Missing: ' + miss.join(', ') + '.\nSend anyway?')) return;
+      if (prior.length && !confirm('This member already has an SMO case: ' + smoPriorText(prior[0]) + '.\n\nSMO may have answered already. Send a NEW request to SMO anyway?')) return;
       if (!confirm('Send this case to ' + T + '?')) return;
       e.target.disabled = true;
       try {
@@ -4359,8 +4381,9 @@ function ticketView(r) {
   const quoteOf = m => { const head = `<hr><p style="font-size:10pt;color:#555"><b>From:</b> ${esc(m.fromName || m.sender || '')} &lt;${esc(m.fromEmail || '')}&gt;<br><b>Sent:</b> ${esc(fmtDate(m.at))}<br><b>To:</b> ${esc(m.to || DB.settings.general.mailbox)}${m.cc ? '<br><b>Cc:</b> ' + esc(m.cc) : ''}<br><b>Subject:</b> ${esc(m.subject || '')}</p>`; return head + (m.html ? sanitize(m.html) : `<div style="white-space:pre-wrap">${esc(m.text || '')}</div>`); };
   function drawEditor() {
     const t = DB.tickets.get(no);
+    if (t && t.mergedInto && mode !== 'note') mode = 'note';   // 18 Dec 2026 (CHR-002309): a merged ticket sends nothing – work goes on in the ticket it was merged into
     const tab = (k, label) => el('button', { type: 'button', class: mode === k ? 'on' : '', onclick: () => { mode = k; drawEditor(); } }, label);
-    tabs.replaceChildren(tab('reply', '↩ Reply'), tab('forward', '↪ Forward'), tab('note', '🔒 Private note'));
+    tabs.replaceChildren(...(t && t.mergedInto ? [tab('note', '🔒 Private note')] : [tab('reply', '↩ Reply'), tab('forward', '↪ Forward'), tab('note', '🔒 Private note')]));
     fillRecipients(false);
     if (mode === 'forward') { const list = fwdMsgs(); const keep = fwdSel.value; fwdSel.replaceChildren(...list.map(m => opt(m.id, `${fmtDate(m.at)} – ${m.fromName || m.fromEmail || m.sender || ''}${(m.atts || []).filter(a => !a.inline).length ? ' – 📎 ' + (m.atts || []).filter(a => !a.inline).length : ''}`, keep || (list[0] && list[0].id)))); }
     ce.dataset.ph = mode === 'reply' ? 'Write your reply… (signature and ticket number are added automatically)' : mode === 'forward' ? 'Add a message above the forwarded email (optional)…' : 'Write a private note for the team (not sent to the provider)…';
@@ -4384,10 +4407,12 @@ function ticketView(r) {
     const p = t.portal; const fin = PORTAL_FINAL.includes(+p.statusCode);
     const overlap = portalMailOverlap(t, toIn.value, ccIn.value);
     if (chMail === null) chMail = !overlap && ticketHasEmail(t);   // the portal already emails the broker / no email address at all (Call Center request): off by default
-    const cb = (on, label, set) => el('label', { class: 'row', style: 'gap:6px;align-items:center;font-weight:600;cursor:pointer' }, el('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); drawEditor(); } }), label);
+    const toSmo = chMail && isSmoAddr(toIn.value + ';' + ccIn.value); if (toSmo) chPortal = false;   // a reply to SMO never reaches the member (CHR-002215)
+    const cb = (on, label, set, off) => el('label', { class: 'row', style: 'gap:6px;align-items:center;font-weight:600;cursor:' + (off ? 'not-allowed;opacity:.55' : 'pointer'), title: off || '' }, el('input', { type: 'checkbox', checked: on, disabled: !!off, onchange: e => { set(e.target.checked); drawEditor(); } }), label);
     return [el('div', { class: 'row', style: 'gap:16px;padding:8px 12px 0;flex-wrap:wrap;align-items:center' }, el('span', { class: 'small muted' }, 'Send to:'),
         ticketHasEmail(t) ? cb(chMail, '✉ Email (Reply All)', v => { chMail = v; }) : el('span', { class: 'small muted', title: 'This request came without an email address' }, '✉ Email – no email address on this request'),
-        cb(chPortal, '⇄ Portal #' + p.requestId + (p.brokerMail ? ' → broker email' : ' → WhatsApp'), v => { chPortal = v; })),
+        cb(chPortal, '⇄ Portal #' + p.requestId + (p.brokerMail ? ' → broker email' : ' → WhatsApp'), v => { chPortal = v; }, toSmo ? 'This email goes to SMO (HealPath) – it is not sent to the member. Write to the member in a separate reply without SMO.' : '')),
+      toSmo ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:#1d5c52;font-weight:600' }, '🩺 To SMO (HealPath) only – the member does not receive this through the portal.') : null,
       // email: the same To / Cc boxes and recipients line as any email reply (everyone who receives it, before sending)
       chMail ? [el('div', { class: 'fld' }, el('label', { class: 'small muted' }, 'To'), toIn), el('div', { class: 'fld' }, el('label', { class: 'small muted' }, 'Cc'), ccIn), recipLine, el('div', { class: 'small muted', style: 'padding:4px 12px 0' }, 'Subject: ' + replySubject(t))] : null,
       chPortal ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:#1d5c52;font-weight:600' }, '⇄ Portal request #' + p.requestId + ' (now ' + (p.statusName || '—') + ') → ' + portalRecipient(t) + ', sent by the portal' + (fin ? ' – already decided on the portal: this goes as a message only.' : '.') + ' Approved / Rejected / Pending: use the Decision buttons (they can email too).') : null,
@@ -4428,6 +4453,7 @@ function ticketView(r) {
         if (!chMail && !chPortal) { toast('Tick at least one channel (Email / Portal).'); sendBtn.disabled = false; return; }
         if (chPortal && after && isDone(after.status)) { toast('Close a portal request with the Decision buttons (Approved / Partial / Rejected) – so it closes on the portal too.'); sendBtn.disabled = false; return; }
         const to = toIn.value.trim(); if (chMail && !/@/.test(to)) { toast('Enter the email address in "To" (or untick Email).'); toIn.focus(); sendBtn.disabled = false; return; }
+        if (smoPortalBlocked(chMail, chPortal, to, ccIn.value)) { toast('This email goes to SMO (HealPath) – untick Portal. The member is answered in a separate reply without SMO.', 9000); sendBtn.disabled = false; return; }   // CHR-002215
         if (chMail && chPortal && portalMailOverlap(t, to, ccIn.value) && !confirm(portalMailOverlap(t, to, ccIn.value) + ' will receive this twice (from the portal and from our email). Send to both anyway?')) { sendBtn.disabled = false; return; }
         const mPlain = htmlToPlain(body); const mLang = isAr(mPlain) ? 'AR' : /[A-Za-z]{3}/.test(mPlain) ? 'EN' : t.lang;
         const mailHtml = `<div dir="${mLang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${body}<br><br>${fillPlaceholders(DB.settings.signature[mLang] || '', t)}</div>`;
@@ -4483,10 +4509,10 @@ function ticketView(r) {
         : t.status !== 'Closed' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => {
           // a portal request stays open on the portal until a decision is sent – closing only here would leave it there
           if (isPortal(t) && !PORTAL_FINAL.includes(+t.portal.statusCode) && !confirm('Portal request #' + t.portal.requestId + ' is still "' + (t.portal.statusName || 'open') + '" on the portal.\n\nUse the Decision buttons to answer it through the portal. Close this ticket here only (the portal stays open)?')) return;
-          closeTicketDialog(t); } }, 'Close ticket') : el('button', { class: 'btn sm', type: 'button', onclick: () => emit('update', no, { status: 'Open', _reopenedBy: me() }) }, 'Reopen'),
+          closeTicketDialog(t); } }, 'Close ticket') : t.mergedInto ? el('a', { class: 'btn sm primary', href: '#/t/' + t.mergedInto, title: 'This ticket was merged – reply, decide and send to SMO in ' + t.mergedInto }, 'Open ' + t.mergedInto + ' ›') : el('button', { class: 'btn sm', type: 'button', onclick: () => emit('update', no, { status: 'Open', _reopenedBy: me() }) }, 'Reopen'),
         el('div', { style: 'flex:1' }),
         prev ? el('a', { class: 'btn sm', href: '#/t/' + prev, title: 'Previous ticket' }, '‹') : null, next ? el('a', { class: 'btn sm', href: '#/t/' + next, title: 'Next ticket' }, '›') : null),
-      t.mergedInto ? el('div', { class: 'banner', style: 'border-radius:8px' }, 'This ticket was merged into ', el('a', { href: '#/t/' + t.mergedInto }, t.mergedInto)) : null,
+      t.mergedInto ? el('div', { class: 'banner', style: 'border-radius:8px' }, 'This ticket was merged into ', el('a', { href: '#/t/' + t.mergedInto }, t.mergedInto), ' – replies, decisions and SMO emails go from there (its conversation shows this ticket too). Here you can only add a private note.') : null,
       recipMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Reply All check: ' + recipMissAt(t).length + ' repl' + (recipMissAt(t).length > 1 ? 'ies' : 'y') + ' did not reach everyone'), ' – not received by ' + [...new Set(recipMissAt(t).flatMap(m => recipMissing(m).map(recipText)))].join('; ') + '. See the reply below (nothing is re-sent automatically).') : null,
       ...dupSendsOf(t).slice(0, 2).map(([a, b]) => el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'The same email went twice'), ' to ' + a.to + ' (' + fmtDate(a.at) + ' and ' + fmtDate(b.at) + '). Nothing is sent automatically – decide whether the client needs a note.')),
       docreqBanner(t), policyTaskBanner(t),
@@ -6363,6 +6389,8 @@ const isPortal = t => !!(t && t.portal && t.portal.requestId);   // created from
 const isDual = t => isPortal(t) && (t.source !== 'portal' || !!t.portalLinked || (t.mergedFrom || []).some(n => ((DB.tickets.get(n) || {}).source || 'portal') !== 'portal'));
 const mailTarget = t => { const R = replyAllOf(t); return /@/.test(R.to || '') ? R : null; };
 // the portal already EMAILS this person (a broker request: the portal's Reply mails the broker) - our email would be a 2nd copy
+// 18 Dec 2026 (CHR-002215): a reply to SMO (HealPath) is for SMO only – it never also goes to the member through the portal (pure; tested)
+const smoPortalBlocked = (chMail, chPortal, to, cc) => !!(chMail && chPortal && isSmoAddr(String(to || '') + ';' + String(cc || '')));
 const portalMailOverlap = (t, to, cc) => { const b = String(((t && t.portal) || {}).brokerMail || '').toLowerCase().trim(); return b && String((to || '') + ';' + (cc || '')).toLowerCase().includes(b) ? b : ''; };
 const replyIdNew = () => 'r_' + Date.now().toString(36) + rand(4);   // one id per reply, shared by every channel it goes to
 const PORTAL_FINAL = [4, 5, 7, 8];
@@ -9204,7 +9232,14 @@ function chrFilterLabel(f, carrierName) {
 // a member's medicines this month as short lines (pure; tested)
 function chrMeds(r) {
   return (r.meds || []).map(x => { const s = String(x.s || ''); const k = /totally/i.test(s) ? 'dispensed' : /partial/i.test(s) ? 'partial' : 'available';
-    return { medicine: x.m || '', state: k, qty: x.q ?? null, qty_type: x.t || '', cov_end: x.e || null }; });
+    return { medicine: x.m || '', state: k, qty: x.q ?? null, qty_type: x.t || '', cov_end: x.e || null, last_dist: x.d || null }; });
+}
+// 18 Dec 2026: what the member can still get vs what GlobeMed shows dispensed already – the page never lists a dispensed item as
+// if it could be had again (pure; tested)
+function chrMedGroups(r) {
+  const L = chrMeds(r), done = L.filter(i => i.state === 'dispensed');
+  const at = done.map(i => i.last_dist).filter(Boolean).sort().pop() || null;
+  return { now: L.filter(i => i.state !== 'dispensed'), done, doneAt: at };
 }
 async function chrRpc(fn, args) { const { data, error } = await SB.rpc(fn, args); if (error) throw new Error(error.message); return data; }
 
@@ -9302,21 +9337,34 @@ function chrView(getMonth, onCases) {
     catch (x) { if (my === seq) listBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the members: ' + x.message)); }
   }
   const stageOf = r => r.optout ? el('span', { class: 'pill p-over' }, '🚫 Do not contact') : r.stage ? el('span', { class: 'pill ' + ((DLV_ST[r.stage] || [])[1] || 'p-muted') }, (DLV_ST[r.stage] || [r.stage])[0]) : el('span', { class: 'muted small' }, '—');
+  function chrKpis() {
+    const a = T.tree.find(x => x.id === S.carrier), b = a && S.holder ? a.holders.find(x => x.name === S.holder) : null, c = b && S.contract ? b.contracts.find(x => x.id === S.contract) : null;
+    const x = c || b || a || T.tree.reduce((s, y) => ({ n: s.n + y.n, mob: s.mob + y.mob, rdy: s.rdy + y.rdy, inc: s.inc + y.inc, oo: s.oo + y.oo }), { n: 0, mob: 0, rdy: 0, inc: 0, oo: 0 });
+    if (!x.n) return null; const pc = v => Math.round(100 * v / x.n);
+    const tile = (v, lbl, bar) => el('div', { class: 'chr-kpi' }, el('b', {}, v.toLocaleString()), el('span', {}, lbl), bar == null ? null : el('div', { class: 'chr-bar', role: 'img', 'aria-label': bar + '%' }, el('i', { style: 'width:' + bar + '%' })));
+    return el('div', { class: 'chr-kpis' }, tile(x.n, 'Members (active contracts)'), tile(x.rdy, 'With items ready · ' + pc(x.rdy) + '%', pc(x.rdy)), tile(x.mob, 'With a mobile · ' + pc(x.mob) + '%', pc(x.mob)),
+      tile(x.inc, 'In the ' + dmyMonth(getMonth()) + ' cycle', pc(x.inc)), x.oo ? tile(x.oo, 'Asked not to be contacted') : null);
+  }
   function drawList() {
     if (!res) return; const rows = res.rows || [], total = +res.total || 0, pages = Math.max(1, Math.ceil(total / CHR_PAGE));
     const allOn = rows.length && rows.every(r => ticked.has(r.member));
     const head = el('input', { type: 'checkbox', 'aria-label': 'Tick this page', checked: allOn, onchange: e => { for (const r of rows) e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawList(); } });
     listBox.replaceChildren(
-      pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract', 'Medicines this month', 'Mobile', dmyMonth(getMonth()), ''], rows.map(r => el('tr', { class: ticked.has(r.member) ? 'sel' : '' },
+      chrKpis(), pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract · period', 'Medicines (GlobeMed ' + (T.data && T.data.month ? dmyMonth(T.data.month) : 'file') + ')', 'Mobile', dmyMonth(getMonth()), ''], rows.map(r => el('tr', { class: ticked.has(r.member) ? 'sel' : '' },
         el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · '))),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-sub pspx-clamp', title: r.carrier || '' }, r.carrier || '—'), el('div', { class: 'pspx-clamp', title: r.holder || '' }, r.holder || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.contract || ''),
-          r.day ? el('div', { class: 'pspx-sub', title: 'The contract’s Starting Day: this member’s cycle starts ' + (r.cycle_start ? dmy(r.cycle_start) : 'on day ' + r.day) }, 'Starting day ' + r.day) : null,
+          r.day ? (sp => el('div', { class: 'chr-period', title: 'The contract’s Starting Day is ' + r.day + ': one dispense per period' }, '🗓 ' + dmy(sp.start) + ' – ' + dmy(sp.end)))(dlvCycleSpan(getMonth(), r.day)) : null,
           r.contract_expiry ? el('div', { class: 'pspx-sub' + (r.contract_expiry < (r.cycle_start || cyc()) ? ' bad' : '') }, 'contract ends ' + dmy(r.contract_expiry)) : null),
-        el('td', { dir: 'auto' }, chrMeds(r).slice(0, 4).map(i => el('div', { class: 'pspx-sub pspx-clamp', title: i.medicine }, DLV_ITEM[i.state][0] + ' ' + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : ''))),
-          (r.meds || []).length > 4 ? el('div', { class: 'pspx-sub muted' }, '+' + ((r.meds || []).length - 4) + ' more') : null, el('div', { class: 'pspx-sub' }, (r.provider || ''))),
-        el('td', {}, r.has_mobile ? [el('div', { class: 'pspx-mono' }, r.mobile), el('div', { class: 'pspx-sub' }, CHR_MOB_SRC[r.mobile_src] || ''), el('button', { class: 'btn ghost sm', type: 'button', title: 'Show the full number (logged)', onclick: () => chrMobileDialog(r) }, '📞')]
-          : el('span', { class: 'pspx-flag warn' }, 'No mobile')),
+        el('td', { dir: 'auto' }, (g => [
+          g.now.length ? [el('div', { class: 'chr-medh ok' }, 'Ready · ' + g.now.length), ...g.now.slice(0, 5).map(i => el('div', { class: 'chr-med', title: i.medicine }, (i.state === 'partial' ? '◐ ' : '') + i.medicine + (i.qty ? ' × ' + i.qty + ' ' + i.qty_type : ''))),
+            g.now.length > 5 ? el('div', { class: 'pspx-sub' }, '+' + (g.now.length - 5) + ' more') : null] : el('div', { class: 'chr-medh warn' }, 'Nothing left to dispense'),
+          g.done.length ? el('details', { class: 'chr-done' }, el('summary', { title: 'GlobeMed shows these dispensed – they are not offered again in the same period' }, '⏭ ' + g.done.length + ' dispensed' + (g.doneAt ? ' ' + dmy(g.doneAt) : '') + ' – not offered again'),
+            g.done.map(i => el('div', { title: i.medicine }, i.medicine))) : null,
+          r.provider ? el('div', { class: 'pspx-sub pspx-clamp', title: r.provider }, r.provider) : null])(chrMedGroups(r))),
+        el('td', {}, r.has_mobile ? [el('div', { class: 'row', style: 'gap:4px;flex-wrap:nowrap' }, el('span', { class: 'pspx-mono' }, r.mobile), el('button', { class: 'btn ghost sm', type: 'button', title: 'Show the full number (logged)', 'aria-label': 'Show the full number', onclick: () => chrMobileDialog(r) }, '📞')),
+            el('div', {}, el('span', { class: 'chr-src', style: 'margin:0' }, CHR_MOB_SRC[r.mobile_src] || 'records'))]
+          : [el('div', { class: 'pspx-flag warn', style: 'margin:0' }, 'No mobile'), el('div', { class: 'pspx-sub' }, r.wait ? '⏳ i-CARE read waiting (tonight)' : 'Not read in i-CARE yet')]),
         el('td', {}, stageOf(r)),
         el('td', {}, r.optout ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'The member asked not to be contacted', onclick: () => chrOptoutDialog(r, () => { load(); loadTree(); }) }, '🚫')))),
         total ? '' : 'No member matches.'),
@@ -9417,7 +9465,7 @@ const DLV_SOON_DAYS = 45;   // an approval ending within this many days after th
 const DLV_RUN_MAX = 3000;   // members in one run
 const DLV_OUT = { has_case: 'Already has a case this month', aml: 'Annual limit (AML) used up', chronic: 'Chronic & Pre-existing limit used up', prex: 'Prescription Medicine limit used up',
   blacklisted: 'Blacklisted in i-CARE', contract_ended: 'Contract ends before the member’s cycle starts', dispensed: 'Already dispensed this month – offer it next cycle', nothing_due: 'Nothing due this month (approval ended or not started)',
-  optout: 'Asked not to be contacted (opt-out list)' };
+  optout: 'Asked not to be contacted (opt-out list)', carrier: 'Risk Carrier not in the delivery cycle (Admin › Delivery carriers)' };
 const DLV_PERSON = { no_read: 'Limits not read from i-CARE yet', stale: 'Limits read more than ' + DLV_FRESH_DAYS + ' days ago', notfound: 'Not found in i-CARE', no_mobile: 'No valid mobile number',
   prex_acute: '“Prescription Medicine/Acute” limit used up – check if it applies', partial: 'Partially dispensed this month – check the quantity' };
 const DLV_ITEM = { available: ['✓', 'available', 'ok'], partial: ['◐', 'partially dispensed', 'warn'], dispensed: ['⏭', 'dispensed – next cycle', ''], not_due: ['⏳', 'starts later', ''], ended: ['✖', 'approval ended', 'bad'], stopped: ['✖', 'not in the newest file', 'bad'] };
@@ -9449,16 +9497,22 @@ function dlvItemState(line, C, E, sp) {
   if (String(line.last_dist || '').slice(0, 7) !== E) return 'stopped';
   if (line.cov_end && line.cov_end < start) return 'ended';
   if (line.cov_start && line.cov_start > end) return 'not_due';
-  if (C === E) { const s = String(line.status || ''); if (/totally/i.test(s)) return 'dispensed'; if (/partial/i.test(s)) return 'partial'; }
+  const inSpan = !!(line.last_dist && String(line.last_dist).slice(0, 10) >= start && String(line.last_dist).slice(0, 10) <= end);
+  if (C === E || inSpan) { const s = String(line.status || ''); if (/totally/i.test(s)) return 'dispensed'; if (/partial/i.test(s)) return 'partial'; }
   return 'available';
 }
 // one member { lines, icare: { d, read_at } | null, notFound, mobile, hasCase, contractExpiry } → where it goes and why (pure)
+// 18 Dec 2026: the delivery cycle works on these Risk Carriers only (codes; decided: Sarwa Life Insurance 129 + SLI SFP 200) (pure; tested)
+const DLV_CARRIERS_DEFAULT = ['129', '200'];
+function dlvCarriers(st) { const v = st && st.dlvCarriers; return Array.isArray(v) ? v.map(String).filter(x => /^\d{1,12}$/.test(x)) : DLV_CARRIERS_DEFAULT.slice(); }
+const dlvCarrierOk = (list, code) => !list.length || list.includes(String(code || ''));
 function dlvEvalMember(m, C, E, now = Date.now()) {
   const sp = m.span || null, start = sp ? sp.start : C + '-01', end = sp ? sp.end : dlvMonthEnd(C), soon = dlvAddDays(end, DLV_SOON_DAYS); const out = [], person = [], warn = [];
   const all = (m.lines || []).map(l => ({ l, st: dlvItemState(l, C, E, sp) }));
   const items = all.filter(x => x.st === 'available' || x.st === 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, qty: l.qty ?? null, qty_type: l.qty_type || '',
     monthly: l.monthly ?? null, provider: l.provider || '', state: st, cov_end: l.cov_end || null, ends_soon: !!(l.cov_end && l.cov_end <= soon) }));
   const later = all.filter(x => x.st !== 'available' && x.st !== 'partial').map(({ l, st }) => ({ medicine: l.med_desc, med_code: l.med_code, state: st, cov_start: l.cov_start || null, cov_end: l.cov_end || null }));
+  if (m.carriers && !dlvCarrierOk(m.carriers, m.carrier)) out.push('carrier');
   if (m.hasCase) out.push('has_case');
   if (m.optout) out.push('optout');
   if (!items.length) out.push(all.some(x => x.st === 'dispensed') ? 'dispensed' : 'nothing_due');
@@ -9526,11 +9580,12 @@ async function dlvCycleLoad(C, by, values) {
     if (m.icare && m.icare.d && m.icare.d.admin && m.icare.d.admin.name) m.name = m.icare.d.admin.name;
   }
   const CI = new Map(), HD = new Map(), holders = [...new Set([...M.values()].map(m => m.holder).filter(Boolean))];
-  for (const part of dlvChunks([...contracts], 200)) { const { data } = await SB.from('contract_info').select('contract,expiry,start_day,members').in('contract', part); for (const r of data || []) CI.set(r.contract, r); }
+  for (const part of dlvChunks([...contracts], 200)) { const { data } = await SB.from('contract_info').select('contract,expiry,start_day,members,risk_carrier,risk_carrier_name').in('contract', part); for (const r of data || []) CI.set(r.contract, r); }
   for (const part of dlvChunks(holders, 100)) { const { data } = await SB.from('holder_days').select('policy_holder,start_day').in('policy_holder', part); for (const r of data || []) HD.set(r.policy_holder, r); }
-  const st = (DB && DB.settings) || {};
+  const st = (DB && DB.settings) || {}, carriers = dlvCarriers(st);
   for (const m of M.values()) {
     const ci = CI.get(m.contract) || null; m.contractExpiry = ci ? ci.expiry || null : null;
+    m.carrier = ci ? ci.risk_carrier || '' : ''; m.carrierName = ci ? ci.risk_carrier_name || '' : ''; m.carriers = carriers;
     m.day = dlvMemberDay({ contract: m.contract, holder: m.holder, ci, hd: HD.get(m.holder) || null, contractDays: st.contractDays, holderDays: st.holderDays });
     m.span = dlvCycleSpan(C, m.day.day);
   }
@@ -9929,6 +9984,23 @@ function dlvBatchInput(big, bigH, smallH) {
   if (String(bigH).trim() === '' || String(smallH).trim() === '' || !(B >= 0 && B <= 168) || !(s >= 0 && s <= 168)) return { error: 'Hours: 0–168' };
   if (B < s) return { error: 'A big batch needs at least as many hours as a small one' };
   return { big: b, bigLeadH: B, smallLeadH: s };
+}
+// Admin › Pharmacy portal: which Risk Carriers the delivery cycle works on (a settings event: who / when kept)
+function dlvCarrierAdmin(save) {
+  const isAdm = ME && ME.role === 'admin', cur = dlvCarriers(DB.settings), box = el('div', { class: 'small muted' }, 'Loading the carriers…');
+  SB.rpc('chronic_carriers').then(({ data, error }) => {
+    if (error) { box.textContent = 'Could not read the carriers: ' + error.message; return; }
+    const rows = (data || []).filter(r => r[0]); const pick = new Set(cur);
+    const cbs = rows.map(([code, name, n]) => el('label', { class: 'row', style: 'gap:6px;min-width:260px' }, el('input', { type: 'checkbox', value: code, checked: pick.has(code), disabled: !isAdm, onchange: e => { e.target.checked ? pick.add(code) : pick.delete(code); } }),
+      el('span', {}, name || code), el('span', { class: 'small muted' }, code + ' · ' + n.toLocaleString('en') + ' members')));
+    box.replaceWith(el('div', {}, el('div', { class: 'row', style: 'gap:6px 18px;flex-wrap:wrap;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px 10px' }, cbs),
+      isAdm ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-top:8px', onclick: async () => {
+        const list = [...pick].sort(); if (!list.length && !confirm('No carrier ticked: the delivery cycle will show EVERY carrier. Save?')) return;
+        if (list.length && !confirm('The delivery cycle will work on ' + list.length + ' carrier(s): ' + rows.filter(r => pick.has(r[0])).map(r => r[1] || r[0]).join(', ') + '. Save?')) return;
+        await save('dlvCarriers', list); } }, 'Save carriers') : null));
+  });
+  return [el('h3', { style: 'margin-top:18px' }, 'Delivery carriers'),
+    el('p', { class: 'small' }, '📋 All chronic and the New cycle check show members of these Risk Carriers only; the others stay in the GlobeMed data, hidden. Now: ', el('b', {}, cur.length ? cur.join(', ') : 'every carrier'), '.'), box];
 }
 function dlvBatchAdmin(save) {
   const S = dlvBatchCfg(), isAdm = ME && ME.role === 'admin';
@@ -10382,7 +10454,7 @@ function dlvPortalAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:0 0 8px' }, el('span', {}, 'Send passwords by WhatsApp: ', el('b', {}, S.waSend ? 'on (automatic)' : 'off (shown to you)')),
       isAdm ? el('button', { class: 'btn sm ' + (S.waSend ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.waSend ? 'Stop sending portal passwords by WhatsApp? Passwords are then shown to you and sent by hand.' : 'Send portal passwords by WhatsApp from the team number? “Send password” and the pharmacy’s own “forgot password” then send a temporary password to that number’s WhatsApp (only numbers of active pharmacies).')) return; await save('dlvPortal', { ...S, waSend: !S.waSend }); } }, S.waSend ? 'Switch off' : 'Switch on')
         : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
-    host, ...dlvOfferAdmin(save), ...dlvBatchAdmin(save)];
+    host, ...dlvCarrierAdmin(save), ...dlvOfferAdmin(save), ...dlvBatchAdmin(save)];
 }
 function pspAdmin(save) {
   const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
@@ -12139,7 +12211,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-18b';
+const APP_VERSION = '2026-12-18c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

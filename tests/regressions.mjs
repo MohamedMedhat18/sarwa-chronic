@@ -1948,7 +1948,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(r.bucket === 'person' && r.person.includes('partial') && r.items[0].state === 'partial', 'partially dispensed this month → a person checks the quantity');
   ok(ev(M({ icare: null, hasCase: true })).bucket === 'out', 'an exclusion wins over “needs a person”');
   ok(ev(M({ icare: read([{ level: 'Sub Category', desc: 'Doctors Visit', balance: 0 }]) })).warn.some(w => /No AML or chronic limit/.test(w)), 'no AML / chronic line in the read → warned');
-  ok(Object.keys(F.DLV_OUT).length === 9 && Object.keys(F.DLV_PERSON).length === 6 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
+  ok(Object.keys(F.DLV_OUT).length === 10 && Object.keys(F.DLV_PERSON).length === 6 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
   ok(F.dlvChunks([1, 2, 3, 4, 5], 2).map(x => x.length).join() === '2,2,1', 'requests in chunks');
   // the screen and the database
   const dlg = grab(app, 'dlvCycleDialog'), ld = grab(app, 'dlvCycleLoad');
@@ -1973,7 +1973,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const memSrc = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
   const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
   const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
-  const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_TEAM_WA', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
+  const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_TEAM_WA', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
   const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvOfferSplit']);
   const R = load(app, ['DLV_REASONS', 'DLV_WINDOWS']);
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261215090000_delivery_member_page.sql'), 'utf8');
@@ -2060,7 +2060,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(A2.dlvOfferSplit([mk({ mobile: '01000000002' })], A2.DLV_OFFER_DEFAULT, null).go.length === 1, 'a Senior (no test-number list) leaves the test-number check to the server');
   ok(A2.DLV_OFFER_DEFAULT.on === false && A2.DLV_OFFER_DEFAULT.testOnly === true && A2.DLV_OFFER_DEFAULT.free === false, 'member offers start off, test numbers only, not “free”');
   ok(A2.dlvOfferState({ offer_status: 'sent' }).cls === 'p-ok' && A2.dlvOfferState({ offer_status: 'failed: x' }).cls === 'p-over' && A2.dlvOfferState({}) === null, 'the offer state shows on the case');
-  ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvOfferAdmin\(save\)[,\]]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
+  ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\)[,\]]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
   // the page
   ok(/<meta name="referrer" content="no-referrer">/.test(page) && /noindex, nofollow/.test(page) && !/service_role/.test(page), 'the member page: no referrer, not indexed, no secret key');
   ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the team WhatsApp number');
@@ -2224,7 +2224,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const srvS = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/^export /gm, '');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261217090000_delivery_pacing.sql'), 'utf8');
-  const names = ['DLV_PACE_DEF', 'DLV_MONTHS_AR', 'dlvMonthAr', 'CO_AR_SRV', 'dlvPaceCfg', 'cairoOffsetMs', 'cairoDayStart', 'dlvPaceWhy', 'hoursExFri', 'dlvRemindStep', 'dlvRemindText', 'dlvPaceDays', 'dlvCaseOfRef', 'dlvRemindN'];
+  const names = ['DLV_PACE_DEF', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'CO_AR_SRV', 'dlvPaceCfg', 'cairoOffsetMs', 'cairoDayStart', 'dlvPaceWhy', 'hoursExFri', 'dlvRemindStep', 'dlvRemindText', 'dlvPaceDays', 'dlvCaseOfRef', 'dlvRemindN'];
   const S = load(stripTypeScriptTypes(names.map((n) => grab(srvS, n)).join('\n')), names);
   const A = load(app, ['dlvPaceDays', 'dlvPaceInput', 'DLV_OFFER_STAGES', 'DLV_OFFER_GROUPS']);
   // settings with limits
@@ -2359,7 +2359,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/\['pharmdays', '📅 Pharmacy days'\]/.test(app) && /tosend: \['Ready for the pharmacy', c => c\.stage === 'details_confirmed'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, '📤 Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(kpis, paceBox, dueBox, /.test(app), 'board: Ready for the pharmacy, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
   ok(/SB\.rpc\('dlv_send_pharmacy', \{ p_cases: ids, p_provider: o\.p\.id, p_day: day, p_new_day: moved \}\)/.test(app) && /disabled: !o \|\| !o\.ok \|\| !n \|\| \(moved && !told\)/.test(app), 'Send only with a pharmacy that fits, and a new day only when the member agreed');
   ok(/if \(s === 'at_provider'\) return dlvSendFromCase\(c, reopen\);/.test(app) && /if \(\/Send to pharmacy\/\.test\(x\.message\)\) return dlvSendDialog\(\[c\]/.test(app) && /c\.stage === 'at_provider' && c\.batch_id \? el\('button'[^\n]*'↩ Take back'\)/.test(app) && /SB\.rpc\('dlv_take_back', \{ p_cases: \[c\.id\], p_reason: r \}\)/.test(app), 'case: "Sent to the provider" goes through the batch check for a portal pharmacy; ↩ Take back with a reason');
-  ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)\]/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
+  ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)\]/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
   ok(/Pharmacy batches: in 24 h \$\{casesN\(sent\)\} case\(s\) sent/.test(srv) && /await dlvBatchHealth\(now\)\.catch\(/.test(srv), 'the daily health report has the pharmacy batches line');
   ok(isNaN(A.dlvDayStartMs('')) && !A.dlvBatchRule(0, 1, '', now, {}).ok && A.dlvPharmCheck(ph(), '', 1, cnt, now, {}).why === 'the day has passed', 'a case without a day does not break the dialog (it cannot be sent)');
   ok(/S\.best \? null : el\('option', \{ value: '', selected: true, disabled: true \}, '— no pharmacy fits this day —'\)/.test(app), 'when no pharmacy fits, the list says so');
@@ -2403,9 +2403,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(F.chrDefaultPick([{ id: '8', name: 'Sarwa Life Insurance', holders: [] }]) === null && F.chrDefaultPick(null) === null, 'default branch: no SLI SFP → All members, as before');
   ok(JSON.stringify(F.chrFilter({ ended: 'show', page: 1 })) === '{"ended":"show"}' && F.chrFilterLabel({ ended: 'show' }) === 'ended contracts too', 'filter: the switch goes to the server and into the run record');
   ok(/T\.open\.add\('c:' \+ d\.carrier\); return pick\(d\.carrier, d\.holder, ''\)/.test(app) && /loadTree\(\)\.finally\(\(\) => \{ if \(!seq\) load\(\); \}\)/.test(app), 'the tab opens on the default branch once, and counts all members only when there is none');
-  ok(/sel\('optout'\), sel\('ended'\)/.test(app) && /Starting day ' \+ r\.day/.test(app), 'the switch is in the filter bar; each member shows the Starting Day');
+  ok(/sel\('optout'\), sel\('ended'\)/.test(app) && /The contract’s Starting Day is ' \+ r\.day/.test(app) && /dlvCycleSpan\(getMonth\(\), r\.day\)/.test(app), 'the switch is in the filter bar; each member shows their own period (from the Starting Day)');
   // the loader and the case
-  ok(/select\('contract,expiry,start_day,members'\)/.test(app) && /from\('holder_days'\)\.select\('policy_holder,start_day'\)/.test(app) && /m\.span = dlvCycleSpan\(C, m\.day\.day\)/.test(app), 'New cycle reads each contract\'s day and works out the member\'s cycle');
+  ok(/select\('contract,expiry,start_day,members,risk_carrier,risk_carrier_name'\)/.test(app) && /from\('holder_days'\)\.select\('policy_holder,start_day'\)/.test(app) && /m\.span = dlvCycleSpan\(C, m\.day\.day\)/.test(app), 'New cycle reads each contract\'s day and works out the member\'s cycle');
   ok(/cycle: res\.C \+ '-01', cycle_start: r\.m\.span \? r\.m\.span\.start : null/.test(app) && /cycleDay: r\.m\.span\.day, cycleEnd: r\.m\.span\.end/.test(app), 'the case keeps the member\'s cycle start (and day, end in its checks)');
   // the database
   ok(/add column if not exists cycle_start date/.test(sdc) && /check \(cycle_start is null or \(cycle_start >= cycle and cycle_start < cycle \+ interval '1 month'\)\)/.test(sdc), 'dlv_case.cycle_start: inside the delivery month');
@@ -2426,7 +2426,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-18b'/.test(app), 'app version 2026-12-18b');
+  ok(/const APP_VERSION = '2026-12-18c'/.test(app), 'app version 2026-12-18c');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2444,4 +2444,49 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const until = dlvLinkUntil\(String\(c\.cycle\), c\.cycle_start \? String\(c\.cycle_start\) : '', cfg\.linkDays\);/.test(srvL), "the offer opens the link with the member's cycle");
   ok((app.match(/until the member’s cycle ends \+ /g) || []).length === 2 && !/until the month ends \+ /.test(app), "the app says the link works until the member’s cycle ends");
 }
+// ---- 18 Dec 2026 (CHR-002215 + delivery): SMO one case, SMO replies off the portal, two carriers, dispensed items apart ----
+{
+  const { stripTypeScriptTypes } = await import("node:module");
+  const srv = fs.readFileSync(path.join(root, "supabase/functions/portal/index.ts"), "utf8").replace(/^export /gm, "");
+  const A = load(app, ["SMO_DOMAIN", "isSmoAddr", "smoPortalBlocked", "smoPriorCases"]);
+  ok(A.smoPortalBlocked(true, true, "smo@healpath.care", "") && A.smoPortalBlocked(true, true, "team@x.com", "SMO@HealPath.care"), "an email to SMO (To or Cc) may not also go to the member through the portal");
+  ok(!A.smoPortalBlocked(true, false, "smo@healpath.care", "") && !A.smoPortalBlocked(true, true, "member@x.com", "") && !A.smoPortalBlocked(false, true, "smo@healpath.care", ""), "portal only, member emails and portal-off replies are not blocked");
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  const P = A.smoPriorCases([{ member: "99990011", ticket: "CHR-T1", sent_at: "2026-12-10T10:00:00Z" }, { member: "99990011", ticket: "CHR-T2", created_at: "2026-12-14T10:00:00Z" },
+    { member: "99990011", ticket: "CHR-OLD", sent_at: "2026-09-01T10:00:00Z" }, { member: "99990012", ticket: "CHR-X", sent_at: "2026-12-15T10:00:00Z" }], "9999-0011", now);
+  ok(P.map((c) => c.ticket).join() === "CHR-T2,CHR-T1", "the member's SMO cases of the last 60 days, newest first, other members left out");
+  ok(A.smoPriorCases([], "abc", now).length === 0, "no card → no warning");
+  ok(/const prior = smoPriorCases\(SMO\.all, t\.member \|\| c0\.member\);/.test(app) && /Send a NEW request to SMO anyway\?/.test(app), "sending to SMO again warns and asks first");
+  ok(/if \(t && t\.mergedInto\) \{ toast\(/.test(app) && /if \(t && t\.mergedInto && mode !== 'note'\) mode = 'note';/.test(app), "a merged ticket: SMO is sent from the main ticket; only a private note is written here");
+  ok(/SB\.from\('smo_cases'\)\.select\(SMO_FIELDS\)\.is\('joined_into', null\)/.test(app), "the app leaves joined SMO cases out");
+  ok((srv.match(/\.is\('joined_into', null\)/g) || []).length >= 10, "the server leaves joined SMO cases out of lists, counts and reports");
+  ok(/\(await finalTicket\(h\.ticket\)\) !== no\) return smoRebuild/.test(srv), "the host hop stops when the host's ticket leads back here (no second case)");
+  ok(/if \(!cur && nos\.length > 1\)/.test(srv) && /movedFrom = String\(cur\.ticket\)/.test(srv) && /auto\.ticket = no;/.test(srv), "a case on a merged ticket moves to the ticket it was merged into");
+  ok(/is\('joined_into', null\)\.neq\('status', 'Closed'\)\.or\(`ticket\.eq\.\$\{r\.ticket\},linked_tickets\.cs\.\{\$\{r\.ticket\}\}`\)/.test(srv), "auto-close skips a ticket whose SMO case is still open");
+  const mig = fs.readFileSync(path.join(root, "supabase/migrations/20261220090000_smo_one_case.sql"), "utf8");
+  ok(/add column if not exists joined_into bigint references public\.smo_cases\(id\)/.test(mig) && !/\bdelete\b/i.test(mig.replace(/^--.*$/gm, "")), "joined_into added; nothing deleted");
+  ok(/a\.ticket <> 'CHR-002309' or b\.ticket <> 'CHR-002215'/.test(mig) && mig.indexOf("set joined_into = 31, ticket = null") > 0 && mig.indexOf("set joined_into = 31, ticket = null") < mig.lastIndexOf("ticket = 'CHR-002215',"), "the join is guarded and frees CHR-002215 before case 31 moves there");
+  // two carriers
+  const F = load(app, ["DLV_CARRIERS_DEFAULT", "dlvCarriers", "dlvCarrierOk"]);
+  ok(F.dlvCarriers({}).join() === "129,200" && F.dlvCarriers(null).join() === "129,200", "no setting yet → Sarwa Life Insurance (129) + SLI SFP (200)");
+  ok(F.dlvCarriers({ dlvCarriers: ["129", "x", 7] }).join() === "129,7" && F.dlvCarriers({ dlvCarriers: [] }).length === 0, "the Admin list is kept (codes only); an empty list = every carrier");
+  ok(F.dlvCarrierOk(["129", "200"], "200") && !F.dlvCarrierOk(["129", "200"], "199") && F.dlvCarrierOk([], "199"), "a carrier outside the list is left out");
+  const mc = fs.readFileSync(path.join(root, "supabase/migrations/20261220100000_delivery_carriers.sql"), "utf8");
+  ok(/array\['129', '200'\]/.test(mc) && (mc.match(/cardinality\(cr\.a\) = 0 or m\.risk_carrier = any\(cr\.a\)/g) || []).length === 2, "the database filters the tree and the member list by the same carrier list");
+  ok(/'d', l\.last_dist/.test(mc) && /'wait', exists \(select 1 from icare_queue/.test(mc), "the member list has each medicine's dispense date and a waiting i-CARE read");
+  ok(/\.\.\.dlvCarrierAdmin\(save\)/.test(app) && /save\('dlvCarriers', list\)/.test(app) && /Delivery carriers \(Admin › Pharmacy portal\)/.test(srv), "the carriers have an Admin screen (a settings event) and a health report line");
+  ok(/if \(m\.carriers && !dlvCarrierOk\(m\.carriers, m\.carrier\)\) out\.push\('carrier'\);/.test(app), "the New cycle check leaves other carriers out, with a reason");
+  // dispensed items apart
+  const G = load(app, ["chrMeds", "chrMedGroups"]);
+  const g = G.chrMedGroups({ meds: [{ m: "A", s: "Totally dispensed", d: "2026-12-05" }, { m: "B", s: "Ready to be dispensed", d: "2026-12-05" }, { m: "C", s: "Totally dispensed", d: "2026-12-03" }, { m: "D", s: "Partially dispensed" }] });
+  ok(g.now.map((i) => i.medicine).join() === "B,D" && g.done.map((i) => i.medicine).join() === "A,C" && g.doneAt === "2026-12-05", "the page shows what is ready apart from what is already dispensed (with the date)");
+  ok(/not offered again/.test(app) && /'Ready · ' \+ g\.now\.length/.test(app), "a dispensed item is never shown as ready");
+  // the member is told the period and that it is one dispense
+  const D = new Function(stripTypeScriptTypes(["DLV_MONTHS_AR", "dlvMonthAr", "dlvDmy", "dlvPeriodAr"].map((n) => grab(srv, n)).join("\n")) + "\nreturn { dlvPeriodAr };")();
+  ok(D.dlvPeriodAr({ cycle: "2026-12-01", cycle_start: "2026-12-05" }) === "للفترة من 05/12/2026 إلى 04/01/2027", "the member's own period (Starting Day 5)");
+  ok(D.dlvPeriodAr({ cycle: "2027-01-01", cycle_start: "2027-01-31" }) === "للفترة من 31/01/2027 إلى 27/02/2027" && /^لشهر /.test(D.dlvPeriodAr({ cycle: "2027-01-01" })), "day 31 in a short month; no start → the month as before");
+  ok(/بيتصرف مرة واحدة بس في الفترة دي/.test(srv) && !/زي كل شهر لو تحب/.test(srv), "the offer says the medicine is dispensed once in the period (delivered or collected), never twice");
+  ok(/select\('id,cycle,cycle_start,member_name,stage/.test(srv) && /m = dlvPeriodAr\(c\)/.test(srv), "reminders name the same period");
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

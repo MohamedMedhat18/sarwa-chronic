@@ -579,8 +579,8 @@ async function healthHtml(now: number) {
     + await (async () => { const since = new Date(now - DAY).toISOString();
       const cnt = async (a: string) => (await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', a).gte('at', since)).count || 0;
       const { count: ac } = await db.from('events').select('id', { count: 'exact', head: true }).eq('type', 'update').eq('actor', 'Auto-close').gte('ts', since);
-      const { count: sw } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).in('status', ['Sent to SMO', 'Waiting for SMO']);
-      const { count: sr } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).eq('status', 'SMO replied');
+      const { count: sw } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).is('joined_into', null).in('status', ['Sent to SMO', 'Waiting for SMO']);
+      const { count: sr } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).is('joined_into', null).eq('status', 'SMO replied');
       const sr2 = await getState('smo_report');
       return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>${await picHealth(now)}`; })()
     + await replyAllHealth(now)
@@ -1024,6 +1024,15 @@ const DLV_TEAM_WA = '01008033327';
 const DLV_MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const dlvMonthAr = (cycle: string) => DLV_MONTHS_AR[+String(cycle).slice(5, 7) - 1] + ' ' + String(cycle).slice(0, 4);
 const dlvDmy = (iso: unknown) => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : '';
+// 18 Dec 2026: the member is told the exact period of their cycle (from the Starting Day), never only "this month" – with one
+// dispense per period, so nobody reads the offer as a second dispense (pure; tested). Without a cycle start: the month, as before.
+function dlvPeriodAr(c: any) {
+  const m = String(c && c.cycle || '').slice(0, 7), cs = String(c && c.cycle_start || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cs) || cs.slice(0, 7) !== m) return 'لشهر ' + dlvMonthAr(m);
+  const y = +m.slice(0, 4), mo = +m.slice(5, 7), d = +cs.slice(8, 10);
+  const end = new Date(Date.UTC(y, mo, Math.min(d, new Date(Date.UTC(y, mo + 1, 0)).getUTCDate()))); end.setUTCDate(end.getUTCDate() - 1);
+  return 'للفترة من ' + dlvDmy(cs) + ' إلى ' + dlvDmy(end.toISOString());
+}
 async function dlvOfferCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
   return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean; free?: boolean; linkDays?: number; dailyCap?: number; sendFrom?: number; sendTo?: number; gapMin?: number; gapMax?: number; noFriday?: boolean; remind?: boolean };
@@ -1079,11 +1088,11 @@ export function dlvRemindStep(c: any, nowMs: number, off: number) {
 }
 // the reminder text (pure; tested) – short, the same link, the member decides
 export function dlvRemindText(c: any, link: string, n: number, free: boolean) {
-  const first = String(c.member_name || '').trim().split(/\s+/)[0] || '', hi = `أهلاً${first ? ' ' + first : ''} 🌿`, m = dlvMonthAr(c.cycle);
+  const first = String(c.member_name || '').trim().split(/\s+/)[0] || '', hi = `أهلاً${first ? ' ' + first : ''} 🌿`, m = dlvPeriodAr(c);
   return (n === 1
-    ? [hi, `بنفكّرك إن علاجك الشهري لشهر ${m} جاهز، ونقدر نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في المعاد اللي يناسبك 🚚`, 'اختار من هنا (أقل من دقيقة):', link, '',
+    ? [hi, `بنفكّرك إن علاجك الشهري ${m} جاهز، ونقدر نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في المعاد اللي يناسبك 🚚`, 'اختار من هنا (أقل من دقيقة):', link, '',
       'ولو هتصرفه بنفسك الشهر ده، عرّفنا من نفس الرابط علشان مانزعجكش 🙏']
-    : [hi, `ده آخر تذكير بخصوص توصيل علاجك لشهر ${m}${free ? ' (التوصيل مجاني)' : ''}.`, 'لو حابب نوصّله، اختار المعاد والمكان من هنا:', link, '',
+    : [hi, `ده آخر تذكير بخصوص توصيل علاجك ${m}${free ? ' (التوصيل مجاني)' : ''}.`, 'لو حابب نوصّله، اختار المعاد والمكان من هنا:', link, '',
       `ولو مش محتاجه، عرّفنا من نفس الرابط. فريق الأدوية المزمنة – ${CO_AR_SRV}`]).join('\n');
 }
 // about how many days the waiting offers need at this pace (pure; tested; the app has the same)
@@ -1110,7 +1119,7 @@ async function dlvReminders(now: number) {
   const cfg = await dlvOfferCfg(); const p = dlvPaceCfg(cfg);
   if (cfg.on !== true || !p.remind) return;
   const off = cairoOffsetMs(now); let queued = 0, noReply = 0, gaveUp = 0;
-  const { data: cs, error } = await db.from('dlv_case').select('id,cycle,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at')
+  const { data: cs, error } = await db.from('dlv_case').select('id,cycle,cycle_start,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at')
     .eq('stage', 'offered').is('answer_at', null).not('offer_sent_at', 'is', null).order('offer_sent_at').limit(3000);
   if (error) throw new Error('dlv_case: ' + error.message);
   const due = ((cs || []) as any[]).map((c) => ({ c, s: dlvRemindStep(c, now, off) })).filter((x) => x.s);
@@ -1139,10 +1148,10 @@ function dlvOfferText(c: any, link: string, free: boolean) {
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
   const n = (c.items || []).length; const soon = (c.items || []).filter((i: any) => i.ends_soon && i.cov_end);
   return [`أهلاً وسهلاً${first ? ' ' + first : ''} 🌿`, `معاك فريق الأدوية المزمنة من ${CO_AR_SRV}.`,
-    `علاجك الشهري لشهر ${dlvMonthAr(c.cycle)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
+    `علاجك الشهري ${dlvPeriodAr(c)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
     `علشان نريّحك من مشوار الصيدلية: نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في اليوم والمعاد اللي يناسبك 🚚`,
     ...soon.slice(0, 3).map((i: any) => `⚠️ موافقة ${String(i.medicine).slice(0, 60)} بتنتهي يوم ${dlvDmy(i.cov_end)} – هنساعدك تجدّدها علشان علاجك مايقفش.`),
-    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'والقرار في الآخر قرارك – تقدر تصرفه بنفسك زي كل شهر لو تحب.'].join('\n');
+    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: يا نوصّلهولك، يا تصرفه بنفسك من الصيدلية زي كل شهر – والقرار في الآخر قرارك.'].join('\n');
 }
 const dlvEsc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[ch]);
 // the branded PDF (pure; tested): A4, Arabic, the logo, this month's items – made into a PDF by the Chronic PC's Chrome
@@ -1161,8 +1170,8 @@ td.n,td.c{text-align:center} .ok{color:#2f8a4f;font-weight:600} .w{color:#b4690e
 .foot{margin-top:18px;border-top:1px solid #e3ebe8;padding-top:8px;color:#7a8b86;font-size:11px;display:flex;justify-content:space-between}
 </style></head><body>
 <div class="top"><img src="${DLV_LOGO}" alt="Sarwa Life"><div class="brand">${CO_AR_SRV}<small>فريق الأدوية المزمنة · Chronic Medication Team</small></div></div>
-<h1>علاجك الشهري – ${dlvEsc(d.monthAr)}</h1><p class="sub">ملخص الأصناف المعتمدة لك هذا الشهر</p>
-<div class="who"><div>الاسم<b>${dlvEsc(d.name || '')}</b></div><div>رقم الكارت<b dir="ltr">${dlvEsc(d.card || '')}</b></div><div>الشهر<b>${dlvEsc(d.monthAr)}</b></div></div>
+<h1>علاجك الشهري – ${dlvEsc(d.monthAr)}</h1><p class="sub">ملخص الأصناف المعتمدة لك في الفترة دي – كل صنف بيتصرف مرة واحدة</p>
+<div class="who"><div>الاسم<b>${dlvEsc(d.name || '')}</b></div><div>رقم الكارت<b dir="ltr">${dlvEsc(d.card || '')}</b></div><div>الفترة<b>${dlvEsc(d.monthAr)}</b></div></div>
 <table><thead><tr><th style="width:36px">#</th><th>الصنف</th><th>الكمية الشهرية</th><th>الموافقة حتى</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="how"><div><b>١</b>اختار الأصناف</div><div><b>٢</b>اختار اليوم والمعاد</div><div><b>٣</b>حدد المكان</div><div><b>٤</b>استلم علاجك وادّي المندوب الكود</div></div>
 <div class="cta"><span>اختار التوصيل والمعاد من الرابط اللي في رسالة الواتساب أو من الزرار ده.<br>والقرار قرارك – تقدر تصرفه بنفسك زي كل شهر.</span><a href="${dlvEsc(d.link || DLV_PAGE)}">اضغط هنا للاختيار</a></div>
@@ -1237,7 +1246,7 @@ async function dlvOffer(who: any, body: any) {
     const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : 'queued' });
     if (e1) { skipped.push({ id: c.id, why: str(e1.message, 120) }); continue; }
     if (mode === 'link') { url = link; sent.push(c.id); continue; }
-    const doc = { name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvMonthAr(c.cycle), link,
+    const doc = { name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvPeriodAr(c).replace(/^لشهر |^للفترة /, ''), link,
       items: (c.items || []).map((i: any) => ({ medicine: str(i.medicine, 160), qty: i.qty ?? null, qty_type: str(i.qty_type, 30), cov_end: i.cov_end || null, ends_soon: !!i.ends_soon })) };
     const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + c.id + ':offer', chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3),
       text: dlvOfferText(c, link, cfg.free === true), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false });
@@ -1276,7 +1285,8 @@ async function chronicHealth(now: number) {
   const x = chronicSummary(st, oo || 0, (v || []) as any[], now);
   return `<p>Chronic members: ${x.members ?? '–'} in the ${x.month || '–'} GlobeMed file · mobile from i-CARE ${x.icare}, PSP ${x.psp}, file ${x.file} · <b>no mobile ${x.none ?? '–'}</b>`
     + `${x.noCarrier ? ` · ${x.noCarrier} without a Risk Carrier` : ''} · rebuilt ${x.at ? cairo(new Date(x.at)) : 'never'}${x.old ? ' (<b>more than a day ago</b>)' : ''}`
-    + ` · asked not to be contacted: ${x.optouts} · full numbers opened in 24 h: ${x.one} one by one, ${x.bulk} in cycle checks</p>`;
+    + ` · asked not to be contacted: ${x.optouts} · full numbers opened in 24 h: ${x.one} one by one, ${x.bulk} in cycle checks</p>`
+    + await (async () => { const { data: cr } = await db.rpc('dlv_carriers'); const L = Array.isArray(cr) ? cr as string[] : []; return `<p>Delivery carriers (Admin › Pharmacy portal): ${L.length ? L.join(', ') : 'every carrier'}</p>`; })().catch(() => '');
 }
 async function appSpeedHealth(now: number) {
   const { data, error } = await db.from('app_speed').select('at,who,pc,version,start_ms,cache_ms,events,fold_ms,full_late,inc,up_min').gte('at', new Date(now - DAY).toISOString()).limit(5000);
@@ -2258,6 +2268,8 @@ async function autoCloseAnswered(now: number) {
   let n = 0;
   for (const r of (due || []) as any[]) {
     if ((await ticketStatusOf(r.ticket)) !== 'Resolved') continue;   // last look
+    // 18 Dec 2026 (CHR-002215): a ticket whose SMO case is still open is not closed – SMO's answer still has to come back to it
+    { const { data: oc } = await db.from('smo_cases').select('id').is('joined_into', null).neq('status', 'Closed').or(`ticket.eq.${r.ticket},linked_tickets.cs.{${r.ticket}}`).limit(1); if (oc && oc.length) continue; }
     await insertEv('Auto-close', 'update', r.ticket, { status: 'Closed', _autoClosed: nowIso(), _closeReason: `Answered – no client reply for ${+cr.days || AUTO_CLOSE_DAYS} working days`, _closedBy: 'Auto-close' });
     n++;
   }
@@ -2374,10 +2386,11 @@ const SMO_SAME_CASE_DAYS = 60;
 async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: boolean; depth?: number } = {}): Promise<any> {
   const no = await finalTicket(no0);
   if ((opts.depth || 0) < 2) {   // this ticket is a linked one: rebuild the case it belongs to
-    const { data: host } = await db.from('smo_cases').select('ticket').contains('linked_tickets', [no]).limit(1);
-    const h = host && (host as any[])[0]; if (h && h.ticket && h.ticket !== no) return smoRebuild(h.ticket, banners, { ...opts, depth: (opts.depth || 0) + 1 });
+    const { data: host } = await db.from('smo_cases').select('ticket').is('joined_into', null).contains('linked_tickets', [no]).limit(1);
+    // 18 Dec 2026 (CHR-002215): a case whose own ticket was merged INTO this one is this ticket's case – no hop back (that hop made a 2nd case)
+    const h = host && (host as any[])[0]; if (h && h.ticket && h.ticket !== no && (await finalTicket(h.ticket)) !== no) return smoRebuild(h.ticket, banners, { ...opts, depth: (opts.depth || 0) + 1 });
   }
-  const { data: cur0 } = await db.from('smo_cases').select('linked_tickets').eq('ticket', no).maybeSingle();
+  const { data: cur0 } = await db.from('smo_cases').select('linked_tickets').is('joined_into', null).eq('ticket', no).maybeSingle();
   const linked = ((cur0 && (cur0 as any).linked_tickets) || []) as string[];
   const { data: mg } = await db.from('events').select('t').eq('type', 'merge').in('d->>into', [no, ...linked]).limit(40);
   const nos = [...new Set([no, ...linked, ...((mg || []) as any[]).map((r) => r.t)])];
@@ -2385,13 +2398,19 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const c = smoCaseFromEvents((evs || []) as any[], banners);
   // a ticket holding only HealPath's automatic "received" reply may JOIN the member's case (below) – it never opens one
   if (!c.sent_at && !c.smo_emails && !c.acked_at) return { no, skip: 'no SMO email' };
-  let { data: cur } = await db.from('smo_cases').select('*').eq('ticket', no).maybeSingle();
+  let { data: cur } = await db.from('smo_cases').select('*').is('joined_into', null).eq('ticket', no).maybeSingle();
+  // 18 Dec 2026 (CHR-002215): no case on this ticket, but one on a ticket merged into it → that case moves here (one case, never two)
+  let movedFrom = '';
+  if (!cur && nos.length > 1) {
+    const { data: kids } = await db.from('smo_cases').select('*').is('joined_into', null).in('ticket', nos.filter((x) => x !== no)).order('created_at').limit(1);
+    if (kids && (kids as any[])[0]) { cur = (kids as any[])[0]; movedFrom = String(cur.ticket); }
+  }
   const m = await ticketMember(no);
   if (!cur && (opts.depth || 0) < 2) {   // no case on this ticket yet: the same member's case on another ticket?
     const card = /^\d{6,10}$/.test(String(m.member || '')) ? String(m.member) : (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0];
     if (card) {
       const since = new Date((Date.parse(c.sent_at || c.last_smo_at || '') || Date.now()) - SMO_SAME_CASE_DAYS * DAY).toISOString();
-      const { data: same } = await db.from('smo_cases').select('id,ticket,linked_tickets').eq('member', card).not('ticket', 'is', null).neq('ticket', no).gte('created_at', since).order('created_at', { ascending: false }).limit(1);
+      const { data: same } = await db.from('smo_cases').select('id,ticket,linked_tickets').is('joined_into', null).eq('member', card).not('ticket', 'is', null).neq('ticket', no).gte('created_at', since).order('created_at', { ascending: false }).limit(1);
       const s = same && (same as any[])[0];
       if (s) {
         if (opts.dryRun) return { no, linkTo: s.ticket, status: c.status, isNew: false, sent: c.sent_at, replied: c.replied_at, files: c.attachments.length, decision: c.our_decision };
@@ -2411,7 +2430,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
     const card = /^\d{6,10}$/.test(String(m.member || '')) ? String(m.member) : (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0];
     if (card) {
       const base = Date.parse(c.sent_at || c.last_smo_at || '') || Date.now();
-      const { data: regs } = await db.from('smo_cases').select('*').is('ticket', null).eq('member', card).limit(20);
+      const { data: regs } = await db.from('smo_cases').select('*').is('joined_into', null).is('ticket', null).eq('member', card).limit(20);
       const near = ((regs || []) as any[]).map((r) => [r, Math.abs((Date.parse(r.sent_at || r.created_at) || 0) - base)] as [any, number]).filter(([, d]) => d <= SMO_SAME_CASE_DAYS * DAY).sort((a, b) => a[1] - b[1]);
       if (near.length) { cur = near[0][0]; adopt = true; }
     }
@@ -2427,6 +2446,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   for (const k of ['member', 'member_name', 'mobile', 'holder', 'contract', 'condition', 'request']) keepIfSet(k, (m as any)[k]);
   if (!(m as any).member) keepIfSet('member', (String(c.subject || '').match(/(?<!\d)\d{8}(?!\d)/) || [''])[0]);   // the card in the subject: "( 11223344)"
   keepIfSet('booking_confirmed_at', c.booking_confirmed_at); keepIfSet('seen_at', c.seen_at);   // a date typed by a person is kept
+  if (movedFrom) { auto.ticket = no; auto.linked_tickets = [...new Set([...((cur.linked_tickets || []) as string[]), movedFrom])].filter((x) => x && x !== no); }
   if (adopt) {   // the register's reception / report dates stay; the row now belongs to this ticket
     for (const k of ['sent_at', 'replied_at']) if (cur[k]) delete auto[k];
     auto.ticket = no; auto.channel = 'Email';
@@ -2440,7 +2460,8 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const norm = (v: any): any => v == null || v === '' ? null : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, norm(v[k])])) : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v) ? new Date(v.replace(' ', 'T').replace(/\+00$/, 'Z')).toISOString() : v;
   const same = cur && Object.entries(auto).every(([k, v]) => k === 'updated_by' || JSON.stringify(norm(cur[k])) === JSON.stringify(norm(v)));
   if (same) return { no, same: true };
-  if (cur) { const { error } = await db.from('smo_cases').update(auto).eq('id', cur.id); if (error) throw new Error('smo update ' + no + ': ' + error.message); }
+  if (cur) { const { error } = await db.from('smo_cases').update(auto).eq('id', cur.id); if (error) throw new Error('smo update ' + no + ': ' + error.message);
+    if (movedFrom) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case moved here</b> from <b>${movedFrom}</b> (merged into this ticket) – one case for the request.` }); }
   else { const { error } = await db.from('smo_cases').insert({ ticket: no, source: 'email', channel: /\bWGA-|nasco/i.test(String(c.subject || '')) ? 'Client (NASCO)' : 'Email', ...auto }); if (error && !/duplicate key/i.test(error.message)) throw new Error('smo insert ' + no + ': ' + error.message);
     if (!error) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case opened</b> from the SMO emails in this ticket (${String(c.status).replace(/</g, '&lt;')}). The SMO panel on the right shows the case.` }); }
   if (cur && cur.status !== c.status) await insertEv('SMO sync', 'note', no, { auto: true, html: `<b>SMO case: ${String(cur.status)} → ${String(c.status)}</b>${c.reopened_at && c.reopened_at !== cur.reopened_at ? ' (reopened: ' + String(c.reopen_why || '') + ')' : ''}` });
@@ -2455,9 +2476,9 @@ async function smoSync() {
   if (!st.seq) { await setState('smo_sync', { seq: top, since: nowIso() }); return 0; }
   const { data: evs } = await db.from('events').select('seq,t,type,d').gt('seq', st.seq).lte('seq', top).in('type', ['msg.in', 'msg.out', 'out.status', 'update', 'portal.status', 'merge']).order('seq').limit(1000);
   const list = (evs || []) as any[]; if (!list.length) { await setState('smo_sync', { ...st, seq: top, at: nowIso() }); return 0; }
-  const { data: open } = await db.from('smo_cases').select('ticket,linked_tickets').neq('status', 'Closed').not('ticket', 'is', null).limit(2000);
+  const { data: open } = await db.from('smo_cases').select('ticket,linked_tickets').is('joined_into', null).neq('status', 'Closed').not('ticket', 'is', null).limit(2000);
   const openSet = new Set(((open || []) as any[]).flatMap((r) => [r.ticket, ...(r.linked_tickets || [])]));
-  const { data: closed } = await db.from('smo_cases').select('ticket').eq('status', 'Closed').not('ticket', 'is', null).limit(5000);
+  const { data: closed } = await db.from('smo_cases').select('ticket').is('joined_into', null).eq('status', 'Closed').not('ticket', 'is', null).limit(5000);
   const closedSet = new Set(((closed || []) as any[]).map((r) => r.ticket));
   const touched = new Set<string>();
   for (const e of list) { if (!e.t) continue; const d = e.d || {};
@@ -2514,7 +2535,7 @@ function smoAvoided(c: any) {
   return 0;
 }
 async function smoReport(from: string, to: string) {
-  const { data: cases } = await db.from('smo_cases').select('*').gte('created_at', '2000-01-01').limit(5000);
+  const { data: cases } = await db.from('smo_cases').select('*').is('joined_into', null).gte('created_at', '2000-01-01').limit(5000);
   const rows = ((cases || []) as any[]).filter((c) => { const at = c.sent_at || c.created_at; return at >= from && at < to; }).map((c) => { const days = c.sent_at && c.replied_at ? Math.max(0, Math.round((Date.parse(c.replied_at) - Date.parse(c.sent_at)) / 864e5)) : ''; const av = Math.round(smoAvoided(c));
     const att = (c.attachments || []) as any[];
     return { ...c, history: undefined, days, within_sla: days === '' ? '' : days <= SMO_REMIND_DAYS ? 'yes' : 'no', mismatch: smoMismatch(c), reminder: smoReminderDue(c, Date.now()), avoided: av, net: av ? av - (+c.fee_amount || 0) : 0,
@@ -3304,7 +3325,7 @@ Deno.serve(async (req) => {
           status: ST.includes(r.status) ? r.status : 'Sent to SMO', outcome: OC.includes(r.outcome) ? r.outcome : '', member_status: S(r.member_status, 80) || '', sent_at: S(r.sent_at, 30), replied_at: S(r.replied_at, 30), handler: S(r.handler, 60), notes: S(r.notes, 1000), source: 'register', import_key: S(r.import_key, 120), created_by: 'Register import', updated_by: 'Register import' }));
         // 1 Dec 2026: the same case already on a ticket (same card, within 60 days, not imported yet) gets the register's values in its
         // EMPTY fields (nothing typed or read from the emails is overwritten) – one row per case
-        const { data: onTk } = await db.from('smo_cases').select('*').not('ticket', 'is', null).is('import_key', null).in('member', clean.map((r: any) => r.member).filter(Boolean)).limit(500);
+        const { data: onTk } = await db.from('smo_cases').select('*').is('joined_into', null).not('ticket', 'is', null).is('import_key', null).in('member', clean.map((r: any) => r.member).filter(Boolean)).limit(500);
         const used = new Set<number>(); const fresh: any[] = []; let merged = 0;
         for (const r of clean) {
           const t0 = Date.parse(r.sent_at || '') || 0;
