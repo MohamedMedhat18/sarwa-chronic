@@ -2492,7 +2492,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 // ---- 18 Dec 2026 (live fix): list speed + SLI SFP's renewal day ----
 {
   const ms = fs.readFileSync(path.join(root, "supabase/migrations/20261220110000_delivery_speed_renewal.sql"), "utf8");
-  ok((ms.match(/m\.risk_carrier = any\(\(select public\.dlv_carriers\(\)\)\)/g) || []).length === 2 && !/cross join cr/.test(ms), "the carrier list is read once per query (no join – the list stays fast)");
+  ok((ms.match(/m\.risk_carrier = any\(\(select public\.dlv_carriers\(\)\)::text\[\]\)/g) || []).length === 2 && !/cross join cr/.test(ms), "the carrier list is read once per query (no join – the list stays fast)");
   ok((ms.match(/cycle_start_of\(p_cycle, c?d\.day\) - 1\)/g) || []).length === 2 && (ms.match(/^\$\$;$/gm) || []).length === 3, "a contract ending the day before the cycle (renewal day) stays in the list");
   ok(/else array\(select distinct m\.risk_carrier from chronic_member m/.test(ms), "an empty Admin list = every carrier");
   const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);

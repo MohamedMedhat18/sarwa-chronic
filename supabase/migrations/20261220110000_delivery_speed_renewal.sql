@@ -18,7 +18,7 @@ $$;
 create or replace function public.chronic_match(f jsonb, p_cycle date) returns setof public.chronic_member
 language sql stable security invoker set search_path = public as $$
   select m.* from chronic_member m left join public.chronic_cycle_days() cd on cd.contract = m.contract
-  where m.risk_carrier = any((select public.dlv_carriers()))
+  where m.risk_carrier = any((select public.dlv_carriers())::text[])
     and (coalesce(f->>'ended', '') = 'show' or m.contract_expiry is null or m.contract_expiry >= public.cycle_start_of(p_cycle, cd.day) - 1)
     and (coalesce(f->>'carrier', '') = '' or m.risk_carrier = f->>'carrier')
     and (coalesce(f->>'holder', '') = '' or m.policy_holder = f->>'holder')
@@ -48,6 +48,6 @@ language sql stable security invoker set search_path = public as $$
           count(*) filter (where i.member is not null) inc, count(*) filter (where o.member is not null) oo,
           coalesce(max(d.day), 1) as day, bool_or(m.contract_expiry is null or m.contract_expiry >= public.cycle_start_of(p_cycle, d.day) - 1) as active
         from chronic_member m left join inc i on i.member = m.member left join oo o on o.member = m.member left join cd d on d.contract = m.contract
-        where m.risk_carrier = any((select public.dlv_carriers()))
+        where m.risk_carrier = any((select public.dlv_carriers())::text[])
         group by 1, 3, 4) t
 $$;
