@@ -982,7 +982,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const ir = grab(srv, 'pspIcareResult'), ic = grab(srv, 'pspIcareCheck'), ib = srv.slice(srv.indexOf("case 'icare_next'"), srv.indexOf("case 'icare_result'"));
   ok(/\.or\(`\$\{k\}\.is\.null,\$\{k\}\.eq\.`\)/.test(ir) && /\.neq\('status', 'removed'\)/.test(ir) && /admin\.individual !== member/.test(ir) && /\/\^01\[0125\]\\d\{8\}\$\/\.test\(mob\)/.test(ir) && !/member_name: admin\.name, holder: admin\.holder, mobile/.test(ir.replace(/vals[^;]*;/, '')), 'the read fills ONLY empty plan fields (name, policy holder, a valid mobile), never a removed plan, and only for the same card');
   ok(/if \(ticket === PSP_ICARE\) return await pspIcareResult/.test(grab(srv, 'icareResult')) && /detail: \{ filled \} \}\);   \/\/ field counts only/.test(ir), 'a PSP job never writes on a ticket; the log has field counts only (no member data)');
-  ok(/neq\('ticket', ''\)\.neq\('ticket', PSP_ICARE\)/.test(ib) && ib.indexOf("eq('ticket', PSP_ICARE)") > ib.indexOf("neq('ticket', PSP_ICARE)") && ib.indexOf("eq('ticket', PSP_ICARE)") < ib.indexOf("&& night)"), 'the reader takes open tickets first, then the PSP check, then the night reads');
+  ok(/neq\('ticket', ''\)\.neq\('ticket', PSP_ICARE\)/.test(ib) && ib.indexOf("eq('ticket', PSP_ICARE)") > ib.indexOf("neq('ticket', PSP_ICARE)") && ib.indexOf("eq('ticket', PSP_ICARE)") < ib.indexOf("&& (night || (await otpCfg()).dayReads !== false))"), 'the reader takes open tickets first, then the PSP check, then the chronic reads');
   ok(/isSupervisor\(who\) \|\| who\.role === 'senior'/.test(ic) && /off === true\) return \{ error: 'The i-CARE reader is switched off/.test(ic) && /body\.dry === true\) return res/.test(ic) && /action: 'psp_icare_check'/.test(ic) && /\.like\('ticket', 'CHR-%'\)/.test(srv), 'all plans: Senior / Supervisor / Admin; one plan: anyone; the kill switch is kept; a dry count first; audit log; the AML report lists real tickets only');
   ok(/PSP plans missing data: \$\{nm\} without a mobile/.test(grab(srv, 'pspHealthLine')), 'the daily health report counts the plans missing data and the last i-CARE check');
   // the app: Next month
@@ -2427,7 +2427,25 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-20a'/.test(app), 'app version 2026-12-20a');
+  ok(/const APP_VERSION = '2026-12-20b'/.test(app), 'app version 2026-12-20b');
+  // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
+  const m20b = fs.readFileSync(path.join(root, 'supabase/migrations/20261224090000_icare_read_all.sql'), 'utf8');
+  ok(/add column if not exists prio int not null default 0/.test(m20b) && /order by 2 desc, i\.read_at nulls first/.test(m20b) && /read_at < now\(\) - interval '30 days'/.test(m20b), '20b: a priority on the queue; each chronic member once a month, ready items first');
+  ok(/revoke all on function public\.dlv_icare_refill\(int\) from public, anon, authenticated/.test(m20b) && /on conflict do nothing/.test(m20b) && /< 3/.test(m20b), '20b: the refill is server only, never doubles a waiting job, stops after 3 errors');
+  ok(/new\.stage not in \('agreed', 'details_confirmed'\)/.test(m20b) && /interval '3 days'/.test(m20b) && /exception when others/.test(m20b), '20b: an agreed case asks a fresh read (never blocks the case)');
+  ok(/if not public\.is_psp_mgr\(\) then raise exception/.test(m20b) && /prio = 3/.test(m20b), '20b: a read asked by a person goes first; only Supervisor / Senior / Admin');
+  ok(!/Enter ?Claim|submit/i.test(m20b.replace(/^--.*$/gm, '')), '20b: nothing about Enter Claim or a submit (read-only)');
+  const in20 = grab(srv, 'icareAutoEnqueue'); ok(/chronicWait \|\| 0\) < 300/.test(in20) && /dlv_icare_refill/.test(in20), '20b: the queue is filled again every 10 min while fewer than 300 wait');
+  ok(/\.order\('prio', \{ ascending: false \}\)\.order\('requested_at'\)/.test(srv) && /dayReads: true/.test(srv) && /'keepAliveMin', 'dayReads'\]/.test(srv), '20b: highest priority first; day reads on by default and logged when changed');
+  ok(/i-CARE reads \(all chronic members, read-only\)/.test(srv), '20b: the daily health report has the i-CARE reads line');
+  ok(/dayReads: dayRd\.checked/.test(app) && /dlvIcareBox\(c\),/.test(app) && /isMgr\(\) && !wait/.test(app), '20b: Admin switch; the case window i-CARE box; Read now for managers');
+  { const X = load(app, ['limitKind', 'LIMIT_LABEL', 'limitName', 'chronicLimit', 'limitLevel', 'dlvIcareSummary']);
+    const d = { limits: [{ level: 'AML', desc: 'Annual Maximum', limit: 100000, used: 20000, balance: 80000 }, { level: 'Disease', desc: 'Combined DRC Limitation for: Chronic & Pre-existing', limit: 10000, used: 9500, balance: 500 }],
+      cover: { expiry: '2027-03-31' }, meds: [{ code: 'A1', item: 'TESTMED A', prov: 'Test Pharmacy 1', date: '2026-12-02' }, { code: 'B1', item: 'TESTMED B', prov: 'Test Pharmacy 2', date: '2026-11-20' }, { code: 'C1', item: 'TESTMED C', prov: 'Test Pharmacy 1', date: '2026-11-01' }] };
+    const s = X.dlvIcareSummary(d, new Date().toISOString());
+    ok(s.lim.length === 2 && s.lim[0].level === 'red' && s.pharm.length === 2 && s.pharm[0].prov === 'Test Pharmacy 1' && s.pharm[0].items.length === 2 && s.pharm[0].last === '2026-12-02' && s.expiry === '2027-03-31' && !s.old && s.snapshot, '20b: the summary – limits with levels, pharmacies newest first with their items');
+    const e = X.dlvIcareSummary({ limits: [{ level: 'AML', desc: 'Annual Maximum', limit: 1000, used: 1000, balance: 0 }] }, '2026-10-01T00:00:00Z');
+    ok(e.exhausted && e.old && !e.snapshot && !e.pharm.length && X.dlvIcareSummary(null, '').old, '20b: exhausted, old read and no Snapshot are told'); }
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----

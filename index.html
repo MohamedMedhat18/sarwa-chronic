@@ -6286,6 +6286,7 @@ function icareAdmin() {
     const notify = inp(c.notify, { type: 'text', placeholder: 'two internal emails, separated by ;', style: 'width:100%', dir: 'ltr' });
     const wait = inp(c.waitMin, { type: 'number', min: 10, max: 15, style: 'width:80px' }), tries = inp(c.maxTries, { type: 'number', min: 1, max: 5, style: 'width:80px' }), keep = inp(c.keepAliveMin, { type: 'number', min: 3, max: 5, style: 'width:80px' });
     const H = r.history || [];
+    const dayRd = el('input', { type: 'checkbox', checked: c.dayReads !== false, disabled: !isAdm });   // (20 Dec 2026)
     box.replaceChildren(
       el('div', { class: 'slabox', style: 'display:grid;gap:4px' },
         el('div', {}, el('b', {}, 'Reader: '), el('span', { class: 'pill ' + state[0] }, state[1])),
@@ -6297,7 +6298,9 @@ function icareAdmin() {
       el('h3', { style: 'margin:4px 0 0' }, 'Settings'),
       el('label', { class: 'blk' }, 'Email these two people once per code request (empty = all admins) ', notify),
       el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, el('label', {}, 'Wait for the code (10–15 min) ', wait), el('label', {}, 'Wrong codes before it stops (1–5) ', tries), el('label', {}, 'Keep-alive every (3–5 min) ', keep)),
-      isAdm ? el('div', {}, el('button', { class: 'btn primary sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await portalCall({ action: 'otp_config', notify: notify.value, waitMin: +wait.value, maxTries: +tries.value, keepAliveMin: +keep.value }); toast('Saved – in the audit log'); draw(await otpRefresh()); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save')) : el('p', { class: 'small muted' }, 'An admin changes these.'),
+      el('label', { class: 'row', style: 'gap:6px;align-items:center' }, dayRd, 'Read the chronic members also in the day (after the ticket and PSP checks; off = only 20:00–07:00)'),
+      el('p', { class: 'small muted', style: 'margin:0' }, 'Every chronic member is read once a month (read-only: limits, cover, and the Snapshot – what was approved lately and at which pharmacy). First the members whose case was agreed, then those with items ready this month, then the others.'),
+      isAdm ? el('div', {}, el('button', { class: 'btn primary sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await portalCall({ action: 'otp_config', notify: notify.value, waitMin: +wait.value, maxTries: +tries.value, keepAliveMin: +keep.value, dayReads: dayRd.checked }); toast('Saved – in the audit log'); draw(await otpRefresh()); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save')) : el('p', { class: 'small muted' }, 'An admin changes these.'),
       el('p', { class: 'small muted', style: 'margin:0' }, c.setBy ? 'Last change by ' + c.setBy + ' ' + fmtDate(c.setAt) + '.' : 'Default settings (never changed).'),
       el('h3', { style: 'margin:4px 0 0' }, 'Code requests (last ' + Math.min(H.length, 15) + ')'),
       H.length ? el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ...['Asked', 'Result', 'Took', 'Wrong', 'Why the session ended', 'Entered by'].map(h => el('th', {}, h)))),
@@ -9799,7 +9802,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
       L.length > 300 ? el('p', { class: 'small muted' }, 'The first 300 of ' + L.length + ' are shown – Excel has all of them.') : null].filter(Boolean));
     foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn', type: 'button', onclick: () => { res = null; draw(); } }, '← Change the selection'),
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-check-' + res.C, [{ name: 'Check', rows: dlvCheckRows(res.R) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
-      needRead.length ? el('button', { class: 'btn', type: 'button', title: 'The i-CARE reader reads them tonight (20:00–07:00); check again tomorrow', onclick: e => askRead(e, needRead) }, '🌙 Read ' + needRead.length + ' in i-CARE tonight') : null,
+      needRead.length ? el('button', { class: 'btn', type: 'button', title: 'The i-CARE reader reads them first (in the day too when Admin › i-CARE reader allows it)', onclick: e => askRead(e, needRead) }, '🔄 Read ' + needRead.length + ' in i-CARE now') : null,
       ((n, m) => el('button', { class: 'btn primary', type: 'button', disabled: (!n && !m) || busy, title: 'Creates the new cases, then shows the offer for them and for the existing ones – nothing is sent before you press Send', onclick: confirm },
         n && m ? '✅ Create ' + n + ' case(s) + ' + m + ' existing → send the offers' : n ? '✅ Create ' + n + ' case(s) → send the offers' : m ? '📲 Send the offer to ' + m + ' existing case(s)' : 'Nobody to contact'))(goAll().length, dlvExistOfferable(res.exist).length));
   }
@@ -9815,7 +9818,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
   async function askRead(e, list) {
     e.target.disabled = true; const { data, error } = await SB.rpc('dlv_icare_ask', { p_members: list.map(r => r.member) });
     if (error) { e.target.disabled = false; return toast('Not asked: ' + error.message); }
-    for (const r of list) r.m.waiting = true; toast((data || 0) + ' i-CARE read(s) asked for tonight – check again tomorrow'); draw();
+    for (const r of list) r.m.waiting = true; toast((data || 0) + ' i-CARE read(s) asked – first in the line (in the day too when Admin › i-CARE reader allows it)'); draw();
   }
   async function confirm(e) {
     const go = goAll(), ex = dlvExistOfferable(res.exist); if ((!go.length && !ex.length) || busy) return;
@@ -10250,6 +10253,43 @@ function dlvBatchAdmin(save) {
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => { const P = dlvBatchInput(big.value, bigH.value, smallH.value); if (P.error) return toast(P.error); save('dlvBatch', P); } }, 'Save')
       : el('span', { class: 'small muted' }, '(an Admin changes these)')];
 }
+/* ---- (20 Dec 2026) what i-CARE says about the member of a case: the limits, the cover end, and from which pharmacy the
+   medicines were approved lately (the Snapshot) – read-only, from the member's latest monthly read ---- */
+function dlvIcareSummary(d, readAt) {   // pure (tested)
+  d = d || {}; const L = Array.isArray(d.limits) ? d.limits : [];
+  const CL = chronicLimit(L);
+  const lim = [CL.line, CL.aml].filter((x, i, a) => x && a.indexOf(x) === i).map(l => ({ name: limitName(l), limit: l.limit, used: l.used, balance: l.balance, level: limitLevel(l.limit, l.balance) }));
+  const P = new Map();
+  for (const m of (Array.isArray(d.meds) ? d.meds : [])) { const p = String(m.prov || '').trim(); if (!p) continue;
+    const g = P.get(p) || { prov: p, items: new Set(), last: '' }; g.items.add(String(m.item || m.code || '').trim()); if (String(m.date || '') > g.last) g.last = String(m.date); P.set(p, g); }
+  const pharm = [...P.values()].sort((a, b) => b.last.localeCompare(a.last)).map(g => ({ prov: g.prov, items: [...g.items].filter(Boolean), last: g.last }));
+  const exp = (d.cover && d.cover.expiry) || (d.admin && d.admin.expiry) || '';
+  const old = !readAt || Date.now() - Date.parse(readAt) > 30 * 864e5;
+  return { lim, pharm, expiry: exp, readAt: readAt || '', old, snapshot: Array.isArray(d.meds), exhausted: lim.some(x => x.level === 'exhausted'), effective: CL.effective };
+}
+function dlvIcareBox(c) {
+  const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – loading…'));
+  (async () => {
+    const [I, Q] = await Promise.all([SB.from('member_icare').select('d,read_at').eq('member', c.member).limit(1),
+      SB.from('icare_queue').select('status,prio').eq('member', c.member).eq('ticket', '').in('status', ['queued', 'taken']).limit(1)]);
+    const row = (I.data || [])[0], wait = (Q.data || [])[0];
+    const ask = isMgr() && !wait ? el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true;
+      const { error } = await SB.rpc('dlv_icare_ask', { p_members: [c.member] }); if (error) { e.target.disabled = false; return toast('Not asked: ' + error.message); }
+      toast('i-CARE read asked – first in the line'); e.target.replaceWith(el('span', { class: 'small' }, '⏳ waiting for the reader')); } }, '🔄 Read now') : null;
+    const waitTxt = wait ? el('span', { class: 'small' }, ' · ⏳ ' + (wait.status === 'taken' ? 'being read now' : 'waiting for the reader')) : null;
+    if (!row) return box.replaceChildren(el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – not read yet'), waitTxt, ' ', ask);
+    const s = dlvIcareSummary(row.d, row.read_at);
+    box.className = 'pspx-pbox' + (s.exhausted ? ' bad' : s.lim.some(x => x.level === 'red') ? ' warn' : '');
+    box.replaceChildren(
+      el('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, el('b', {}, 'i-CARE'), el('span', { class: 'small' + (s.old ? '' : ' muted') }, 'read ' + fmtDate(s.readAt) + (s.old ? ' ⚠ older than 30 days' : '')), waitTxt, ask),
+      s.lim.length ? el('div', { class: 'small', style: 'margin-top:4px' }, s.lim.map(l => el('div', {}, (l.level === 'exhausted' ? '⛔ ' : l.level === 'red' ? '🔴 ' : l.level === 'amber' ? '🟠 ' : '🟢 ') + l.name + ': balance ' + fmtEgp(l.balance) + ' of ' + fmtEgp(l.limit) + ' EGP'))) : el('div', { class: 'small muted' }, 'No limits in the read'),
+      s.expiry ? el('div', { class: 'small' }, 'Cover ends: ' + dmy(String(s.expiry).slice(0, 10))) : null,
+      el('div', { class: 'small', style: 'margin-top:4px' }, el('b', {}, 'Dispensing from (approved lately): '),
+        !s.snapshot ? el('span', { class: 'muted' }, 'the Snapshot was not in this read – “Read now” brings it') : !s.pharm.length ? el('span', { class: 'muted' }, 'no approval in the last 70 days')
+          : el('ul', { style: 'margin:2px 0 0;padding-inline-start:18px' }, s.pharm.slice(0, 4).map(p => el('li', { dir: 'auto' }, '🏥 ' + p.prov + ' · ' + dmy(p.last) + (p.items.length ? ' – ' + p.items.slice(0, 3).join(', ') + (p.items.length > 3 ? ' +' + (p.items.length - 3) : '') : ''))))));
+  })().catch(x => box.replaceChildren(el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – could not load: ' + x.message)));
+  return box;
+}
 function dlvCaseDialog(c) {
   const reopen = () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); };
   // the buttons are locked while a change is saved (a double click is not a second "No answer")
@@ -10284,6 +10324,7 @@ function dlvCaseDialog(c) {
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
     dlvAnswerBox(c), dlvOfferButtons(c, reopen),
     el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : '')))),
+    dlvIcareBox(c),
     (c.missing || []).length ? el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'Item missing'), (c.missing || []).map(m => el('div', { dir: 'auto' }, m.medicine + (m.alternatives ? ' – alternatives: ' + m.alternatives : '') + (m.choice ? ' – member chose: ' + m.choice : '')))) : null,
     (c.renewals || []).length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'Renewal needed (tell the member)'), c.renewals.map(x => el('div', { dir: 'auto' }, (DLV_RENEW[x.kind] || x.kind) + ' – ' + x.medicine + (x.by ? ' by ' + dmy(x.by) : '')))) : null,
     issues.length ? el('div', { class: 'small', style: 'margin:6px 0' }, 'Approvals this month: ', issues.map(i => i.approval_no + ' (' + dmy(i.issue_date) + ')').join(' · ')) : null,
@@ -12453,7 +12494,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-20a';
+const APP_VERSION = '2026-12-20b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

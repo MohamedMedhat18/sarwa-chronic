@@ -788,6 +788,10 @@ async function icareAutoEnqueue() {
     if (!e) n++;
   }
   const { count: waiting } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
+  // (20 Dec 2026) every chronic member once a month: the queue is filled again while fewer than 300 reads wait
+  const { count: chronicWait } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).eq('ticket', '');
+  let refill = 0; if ((chronicWait || 0) < 300) { const { data: k, error: ke } = await db.rpc('dlv_icare_refill', { p_limit: 500 }); if (ke) await log({ direction: 'system', action: 'icare_refill', ok: false, error: ke.message }); else refill = +k || 0; }
+  if (refill) await log({ direction: 'system', action: 'icare_refill', ok: true, detail: { queued: refill } });
   const prev = await getState('icare_auto'); const at = nowIso();
   const runs = [{ at, queued: n, waiting: waiting || 0 }, ...((Array.isArray(prev.runs) ? prev.runs : []) as any[])].slice(0, 12);   // the last 12 runs (proof of the rhythm)
   await setState('icare_auto', { at, queued: n, due: (due || []).length, waiting: waiting || 0, next: new Date(Date.now() + ICARE_AUTO_MIN * 60000).toISOString(), runs });
@@ -845,7 +849,7 @@ async function icareHealth(b: any) {
 // reports accepted / rejected / expired. The code is never written to a log, ticket, event, email or the repository; the audit
 // says who entered A code and when. Nothing here reads a code from email / SMS / phone: a person always types it.
 // State: portal_state 'icare_otp' (server only, no RLS policy), settings: 'icare_otp_config', history: 'icare_otp_log'.
-const OTP_DEF = { notify: '', waitMin: 15, maxTries: 3, keepAliveMin: 4 };
+const OTP_DEF = { notify: '', waitMin: 15, maxTries: 3, keepAliveMin: 4, dayReads: true };   // dayReads (20 Dec 2026): the chronic members' i-CARE reads also in the day
 async function otpCfg() { return { ...OTP_DEF, ...(await getState('icare_otp_config')) } as typeof OTP_DEF & Record<string, any>; }
 const OTP_OPEN = ['waiting', 'submitted', 'checking'];
 const otpExpired = (s: any, now = Date.now()) => OTP_OPEN.includes(s.status) && Date.parse(s.expiresAt || '') < now;
@@ -979,9 +983,9 @@ async function otpConfigSet(who: Who, b: any) {
   if (mails.length > 2) throw new Error('At most two people');
   if (mails.some((x) => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x))) throw new Error('Not an email address: ' + mails.find((x) => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x)));
   const prev = await otpCfg(); const by = who.kind === 'user' ? who.name : 'bridge token';
-  const v = { notify: mails.join('; '), waitMin: Math.max(10, Math.min(15, Math.round(+b.waitMin || 15))), maxTries: Math.max(1, Math.min(5, Math.round(+b.maxTries || 3))), keepAliveMin: Math.max(3, Math.min(5, Math.round(+b.keepAliveMin || 4))), setBy: by, setAt: nowIso() };
+  const v = { notify: mails.join('; '), waitMin: Math.max(10, Math.min(15, Math.round(+b.waitMin || 15))), maxTries: Math.max(1, Math.min(5, Math.round(+b.maxTries || 3))), keepAliveMin: Math.max(3, Math.min(5, Math.round(+b.keepAliveMin || 4))), dayReads: b.dayReads === undefined ? (prev as any).dayReads !== false : b.dayReads !== false, setBy: by, setAt: nowIso() };
   await setState('icare_otp_config', v);
-  const changed = (['notify', 'waitMin', 'maxTries', 'keepAliveMin'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k] ?? '') + ' → ' + String((v as any)[k]));
+  const changed = (['notify', 'waitMin', 'maxTries', 'keepAliveMin', 'dayReads'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k] ?? '') + ' → ' + String((v as any)[k]));
   await log({ direction: 'system', action: 'icare_otp_config', ok: true, actor: by, detail: { changed } });
   return { ok: true, config: v };
 }
@@ -1341,6 +1345,12 @@ async function dlvOfferHealth(now: number) {
         const G = (g || []) as any[], { count: phN } = await db.from('dlv_agent_phone').select('profile_id', { count: 'exact', head: true }).eq('on_wa', true), sw = (await dlvAgentCfg()).on !== false;
         const bad = G.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
         return `<p>Agents’ WhatsApp (case updates): <b>${sw ? 'on' : 'off'}</b> · ${phN || 0} agent number(s) · in 24 h: ${G.filter((x) => x.status === 'sent').length} sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
+    + await (async () => { const fresh = new Date(now - 30 * DAY).toISOString();   // (20 Dec 2026) i-CARE reads of every chronic member
+        const { count: rd } = await db.from('member_icare').select('member', { count: 'exact', head: true }).gte('read_at', fresh);
+        const { count: wt } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').in('status', ['queued', 'taken']);
+        const { count: d24 } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').in('status', ['done', 'notfound']).gte('done_at', since);
+        const { count: e24 } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').eq('status', 'error').gte('done_at', since);
+        return `<p>i-CARE reads (all chronic members, read-only): <b>${rd || 0}</b> read in the last 30 days · ${wt || 0} waiting · in 24 h: ${d24 || 0} read${e24 ? ` · <b>${e24} failed</b>` : ''} · read in the day: <b>${(await otpCfg()).dayReads !== false ? 'on' : 'off'}</b></p>`; })()
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
         const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).eq('status', 'queued');
         const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').eq('status', 'sent').gte('sent_at', since);
@@ -3564,7 +3574,11 @@ Deno.serve(async (req) => {
           const pick = (q: any) => q.or(`status.eq.queued,and(status.eq.taken,taken_at.lt.${stale})`).order('requested_at').limit(Math.max(1, Math.min(5, +body.limit || 1)));
           let { data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').neq('ticket', '').neq('ticket', PSP_ICARE));
           if (!data || !data.length) ({ data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').eq('ticket', PSP_ICARE)));   // PSP › Plans › i-CARE check
-          if ((!data || !data.length) && night) ({ data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').eq('ticket', '')));
+          // (20 Dec 2026) the chronic members' reads (no ticket): also in the day when Admin › i-CARE reader › "Read in the day" is on;
+          // the highest priority first (3 = an agreed delivery case, 2 = items ready this month, 1 = the other chronic members)
+          if ((!data || !data.length) && (night || (await otpCfg()).dayReads !== false))
+            ({ data } = await db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').eq('ticket', '').or(`status.eq.queued,and(status.eq.taken,taken_at.lt.${stale})`)
+              .order('prio', { ascending: false }).order('requested_at').limit(Math.max(1, Math.min(5, +body.limit || 1))));
           const out: unknown[] = [];
           for (const r of (data || []) as any[]) {
             const q = db.from('icare_queue').update({ status: 'taken', taken_at: nowIso(), tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
