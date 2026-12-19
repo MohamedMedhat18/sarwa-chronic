@@ -21,6 +21,15 @@ export const MAX_OPENS = 300;
 export const MAX_ANSWERS = 20;
 export const SELF_REASONS = ['self', 'other_pharmacy', 'travelling', 'not_this_month', 'stopped', 'bad_experience', 'other'];
 export const DEFAULT_WINDOWS = ['09:00–13:00', '13:00–17:00', '17:00–21:00'];
+// (19 Dec 2026) the member picks the area from a list (Admin › Pharmacy portal › Member offers can change it), so the team and the
+// pharmacy can count the orders per area; "Arabic | English" – the page shows the Arabic, the pharmacy portal either. Another area: free text.
+export const DEFAULT_AREAS = ['مدينة نصر | Nasr City', 'مصر الجديدة | Heliopolis', 'التجمع والقاهرة الجديدة | New Cairo', 'الرحاب | El Rehab', 'مدينتي | Madinaty',
+  'الشروق | El Shorouk', 'العبور | El Obour', 'مدينة بدر | Badr City', 'المعادي | Maadi', 'المقطم | Mokattam', 'حلوان | Helwan', 'الزمالك | Zamalek',
+  'وسط البلد | Downtown', 'جاردن سيتي والمنيل | Garden City & Manial', 'شبرا | Shubra', 'عين شمس | Ain Shams', 'حدائق القبة | Hadayek El Kobba',
+  'الزيتون | El Zeitoun', 'السلام والمرج | El Salam & El Marg', 'الدقي | Dokki', 'المهندسين | Mohandessin', 'العجوزة | Agouza', 'الهرم | Haram', 'فيصل | Faisal',
+  'إمبابة | Imbaba', 'حدائق الأهرام | Hadayek El Ahram', '٦ أكتوبر | 6th of October', 'الشيخ زايد | Sheikh Zayed', 'الإسكندرية | Alexandria'];
+export const HELP = { wa: '01011990539', mail: 'Chronic@sarwa.life' };
+export const areasOf = (cfg: any) => (Array.isArray(cfg && cfg.areas) && cfg.areas.length ? cfg.areas : DEFAULT_AREAS).map((a: unknown) => String(a ?? '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 80)).filter(Boolean).slice(0, 80) as string[];
 export const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 export const monthAr = (cycle: string) => MONTHS_AR[+String(cycle).slice(5, 7) - 1] + ' ' + String(cycle).slice(0, 4);
 export const firstName = (n: unknown) => String(n || '').trim().split(/\s+/)[0] || '';
@@ -49,7 +58,7 @@ export function offerDays(cycle: string, today: string, cfg: { leadDays?: number
 const MAP_RE = /^https:\/\/(maps\.google\.com\/|www\.google\.com\/maps|google\.com\/maps|maps\.app\.goo\.gl\/|goo\.gl\/maps\/)[^\s<>"']{0,280}$/;
 const clean = (s: unknown, n: number) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 // the answer, checked against the case (pure; tested) → { ok, value } or { ok: false, why } (the why is shown to the member, Arabic)
-export function checkAnswer(b: any, c: any, days: string[], windows: string[]) {
+export function checkAnswer(b: any, c: any, days: string[], windows: string[], areas: string[] | null = null) {
   const choice = b && b.choice;
   if (choice === 'self') {
     const reason = SELF_REASONS.includes(b.reason) ? b.reason : '';
@@ -69,16 +78,19 @@ export function checkAnswer(b: any, c: any, days: string[], windows: string[]) {
   const rp = b.receiver_phone ? normPhone(b.receiver_phone) : '', ap = b.alt_phone ? normPhone(b.alt_phone) : '';
   if (b.receiver_phone && !rp) return { ok: false, why: 'رقم موبايل المستلم مش صحيح' };
   if (b.alt_phone && !ap) return { ok: false, why: 'الرقم الإضافي مش صحيح' };
-  return { ok: true, value: { choice, items, slot_date: String(b.slot_date), slot_window: String(b.slot_window), destination: b.destination, address, map_link: map, area: clean(b.area, 80),
+  // (19 Dec 2026) the area: one of the list, or another area the member writes (at least 2 letters)
+  const area = clean(b.area, 80);
+  if (areas && !areas.includes(area) && area.length < 2) return { ok: false, why: 'اختار المنطقة' };
+  return { ok: true, value: { choice, items, slot_date: String(b.slot_date), slot_window: String(b.slot_window), destination: b.destination, address, map_link: map, area,
     receiver: clean(b.receiver, 80), receiver_phone: rp, alt_phone: ap } };
 }
 // what the page shows (pure; tested): never the full card, the mobile, the address of another case or anything of i-CARE
-export function viewOf(c: any, days: string[], windows: string[]) {
+export function viewOf(c: any, days: string[], windows: string[], areas: string[] = DEFAULT_AREAS) {
   const locked = !OPEN_STAGES.includes(c.stage);
   return {
     first: firstName(c.member_name), card: maskCard(c.member), month: monthAr(c.cycle), cycle: String(c.cycle).slice(0, 7), locked,
     items: (c.items || []).map((i: any, k: number) => ({ k, medicine: clean(i.medicine, 160), qty: i.qty ?? null, qty_type: clean(i.qty_type, 30), ends: i.ends_soon && i.cov_end ? i.cov_end : null })),
-    days: locked ? [] : days, windows,
+    days: locked ? [] : days, windows, areas, help: HELP,
     answer: c.answer_via ? { choice: c.stage === 'not_needed' ? 'self' : c.decision === 'agreed' ? 'delivery' : '', items: c.chosen || [], slot_date: c.slot_date, slot_window: c.slot_window,
       destination: c.destination, address: c.address, map_link: c.map_link, area: c.area, receiver: c.receiver, receiver_phone: c.receiver_phone, alt_phone: c.alt_phone,
       reason: c.not_needed_reason, code: c.decision === 'agreed' ? c.delivery_code : null, at: c.answer_at } : null,
@@ -87,14 +99,14 @@ export function viewOf(c: any, days: string[], windows: string[]) {
 async function sha256(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
 async function offerCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
-  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; leadDays?: number; closedDays?: number[]; windows?: string[] };
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; leadDays?: number; closedDays?: number[]; windows?: string[]; areas?: string[] };
 }
 async function linkOf(token: unknown) {
   const t = String(token || ''); if (!/^[A-Za-z0-9_-]{32,64}$/.test(t)) return null;
   const { data } = await db.from('dlv_link').select('*').eq('token_hash', await sha256(t)).maybeSingle();
   return data as any;
 }
-const GONE = 'الرابط ده مبقاش شغال. لو محتاج تعدّل طلبك كلّمنا على واتساب فريق الأدوية المزمنة.';
+const GONE = 'الرابط ده مبقاش شغال. لو محتاج تعدّل طلبك كلّمنا على واتساب فريق الأدوية المزمنة ' + HELP.wa + '.';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -108,21 +120,21 @@ Deno.serve(async (req) => {
     if (!c || c.stage === 'cancelled') return json({ gone: true, why: GONE });
     const cfg = await offerCfg();
     const windows = Array.isArray(cfg.windows) && cfg.windows.length ? cfg.windows.map((w) => clean(w, 20)).filter(Boolean).slice(0, 6) : DEFAULT_WINDOWS;
-    const days = offerDays(String(c.cycle), cairoToday(), cfg, c.cycle_start ? String(c.cycle_start) : '');
+    const days = offerDays(String(c.cycle), cairoToday(), cfg, c.cycle_start ? String(c.cycle_start) : ''), areas = areasOf(cfg);
     if (a === 'open') {
       await db.from('dlv_link').update({ opens: L.opens + 1, last_open_at: new Date().toISOString(), first_open_at: L.first_open_at || new Date().toISOString() }).eq('id', L.id);
-      return json({ ok: true, view: viewOf(c, days, windows) });
+      return json({ ok: true, view: viewOf(c, days, windows, areas) });
     }
     // answer
     if (!OPEN_STAGES.includes(c.stage)) return json({ ok: false, why: 'طلبك اتبعت للصيدلية خلاص. لو محتاج تغيّر حاجة كلّمنا على واتساب فريق الأدوية المزمنة.' });
     if (L.answers >= MAX_ANSWERS) return json({ ok: false, why: 'اتسجّلت تعديلات كتير – كلّمنا على واتساب علشان نساعدك.' });
-    const chk = checkAnswer(b, c, days, windows) as any;
+    const chk = checkAnswer(b, c, days, windows, areas) as any;
     if (!chk.ok) return json({ ok: false, why: chk.why });
     const { data: r, error } = await db.rpc('dlv_member_answer', { p_case: c.id, p: chk.value });
     if (error) return json({ ok: false, why: /locked/.test(error.message) ? 'طلبك اتبعت للصيدلية خلاص. لو محتاج تغيّر حاجة كلّمنا على واتساب فريق الأدوية المزمنة.' : 'حصلت مشكلة ومقدرناش نسجّل اختيارك – جرّب تاني بعد شوية.' });
     await db.from('dlv_link').update({ answers: L.answers + 1, answered_at: new Date().toISOString() }).eq('id', L.id);
     const { data: c2 } = await db.from('dlv_case').select('*').eq('id', c.id).maybeSingle();
-    return json({ ok: true, result: r, view: viewOf(c2 || c, days, windows) });
+    return json({ ok: true, result: r, view: viewOf(c2 || c, days, windows, areas) });
   } catch (_e) {
     return json({ error: 'server error' }, 500);
   }

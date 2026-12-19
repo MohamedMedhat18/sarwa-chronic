@@ -34,7 +34,8 @@ $mutex = New-Object System.Threading.Mutex($false, 'Global\ChronicHistorySync')
 if (-not $mutex.WaitOne(0)) { Log 'already running - skipped'; return }
 try {
   $files = @(Get-ChildItem -LiteralPath $Folder -Filter '*.xls' -File | Sort-Object LastWriteTime)
-  $sig = ($files | ForEach-Object { $_.Name + ':' + $_.Length + ':' + $_.LastWriteTimeUtc.Ticks }) -join '|'
+  # 'h2|' (19 Dec 2026): each line also carries the Staff Code and the net (Total Price - Copayment) - every line is sent once more (at night)
+  $sig = 'h2|' + (($files | ForEach-Object { $_.Name + ':' + $_.Length + ':' + $_.LastWriteTimeUtc.Ticks }) -join '|')
   $state = @{ sig = ''; csig = ''; hashes = @{} }
   if (Test-Path $StateFile) { $s = Get-Content $StateFile -Raw -Encoding UTF8 | ConvertFrom-Json; $state.sig = $s.sig; $state.csig = "$($s.csig)"; foreach ($p in $s.hashes.PSObject.Properties) { $state.hashes[$p.Name] = $p.Value } }
   # csig: the files the contract dates were last sent from (28 Nov 2026: contract dates added - sent once even if no file changed;
@@ -102,6 +103,7 @@ try {
       $cur.daily = N (& $g $c 'Daily'); $cur.monthly = N (& $g $c 'Monthly'); $cur.unit_price = N (& $g $c 'Unit Price')
       $cur.cov_start = D (& $g $c 'Start Date'); $cur.cov_end = D (& $g $c 'End Date'); $cur.provider = & $g $c 'Provider'
       $drc = & $g $c 'DRC Description'; if (-not $drc) { $drc = & $g $c 'DRC' }; $cur.drc = $drc; $cur.last_dist = $dist
+      $cur.staff_code = & $g $c 'Staff Code'; $tp = N (& $g $c 'Total Price'); $cp = N (& $g $c 'Copayment'); $cur.net = $(if ($null -ne $tp) { [Math]::Round($tp - $(if ($null -ne $cp) { $cp } else { 0 }), 2) } else { $null })
     }
     $r.Close()
     Log ("read {0} ({1:N0} lines so far, {2:N0} member-medicines)" -f $f.Name, $rowsRead, $agg.Count)
@@ -111,7 +113,7 @@ try {
   $sha = [Security.Cryptography.SHA1]::Create(); $send = New-Object System.Collections.Generic.List[object]; $sendKeys = New-Object System.Collections.Generic.List[string]; $newHashes = @{}
   foreach ($k in $agg.Keys) {
     $v = $agg[$k]
-    $row = [ordered]@{ member = $v.member; med_code = $v.med_code; med_desc = $v.med_desc; member_name = $v.member_name; principal_id = $v.principal_id; contract = $v.contract; policy_holder = $v.policy_holder; relation = $v.relation; gender = $v.gender; age = $v.age; diseases = @($v.diseases); status = $v.status; qty = $v.qty; qty_type = $v.qty_type; units_needed = $v.units_needed; units_taken = $v.units_taken; daily = $v.daily; monthly = $v.monthly; unit_price = $v.unit_price; cov_start = $v.cov_start; cov_end = $v.cov_end; provider = $v.provider; drc = $v.drc; first_dist = $v.first_dist; last_dist = $v.last_dist; months = $v.mset.Count }
+    $row = [ordered]@{ member = $v.member; med_code = $v.med_code; med_desc = $v.med_desc; member_name = $v.member_name; principal_id = $v.principal_id; contract = $v.contract; policy_holder = $v.policy_holder; relation = $v.relation; gender = $v.gender; age = $v.age; diseases = @($v.diseases); status = $v.status; qty = $v.qty; qty_type = $v.qty_type; units_needed = $v.units_needed; units_taken = $v.units_taken; daily = $v.daily; monthly = $v.monthly; unit_price = $v.unit_price; cov_start = $v.cov_start; cov_end = $v.cov_end; provider = $v.provider; drc = $v.drc; first_dist = $v.first_dist; last_dist = $v.last_dist; months = $v.mset.Count; staff_code = $(if ($v.staff_code) { $v.staff_code } else { $null }); net = $v.net }
     $js = $row | ConvertTo-Json -Depth 4 -Compress
     $hh = [Convert]::ToBase64String($sha.ComputeHash($Utf8.GetBytes($js))).Substring(0, 12)
     $newHashes[$k] = $hh

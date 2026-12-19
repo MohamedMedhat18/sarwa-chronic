@@ -1956,7 +1956,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/portalCall|wa_outbox|wa_send|sendMail|msg\.out/.test(dlg + ld), 'the New cycle sends nothing to a member or a provider');
   ok(/from\('dlv_run'\)\.insert/.test(dlg) && /excluded: res\.R\.filter\(r => r\.e\.bucket !== 'go' && !go\.includes\(r\)\)/.test(dlg) && /run_id: run\.id/.test(dlg) && /source: 'globemed'/.test(dlg), 'every run is kept: the selection, the counts, every exclusion with its reason; each case points to its run');
   ok(/dlv_case_one\|duplicate/.test(dlg) && /\.eq\('cycle', C \+ '-01'\)/.test(ld), 'a member who already has a case is skipped, and a race never makes a second case');
-  ok(/disabled: !n \|\| busy/.test(dlg) && /busy = true; e\.target\.disabled = true/.test(dlg), 'the Confirm button cannot create twice');
+  ok(/disabled: \(!n && !m\) \|\| busy/.test(dlg) && /busy = true; e\.target\.disabled = true/.test(dlg), 'the Confirm button cannot create twice');
   ok(/SB\.rpc\('dlv_icare_ask'/.test(dlg) && !/icare_queue'\)\.insert/.test(dlg), 'i-CARE reads are asked through the database function (night reads), never written to i-CARE');
   const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261214100000_delivery_cycle_select.sql'), 'utf8');
   ok(/if not public\.is_psp_mgr\(\) then raise exception/.test(mg) && /select '', m,/.test(mg) && /limit 500/.test(mg) && /on conflict do nothing/.test(mg), 'dlv_icare_ask: managers only, night reads (no ticket), at most 500, one waiting job per member');
@@ -1971,9 +1971,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const ts = (src, names) => load(stripTypeScriptTypes(names.map((n) => grab(src, n)).join('\n')), names);
   const memSrc = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
-  const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
+  const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'DEFAULT_AREAS', 'HELP', 'areasOf', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
   const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
-  const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_TEAM_WA', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
+  const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_HELP_WA', 'DLV_HELP_MAIL', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
   const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvOfferSplit']);
   const R = load(app, ['DLV_REASONS', 'DLV_WINDOWS']);
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261215090000_delivery_member_page.sql'), 'utf8');
@@ -2029,7 +2029,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   // the branded PDF page
   const h = O.dlvPdfHtml({ name: 'TEST MEMBER ONE', card: '•••2345', monthAr: 'يناير 2027', link, items: [{ medicine: '<script>x</script>TESTMED', qty: 1, qty_type: 'Box', cov_end: '2027-01-20', ends_soon: true }, { medicine: 'TESTMED B' }] });
   ok(!h.includes('<script>x') && h.includes('&lt;script&gt;'), 'the PDF page escapes every value');
-  ok(h.includes(O.DLV_LOGO) && h.includes('ثروة لايف للتأمين') && h.includes(O.DLV_TEAM_WA) && O.DLV_TEAM_WA === '01008033327' && !h.includes('ساروا'), 'the PDF has the logo, ثروة لايف للتأمين and the one team WhatsApp number');
+  ok(h.includes(O.DLV_LOGO) && h.includes('ثروة لايف للتأمين') && h.includes(O.DLV_HELP_WA) && O.DLV_HELP_WA === '01011990539' && h.includes('Chronic@sarwa.life') && !h.includes('01008033327') && !h.includes('ساروا'), 'the PDF has the logo, ثروة لايف للتأمين and the help line (WhatsApp 01011990539 + Chronic@sarwa.life)');
   ok((h.match(/<tr><td class="n">/g) || []).length === 2 && h.includes('20/01/2027') && h.includes('dir="rtl"'), 'one row per item, the approval end date, right-to-left');
   const offerFn = grab(srvP, 'dlvOffer');
   ok(/card: String\(c\.member \|\| ''\)\.length > 4 \? '•••' \+ String\(c\.member\)\.slice\(-4\)/.test(offerFn), 'the PDF gets the masked card only');
@@ -2063,7 +2063,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\)[,\]]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
   // the page
   ok(/<meta name="referrer" content="no-referrer">/.test(page) && /noindex, nofollow/.test(page) && !/service_role/.test(page), 'the member page: no referrer, not indexed, no secret key');
-  ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the team WhatsApp number');
+  ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01011990539') && page.includes('Chronic@sarwa.life') && !page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the help line 01011990539 + Chronic@sarwa.life');
   ok(/location\.hash/.test(page) && /\^\[A-Za-z0-9_-\]\{32,64\}\$/.test(page) && !/localStorage/.test(page), 'the link token is read from the part after # and never stored in the browser');
   ok(M.SELF_REASONS.every((k) => page.includes("['" + k + "'")), 'the page offers exactly the reasons the server accepts');
 }
@@ -2426,7 +2426,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-18g'/.test(app), 'app version 2026-12-18g');
+  ok(/const APP_VERSION = '2026-12-19a'/.test(app), 'app version 2026-12-19a');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2541,7 +2541,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const dlg = app.slice(app.indexOf('function dlvCycleDialog('), app.indexOf('function dlvCheckRows('));
   ok(/const goAll = \(\) => \[\.\.\.lst\('go'\), \.\.\.lst\('person'\)\.filter\(r => ok2\.has\(r\.member\) && r\.e\.items\.length\)\]/.test(dlg) && !/lst\('out'\)\.filter\(r => ok2/.test(dlg), 'a person can include a checked “Needs a person” member – never an excluded one');
   ok(/personOk: \{ by: me\(\), at: new Date\(\)\.toISOString\(\), reasons: r\.e\.person \}/.test(dlg), 'who included a checked member, when and over which reasons is kept on the case');
-  ok(/eq\('run_id', run\.id\)/.test(dlg) && /dlvOfferDialog\(res\.C, done, mine\)/.test(dlg) && !/portalCall\(\{ action: 'dlv_offer'/.test(dlg), 'after the cases are made the offer dialog opens for them – nothing is sent from the check itself');
+  ok(/eq\('run_id', run\.id\)/.test(dlg) && /dlvOfferDialog\(res\.C, done, list\)/.test(dlg) && !/portalCall\(\{ action: 'dlv_offer'/.test(dlg), 'after the cases are made the offer dialog opens for them – nothing is sent from the check itself');
   ok(/Check ' \+ dmyMonth\(cur\) \+ ' instead'/.test(dlg), 'a check of a later month with nothing due offers the current month');
   const ms = fs.readFileSync(path.join(root, 'supabase/migrations/20261220120000_delivery_days_area_speed.sql'), 'utf8');
   ok(/'\\m\(is_member\|is_psp_mgr\)\\\(\\\)', '\(select public\.\\1\(\)\)'/.test(ms) && /q !~\* 'select'/.test(ms) && /alter policy %I on public\.%I/.test(ms) && !/drop policy/i.test(ms), 'the rules are rewritten to check once per query – same functions, nothing dropped');
@@ -2549,5 +2549,49 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const P = await import(new URL('../tools/portal-bridge/icare-parse.mjs', import.meta.url));
   const R = P.parseSnapshotRows([["Chronic <input type='hidden' value='Medication' name='subcateg_desc'>", 'Test Pharmacy - Test Area', 'I10', 'TESTA1-TEST', '1', '1', 'approved/ Submitted', 'Approved', 'Dr', '2026-12-10 10:00:00.0', '1', '1', '', '']]);
   ok(P.snapshotMeds(R)[0].prov === 'Test Pharmacy - Test Area', 'the pharmacy branch is kept with each approved medicine');
+}
+// ---- 19 Dec 2026: delivery feedback 2 – send to the ticked members, VIP / net filters, areas, the help line, bilingual pharmacy portal ----
+{
+  const F = load(app, ['chrFilter', 'chrFilterLabel', 'CHR_SEL', 'DLV_OFFER_STAGES', 'dlvExistOfferable', 'dlvAreasInput', 'DLV_AREAS_DEFAULT', 'dlvAreaEn', 'DLV_AREA_STAGES', 'dlvAreaCounts']);
+  ok(JSON.stringify(F.chrFilter({ netMin: '2,000', staff: ' A-12, 345\n678 ' })) === '{"netMin":"2000","staff":"A-12,345,678"}' && JSON.stringify(F.chrFilter({ netMin: 'x', staff: ' ' })) === '{}', 'net from and staff codes go to the server cleaned');
+  ok(F.chrFilterLabel({ netMin: '3000', staff: 'A,B,C,D' }) === 'net ≥ 3,000 EGP / month › staff code A, B, C +1', 'the run label names the net and the staff codes');
+  ok(F.dlvExistOfferable([{ stage: 'prepared' }, { stage: 'offered' }, { stage: 'at_provider' }, { stage: 'agreed' }]).length === 2, 'a ticked member who already has a case: only an open case gets the offer');
+  ok(F.dlvAreasInput(' A | a \n\nB<x>\nA | a\n') .join('/') === 'A | a/B x', 'the Admin area list is cleaned and has no duplicates');
+  ok(F.dlvAreaEn('المعادي | Maadi') === 'Maadi' && F.dlvAreaEn('Somewhere') === 'Somewhere', 'the board shows the English area name');
+  const R = F.dlvAreaCounts([{ stage: 'agreed', area: 'X', slot_date: '2026-12-22' }, { stage: 'ready', area: 'X', slot_date: '2026-12-23' }, { stage: 'cancelled', area: 'X', slot_date: '2026-12-22' }, { stage: 'details_confirmed', area: 'Y', slot_date: '2026-12-22' }, { stage: 'agreed', area: 'Y', slot_date: '2027-02-01' }], ['2026-12-22', '2026-12-23']);
+  ok(R.length === 2 && R[0].area === 'X' && R[0].n === 2 && R[1].n === 1, 'orders by area and day: open stages in the days shown only');
+  const dlg = app.slice(app.indexOf('function dlvCycleDialog('), app.indexOf('function dlvCheckRows('));
+  ok(/res\.exist = \[\]/.test(dlg) && /\.eq\('cycle', C \+ '-01'\)\.in\('member', hc/.test(dlg) && /if \(!go\.length\) \{ closeDialog\(\); return dlvOfferDialog\(res\.C, done, ex\); \}/.test(dlg), 'ticked members already in the cycle get the offer on their own case – never a second case');
+  const one = app.slice(app.indexOf('function dlvNotSent('), app.indexOf('function dlvOfferButtons('));
+  ok(/wa_test_add/.test(one) && /ME\.role === 'admin'/.test(one) && /confirm\(/.test(one), 'not a test number: an Admin can add it and send, after a question');
+  const btn = app.slice(app.indexOf('function dlvOfferButtons('), app.indexOf('function dlvOfferButtons(') + 3000);
+  ok(!/openDialog\('Offer not sent'[^\n]*reopen\(\)/.test(btn) && /dlvNotSent\(c, /.test(btn), 'the reason a case was not sent stays on screen (the case window no longer covers it)');
+  const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const w = srvP.slice(srvP.indexOf("case 'wa_test_add':"), srvP.indexOf("case 'wa_config':"));
+  ok(/isAdmin\(who\)/.test(w) && /next\.length > 5/.test(w) && /await log\(/.test(w) && /WA_APP_ONLY = new Set\(\['wa_status', 'wa_config', 'wa_test_add'/.test(srvP), 'adding a test number: Admin only, at most 5, logged, never with the bridge token');
+  ok(/للاستفسار: واتساب فريق الأدوية المزمنة \$\{DLV_HELP_WA\} أو \$\{DLV_HELP_MAIL\}/.test(srvP) && /member areas: /.test(srvP), 'the offer message ends with the help line; the health report names the area list');
+  const mem = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const MN = ['DEFAULT_WINDOWS', 'DEFAULT_AREAS', 'HELP', 'areasOf', 'normPhone', 'MAP_RE', 'clean', 'SELF_REASONS', 'checkAnswer'];
+  const M = load(stripTypeScriptTypes(MN.map((n) => grab(mem, n)).join('\n')), MN);
+  ok(JSON.stringify(M.DEFAULT_AREAS) === JSON.stringify(F.DLV_AREAS_DEFAULT) && M.HELP.wa === '01011990539' && M.HELP.mail === 'Chronic@sarwa.life', 'the app and the member page have the same area list and help line');
+  ok(M.areasOf({}).length === M.DEFAULT_AREAS.length && M.areasOf({ areas: ['A | a', '  ', 'B'] }).join('/') === 'A | a/B', 'the Admin list replaces the default one');
+  const C = { items: [{ medicine: 'TESTMED' }] }, good = { choice: 'delivery', items: [0], slot_date: '2026-12-22', slot_window: 'W', destination: 'home', address: 'Test street 12, flat 3' };
+  ok(!M.checkAnswer(good, C, ['2026-12-22'], ['W'], M.DEFAULT_AREAS).ok && M.checkAnswer({ ...good, area: M.DEFAULT_AREAS[0] }, C, ['2026-12-22'], ['W'], M.DEFAULT_AREAS).value.area === M.DEFAULT_AREAS[0]
+    && M.checkAnswer({ ...good, area: 'Test town' }, C, ['2026-12-22'], ['W'], M.DEFAULT_AREAS).ok && M.checkAnswer(good, C, ['2026-12-22'], ['W']).ok, 'the area is needed (a listed one or a written one); older callers without a list still work');
+  const page = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
+  ok(/id: 'areaSel'/.test(page) && /'منطقة تانية…'/.test(page) && /اختار المنطقة/.test(page) && /wa\.me\/2/.test(page), 'the member page: an area list with “another area”, and a tap-to-WhatsApp help line');
+  const pv = fs.readFileSync(path.join(root, 'provider.html'), 'utf8'), pvs = pv.slice(pv.indexOf('<script>') + 8, pv.lastIndexOf('</script>'));
+  const PV = new Function('localStorage', 'document', 'window', pvs.slice(0, pvs.indexOf('const $ = s =>')) + '\nreturn { L, SRV_EN, ST, NEXT, FAIL, S };')({ getItem: () => '{}' }, {}, {});
+  const kAr = Object.keys(PV.L.ar).sort().join(), kEn = Object.keys(PV.L.en).sort().join();
+  ok(kAr === kEn && Object.values(PV.ST).every((x) => x[0] && x[1]) && Object.values(PV.NEXT).flat().every((x) => x[1] && x[2]) && PV.FAIL.every((x) => x[0] && x[1]), 'the pharmacy portal has every word in Arabic and English');
+  const prov = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  const srvAr = [...prov.matchAll(/(?:error|fail)\(?[:(]\s*'([^']*[\u0600-\u06FF][^']*)'/g)].map((m) => m[1]).filter((x) => !/\$\{/.test(x));
+  ok(srvAr.length > 5 && srvAr.every((m) => PV.SRV_EN[m]), 'every Arabic message of the pharmacy server has its English text in the portal');
+  ok(/area: c\.area \|\| '',\n  \};/.test(prov.replace(/\r\n/g, '\n')), 'the pharmacy sees the area (district only) from the start; the address still only from “Ready”');
+  const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261221090000_delivery_vip_net_area.sql'), 'utf8');
+  ok(/add column if not exists staff_code text, add column if not exists net numeric/.test(mg) && /f->>'netMin'/.test(mg) && /f->>'staff'/.test(mg) && /'net', \(select round\(sum/.test(mg) && (mg.match(/^\$\$;$/gm) || []).length === 2, 'the server filters by net and staff code and shows both');
+  const sy = fs.readFileSync(path.join(root, 'tools/mail-bridge/Sync-ChronicHistory.ps1'), 'utf8');
+  ok(/\$sig = 'h2\|'/.test(sy) && /'Staff Code'/.test(sy) && /'Total Price'/.test(sy) && /'Copayment'/.test(sy) && /staff_code = /.test(sy) && /net = \$v\.net/.test(sy), 'the GlobeMed sync sends the Staff Code and the net with every line (once more, at night)');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

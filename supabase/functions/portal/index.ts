@@ -1027,7 +1027,10 @@ async function pspHealthLine(now: number) {
 // only" is on (the default); never twice while one waits. "Link only" makes a new link for the agent to send by hand (nothing queued).
 const DLV_PAGE = 'https://mohamedmedhat18.github.io/sarwa-chronic/m.html';
 const DLV_LOGO = 'https://mohamedmedhat18.github.io/sarwa-chronic/brand/sarwa-life-logo.png';
-const DLV_TEAM_WA = '01008033327';
+// (19 Dec 2026) the contact line members see (the page, the PDF, the message): the chronic team's WhatsApp and the chronic mailbox.
+// Offers are still SENT from the team number (01008033327); only the number members are asked to contact changes.
+const DLV_HELP_WA = '01011990539';
+const DLV_HELP_MAIL = 'Chronic@sarwa.life';
 const DLV_MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const dlvMonthAr = (cycle: string) => DLV_MONTHS_AR[+String(cycle).slice(5, 7) - 1] + ' ' + String(cycle).slice(0, 4);
 const dlvDmy = (iso: unknown) => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : '';
@@ -1158,7 +1161,7 @@ function dlvOfferText(c: any, link: string, free: boolean) {
     `علاجك الشهري ${dlvPeriodAr(c)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
     `علشان نريّحك من مشوار الصيدلية: نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في اليوم والمعاد اللي يناسبك 🚚`,
     ...soon.slice(0, 3).map((i: any) => `⚠️ موافقة ${String(i.medicine).slice(0, 60)} بتنتهي يوم ${dlvDmy(i.cov_end)} – هنساعدك تجدّدها علشان علاجك مايقفش.`),
-    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: يا نوصّلهولك، يا تصرفه بنفسك من الصيدلية زي كل شهر – والقرار في الآخر قرارك.'].join('\n');
+    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: يا نوصّلهولك، يا تصرفه بنفسك من الصيدلية زي كل شهر – والقرار في الآخر قرارك.', '', `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`].join('\n');
 }
 const dlvEsc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[ch]);
 // the branded PDF (pure; tested): A4, Arabic, the logo, this month's items – made into a PDF by the Chronic PC's Chrome
@@ -1182,7 +1185,7 @@ td.n,td.c{text-align:center} .ok{color:#2f8a4f;font-weight:600} .w{color:#b4690e
 <table><thead><tr><th style="width:36px">#</th><th>الصنف</th><th>الكمية الشهرية</th><th>الموافقة حتى</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="how"><div><b>١</b>اختار الأصناف</div><div><b>٢</b>اختار اليوم والمعاد</div><div><b>٣</b>حدد المكان</div><div><b>٤</b>استلم علاجك وادّي المندوب الكود</div></div>
 <div class="cta"><span>اختار التوصيل والمعاد من الرابط اللي في رسالة الواتساب أو من الزرار ده.<br>والقرار قرارك – تقدر تصرفه بنفسك زي كل شهر.</span><a href="${dlvEsc(d.link || DLV_PAGE)}">اضغط هنا للاختيار</a></div>
-<div class="foot"><span>واتساب فريق الأدوية المزمنة: <span dir="ltr">${DLV_TEAM_WA}</span></span><span>${CO_AR_SRV}</span></div>
+<div class="foot"><span>للمساعدة: واتساب فريق الأدوية المزمنة <span dir="ltr">${DLV_HELP_WA}</span> · <span dir="ltr">${DLV_HELP_MAIL}</span></span><span>${CO_AR_SRV}</span></div>
 </body></html>`;
 }
 function dlvToken() { const b = new Uint8Array(32); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -1311,7 +1314,7 @@ async function dlvOfferHealth(now: number) {
   const { data: ans } = await db.from('dlv_case').select('decision').eq('answer_via', 'page').gte('answer_at', since);
   const A = (ans || []) as any[];
   const { count: quiet } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'offered').lt('offer_at', new Date(now - 2 * DAY).toISOString());
-  return `<p>Member offers: <b>${cfg.on === true ? 'on' : 'off'}</b>${cfg.testOnly !== false ? ' (test numbers only)' : ' (<b>real members</b>)'} · in 24 h: ${cnt(['sent'])} sent · ${cnt(['queued', 'sending'])} waiting`
+  return `<p>Member offers: <b>${cfg.on === true ? 'on' : 'off'}</b>${cfg.testOnly !== false ? ' (test numbers only)' : ' (<b>real members</b>)'} · member areas: ${Array.isArray((cfg as any).areas) && (cfg as any).areas.length ? (cfg as any).areas.length + ' (Admin list)' : 'the default list'} · in 24 h: ${cnt(['sent'])} sent · ${cnt(['queued', 'sending'])} waiting`
     + `${cnt(['failed', 'cancelled']) ? ` · <b>${cnt(['failed', 'cancelled'])} not sent</b>` : ''} · ${opened || 0} link(s) opened · ${A.filter((a) => a.decision === 'agreed').length} chose delivery · `
     + `${A.filter((a) => a.decision === 'not_needed').length} collect it themselves${quiet ? ` · <b>${quiet} offered more than 2 days ago with no answer</b>` : ''}</p>`
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
@@ -1706,6 +1709,21 @@ async function waAction(who: any, body: any, isTok: boolean) {
           logoOn: cfg.logoOn !== false, footer: String(cfg.footer ?? WA_FOOTER), footerDefault: WA_FOOTER, memberOff: cfg.memberOff || [] },
         joins: isAdmin(who) ? (((await getState('wa_joins')).list || []) as any[]).slice(-20).map((x) => ({ provider: x.provider, state: x.state, at: x.at, by: x.by, group: x.group || '', error: x.error || '' })) : [],
         options: WA_PSTATUS, qr: showQr ? qr.qr : '', recent: q || [], mine, sentHour: await waSentLastHours(1) };
+    }
+    // (19 Dec 2026) "Add as test number" from a delivery case (Admin): the case's own mobile joins the WhatsApp test numbers
+    // (at most 5), so a test offer can be sent without typing the number. The number is never sent to the page; logged.
+    case 'wa_test_add': {
+      if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
+      const ids = [...new Set((Array.isArray(body.case_ids) ? body.case_ids : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0))].slice(0, 5) as number[];
+      if (!ids.length) return { error: 'No case chosen', status: 400 };
+      const { data: cs } = await db.from('dlv_case').select('id,mobile').in('id', ids);
+      const add = [...new Set(((cs || []) as any[]).map((c) => waLocal(c.mobile)).filter((x: string) => /^01[0125]\d{8}$/.test(x)))] as string[];
+      if (!add.length) return { error: 'These cases have no valid mobile', status: 400 };
+      const have = ((cfg.testNumbers || []) as string[]).map(String), next = [...new Set([...have, ...add])];
+      if (next.length > 5) return { error: 'Only 5 test numbers are allowed (' + have.length + ' set now) – remove one in Admin › WhatsApp & SMS first', status: 400 };
+      await setState('wa_config', { ...cfg, testNumbers: next, setBy: actor, setAt: nowIso() });
+      await log({ direction: 'system', action: 'wa_config', ok: true, actor, detail: { testAdded: next.length - have.length, testNumbers: next.length, fromCases: ids } });
+      return { ok: true, added: next.length - have.length, total: next.length };
     }
     case 'wa_config': {
       if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
@@ -2696,7 +2714,7 @@ const isAdmin = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true
 const isSupervisor = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true : w.role === 'admin' || w.role === 'supervisor');
 // what the bridge programs on the PCs call with the token (bridge.mjs / portal-agent.js, icare-bridge.mjs, wa-bridge.mjs);
 // everything else (settings, reports, the app's sending, a new token) needs a signed-in person
-const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel']);
+const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_test_add', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel']);
 const tokenMay = (a: string) => a.startsWith('bridge_') || a.startsWith('icare_') || (a.startsWith('wa_') && !WA_APP_ONLY.has(a));
 
 async function statusOf(c: Cfg) {

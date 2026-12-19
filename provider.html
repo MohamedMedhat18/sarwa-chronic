@@ -5,74 +5,169 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1d5c4f">
 <title>بوابة الصيدليات – ثروة لايف للتأمين</title>
 <link rel="icon" href="icon-192.png">
 <!-- Chronic Delivery, phase 2 (12 Dec 2026): the pharmacy portal. A separate page and login: a pharmacy signs in with its mobile
      number and its password (since 13 Dec 2026; the first password is a temporary one from the Sarwa Life team and must be changed)
      and sees only its own cases – the server function `provider` checks every call.
-     No team code, no database login, no member data in the address bar. Nothing here sends a message to anyone. -->
+     No team code, no database login, no member data in the address bar. Nothing here sends a message to anyone.
+     19 Dec 2026: a new professional design in Arabic and English (a switch at the top, kept on this device), a summary of the open
+     orders by AREA and delivery day (the area the member picked – a district only, never the address before "Ready"), search,
+     an area filter and the cases grouped by delivery day. The server and its checks are unchanged. -->
 <style>
-:root{--bg:#f4f6f5;--card:#fff;--text:#14211d;--muted:#5d6b66;--line:#dfe5e2;--pri:#0f6e56;--pri2:#e1f5ee;--bad:#a32d2d;--bad2:#fcebeb;--warn:#854f0b;--warn2:#faeeda;--ok:#3b6d11;--ok2:#eaf3de}
-@media (prefers-color-scheme:dark){:root{--bg:#111614;--card:#1a211e;--text:#e8efec;--muted:#9aa8a2;--line:#2c3632;--pri:#5dcaa5;--pri2:#0c3329;--bad:#f09595;--bad2:#3b1717;--warn:#fac775;--warn2:#3a2a10;--ok:#97c459;--ok2:#1f2d10}}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
-main{max-width:560px;margin:0 auto;padding:12px 12px 90px}
-h1{font-size:18px;margin:0}h2{font-size:16px;margin:0 0 8px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 10px}
+:root{--bg:#f2f5f4;--card:#fff;--text:#15231f;--muted:#5f6d68;--line:#e0e7e4;--pri:#1d5c4f;--pri-d:#154338;--pri2:#e5f2ed;--gold:#c9a24b;
+  --bad:#a32d2d;--bad2:#fcebeb;--warn:#8a5a10;--warn2:#fbf0dc;--ok:#2f7a45;--ok2:#e7f4ea;--info:#185fa5;--info2:#e6f1fb;--shadow:0 1px 2px rgba(16,40,33,.05),0 6px 18px rgba(16,40,33,.06)}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1513;--card:#182120;--text:#e7eeeb;--muted:#9caba5;--line:#2a3532;--pri:#5dcaa5;--pri-d:#3fa585;--pri2:#123a30;
+  --bad:#f09595;--bad2:#3b1717;--warn:#f2c46e;--warn2:#3a2a10;--ok:#97c459;--ok2:#1d2a12;--info:#85b7eb;--info2:#0c2a45;--shadow:none}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 "Segoe UI",system-ui,-apple-system,Tahoma,"Noto Sans Arabic",sans-serif}
+.top{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top::after{content:"";display:block;height:3px;background:linear-gradient(90deg,var(--gold),#e3c77f,var(--gold))}
+.top>div{max-width:1080px;margin:0 auto;display:flex;align-items:center;gap:10px;padding:10px 16px}
+.top img{height:38px;width:auto;border-radius:8px;background:#fff}
+.brand b{display:block;color:var(--pri);font-size:15px;line-height:1.25}.brand span{font-size:12px;color:var(--muted)}
+main{max-width:1080px;margin:0 auto;padding:14px 16px 96px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;box-shadow:var(--shadow)}
 .muted{color:var(--muted);font-size:13px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
-label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
-input,textarea,select{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
-input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--pri)}
-button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:11px 14px;min-height:46px}
-button.pri{background:var(--pri);border-color:var(--pri);color:#fff}button.bad{color:var(--bad);border-color:var(--bad)}button.wide{width:100%;margin-top:8px}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px;font-weight:600}
+input,textarea,select{width:100%;font:inherit;padding:11px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
+input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--pri);flex:0 0 auto}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--text);padding:9px 14px;min-height:42px}
+button:hover{border-color:#b9c9c3}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}button.pri:hover{background:var(--pri-d)}
+button.bad{color:var(--bad);border-color:var(--bad)}button.wide{width:100%;margin-top:8px}button.ghost{border-color:transparent;background:transparent}
+button.sm{min-height:34px;padding:5px 10px;font-size:13px}
 button:disabled{opacity:.55;cursor:default}
-.tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px;scrollbar-width:none}.tabs button{min-height:38px;padding:6px 12px;border-radius:999px;white-space:nowrap;font-size:14px}
-.tabs button.on{background:var(--pri2);border-color:var(--pri);color:var(--pri)}
-.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:var(--pri2);color:var(--pri)}
-.pill.bad{background:var(--bad2);color:var(--bad)}.pill.warn{background:var(--warn2);color:var(--warn)}.pill.ok{background:var(--ok2);color:var(--ok)}
+.lang{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;overflow:hidden}.lang button{border:0;border-radius:0;min-height:32px;padding:4px 12px;font-size:13px}
+.lang button.on{background:var(--pri);color:#fff}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:0 0 12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow);cursor:pointer;text-align:start}
+.kpi b{display:block;font-size:24px;font-weight:700;line-height:1.2}.kpi span{font-size:12px;color:var(--muted)}
+.kpi.on{border-color:var(--pri);outline:1px solid var(--pri)}.kpi.bad b{color:var(--bad)}.kpi.warn b{color:var(--warn)}.kpi.ok b{color:var(--ok)}
+.tabs{display:flex;gap:4px;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px;margin:0 0 12px;scrollbar-width:none}
+.tabs button{border:0;min-height:36px;padding:6px 12px;border-radius:8px;white-space:nowrap;font-size:14px;background:transparent}
+.tabs button.on{background:var(--pri2);color:var(--pri);font-weight:600}
+.tabs .n{display:inline-block;min-width:20px;padding:0 6px;margin-inline-start:6px;border-radius:999px;background:var(--bg);font-size:12px;text-align:center}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}.tools input,.tools select{flex:1;min-width:160px;padding:9px 12px}
+.day{display:flex;align-items:center;gap:8px;margin:14px 0 6px;color:var(--muted);font-size:13px;font-weight:600}
+.day::after{content:"";flex:1;height:1px;background:var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px}
+.case{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow);cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.case:hover{border-color:#b9c9c3}.case.sel{border-color:var(--pri);outline:1px solid var(--pri)}.case.late{border-inline-start:4px solid var(--bad)}
+.case .nm{font-weight:600}.case ul{margin:0;padding-inline-start:18px;font-size:14px}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--pri2);color:var(--pri);white-space:nowrap}
+.pill.bad{background:var(--bad2);color:var(--bad)}.pill.warn{background:var(--warn2);color:var(--warn)}.pill.ok{background:var(--ok2);color:var(--ok)}.pill.info{background:var(--info2);color:var(--info)}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;background:var(--bg);color:var(--muted)}
 .box{border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--bg)}.box.bad{background:var(--bad2)}.box.warn{background:var(--warn2)}
-.items{margin:6px 0 0;padding:0 18px 0 0}.ltr{direction:ltr;unicode-bidi:embed}
-.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
-.bar>div{max-width:560px;margin:0 auto;display:flex;gap:8px;align-items:center}
-.toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:9}
+.ltr{direction:ltr;unicode-bidi:isolate}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:start}th{color:var(--muted);font-weight:600;font-size:12px;background:var(--bg)}
+td.n,th.n{text-align:center;font-variant-numeric:tabular-nums}tr.tot td{font-weight:700}
+.heat{display:inline-block;min-width:28px;padding:2px 6px;border-radius:6px;background:var(--pri2);color:var(--pri);font-weight:600}
+.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -6px 18px rgba(16,40,33,.08)}
+.bar>div{max-width:1080px;margin:0 auto;display:flex;gap:8px;align-items:center}
+.toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:9}
 .toast.show{opacity:1}
-dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 20px));background:var(--card);color:var(--text)}dialog::backdrop{background:rgba(0,0,0,.45)}
-.dh{display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}.db{padding:12px 14px;max-height:70vh;overflow:auto}
-.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kpi{background:var(--bg);border-radius:12px;padding:10px}.kpi b{display:block;font-size:20px;font-weight:600}
-.code{letter-spacing:8px;text-align:center;font-size:22px;direction:ltr}
+dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 20px));background:var(--card);color:var(--text);box-shadow:0 20px 60px rgba(0,0,0,.25)}dialog::backdrop{background:rgba(10,25,20,.5)}
+.dh{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line)}.db{padding:14px 16px;max-height:72vh;overflow:auto}
+.kv{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dashed var(--line);padding:7px 0;font-size:14px}.kv span:first-child{color:var(--muted)}.kv span:last-child{text-align:end}
+.login{max-width:420px;margin:40px auto 0}
+.login .logo{display:flex;align-items:center;gap:12px;margin:0 0 14px}.login .logo img{height:54px;border-radius:10px;background:#fff}
+@media (max-width:640px){.grid{grid-template-columns:1fr}.brand span{display:none}}
 </style>
 </head>
 <body>
-<main id="app"><p class="muted">جار التحميل…</p></main>
+<div class="top"><div><img src="brand/sarwa-life-logo.png" alt="Sarwa Life"><div class="brand sp"><b id="tTitle">بوابة الصيدليات</b><span id="tSub">ثروة لايف للتأمين</span></div><div id="tActs" class="row"></div></div></div>
+<main id="app"><p class="muted">…</p></main>
 <dialog id="dlg"></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 'use strict';
 const SUPA = { url: 'https://dqjkmhorcusaynbmjcxx.supabase.co', anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRxamttaG9yY3VzYXluYm1qY3h4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2ODIyOTMsImV4cCI6MjExMDI1ODI5M30.HpHZlQAGS66Je1CMJpe9vj_yJ9OQLjVFLg3na7GzWto' };
+const API = window.PROVIDER_API || (SUPA.url + '/functions/v1/provider');
 const KEY = 'sarwa-pharmacy-portal';
-const ST = {   // stage → [label, tone]
-  at_provider: ['جديد', ''], received: ['تم الاستلام', ''], preparing: ['جاري التحضير', ''], item_missing: ['صنف ناقص', 'bad'], ready: ['جاهز', 'ok'],
-  dispensed: ['تم الصرف', 'ok'], out_for_delivery: ['خرج للتوصيل', 'warn'], delivery_failed: ['تعذر التسليم', 'bad'], delivered: ['تم التسليم', 'ok'],
-  rated: ['تم التسليم', 'ok'], closed: ['مغلقة', ''], cancelled: ['ألغيت', 'bad'] };
-// the buttons for each stage (the server checks every move again)
+// ---- the two languages (19 Dec 2026) ----
+const L = {
+  ar: { portal: 'بوابة الصيدليات', company: 'ثروة لايف للتأمين', sub: 'صرف وتوصيل الأدوية المزمنة', loading: 'جار التحميل…', refresh: 'تحديث', password: 'كلمة السر', logout: 'خروج',
+    user: 'اسم المستخدم (رقم موبايل الصيدلية)', pw: 'كلمة السر', signin: 'دخول', forgot: 'أول دخول أو نسيت كلمة السر', show: 'إظهار', hide: 'إخفاء',
+    needPhone: 'اكتب رقم الموبايل أولاً، ثم اضغط "أول دخول أو نسيت كلمة السر".', needBoth: 'اكتب رقم الموبايل وكلمة السر',
+    loginHelp: 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة أو إذا نسيت كلمة السر: اكتب رقمك واضغط "أول دخول أو نسيت كلمة السر" لتصلك كلمة سر مؤقتة على واتساب، ثم تختار كلمة سر خاصة بك.',
+    newPw: 'كلمة السر الجديدة', newPwHint: 'كلمة السر الجديدة (٨ أحرف على الأقل)', curPw: 'كلمة السر الحالية', again: 'اكتبها مرة أخرى', confirmPw: 'تأكيد كلمة السر الجديدة', savePw: 'حفظ كلمة السر',
+    pwShort: 'كلمة السر ٨ أحرف على الأقل', pwDiff: 'كلمتا السر غير متطابقتين', pwSaved: 'تم حفظ كلمة السر الجديدة', changePw: 'تغيير كلمة السر', choosePw: 'اختر كلمة سر جديدة',
+    choosePwHint: 'كلمة السر التي وصلتك من فريق ثروة لايف مؤقتة. اختر كلمة سر خاصة بك لا يعرفها غيرك.',
+    t_new: 'جديد', t_prep: 'تحضير', t_missing: 'ناقص', t_ready: 'جاهز', t_way: 'توصيل', t_done: 'تم', t_areas: 'المناطق', t_stats: 'أدائي',
+    k_new: 'طلبات جديدة', k_prep: 'قيد التحضير', k_ready: 'جاهز للصرف', k_way: 'في التوصيل', k_late: 'متأخر', k_today: 'توصيل اليوم',
+    b_received: 'استلمنا المحدد', b_ready: 'جاهز للمحدد', b_dispensed: 'تم صرف المحدد', selected: 'محدد', cancel: 'إلغاء', selectAll: 'تحديد الكل',
+    search: 'بحث بالاسم أو الصنف…', allAreas: 'كل المناطق', noArea: 'بدون منطقة', none: 'لا توجد حالات هنا الآن.', noMatch: 'لا توجد حالات تطابق البحث.',
+    delivery: 'التوصيل', late: 'متأخر', approval: 'موافقة', since: 'منذ', items: 'الأصناف', day: 'يوم التوصيل', window: 'الموعد', place: 'المكان', home: 'المنزل', work: 'العمل', other: 'مكان آخر',
+    address: 'العنوان', area: 'المنطقة', receiver: 'المستلم', memberPhone: 'تليفون العضو', receiverPhone: 'تليفون المستلم', openMap: 'فتح الخريطة',
+    addrLater: 'العنوان والتليفون يظهران عند "جاهز".', missingT: 'الصنف الناقص', alts: 'البدائل', availFrom: 'متاح من', memberChoice: 'قرار العضو',
+    missingNote: 'فريق ثروة لايف يتواصل مع العضو ويأخذ الموافقة الطبية على البديل.', failWhy: 'سبب تعذر التسليم', saved: 'تم الحفظ',
+    missingForm: 'صنف ناقص', altPh: 'البدائل المتاحة (اختياري)', availPh: 'متاح من تاريخ (اختياري)', pickMissing: 'اختر الصنف الناقص', sendTeam: 'إرسال لفريق ثروة لايف',
+    failForm: 'تعذر التسليم', reason: 'السبب', pickReason: 'اختر السبب', details: 'تفاصيل (اختياري)', save: 'حفظ', close: 'إغلاق',
+    done: 'تم', notDone: 'لم يتم', noDate: 'بدون موعد', today: 'اليوم', tomorrow: 'غداً',
+    areasTitle: 'الطلبات المفتوحة حسب المنطقة ويوم التوصيل', areasHint: 'المنطقة التي اختارها العضو (الحي فقط). تساعدك على تنظيم خط سير المندوب.', total: 'الإجمالي', orders: 'طلب',
+    st_month: 'هذا الشهر', st_all: 'الشهر الماضي وهذا الشهر', st_cases: 'الحالات', st_delivered: 'تم التسليم', st_prep: 'متوسط التحضير', st_ontime: 'في الموعد', st_missing: 'أصناف ناقصة', st_rating: 'تقييم الأعضاء',
+    hours: ' ساعة', pct: '٪', of5: ' / ٥', sameNumbers: 'نفس الأرقام يراها فريق ثروة لايف.', noConn: 'لا يوجد اتصال – حاول مرة أخرى', err: 'حدث خطأ – حاول مرة أخرى', signAgain: 'سجل الدخول مرة أخرى' },
+  en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
+    user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
+    needPhone: 'Type the mobile number first, then press "First sign-in or forgot password".', needBoth: 'Type the mobile number and the password',
+    loginHelp: 'The username is the pharmacy mobile number registered with Sarwa Life. First time, or forgot the password: type the number and press "First sign-in or forgot password" – a temporary password arrives on WhatsApp, then you choose your own.',
+    newPw: 'New password', newPwHint: 'New password (at least 8 characters)', curPw: 'Current password', again: 'Type it again', confirmPw: 'Confirm the new password', savePw: 'Save the password',
+    pwShort: 'At least 8 characters', pwDiff: 'The two passwords are not the same', pwSaved: 'The new password is saved', changePw: 'Change the password', choosePw: 'Choose a new password',
+    choosePwHint: 'The password from the Sarwa Life team is temporary. Choose your own password that nobody else knows.',
+    t_new: 'New', t_prep: 'Preparing', t_missing: 'Missing', t_ready: 'Ready', t_way: 'Delivery', t_done: 'Done', t_areas: 'Areas', t_stats: 'My performance',
+    k_new: 'New orders', k_prep: 'Preparing', k_ready: 'Ready to dispense', k_way: 'Out for delivery', k_late: 'Late', k_today: 'Deliver today',
+    b_received: 'Mark selected received', b_ready: 'Mark selected ready', b_dispensed: 'Mark selected dispensed', selected: 'Selected', cancel: 'Cancel', selectAll: 'Select all',
+    search: 'Search a name or a medicine…', allAreas: 'All areas', noArea: 'No area', none: 'No cases here now.', noMatch: 'No case matches the search.',
+    delivery: 'Delivery', late: 'late', approval: 'approval', since: 'since', items: 'Items', day: 'Delivery day', window: 'Time', place: 'Place', home: 'Home', work: 'Work', other: 'Other place',
+    address: 'Address', area: 'Area', receiver: 'Receiver', memberPhone: 'Member phone', receiverPhone: 'Receiver phone', openMap: 'Open the map',
+    addrLater: 'The address and phone show at "Ready".', missingT: 'Missing item', alts: 'alternatives', availFrom: 'available from', memberChoice: 'member decision',
+    missingNote: 'The Sarwa Life team contacts the member and gets the medical approval for the alternative.', failWhy: 'Why the delivery failed', saved: 'Saved',
+    missingForm: 'Missing item', altPh: 'Alternatives available (optional)', availPh: 'Available from (optional)', pickMissing: 'Choose the missing item', sendTeam: 'Send to the Sarwa Life team',
+    failForm: 'Delivery failed', reason: 'Reason', pickReason: 'Choose the reason', details: 'Details (optional)', save: 'Save', close: 'Close',
+    done: 'Done', notDone: 'not done', noDate: 'No date', today: 'Today', tomorrow: 'Tomorrow',
+    areasTitle: 'Open orders by area and delivery day', areasHint: 'The area the member chose (the district only). Use it to plan the courier’s route.', total: 'Total', orders: 'orders',
+    st_month: 'This month', st_all: 'Last month and this month', st_cases: 'Cases', st_delivered: 'Delivered', st_prep: 'Average preparation', st_ontime: 'On time', st_missing: 'Missing items', st_rating: 'Member rating',
+    hours: ' h', pct: '%', of5: ' / 5', sameNumbers: 'The Sarwa Life team sees the same figures.', noConn: 'No connection – try again', err: 'Something went wrong – try again', signAgain: 'Sign in again' } };
+// the server answers in Arabic; the same messages in English
+const SRV_EN = { 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
+  'طلبات كثيرة – حاول بعد قليل': 'Too many requests – try again shortly', 'رقم الموبايل أو كلمة السر غير صحيح': 'The mobile number or the password is wrong', 'محاولات كثيرة – حاول بعد قليل': 'Too many attempts – try again shortly',
+  'هذا الرقم لم يعد مسجلاً للصيدلية – تواصل مع فريق ثروة لايف': 'This number is no longer registered for the pharmacy – contact the Sarwa Life team', 'حساب الصيدلية متوقف حالياً – تواصل مع فريق ثروة لايف': 'The pharmacy account is paused – contact the Sarwa Life team',
+  'كلمة السر الحالية غير صحيحة': 'The current password is wrong', 'اختر كلمة سر جديدة أولاً': 'Choose a new password first', 'غير متاح للتحديد المتعدد': 'Not available for several cases at once',
+  'سجل الدخول مرة أخرى': 'Sign in again', 'الحالة غير موجودة': 'Case not found', 'اختر الصنف الناقص': 'Choose the missing item', 'اكتب سبب تعذر التسليم': 'Type why the delivery failed' };
+const FAIL = [['العضو لا يرد', 'The member does not answer'], ['العنوان غير صحيح', 'The address is wrong'], ['العضو غير موجود', 'The member is not there'], ['العضو رفض الاستلام', 'The member refused'], ['سبب آخر', 'Another reason']];
+const ST = {   // stage → [Arabic, English, tone]
+  at_provider: ['جديد', 'New', 'info'], received: ['تم الاستلام', 'Received', ''], preparing: ['جاري التحضير', 'Preparing', ''], item_missing: ['صنف ناقص', 'Item missing', 'bad'], ready: ['جاهز', 'Ready', 'ok'],
+  dispensed: ['تم الصرف', 'Dispensed', 'ok'], out_for_delivery: ['خرج للتوصيل', 'Out for delivery', 'warn'], delivery_failed: ['تعذر التسليم', 'Delivery failed', 'bad'], delivered: ['تم التسليم', 'Delivered', 'ok'],
+  rated: ['تم التسليم', 'Delivered', 'ok'], closed: ['مغلقة', 'Closed', ''], cancelled: ['ألغيت', 'Cancelled', 'bad'] };
+// the buttons for each stage (the server checks every move again): [to, Arabic, English, style]
 const NEXT = {
-  at_provider: [['received', 'استلمنا الطلب', 'pri']],
-  received: [['preparing', 'جاري التحضير'], ['ready', 'جاهز للصرف', 'pri'], ['item_missing', 'صنف ناقص', 'bad']],
-  preparing: [['ready', 'جاهز للصرف', 'pri'], ['item_missing', 'صنف ناقص', 'bad']],
-  item_missing: [['preparing', 'رجوع للتحضير'], ['ready', 'جاهز للصرف', 'pri']],
-  ready: [['dispensed', 'تم الصرف', 'pri']],
-  dispensed: [['out_for_delivery', 'خرج للتوصيل'], ['delivered', 'تم التسليم', 'pri']],
-  out_for_delivery: [['delivered', 'تم التسليم', 'pri'], ['delivery_failed', 'تعذر التسليم', 'bad']],
-  delivery_failed: [['out_for_delivery', 'خرج للتوصيل مرة أخرى', 'pri']] };
+  at_provider: [['received', 'استلمنا الطلب', 'We received the order', 'pri']],
+  received: [['preparing', 'جاري التحضير', 'Preparing'], ['ready', 'جاهز للصرف', 'Ready to dispense', 'pri'], ['item_missing', 'صنف ناقص', 'Item missing', 'bad']],
+  preparing: [['ready', 'جاهز للصرف', 'Ready to dispense', 'pri'], ['item_missing', 'صنف ناقص', 'Item missing', 'bad']],
+  item_missing: [['preparing', 'رجوع للتحضير', 'Back to preparing'], ['ready', 'جاهز للصرف', 'Ready to dispense', 'pri']],
+  ready: [['dispensed', 'تم الصرف', 'Dispensed', 'pri']],
+  dispensed: [['out_for_delivery', 'خرج للتوصيل', 'Out for delivery'], ['delivered', 'تم التسليم', 'Delivered', 'pri']],
+  out_for_delivery: [['delivered', 'تم التسليم', 'Delivered', 'pri'], ['delivery_failed', 'تعذر التسليم', 'Delivery failed', 'bad']],
+  delivery_failed: [['out_for_delivery', 'خرج للتوصيل مرة أخرى', 'Out for delivery again', 'pri']] };
 const DELIVERY = ['out_for_delivery', 'delivered', 'delivery_failed'];
-const TABS = [['new', 'جديد', c => c.stage === 'at_provider', 'received', 'استلمنا المحدد'],
-  ['prep', 'تحضير', c => c.stage === 'received' || c.stage === 'preparing', 'ready', 'جاهز للمحدد'],
-  ['missing', 'ناقص', c => c.stage === 'item_missing'],
-  ['ready', 'جاهز', c => c.stage === 'ready', 'dispensed', 'تم صرف المحدد'],
-  ['way', 'توصيل', c => ['dispensed', 'out_for_delivery', 'delivery_failed'].includes(c.stage), null, null, true],
-  ['done', 'تم', c => ['delivered', 'rated', 'closed', 'cancelled'].includes(c.stage) || (c.stage === 'dispensed' && !S.delivers)],
-  ['stats', 'أدائي', null]];
-const S = { token: '', name: '', delivers: true, cases: [], tab: 'new', sel: new Set(), busy: false, timer: null };
-try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); S.token = o.token || ''; S.name = o.name || ''; S.delivers = o.delivers !== false; } catch { }
+const CLOSED = ['delivered', 'rated', 'closed', 'cancelled'];
+const TABS = [['new', 't_new', c => c.stage === 'at_provider', 'received', 'b_received'],
+  ['prep', 't_prep', c => c.stage === 'received' || c.stage === 'preparing', 'ready', 'b_ready'],
+  ['missing', 't_missing', c => c.stage === 'item_missing'],
+  ['ready', 't_ready', c => c.stage === 'ready', 'dispensed', 'b_dispensed'],
+  ['way', 't_way', c => ['dispensed', 'out_for_delivery', 'delivery_failed'].includes(c.stage), null, null, true],
+  ['done', 't_done', c => CLOSED.includes(c.stage) || (c.stage === 'dispensed' && !S.delivers)],
+  ['areas', 't_areas', null], ['stats', 't_stats', null]];
+const S = { token: '', name: '', delivers: true, lang: 'ar', cases: [], tab: 'new', sel: new Set(), busy: false, timer: null, q: '', area: '' };
+try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); S.token = o.token || ''; S.name = o.name || ''; S.delivers = o.delivers !== false; S.lang = o.lang === 'en' ? 'en' : 'ar'; } catch { }
+const t = k => (L[S.lang] && L[S.lang][k]) || L.ar[k] || k;
+const en = () => S.lang === 'en';
+const srv = m => en() ? (SRV_EN[m] || m) : m;
+// "المعادي | Maadi" → the part for the language; a free-text area as it is
+const areaName = a => { const p = String(a || '').split('|').map(s => s.trim()); return (en() ? p[1] || p[0] : p[0]) || ''; };
 
 const $ = s => document.querySelector(s);
 function el(tag, attrs, ...kids) {
@@ -81,72 +176,87 @@ function el(tag, attrs, ...kids) {
   for (const k of kids.flat(Infinity)) if (k != null && k !== false && k !== '') e.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return e;
 }
-let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 3500); }
+let tt; function toast(m) { const x = $('#toast'); x.textContent = m; x.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => x.classList.remove('show'), 3500); }
 const dm = iso => iso ? String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7) : '';
 const today = () => new Date(Date.now() + 2 * 36e5).toISOString().slice(0, 10);   // Cairo
-function save() { localStorage.setItem(KEY, JSON.stringify({ token: S.token, name: S.name, delivers: S.delivers })); }
+const addDay = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dayName = iso => { if (!iso) return t('noDate'); if (iso === today()) return t('today') + ' · ' + dm(iso); if (iso === addDay(today(), 1)) return t('tomorrow') + ' · ' + dm(iso);
+  return new Date(iso + 'T00:00:00Z').toLocaleDateString(en() ? 'en-GB' : 'ar-EG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); };
+const isLate = c => c.slot_date && c.slot_date < today() && !CLOSED.includes(c.stage);
+function save() { localStorage.setItem(KEY, JSON.stringify({ token: S.token, name: S.name, delivers: S.delivers, lang: S.lang })); }
+function setLang(l) { S.lang = l; save(); applyLang(); if (S.token && !$('#app').dataset.form) draw(); else if (!S.token) login(); }
+function applyLang() {
+  document.documentElement.lang = S.lang; document.documentElement.dir = en() ? 'ltr' : 'rtl';
+  document.title = t('portal') + ' – ' + t('company'); $('#tTitle').textContent = t('portal'); $('#tSub').textContent = t('company') + ' · ' + t('sub');
+  const langSw = el('div', { class: 'lang', role: 'group', 'aria-label': 'Language' }, el('button', { type: 'button', class: S.lang === 'ar' ? 'on' : '', onclick: () => setLang('ar') }, 'عربي'),
+    el('button', { type: 'button', class: S.lang === 'en' ? 'on' : '', onclick: () => setLang('en') }, 'English'));
+  $('#tActs').replaceChildren(langSw, ...(S.token && !$('#app').dataset.form ? [
+    el('button', { type: 'button', class: 'sm', title: t('refresh'), 'aria-label': t('refresh'), onclick: () => load() }, '↻'),
+    el('button', { type: 'button', class: 'sm', onclick: () => changePw(false, '') }, t('password')),
+    el('button', { type: 'button', class: 'sm', onclick: signOut }, t('logout'))] : []));
+}
+async function signOut() { try { await call('logout'); } catch { } S.token = ''; save(); login(); }
 
 async function call(action, body = {}) {
   let r;
-  try { r = await fetch(SUPA.url + '/functions/v1/provider', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA.anon, Authorization: 'Bearer ' + SUPA.anon }, body: JSON.stringify({ action, token: S.token || undefined, ...body }) }); }
-  catch { throw new Error('لا يوجد اتصال – حاول مرة أخرى'); }
+  try { r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA.anon, Authorization: 'Bearer ' + SUPA.anon }, body: JSON.stringify({ action, token: S.token || undefined, ...body }) }); }
+  catch { throw new Error(t('noConn')); }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) { S.token = ''; save(); login(); throw new Error(j.error || 'سجل الدخول مرة أخرى'); }
-  if (r.status === 403 && j.must_change) { changePw(true, ''); throw new Error(j.error); }
-  if (!r.ok || j.error) throw new Error(j.error || 'حدث خطأ – حاول مرة أخرى');
+  if (r.status === 401) { S.token = ''; save(); login(); throw new Error(srv(j.error) || t('signAgain')); }
+  if (r.status === 403 && j.must_change) { changePw(true, ''); throw new Error(srv(j.error)); }
+  if (!r.ok || j.error) throw new Error(srv(j.error) || t('err'));
   return j;
 }
 
 const pwInput = (ph, ac) => el('input', { type: 'password', autocomplete: ac, placeholder: ph, class: 'ltr', maxlength: '72' });
 function pwRow(inp) {   // the password field with a show / hide button
-  const b = el('button', { type: 'button', style: 'min-height:44px;padding:6px 12px', onclick: () => { inp.type = inp.type === 'password' ? 'text' : 'password'; b.textContent = inp.type === 'password' ? 'إظهار' : 'إخفاء'; } }, 'إظهار');
+  const b = el('button', { type: 'button', style: 'min-height:44px;padding:6px 12px', onclick: () => { inp.type = inp.type === 'password' ? 'text' : 'password'; b.textContent = inp.type === 'password' ? t('show') : t('hide'); } }, t('show'));
   inp.style.flex = '1'; return el('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, b);
 }
 function login() {
-  clearInterval(S.timer); S.cases = []; closeDlg();
+  clearInterval(S.timer); S.cases = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
   const phone = el('input', { type: 'tel', inputmode: 'tel', autocomplete: 'username', placeholder: '01xxxxxxxxx', class: 'ltr', name: 'username' });
-  const pw = pwInput('كلمة السر', 'current-password');
+  const pw = pwInput(t('pw'), 'current-password');
   const msg = el('p', { class: 'muted', role: 'alert' });
-  const go = el('button', { type: 'submit', class: 'pri wide' }, 'دخول');
+  const go = el('button', { type: 'submit', class: 'pri wide' }, t('signin'));
   const forgot = el('button', { type: 'button', class: 'wide', onclick: async () => {
-    if (!phone.value.trim()) { msg.textContent = 'اكتب رقم الموبايل أولاً، ثم اضغط "أول دخول أو نسيت كلمة السر".'; phone.focus(); return; }
+    if (!phone.value.trim()) { msg.textContent = t('needPhone'); phone.focus(); return; }
     forgot.disabled = true; msg.textContent = '';
-    try { const r = await call('forgot', { phone: phone.value }); msg.textContent = r.msg; } catch (e) { msg.textContent = e.message; } finally { forgot.disabled = false; }
-  } }, 'أول دخول أو نسيت كلمة السر');
+    try { const r = await call('forgot', { phone: phone.value }); msg.textContent = srv(r.msg); } catch (e) { msg.textContent = e.message; } finally { forgot.disabled = false; }
+  } }, t('forgot'));
   const form = el('form', { onsubmit: async e => {
     e.preventDefault(); msg.textContent = '';
-    if (!phone.value.trim() || !pw.value) { msg.textContent = 'اكتب رقم الموبايل وكلمة السر'; return; }
+    if (!phone.value.trim() || !pw.value) { msg.textContent = t('needBoth'); return; }
     go.disabled = true;
     try {
       const r = await call('login', { phone: phone.value, password: pw.value });
       S.token = r.token; S.name = r.provider.name; S.delivers = r.provider.delivers; save();
       if (r.must_change) changePw(true, pw.value); else home();
     } catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
-  } }, el('label', {}, 'اسم المستخدم (رقم موبايل الصيدلية)'), phone, el('label', {}, 'كلمة السر'), pwRow(pw), go, msg, forgot);
-  $('#app').replaceChildren(el('div', { class: 'card', style: 'margin-top:24px' },
-    el('h1', {}, 'بوابة الصيدليات'), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, 'ثروة لايف للتأمين – صرف وتوصيل الأدوية المزمنة'), form,
-    el('p', { class: 'muted', style: 'margin-top:14px' }, 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة أو إذا نسيت كلمة السر: اكتب رقمك واضغط "أول دخول أو نسيت كلمة السر" لتصلك كلمة سر مؤقتة على واتساب، ثم تختار كلمة سر خاصة بك.')));
+  } }, el('label', {}, t('user')), phone, el('label', {}, t('pw')), pwRow(pw), go, msg, forgot);
+  $('#app').replaceChildren(el('div', { class: 'card login' },
+    el('div', { class: 'logo' }, el('img', { src: 'brand/sarwa-life-logo.png', alt: 'Sarwa Life' }), el('div', {}, el('h1', {}, t('portal')), el('div', { class: 'muted' }, t('company') + ' – ' + t('sub')))), form,
+    el('p', { class: 'muted', style: 'margin-top:14px' }, t('loginHelp'))));
   phone.focus();
 }
-// choose a new password: forced after a temporary one, or from the header ("كلمة السر")
+// choose a new password: forced after a temporary one, or from the header
 function changePw(forced, current) {
-  const old = pwInput('كلمة السر الحالية', 'current-password'), nw = pwInput('كلمة السر الجديدة', 'new-password'), nw2 = pwInput('اكتبها مرة أخرى', 'new-password');
+  const old = pwInput(t('curPw'), 'current-password'), nw = pwInput(t('newPw'), 'new-password'), nw2 = pwInput(t('again'), 'new-password');
   if (current) old.value = current;
   const msg = el('p', { class: 'muted', role: 'alert' });
-  const go = el('button', { type: 'submit', class: 'pri wide' }, 'حفظ كلمة السر');
+  const go = el('button', { type: 'submit', class: 'pri wide' }, t('savePw'));
   const form = el('form', { onsubmit: async e => {
     e.preventDefault(); msg.textContent = '';
-    if (nw.value.length < 8) { msg.textContent = 'كلمة السر ٨ أحرف على الأقل'; return; }
-    if (nw.value !== nw2.value) { msg.textContent = 'كلمتا السر غير متطابقتين'; return; }
+    if (nw.value.length < 8) { msg.textContent = t('pwShort'); return; }
+    if (nw.value !== nw2.value) { msg.textContent = t('pwDiff'); return; }
     go.disabled = true;
-    try { await call('change_password', { old_password: old.value, new_password: nw.value }); toast('تم حفظ كلمة السر الجديدة'); closeDlg(); if (forced) home(); }
+    try { await call('change_password', { old_password: old.value, new_password: nw.value }); toast(t('pwSaved')); closeDlg(); if (forced) home(); }
     catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
-  } }, current ? null : [el('label', {}, 'كلمة السر الحالية'), pwRow(old)], el('label', {}, 'كلمة السر الجديدة (٨ أحرف على الأقل)'), pwRow(nw), el('label', {}, 'تأكيد كلمة السر الجديدة'), pwRow(nw2), go, msg);
-  if (!forced) return dialog('تغيير كلمة السر', form);
-  clearInterval(S.timer); closeDlg();
-  $('#app').replaceChildren(el('div', { class: 'card', style: 'margin-top:24px' },
-    el('h1', {}, 'اختر كلمة سر جديدة'), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, 'كلمة السر التي وصلتك من فريق ثروة لايف مؤقتة. اختر كلمة سر خاصة بك لا يعرفها غيرك.'), form,
-    el('button', { type: 'button', class: 'wide', onclick: async () => { try { await call('logout'); } catch { } S.token = ''; save(); login(); } }, 'خروج')));
+  } }, current ? null : [el('label', {}, t('curPw')), pwRow(old)], el('label', {}, t('newPwHint')), pwRow(nw), el('label', {}, t('confirmPw')), pwRow(nw2), go, msg);
+  if (!forced) return dialog(t('changePw'), form);
+  clearInterval(S.timer); closeDlg(); $('#app').dataset.form = '1'; applyLang();
+  $('#app').replaceChildren(el('div', { class: 'card login' }, el('h1', {}, t('choosePw')), el('p', { class: 'muted', style: 'margin:2px 0 6px' }, t('choosePwHint')), form,
+    el('button', { type: 'button', class: 'wide', onclick: signOut }, t('logout'))));
   (current ? nw : old).focus();
 }
 
@@ -155,100 +265,145 @@ async function load(quiet) {
   catch (e) { if (!quiet) toast(e.message); }
 }
 function home() {
-  draw(); load();
+  delete $('#app').dataset.form; applyLang(); draw(); load();
   clearInterval(S.timer); S.timer = setInterval(() => { if (!document.hidden && !S.busy && !$('#dlg').open) load(true); }, 60000);
 }
+const match = c => (!S.area || (S.area === '-' ? !c.area : c.area === S.area))
+  && (!S.q.trim() || [c.name, c.area, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(S.q.trim().toLowerCase()));
 function draw() {
-  const tabs = TABS.filter(t => t[0] !== 'way' || S.delivers);
-  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'new';
-  const T = tabs.find(t => t[0] === S.tab);
-  const list = T[2] ? S.cases.filter(T[2]) : [];
+  applyLang();
+  const tabs = TABS.filter(x => x[0] !== 'way' || S.delivers);
+  if (!tabs.some(x => x[0] === S.tab)) S.tab = 'new';
+  const T = tabs.find(x => x[0] === S.tab);
+  const list = T[2] ? S.cases.filter(T[2]).filter(match) : [];
   for (const id of [...S.sel]) if (!list.some(c => c.id === id)) S.sel.delete(id);
-  const head = el('div', { class: 'row', style: 'margin:6px 0 10px' }, el('h1', { class: 'sp' }, S.name || 'الصيدلية'),
-    el('button', { type: 'button', 'aria-label': 'تحديث', onclick: () => load() }, '↻'),
-    el('button', { type: 'button', onclick: () => changePw(false, '') }, 'كلمة السر'),
-    el('button', { type: 'button', onclick: async () => { try { await call('logout'); } catch { } S.token = ''; save(); login(); } }, 'خروج'));
-  const tabRow = el('div', { class: 'tabs', role: 'tablist' }, tabs.map(t => {
-    const n = t[2] ? S.cases.filter(t[2]).length : null;
-    return el('button', { type: 'button', role: 'tab', class: t[0] === S.tab ? 'on' : '', 'aria-selected': t[0] === S.tab ? 'true' : 'false', onclick: () => { S.tab = t[0]; S.sel.clear(); draw(); } }, t[1] + (n != null ? ' ' + n : ''));
+  const open = S.cases.filter(c => !CLOSED.includes(c.stage));
+  const kpi = (k, v, tone, tab) => el('button', { type: 'button', class: 'kpi ' + (tone || '') + (tab && tab === S.tab ? ' on' : ''), onclick: tab ? () => { S.tab = tab; S.sel.clear(); draw(); } : null }, el('b', {}, v), el('span', {}, t(k)));
+  const kpis = el('div', { class: 'kpis' }, kpi('k_new', S.cases.filter(c => c.stage === 'at_provider').length, 'info', 'new'),
+    kpi('k_prep', S.cases.filter(c => ['received', 'preparing'].includes(c.stage)).length, '', 'prep'), kpi('k_ready', S.cases.filter(c => c.stage === 'ready').length, 'ok', 'ready'),
+    S.delivers ? kpi('k_way', S.cases.filter(c => ['dispensed', 'out_for_delivery'].includes(c.stage)).length, 'warn', 'way') : null,
+    kpi('k_today', open.filter(c => c.slot_date === today()).length, ''), kpi('k_late', open.filter(isLate).length, open.some(isLate) ? 'bad' : ''));
+  const tabRow = el('div', { class: 'tabs', role: 'tablist' }, tabs.map(x => {
+    const n = x[2] ? S.cases.filter(x[2]).length : null;
+    return el('button', { type: 'button', role: 'tab', class: x[0] === S.tab ? 'on' : '', 'aria-selected': x[0] === S.tab ? 'true' : 'false', onclick: () => { S.tab = x[0]; S.sel.clear(); draw(); } }, t(x[1]), n != null ? el('span', { class: 'n' }, n) : null);
   }));
   const body = el('div');
   if (S.tab === 'stats') drawStats(body);
-  else if (!list.length) body.append(el('div', { class: 'card muted' }, 'لا توجد حالات هنا الآن.'));
-  else list.forEach(c => body.append(card(c, !!T[3])));
-  const bar = T[3] && S.sel.size ? el('div', { class: 'bar' }, el('div', {}, el('span', { class: 'sp' }, 'محدد: ' + S.sel.size),
-    el('button', { type: 'button', onclick: () => { S.sel.clear(); draw(); } }, 'إلغاء'),
-    el('button', { type: 'button', class: 'pri', onclick: () => bulk(T[3]) }, T[4]))) : null;
-  const sc = window.scrollY;
-  $('#app').replaceChildren(head, tabRow, body, bar || '');
-  window.scrollTo(0, sc);
+  else if (S.tab === 'areas') drawAreas(body);
+  else {
+    const areas = [...new Set(S.cases.filter(T[2]).map(c => c.area || ''))].sort((a, b) => areaName(a).localeCompare(areaName(b)));
+    const q = el('input', { type: 'search', value: S.q, placeholder: t('search'), 'aria-label': t('search'), oninput: e => { S.q = e.target.value; drawList(); } });
+    const ar = el('select', { 'aria-label': t('area'), onchange: e => { S.area = e.target.value; draw(); } }, el('option', { value: '' }, t('allAreas')),
+      areas.map(a => el('option', { value: a || '-', selected: S.area === (a || '-') }, a ? areaName(a) : t('noArea'))));
+    const box = el('div');
+    const drawList = () => {
+      const L2 = S.cases.filter(T[2]).filter(match);
+      if (!L2.length) { box.replaceChildren(el('div', { class: 'card muted' }, S.cases.filter(T[2]).length ? t('noMatch') : t('none'))); return; }
+      const byDay = new Map(); for (const c of L2) { const k = c.slot_date || ''; if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(c); }
+      box.replaceChildren(...[...byDay.keys()].sort((a, b) => (a || '9999').localeCompare(b || '9999')).flatMap(k => [
+        el('div', { class: 'day' }, '📅 ' + dayName(k) + ' · ' + byDay.get(k).length,
+          T[3] ? el('button', { type: 'button', class: 'sm ghost', onclick: () => { byDay.get(k).forEach(c => S.sel.add(c.id)); draw(); } }, t('selectAll')) : null),
+        el('div', { class: 'grid' }, byDay.get(k).map(c => card(c, !!T[3])))]));
+    };
+    body.append(el('div', { class: 'tools' }, q, ar), box); drawList();
+  }
+  const bar = T[3] && S.sel.size ? el('div', { class: 'bar' }, el('div', {}, el('span', { class: 'sp' }, t('selected') + ': ' + S.sel.size),
+    el('button', { type: 'button', onclick: () => { S.sel.clear(); draw(); } }, t('cancel')),
+    el('button', { type: 'button', class: 'pri', onclick: () => bulk(T[3]) }, t(T[4])))) : null;
+  const sc = window.scrollY, focus = document.activeElement && document.activeElement.type === 'search';
+  $('#app').replaceChildren(el('div', { class: 'row', style: 'margin:2px 0 12px' }, el('h1', { class: 'sp' }, S.name || t('portal'))), kpis, tabRow, body, ...(bar ? [bar] : []));
+  window.scrollTo(0, sc); if (focus) { const s = $('input[type=search]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
 }
+const stLabel = c => { const s = ST[c.stage] || [c.stage, c.stage, '']; return [en() ? s[1] : s[0], s[2]]; };
+const itemTxt = i => i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '');
 function card(c, selectable) {
-  const [label, tone] = ST[c.stage] || [c.stage, ''];
-  const late = c.slot_date && c.slot_date < today() && !['delivered', 'rated', 'closed', 'cancelled'].includes(c.stage);
-  const cb = selectable ? el('input', { type: 'checkbox', 'aria-label': 'تحديد', checked: S.sel.has(c.id), onclick: e => { e.stopPropagation(); e.target.checked ? S.sel.add(c.id) : S.sel.delete(c.id); draw(); } }) : null;
-  return el('div', { class: 'card', role: 'button', tabindex: '0', onclick: () => details(c), onkeydown: e => { if (e.key === 'Enter') details(c); } },
-    el('div', { class: 'row' }, cb, el('b', {}, c.name || '—'), el('span', { class: 'muted ltr' }, c.phone), el('span', { class: 'sp' }), el('span', { class: 'pill ' + tone }, label)),
-    el('ul', { class: 'items' }, c.items.map(i => el('li', {}, i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '')))),
-    el('div', { class: 'muted', style: 'margin-top:4px' }, 'التوصيل ' + (dm(c.slot_date) || '—') + (c.slot_window ? ' · ' + c.slot_window : '') + (late ? ' · متأخر' : '') + (c.approvals.length ? ' · موافقة ' + c.approvals.join('، ') : '')));
+  const [label, tone] = stLabel(c);
+  const cb = selectable ? el('input', { type: 'checkbox', 'aria-label': t('selected'), checked: S.sel.has(c.id), onclick: e => { e.stopPropagation(); e.target.checked ? S.sel.add(c.id) : S.sel.delete(c.id); draw(); } }) : null;
+  return el('div', { class: 'case' + (S.sel.has(c.id) ? ' sel' : '') + (isLate(c) ? ' late' : ''), role: 'button', tabindex: '0', onclick: () => details(c), onkeydown: e => { if (e.key === 'Enter') details(c); } },
+    el('div', { class: 'row' }, cb, el('span', { class: 'nm' }, c.name || '—'), el('span', { class: 'muted ltr' }, c.phone), el('span', { class: 'sp' }), el('span', { class: 'pill ' + tone }, label)),
+    el('ul', {}, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
+    el('div', { class: 'row' }, c.area ? el('span', { class: 'chip' }, '📍 ' + areaName(c.area)) : null,
+      el('span', { class: 'chip' }, '🕒 ' + (dm(c.slot_date) || '—') + (c.slot_window ? ' · ' + c.slot_window : '')), isLate(c) ? el('span', { class: 'pill bad' }, t('late')) : null,
+      c.approvals.length ? el('span', { class: 'chip' }, t('approval') + ' ' + c.approvals.join(', ')) : null));
 }
 function closeDlg() { const d = $('#dlg'); if (d.open) d.close(); }
-function dialog(title, ...kids) { const d = $('#dlg'); d.replaceChildren(el('div', { class: 'dh' }, el('b', { class: 'sp' }, title), el('button', { type: 'button', 'aria-label': 'إغلاق', onclick: closeDlg }, '×')), el('div', { class: 'db' }, kids)); if (!d.open) d.showModal(); }
+function dialog(title, ...kids) { const d = $('#dlg'); d.dir = en() ? 'ltr' : 'rtl'; d.replaceChildren(el('div', { class: 'dh' }, el('b', { class: 'sp' }, title), el('button', { type: 'button', class: 'ghost', 'aria-label': t('close'), onclick: closeDlg }, '×')), el('div', { class: 'db' }, kids)); if (!d.open) d.showModal(); }
 function details(c) {
-  const [label, tone] = ST[c.stage] || [c.stage, ''];
-  const kv = (k, v) => v ? el('div', { class: 'row', style: 'justify-content:space-between;border-bottom:1px dashed var(--line);padding:5px 0' }, el('span', { class: 'muted' }, k), el('span', {}, v)) : null;
+  const [label, tone] = stLabel(c);
+  const kv = (k, v) => v ? el('div', { class: 'kv' }, el('span', {}, k), el('span', {}, v)) : null;
   const moves = (NEXT[c.stage] || []).filter(m => S.delivers || !DELIVERY.includes(m[0]));
-  dialog(c.name || 'الحالة',
-    el('div', { class: 'row' }, el('span', { class: 'pill ' + tone }, label), el('span', { class: 'muted' }, 'منذ ' + new Date(c.stage_at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }))),
-    el('ul', { class: 'items' }, c.items.map(i => el('li', {}, i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '')))),
-    kv('الموافقة', c.approvals.join('، ')), kv('يوم التوصيل', dm(c.slot_date)), kv('الموعد', c.slot_window), kv('المكان', c.destination === 'work' ? 'العمل' : c.destination === 'home' ? 'المنزل' : ''),
-    c.address != null ? [kv('العنوان', c.address), kv('المنطقة', c.area), kv('المستلم', c.receiver), kv('تليفون العضو', c.full_phone), kv('تليفون المستلم', c.receiver_phone),
-      c.map_link && /^https?:\/\//.test(c.map_link) ? el('a', { href: c.map_link, target: '_blank', rel: 'noopener noreferrer' }, 'فتح الخريطة') : null]
-      : (S.delivers && !['delivered', 'rated', 'closed', 'cancelled'].includes(c.stage) ? el('p', { class: 'muted' }, 'العنوان والتليفون يظهران عند "جاهز".') : null),
-    c.missing.length ? el('div', { class: 'box bad' }, el('b', {}, 'الصنف الناقص'), c.missing.map(m => el('div', {}, m.medicine + (m.alternatives ? ' – البدائل: ' + m.alternatives : '') + (m.available_from ? ' – متاح من ' + dm(m.available_from) : '') + (m.choice ? ' – قرار العضو: ' + m.choice : ''))),
-      c.stage === 'item_missing' ? el('div', { class: 'muted' }, 'فريق ثروة لايف يتواصل مع العضو ويأخذ الموافقة الطبية على البديل.') : null) : null,
-    c.fail_reason ? el('div', { class: 'box warn' }, 'سبب تعذر التسليم: ' + c.fail_reason) : null,
-    moves.map(([to, text, cls]) => el('button', { type: 'button', class: 'wide ' + (cls || ''), onclick: () => to === 'item_missing' ? missingForm(c) : to === 'delivery_failed' ? failForm(c) : move(c, to) }, text)));
+  const fr = FAIL.find(f => String(c.fail_reason || '').startsWith(f[0]));
+  dialog(c.name || '—',
+    el('div', { class: 'row' }, el('span', { class: 'pill ' + tone }, label), el('span', { class: 'muted' }, t('since') + ' ' + new Date(c.stage_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }))),
+    el('h2', { style: 'margin:12px 0 4px' }, t('items')), el('ul', { style: 'margin:0 0 8px;padding-inline-start:18px' }, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
+    kv(t('approval'), c.approvals.join(', ')), kv(t('day'), c.slot_date ? dayName(c.slot_date) : ''), kv(t('window'), c.slot_window), kv(t('place'), c.destination ? t(c.destination) : ''), kv(t('area'), areaName(c.area)),
+    c.address != null ? [kv(t('address'), c.address), kv(t('receiver'), c.receiver), kv(t('memberPhone'), c.full_phone), kv(t('receiverPhone'), c.receiver_phone),
+      c.map_link && /^https?:\/\//.test(c.map_link) ? el('p', {}, el('a', { href: c.map_link, target: '_blank', rel: 'noopener noreferrer' }, '🗺 ' + t('openMap'))) : null]
+      : (S.delivers && !CLOSED.includes(c.stage) ? el('p', { class: 'muted' }, t('addrLater')) : null),
+    c.missing.length ? el('div', { class: 'box bad' }, el('b', {}, t('missingT')), c.missing.map(m => el('div', {}, m.medicine + (m.alternatives ? ' – ' + t('alts') + ': ' + m.alternatives : '') + (m.available_from ? ' – ' + t('availFrom') + ' ' + dm(m.available_from) : '') + (m.choice ? ' – ' + t('memberChoice') + ': ' + m.choice : ''))),
+      c.stage === 'item_missing' ? el('div', { class: 'muted' }, t('missingNote')) : null) : null,
+    c.fail_reason ? el('div', { class: 'box warn' }, t('failWhy') + ': ' + (en() && fr ? fr[1] + String(c.fail_reason).slice(fr[0].length) : c.fail_reason)) : null,
+    moves.map(([to, ar, enT, cls]) => el('button', { type: 'button', class: 'wide ' + (cls || ''), onclick: () => to === 'item_missing' ? missingForm(c) : to === 'delivery_failed' ? failForm(c) : move(c, to) }, en() ? enT : ar)));
 }
 async function move(c, to, extra = {}) {
   if (S.busy) return; S.busy = true; [...document.querySelectorAll('#dlg button')].forEach(b => { b.disabled = true; });
-  try { await call('step', { case_id: c.id, to, ...extra }); closeDlg(); toast('تم الحفظ'); await load(true); }
+  try { await call('step', { case_id: c.id, to, ...extra }); closeDlg(); toast(t('saved')); await load(true); }
   catch (e) { toast(e.message); [...document.querySelectorAll('#dlg button')].forEach(b => { b.disabled = false; }); }
   finally { S.busy = false; }
 }
 function missingForm(c) {
-  const rows = c.items.map(i => { const on = el('input', { type: 'checkbox' }), alt = el('input', { type: 'text', maxlength: '200', placeholder: 'البدائل المتاحة (اختياري)' }), from = el('input', { type: 'date', min: today() });
-    return { i, on, alt, from, node: el('div', { class: 'box' }, el('label', { class: 'row', style: 'margin:0;color:var(--text)' }, on, i.medicine), alt, el('label', {}, 'متاح من تاريخ (اختياري)'), from) }; });
-  dialog('صنف ناقص – ' + (c.name || ''), rows.map(r => r.node),
+  const rows = c.items.map(i => { const on = el('input', { type: 'checkbox' }), alt = el('input', { type: 'text', maxlength: '200', placeholder: t('altPh') }), from = el('input', { type: 'date', min: today() });
+    return { i, on, alt, from, node: el('div', { class: 'box' }, el('label', { class: 'row', style: 'margin:0;color:var(--text)' }, on, i.medicine), alt, el('label', {}, t('availPh')), from) }; });
+  dialog(t('missingForm') + ' – ' + (c.name || ''), rows.map(r => r.node),
     el('button', { type: 'button', class: 'pri wide', onclick: () => {
       const missing = rows.filter(r => r.on.checked).map(r => ({ medicine: r.i.medicine, alternatives: r.alt.value.trim(), available_from: r.from.value }));
-      if (!missing.length) return toast('اختر الصنف الناقص');
+      if (!missing.length) return toast(t('pickMissing'));
       move(c, 'item_missing', { missing });
-    } }, 'إرسال لفريق ثروة لايف'));
+    } }, t('sendTeam')));
 }
 function failForm(c) {
-  const why = el('select', {}, ['', 'العضو لا يرد', 'العنوان غير صحيح', 'العضو غير موجود', 'العضو رفض الاستلام', 'سبب آخر'].map(x => el('option', { value: x }, x || 'اختر السبب')));
-  const note = el('input', { type: 'text', maxlength: '200', placeholder: 'تفاصيل (اختياري)' });
-  dialog('تعذر التسليم – ' + (c.name || ''), el('label', {}, 'السبب'), why, note,
-    el('button', { type: 'button', class: 'bad wide', onclick: () => { if (!why.value) return toast('اختر السبب'); move(c, 'delivery_failed', { fail_reason: why.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }); } }, 'حفظ'));
+  // the reason is saved in Arabic (as before), the label in the page's language
+  const why = el('select', {}, el('option', { value: '' }, t('pickReason')), FAIL.map(f => el('option', { value: f[0] }, en() ? f[1] : f[0])));
+  const note = el('input', { type: 'text', maxlength: '200', placeholder: t('details') });
+  dialog(t('failForm') + ' – ' + (c.name || ''), el('label', {}, t('reason')), why, note,
+    el('button', { type: 'button', class: 'bad wide', onclick: () => { if (!why.value) return toast(t('pickReason')); move(c, 'delivery_failed', { fail_reason: why.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }); } }, t('save')));
 }
 async function bulk(to) {
   if (S.busy || !S.sel.size) return; S.busy = true;
   try {
     const r = await call('bulk', { case_ids: [...S.sel], to }); const bad = r.results.filter(x => !x.ok);
-    toast(bad.length ? `تم ${r.results.length - bad.length} – لم يتم ${bad.length}: ${bad[0].error}` : `تم ${r.results.length}`); S.sel.clear(); await load(true);
+    toast(bad.length ? `${t('done')} ${r.results.length - bad.length} – ${t('notDone')} ${bad.length}: ${srv(bad[0].error)}` : `${t('done')} ${r.results.length}`); S.sel.clear(); await load(true);
   } catch (e) { toast(e.message); } finally { S.busy = false; }
 }
+// the open orders by area × delivery day (pure counting of the cases already loaded)
+function areaTable(cases) {
+  const open = cases.filter(c => !CLOSED.includes(c.stage) && c.stage !== 'item_missing');
+  const days = [...new Set(open.map(c => c.slot_date || ''))].sort((a, b) => (a || '9999').localeCompare(b || '9999')).slice(0, 10);
+  const areas = new Map(); for (const c of open) { const a = c.area || ''; if (!areas.has(a)) areas.set(a, new Map()); const m = areas.get(a); m.set(c.slot_date || '', (m.get(c.slot_date || '') || 0) + 1); }
+  const rows = [...areas.entries()].map(([a, m]) => ({ a, m, n: [...m.values()].reduce((s, v) => s + v, 0) })).sort((x, y) => y.n - x.n);
+  return { open, days, rows };
+}
+function drawAreas(body) {
+  const { open, days, rows } = areaTable(S.cases);
+  if (!open.length) { body.append(el('div', { class: 'card muted' }, t('none'))); return; }
+  const cell = v => v ? el('span', { class: 'heat', style: 'opacity:' + (0.45 + Math.min(0.55, v / 10)) }, v) : el('span', { class: 'muted' }, '·');
+  body.append(el('div', { class: 'card', style: 'overflow:auto' }, el('h2', {}, t('areasTitle')), el('p', { class: 'muted', style: 'margin:-4px 0 10px' }, t('areasHint')),
+    el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, t('area')), days.map(d => el('th', { class: 'n' }, d ? dm(d) : t('noDate'))), el('th', { class: 'n' }, t('total')))),
+      el('tbody', {}, rows.map(r => el('tr', { style: 'cursor:pointer', onclick: () => { S.area = r.a || '-'; S.tab = 'new'; draw(); } }, el('td', {}, r.a ? areaName(r.a) : el('span', { class: 'muted' }, t('noArea'))),
+        days.map(d => el('td', { class: 'n' }, cell(r.m.get(d) || 0))), el('td', { class: 'n' }, el('b', {}, r.n)))),
+        el('tr', { class: 'tot' }, el('td', {}, t('total')), days.map(d => el('td', { class: 'n' }, open.filter(c => (c.slot_date || '') === d).length)), el('td', { class: 'n' }, open.length))))));
+}
 async function drawStats(body) {
-  body.append(el('p', { class: 'muted' }, 'جار التحميل…'));
+  body.append(el('p', { class: 'muted' }, t('loading')));
   try {
     const r = await call('stats');
-    const k = (label, v, unit) => el('div', { class: 'kpi' }, el('span', { class: 'muted' }, label), el('b', {}, v == null ? '—' : v + (unit || '')));
-    const part = (title, x) => el('div', { class: 'card' }, el('h2', {}, title), el('div', { class: 'kpis' },
-      k('الحالات', x.cases), k('تم التسليم', x.delivered), k('متوسط التحضير', x.prepH, ' ساعة'), k('في الموعد', x.onTimePct, '٪'), k('أصناف ناقصة', x.missingPct, '٪'), k('تقييم الأعضاء', x.rating, ' / ٥')));
-    body.replaceChildren(part('هذا الشهر', r.month), part('الشهر الماضي وهذا الشهر', r.all), el('p', { class: 'muted' }, 'نفس الأرقام يراها فريق ثروة لايف.'));
+    const k = (label, v, unit) => el('div', { class: 'kpi', style: 'cursor:default' }, el('b', {}, v == null ? '—' : v + (unit || '')), el('span', {}, t(label)));
+    const part = (title, x) => el('div', { class: 'card' }, el('h2', {}, t(title)), el('div', { class: 'kpis', style: 'margin:0' },
+      k('st_cases', x.cases), k('st_delivered', x.delivered), k('st_prep', x.prepH, t('hours')), k('st_ontime', x.onTimePct, t('pct')), k('st_missing', x.missingPct, t('pct')), k('st_rating', x.rating, t('of5'))));
+    body.replaceChildren(part('st_month', r.month), part('st_all', r.all), el('p', { class: 'muted' }, t('sameNumbers')));
   } catch (e) { body.replaceChildren(el('div', { class: 'card muted' }, e.message)); }
 }
+applyLang();
 S.token ? home() : login();
 </script>
 </body>

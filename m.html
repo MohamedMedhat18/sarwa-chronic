@@ -5,54 +5,87 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1d5c4f">
 <title>علاجك الشهري – ثروة لايف للتأمين</title>
 <link rel="icon" href="icon-192.png">
 <!-- Chronic Delivery v2, step 2 (15 Dec 2026): the member's page. It opens only from the one-time link in the WhatsApp offer
      (m.html#<token>; the part after # never reaches any server log). The member chooses delivery (items, day, time window, place)
      or "I collect it myself". The server function `member` checks the link and every value; this page holds no member data of its
-     own and no login. Nothing here sends a message to anyone. -->
+     own and no login. Nothing here sends a message to anyone.
+     19 Dec 2026: a new, calmer design (brand header, numbered steps, a summary before confirming), the area is picked from a list
+     (or written when it is not there), and the help line is the chronic team's WhatsApp 01011990539 and Chronic@sarwa.life. -->
 <style>
-:root{--bg:#f4f6f5;--card:#fff;--text:#14211d;--muted:#5d6b66;--line:#dfe5e2;--pri:#1d5c4f;--pri2:#e3f1ec;--gold:#c9a24b;--bad:#a32d2d;--bad2:#fcebeb;--warn:#854f0b;--warn2:#faeeda;--ok:#2f7a45;--ok2:#e6f3e8}
-@media (prefers-color-scheme:dark){:root{--bg:#111614;--card:#1a211e;--text:#e8efec;--muted:#9aa8a2;--line:#2c3632;--pri:#5dcaa5;--pri2:#0c3329;--bad:#f09595;--bad2:#3b1717;--warn:#fac775;--warn2:#3a2a10;--ok:#97c459;--ok2:#1d2a12}}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
-main{max-width:520px;margin:0 auto;padding:0 12px 110px}
-header{display:flex;align-items:center;gap:12px;padding:14px 4px 10px;border-bottom:3px solid var(--gold);margin-bottom:12px}
-header img{height:52px;width:auto;background:#fff;border-radius:10px;padding:2px}header b{display:block;color:var(--pri);font-size:15px}header span{font-size:12px;color:var(--muted)}
-h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:0 0 12px}
+:root{--bg:#f3f5f4;--card:#fff;--text:#16241f;--muted:#5f6d68;--line:#e1e7e4;--pri:#1d5c4f;--pri-d:#154338;--pri2:#e6f2ee;--gold:#c9a24b;--gold2:#f7efdc;
+  --bad:#a32d2d;--bad2:#fcebeb;--warn:#8a5a10;--warn2:#fbf0dc;--ok:#2f7a45;--ok2:#e7f4ea;--shadow:0 1px 2px rgba(16,40,33,.05),0 4px 14px rgba(16,40,33,.06)}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1513;--card:#182120;--text:#e7eeeb;--muted:#9caba5;--line:#2a3532;--pri:#5dcaa5;--pri-d:#3fa585;--pri2:#123a30;--gold:#d7b465;--gold2:#352c17;
+  --bad:#f09595;--bad2:#3b1717;--warn:#f2c46e;--warn2:#3a2a10;--ok:#97c459;--ok2:#1d2a12;--shadow:none}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,-apple-system,Tahoma,"Noto Sans Arabic",sans-serif;-webkit-text-size-adjust:100%}
+.top{background:var(--card);border-bottom:1px solid var(--line)}
+.top>div{max-width:540px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:12px 16px}
+.top img{height:44px;width:auto;border-radius:10px;background:#fff}
+.top b{display:block;color:var(--pri);font-size:15px;line-height:1.3}.top span{font-size:12px;color:var(--muted)}
+.top::after{content:"";display:block;height:3px;background:linear-gradient(90deg,var(--gold),#e3c77f,var(--gold))}
+main{max-width:540px;margin:0 auto;padding:14px 16px 130px}
+.hero{background:linear-gradient(135deg,var(--pri),var(--pri-d));color:#fff;border-radius:18px;padding:18px 18px 16px;margin:0 0 14px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;inset-inline-start:-40px;bottom:-60px;width:170px;height:170px;border-radius:50%;background:rgba(255,255,255,.07)}
+.hero h1{font-size:21px;margin:0 0 2px;font-weight:700}.hero p{margin:0;opacity:.9;font-size:14px}
+.hero .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.hero .meta span{background:rgba(255,255,255,.14);border-radius:999px;padding:3px 11px;font-size:13px}
+h2{font-size:16px;margin:0;font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:0 0 12px;box-shadow:var(--shadow)}
+.step{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.step i{font-style:normal;flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:var(--pri2);color:var(--pri);display:grid;place-items:center;font-weight:700;font-size:14px}
+.step small{display:block;color:var(--muted);font-size:13px;font-weight:400}
 .muted{color:var(--muted);font-size:14px}.small{font-size:13px}
 .choice{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.choice button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:16px 8px;min-height:110px;font-size:15px}
-.choice button i{font-style:normal;font-size:30px}
-button{font:inherit;cursor:pointer;border-radius:14px;border:1.5px solid var(--line);background:var(--card);color:var(--text);padding:11px 14px;min-height:48px}
-button.on{border-color:var(--pri);background:var(--pri2);color:var(--pri);font-weight:600}
-button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}button.wide{width:100%}
+.choice button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 10px;min-height:128px;font-size:15px;font-weight:600;text-align:center;position:relative}
+.choice button .ic{width:44px;height:44px;border-radius:12px;background:var(--pri2);display:grid;place-items:center;font-size:24px}
+.choice button.on .ic{background:var(--pri);color:#fff}
+.choice button .tick{position:absolute;top:8px;inset-inline-end:8px;width:20px;height:20px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:12px}
+.choice button.on .tick{background:var(--pri);border-color:var(--pri);color:#fff}
+button{font:inherit;cursor:pointer;border-radius:14px;border:1.5px solid var(--line);background:var(--card);color:var(--text);padding:11px 14px;min-height:48px;transition:border-color .15s,background .15s}
+button:hover{border-color:#b9c9c3}
+button.on{border-color:var(--pri);background:var(--pri2);color:var(--pri)}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:700}button.pri:hover{background:var(--pri-d)}button.wide{width:100%}
 button:disabled{opacity:.55;cursor:default}
-.chips{display:flex;gap:8px;flex-wrap:wrap}.chips button{min-height:44px;padding:8px 12px;border-radius:999px;font-size:14px}
-.days{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.days button{flex:0 0 auto;min-width:74px;padding:8px 6px;border-radius:12px;font-size:13px;line-height:1.3}
-.days button b{display:block;font-size:18px}
-label{display:block;font-size:14px;color:var(--muted);margin:12px 0 4px}
-input,textarea{width:100%;font:inherit;padding:12px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);color:var(--text)}
-input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
-.item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}.item:last-child{border-bottom:0}
-.item input{width:24px;height:24px;margin:2px 0 0;accent-color:var(--pri);flex:0 0 auto}.item div{flex:1}
-.pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;background:var(--warn2);color:var(--warn)}
-.box{border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--pri2)}.box.bad{background:var(--bad2);color:var(--bad)}.box.warn{background:var(--warn2);color:var(--warn)}
-.code{font-size:34px;letter-spacing:8px;font-weight:700;color:var(--pri);direction:ltr;text-align:center;margin:6px 0}
-.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
-.bar>div{max-width:520px;margin:0 auto}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chips button{min-height:44px;padding:8px 14px;border-radius:999px;font-size:14px}
+.days{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:thin;scroll-snap-type:x proximity}
+.days button{flex:0 0 auto;min-width:76px;padding:8px 6px;border-radius:14px;font-size:13px;line-height:1.35;scroll-snap-align:start}
+.days button b{display:block;font-size:20px}
+label{display:block;font-size:14px;color:var(--muted);margin:14px 0 6px;font-weight:600}
+input,textarea,select{width:100%;font:inherit;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);color:var(--text)}
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:16px 50%,22px 50%;background-size:6px 6px;background-repeat:no-repeat;padding-inline-start:36px}
+input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
+.item{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);margin:0;color:inherit;font-size:15px;font-weight:400;cursor:pointer}.item:last-child{border-bottom:0}
+.item input{width:22px;height:22px;margin:3px 0 0;accent-color:var(--pri);flex:0 0 auto}.item div{flex:1}
+.item .nm{font-weight:600}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;background:var(--warn2);color:var(--warn);margin-top:4px}
+.box{border-radius:12px;padding:11px 13px;margin:10px 0;background:var(--pri2)}.box.bad{background:var(--bad2);color:var(--bad)}.box.warn{background:var(--warn2);color:var(--warn)}
+.done{text-align:center;padding-top:22px}
+.done .ok{width:62px;height:62px;border-radius:50%;background:var(--ok2);color:var(--ok);display:grid;place-items:center;margin:0 auto 8px;font-size:30px}
+.rows{margin:12px 0 0;text-align:start}.rows div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--line);font-size:14px}.rows div:last-child{border-bottom:0}
+.rows span{color:var(--muted)}.rows b{font-weight:600;text-align:end}
+.code{background:var(--gold2);border:1.5px dashed var(--gold);border-radius:14px;padding:12px;margin:14px 0 4px}
+.code b{display:block;font-size:34px;letter-spacing:10px;color:var(--pri);direction:ltr;font-weight:800}
+.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -6px 18px rgba(16,40,33,.08)}
+.bar>div{max-width:540px;margin:0 auto}.bar .sum{font-size:13px;color:var(--muted);margin:0 0 6px;text-align:center;min-height:1em}
 .ltr{direction:ltr;unicode-bidi:isolate}.hide{display:none!important}
-footer{text-align:center;color:var(--muted);font-size:12px;margin-top:18px}
+footer{text-align:center;color:var(--muted);font-size:13px;margin-top:22px;line-height:1.8}
+footer a{color:var(--pri);font-weight:600;text-decoration:none}
+.trust{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:4px 0 0}
 .spin{display:inline-block;width:22px;height:22px;border:3px solid var(--line);border-top-color:var(--pri);border-radius:50%;animation:s 1s linear infinite;vertical-align:middle}@keyframes s{to{transform:rotate(360deg)}}
+@media (max-width:360px){.choice{grid-template-columns:1fr}.choice button{min-height:96px;flex-direction:row;justify-content:flex-start}}
 </style>
 </head>
 <body>
+<div class="top"><div><img src="brand/sarwa-life-logo.png" alt="Sarwa Life"><div><b>ثروة لايف للتأمين</b><span>فريق الأدوية المزمنة · برنامج رعاية المرضى</span></div></div></div>
 <main>
-  <header><img src="brand/sarwa-life-logo.png" alt="Sarwa Life"><div><b>ثروة لايف للتأمين</b><span>فريق الأدوية المزمنة · برنامج رعاية المرضى</span></div></header>
   <div id="app"><div class="card" style="text-align:center"><span class="spin"></span> <span class="muted">جاري التحميل…</span></div></div>
-  <footer>للمساعدة: واتساب فريق الأدوية المزمنة <span class="ltr">01008033327</span><br>ثروة لايف للتأمين</footer>
+  <footer id="foot">للمساعدة: واتساب فريق الأدوية المزمنة <a class="ltr" href="https://wa.me/201011990539" rel="noopener">01011990539</a><br>
+    أو البريد <a class="ltr" href="mailto:Chronic@sarwa.life">Chronic@sarwa.life</a><br>ثروة لايف للتأمين
+    <div class="trust"><span>🔒 بياناتك محمية</span><span>🩺 نفس علاجك المعتمد</span><span>💚 القرار قرارك</span></div></footer>
 </main>
-<div class="bar hide" id="bar"><div><button class="pri wide" id="send" type="button">تأكيد</button></div></div>
+<div class="bar hide" id="bar"><div><p class="sum" id="sum"></p><button class="pri wide" id="send" type="button">تأكيد</button></div></div>
 <script>
 'use strict';
 const SUPA = { url: 'https://dqjkmhorcusaynbmjcxx.supabase.co', anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRxamttaG9yY3VzYXluYm1qY3h4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2ODIyOTMsImV4cCI6MjExMDI1ODI5M30.HpHZlQAGS66Je1CMJpe9vj_yJ9OQLjVFLg3na7GzWto' };
@@ -62,8 +95,9 @@ const MON_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'ماي�
 const REASONS = [['self', 'بفضّل أصرفه بنفسي'], ['other_pharmacy', 'بصرف من صيدلية تانية'], ['travelling', 'مسافر الشهر ده'], ['not_this_month', 'مش محتاجه الشهر ده'],
   ['stopped', 'الدكتور وقّف العلاج أو غيّره'], ['bad_experience', 'كانت عندي تجربة مش كويسة قبل كده'], ['other', 'سبب تاني']];
 const PLACES = [['home', '🏠 البيت'], ['work', '🏢 الشغل'], ['other', '📍 مكان تاني']];
+const OTHER_AREA = '__other';
 const T = (location.hash || '').slice(1).split('&')[0];
-const $app = document.getElementById('app'), $bar = document.getElementById('bar'), $send = document.getElementById('send');
+const $app = document.getElementById('app'), $bar = document.getElementById('bar'), $send = document.getElementById('send'), $sum = document.getElementById('sum');
 let V = null, F = null;
 
 function el(tag, attrs, ...kids) {
@@ -75,21 +109,31 @@ function el(tag, attrs, ...kids) {
 const dayLabel = iso => { const d = new Date(iso + 'T00:00:00Z'); return { wd: DAYS_AR[d.getUTCDay()], n: d.getUTCDate(), m: MON_AR[d.getUTCMonth()] }; };
 const dayText = iso => { const x = dayLabel(iso); return x.wd + ' ' + x.n + ' ' + x.m; };
 const normPhone = s => { let d = String(s || '').replace(/[٠-٩]/g, c => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, ''); if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2); if (d.length === 10 && d.startsWith('1')) d = '0' + d; return /^01[0125]\d{8}$/.test(d) ? d : ''; };
+const itemsWord = n => n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف';
+// "المعادي | Maadi" → the Arabic part (the pharmacy portal shows either)
+const areaAr = a => String(a || '').split('|')[0].trim();
 
 async function call(action, body) {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA.anon, Authorization: 'Bearer ' + SUPA.anon }, body: JSON.stringify({ action, t: T, ...(body || {}) }) });
   const j = await r.json().catch(() => ({})); if (!r.ok && !j.why && !j.gone) throw new Error(j.error || 'HTTP ' + r.status); return j;
 }
-function gone(why) { $bar.classList.add('hide'); $app.replaceChildren(el('div', { class: 'card' }, el('h2', {}, 'الرابط مش متاح'), el('p', { class: 'muted' }, why || 'الرابط ده مبقاش شغال.'))); }
+function footer() {
+  const h = (V && V.help) || { wa: '01011990539', mail: 'Chronic@sarwa.life' };
+  document.getElementById('foot').replaceChildren('للمساعدة: واتساب فريق الأدوية المزمنة ', el('a', { class: 'ltr', href: 'https://wa.me/2' + h.wa, rel: 'noopener' }, h.wa), el('br'),
+    'أو البريد ', el('a', { class: 'ltr', href: 'mailto:' + h.mail }, h.mail), el('br'), 'ثروة لايف للتأمين',
+    el('div', { class: 'trust' }, el('span', {}, '🔒 بياناتك محمية'), el('span', {}, '🩺 نفس علاجك المعتمد'), el('span', {}, '💚 القرار قرارك')));
+}
+function gone(why) { $bar.classList.add('hide'); $app.replaceChildren(el('div', { class: 'card done' }, el('div', { class: 'ok', style: 'background:var(--warn2);color:var(--warn)' }, 'ℹ'), el('h2', {}, 'الرابط مش متاح'), el('p', { class: 'muted' }, why || 'الرابط ده مبقاش شغال.'))); }
 
 function hello() {
-  return el('div', { class: 'card' }, el('h1', {}, 'أهلاً ' + (V.first || '') + ' 🌿'),
-    el('div', { class: 'muted' }, 'علاجك الشهري لشهر ' + V.month + ' · كارت ', el('span', { class: 'ltr' }, V.card)));
+  return el('div', { class: 'hero' }, el('h1', {}, 'أهلاً ' + (V.first || '') + ' 🌿'), el('p', {}, 'علاجك الشهري جاهز – اختار اللي يريّحك'),
+    el('div', { class: 'meta' }, el('span', {}, '🗓 ' + V.month), el('span', {}, '💳 كارت ', el('span', { class: 'ltr' }, V.card)), el('span', {}, '💊 ' + itemsWord(V.items.length))));
 }
+const step = (n, title, sub) => el('div', { class: 'step' }, el('i', {}, n), el('div', {}, el('h2', {}, title), sub ? el('small', {}, sub) : null));
 function itemsList(readOnly) {
   return el('div', {}, V.items.map(i => {
-    const box = readOnly ? null : el('input', { type: 'checkbox', checked: F.items.has(i.k), 'aria-label': i.medicine, onchange: e => { e.target.checked ? F.items.add(i.k) : F.items.delete(i.k); } });
-    return el('label', { class: 'item', style: 'margin:0;color:inherit;font-size:15px' }, box, el('div', {}, el('div', { dir: 'auto' }, i.medicine),
+    const box = readOnly ? null : el('input', { type: 'checkbox', checked: F.items.has(i.k), 'aria-label': i.medicine, onchange: e => { e.target.checked ? F.items.add(i.k) : F.items.delete(i.k); summary(); } });
+    return el('label', { class: 'item' }, box, el('div', {}, el('div', { class: 'nm', dir: 'auto' }, i.medicine),
       el('div', { class: 'small muted' }, i.qty != null ? 'الكمية الشهرية: ' + i.qty + ' ' + (i.qty_type || '') : ''),
       i.ends ? el('span', { class: 'pill' }, '⚠️ الموافقة بتنتهي ' + i.ends.split('-').reverse().join('/') + ' – هنساعدك تجدّدها') : null));
   }));
@@ -99,62 +143,77 @@ function done() {
   const kids = [hello()];
   if (a && a.choice === 'delivery') {
     const chosen = V.items.filter(i => (a.items || []).includes(i.k));
-    kids.push(el('div', { class: 'card' }, el('h2', {}, '✅ تمام، طلبك اتسجّل'),
-      el('p', {}, 'هنوصّلك ', el('b', {}, chosen.length === 1 ? 'صنف واحد' : chosen.length === 2 ? 'صنفين' : chosen.length + ' أصناف'), ' يوم ', el('b', {}, dayText(a.slot_date)), ' من ', el('b', { class: 'ltr' }, a.slot_window), '.'),
-      el('div', { class: 'small muted' }, 'المكان: ' + (PLACES.find(p => p[0] === a.destination) || ['', ''])[1] + (a.address ? ' – ' + a.address : '') + (a.map_link ? ' (الموقع على الخريطة)' : '')),
-      a.receiver || a.receiver_phone ? el('div', { class: 'small muted' }, 'المستلم: ', [a.receiver, a.receiver_phone ? el('span', { class: 'ltr' }, a.receiver_phone) : null].filter(Boolean).flatMap((x, i) => i ? [' – ', x] : [x])) : null,
-      a.code ? el('div', { class: 'box' }, el('div', { class: 'small' }, 'كود الاستلام – ادّيه للمندوب لما يوصل:'), el('div', { class: 'code' }, a.code)) : null,
+    const row = (k, v) => v ? el('div', {}, el('span', {}, k), el('b', {}, v)) : null;
+    kids.push(el('div', { class: 'card done' }, el('div', { class: 'ok' }, '✓'), el('h2', {}, 'تمام، طلبك اتسجّل'),
+      el('p', { class: 'muted', style: 'margin:4px 0 0' }, 'هنوصّلك ' + itemsWord(chosen.length) + ' في المعاد اللي اخترته'),
+      el('div', { class: 'rows' }, row('اليوم', dayText(a.slot_date)), row('المعاد', el('span', { class: 'ltr' }, a.slot_window)),
+        row('المكان', (PLACES.find(p => p[0] === a.destination) || ['', ''])[1]), row('المنطقة', areaAr(a.area)), row('العنوان', a.address || (a.map_link ? 'الموقع على الخريطة' : '')),
+        a.receiver || a.receiver_phone ? row('المستلم', [a.receiver, a.receiver_phone].filter(Boolean).join(' – ')) : null,
+        row('الأصناف', chosen.map(i => i.medicine).join('، '))),
+      a.code ? el('div', { class: 'code' }, el('div', { class: 'small' }, 'كود الاستلام – ادّيه للمندوب لما يوصل'), el('b', {}, a.code)) : null,
       el('p', { class: 'small muted' }, 'هنبعتلك تأكيد قبل المعاد. لو حاجة اتغيرت تقدر تعدّل من هنا لحد ما الطلب يروح للصيدلية.')));
   } else if (a && a.choice === 'self') {
-    kids.push(el('div', { class: 'card' }, el('h2', {}, '👍 تمام، اتسجّل إنك هتصرفه بنفسك'), el('p', { class: 'muted' }, 'السبب: ' + ((REASONS.find(r => r[0] === a.reason) || ['', ''])[1])),
+    kids.push(el('div', { class: 'card done' }, el('div', { class: 'ok' }, '👍'), el('h2', {}, 'تمام، اتسجّل إنك هتصرفه بنفسك'), el('p', { class: 'muted' }, 'السبب: ' + ((REASONS.find(r => r[0] === a.reason) || ['', ''])[1])),
       el('p', { class: 'small muted' }, 'لو غيّرت رأيك وحبيت نوصّله، تقدر تختار التوصيل من هنا.')));
   }
-  if (V.locked) kids.push(el('div', { class: 'box warn' }, 'طلبك اتبعت للصيدلية خلاص – لو محتاج تغيّر حاجة كلّمنا على واتساب.'));
+  if (V.locked) kids.push(el('div', { class: 'box warn' }, 'طلبك اتبعت للصيدلية خلاص – لو محتاج تغيّر حاجة كلّمنا على واتساب ' + ((V.help || {}).wa || '01011990539') + '.'));
   else kids.push(el('button', { class: 'wide', type: 'button', onclick: () => form(a && a.choice) }, '✏️ تعديل اختياري'));
   $app.replaceChildren(...kids);
 }
 function form(choice) {
-  const a = V.answer || {};
+  const a = V.answer || {}, areas = V.areas || [];
   F = { choice: choice || '', items: new Set(a.choice === 'delivery' && (a.items || []).length ? a.items : V.items.map(i => i.k)), slot_date: V.days.includes(a.slot_date) ? a.slot_date : '',
-    slot_window: V.windows.includes(a.slot_window) ? a.slot_window : '', destination: a.destination || '', reason: a.reason || '' };
+    slot_window: V.windows.includes(a.slot_window) ? a.slot_window : '', destination: a.destination || '', reason: a.reason || '',
+    areaPick: a.area ? (areas.includes(a.area) ? a.area : OTHER_AREA) : '', areaOther: a.area && !areas.includes(a.area) ? a.area : '' };
   draw();
+}
+const areaValue = () => F.areaPick === OTHER_AREA ? String(F.areaOther || '').trim() : F.areaPick || '';
+function summary() {
+  if (F.choice === 'delivery') {
+    const p = [F.items.size ? itemsWord(F.items.size) : '', F.slot_date ? dayText(F.slot_date) : '', F.slot_window || '', areaAr(areaValue())].filter(Boolean);
+    $sum.textContent = p.length ? p.join(' · ') : 'اختار الأصناف واليوم والمكان';
+  } else $sum.textContent = F.choice === 'self' ? 'هتصرف علاجك بنفسك الشهر ده' : '';
 }
 function draw() {
   const a = V.answer || {};
   const pick = (cls, list, key, label, aria) => el('div', { class: cls, role: 'group' }, list.map(x => el('button', { type: 'button', class: F[key] === x[0] ? 'on' : '', 'aria-pressed': String(F[key] === x[0]), 'aria-label': aria ? aria(x) : null, onclick: () => { F[key] = x[0]; draw(); } }, label ? label(x) : x[1])));
-  const kids = [hello(), el('div', { class: 'card' }, el('h2', {}, 'تحب نعمل إيه الشهر ده؟'),
-    el('div', { class: 'choice' },
-      el('button', { type: 'button', class: F.choice === 'delivery' ? 'on' : '', onclick: () => { F.choice = 'delivery'; draw(); } }, el('i', {}, '🚚'), 'وصّلهولي البيت', el('span', { class: 'small muted' }, 'في اليوم والمعاد اللي يناسبك')),
-      el('button', { type: 'button', class: F.choice === 'self' ? 'on' : '', onclick: () => { F.choice = 'self'; draw(); } }, el('i', {}, '🏪'), 'هصرفه بنفسي', el('span', { class: 'small muted' }, 'زي كل شهر'))))];
+  const opt = (k, ic, title, sub) => el('button', { type: 'button', class: F.choice === k ? 'on' : '', 'aria-pressed': String(F.choice === k), onclick: () => { F.choice = k; draw(); } },
+    el('span', { class: 'tick' }, F.choice === k ? '✓' : ''), el('span', { class: 'ic' }, ic), title, el('span', { class: 'small muted', style: 'font-weight:400' }, sub));
+  const kids = [hello(), el('div', { class: 'card' }, el('div', { class: 'step' }, el('div', {}, el('h2', {}, 'تحب نعمل إيه الشهر ده؟'), el('small', { class: 'muted' }, 'ده نفس علاجك الشهري المعتاد – بيتصرف مرة واحدة في الفترة دي'))),
+    el('div', { class: 'choice' }, opt('delivery', '🚚', 'وصّلهولي', 'في اليوم والمعاد اللي يناسبك'), opt('self', '🏪', 'هصرفه بنفسي', 'زي كل شهر')))];
   if (F.choice === 'delivery') {
-    kids.push(el('div', { class: 'card' }, el('h2', {}, '١. الأصناف'), el('div', { class: 'small muted' }, 'شيل العلامة من أي صنف مش محتاجه الشهر ده'), itemsList(false)));
-    kids.push(el('div', { class: 'card' }, el('h2', {}, '٢. اليوم والمعاد'),
+    kids.push(el('div', { class: 'card' }, step('١', 'الأصناف', 'شيل العلامة من أي صنف مش محتاجه الشهر ده'), itemsList(false)));
+    kids.push(el('div', { class: 'card' }, step('٢', 'اليوم والمعاد'),
       V.days.length ? pick('days', V.days.map(d => [d]), 'slot_date', x => { const l = dayLabel(x[0]); return [l.wd, el('b', {}, l.n), l.m]; }, x => dayText(x[0])) : el('div', { class: 'box warn' }, 'مفيش أيام متاحة الشهر ده – كلّمنا على واتساب.'),
       el('label', {}, 'المعاد'), pick('chips', V.windows.map(w => [w, w]), 'slot_window', x => el('span', { class: 'ltr' }, x[1]), x => 'من ' + x[1].replace('–', ' إلى '))));
+    const areas = V.areas || [];
+    const areaSel = el('select', { id: 'areaSel', onchange: e => { F.areaPick = e.target.value; draw(); } },
+      el('option', { value: '' }, 'اختار المنطقة'), areas.map(x => el('option', { value: x, selected: F.areaPick === x }, areaAr(x))), el('option', { value: OTHER_AREA, selected: F.areaPick === OTHER_AREA }, 'منطقة تانية…'));
+    const areaOther = F.areaPick === OTHER_AREA ? el('input', { id: 'areaOther', maxlength: 80, placeholder: 'اكتب المنطقة', value: F.areaOther || '', oninput: e => { F.areaOther = e.target.value; summary(); } }) : null;
     const addr = el('textarea', { id: 'addr', rows: 2, maxlength: 300, placeholder: 'مثال: ١٢ شارع … – عمارة ٣ – الدور ٤ – شقة ٨' }, F.address != null ? F.address : a.address || '');
-    const area = el('input', { id: 'area', maxlength: 80, placeholder: 'مثال: مدينة نصر', value: F.area != null ? F.area : a.area || '' });
     const map = el('input', { id: 'map', class: 'ltr', maxlength: 300, placeholder: 'https://maps.google.com/…', value: F.map_link != null ? F.map_link : a.map_link || '' });
-    const keep = () => { F.address = addr.value; F.area = area.value; F.map_link = map.value; };
-    [addr, area, map].forEach(x => x.addEventListener('input', keep));
-    const locBtn = el('button', { type: 'button', onclick: () => {
+    const keep = () => { F.address = addr.value; F.map_link = map.value; };
+    [addr, map].forEach(x => x.addEventListener('input', keep));
+    const locBtn = el('button', { type: 'button', class: 'wide', onclick: () => {
       if (!navigator.geolocation) return toastBox('الموبايل ده مش بيدعم تحديد الموقع – اكتب العنوان.');
       locBtn.disabled = true; locBtn.textContent = 'جاري تحديد موقعك…';
       navigator.geolocation.getCurrentPosition(p => { map.value = 'https://maps.google.com/?q=' + p.coords.latitude.toFixed(6) + ',' + p.coords.longitude.toFixed(6); keep(); locBtn.disabled = false; locBtn.textContent = '✅ اتحدد موقعك'; },
         () => { locBtn.disabled = false; locBtn.textContent = '📍 حدد موقعي'; toastBox('مقدرناش نحدد موقعك – اكتب العنوان بالتفصيل.'); }, { enableHighAccuracy: true, timeout: 15000 });
     } }, '📍 حدد موقعي');
-    kids.push(el('div', { class: 'card' }, el('h2', {}, '٣. المكان'), pick('chips', PLACES, 'destination'),
-      el('label', { for: 'addr' }, 'العنوان بالتفصيل'), addr, el('label', { for: 'area' }, 'المنطقة'), area,
+    kids.push(el('div', { class: 'card' }, step('٣', 'المكان'), pick('chips', PLACES, 'destination'),
+      el('label', { for: 'areaSel' }, 'المنطقة'), areaSel, areaOther,
+      el('label', { for: 'addr' }, 'العنوان بالتفصيل'), addr,
       el('div', { style: 'margin-top:10px' }, locBtn), el('label', { for: 'map' }, 'أو الصق رابط الموقع'), map));
     const rcv = el('input', { id: 'rcv', maxlength: 80, placeholder: 'اختياري', value: F.receiver != null ? F.receiver : a.receiver || '' });
     const rph = el('input', { id: 'rph', class: 'ltr', inputmode: 'tel', maxlength: 20, placeholder: '01xxxxxxxxx', value: F.receiver_phone != null ? F.receiver_phone : a.receiver_phone || '' });
     const alt = el('input', { id: 'alt', class: 'ltr', inputmode: 'tel', maxlength: 20, placeholder: 'اختياري', value: F.alt_phone != null ? F.alt_phone : a.alt_phone || '' });
     [[rcv, 'receiver'], [rph, 'receiver_phone'], [alt, 'alt_phone']].forEach(([x, k]) => x.addEventListener('input', () => { F[k] = x.value; }));
-    kids.push(el('div', { class: 'card' }, el('h2', {}, '٤. المستلم (لو حد غيرك)'), el('label', { for: 'rcv' }, 'اسم المستلم'), rcv, el('label', { for: 'rph' }, 'موبايل المستلم'), rph,
+    kids.push(el('div', { class: 'card' }, step('٤', 'المستلم', 'لو حد غيرك هيستلم – اختياري'), el('label', { for: 'rcv' }, 'اسم المستلم'), rcv, el('label', { for: 'rph' }, 'موبايل المستلم'), rph,
       el('label', { for: 'alt' }, 'رقم تاني نكلمك عليه'), alt));
   } else if (F.choice === 'self') {
     const note = el('textarea', { id: 'note', rows: 2, maxlength: 300, placeholder: 'اختياري' }, F.note || '');
     note.addEventListener('input', () => { F.note = note.value; });
-    kids.push(el('div', { class: 'card' }, el('h2', {}, 'ممكن تقولنا السبب؟'), el('div', { class: 'small muted', style: 'margin-bottom:8px' }, 'بيساعدنا نحسّن الخدمة'),
+    kids.push(el('div', { class: 'card' }, step('١', 'ممكن تقولنا السبب؟', 'بيساعدنا نحسّن الخدمة'),
       el('div', { style: 'display:grid;gap:8px' }, REASONS.map(r => el('button', { type: 'button', class: F.reason === r[0] ? 'on' : '', style: 'text-align:start', onclick: () => { F.reason = r[0]; draw(); } }, r[1]))),
       el('label', { for: 'note' }, 'تفاصيل'), note));
   }
@@ -162,6 +221,7 @@ function draw() {
   $app.replaceChildren(...kids);
   $bar.classList.toggle('hide', !F.choice);
   $send.textContent = F.choice === 'self' ? 'تأكيد – هصرفه بنفسي' : 'تأكيد التوصيل';
+  summary();
 }
 function toastBox(t, bad = true) { const m = document.getElementById('msg'); if (m) { m.replaceChildren(el('div', { class: 'box' + (bad ? ' bad' : ''), role: 'alert' }, t)); m.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }
 // the same checks as the server, so the member sees what is missing before sending (the server checks again)
@@ -171,6 +231,7 @@ function check() {
   if (!F.slot_date) return 'اختار اليوم';
   if (!F.slot_window) return 'اختار المعاد';
   if (!F.destination) return 'اختار مكان التوصيل';
+  if (areaValue().length < 2) return F.areaPick === OTHER_AREA ? 'اكتب المنطقة' : 'اختار المنطقة';
   if (String(F.address || (V.answer || {}).address || '').trim().length < 8 && !String(F.map_link || '').trim()) return 'اكتب العنوان بالتفصيل أو حدد موقعك';
   if (F.receiver_phone && !normPhone(F.receiver_phone)) return 'رقم موبايل المستلم مش صحيح';
   if (F.alt_phone && !normPhone(F.alt_phone)) return 'الرقم الإضافي مش صحيح';
@@ -181,7 +242,7 @@ $send.addEventListener('click', async () => {
   const a = V.answer || {};
   const body = F.choice === 'self' ? { choice: 'self', reason: F.reason, note: F.note || '' }
     : { choice: 'delivery', items: [...F.items], slot_date: F.slot_date, slot_window: F.slot_window, destination: F.destination,
-      address: F.address != null ? F.address : a.address || '', area: F.area != null ? F.area : a.area || '', map_link: F.map_link != null ? F.map_link : a.map_link || '',
+      address: F.address != null ? F.address : a.address || '', area: areaValue(), map_link: F.map_link != null ? F.map_link : a.map_link || '',
       receiver: F.receiver != null ? F.receiver : a.receiver || '', receiver_phone: F.receiver_phone != null ? F.receiver_phone : a.receiver_phone || '', alt_phone: F.alt_phone != null ? F.alt_phone : a.alt_phone || '' };
   $send.disabled = true; const was = $send.textContent; $send.textContent = 'جاري التسجيل…';
   try {
@@ -197,9 +258,9 @@ $send.addEventListener('click', async () => {
   try {
     const r = await call('open');
     if (r.gone || !r.view) return gone(r.why);
-    V = r.view;
+    V = r.view; footer();
     if (V.answer && V.answer.choice) done(); else if (V.locked) done(); else form('');
-  } catch (e) { $app.replaceChildren(el('div', { class: 'card' }, el('h2', {}, 'مفيش اتصال'), el('p', { class: 'muted' }, 'اتأكد من الإنترنت وافتح الرابط تاني.'), el('button', { class: 'wide', type: 'button', onclick: () => location.reload() }, 'حاول تاني'))); }
+  } catch (e) { $app.replaceChildren(el('div', { class: 'card done' }, el('h2', {}, 'مفيش اتصال'), el('p', { class: 'muted' }, 'اتأكد من الإنترنت وافتح الرابط تاني.'), el('button', { class: 'wide', type: 'button', onclick: () => location.reload() }, 'حاول تاني'))); }
 })();
 </script>
 </body>

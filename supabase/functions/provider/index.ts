@@ -160,6 +160,8 @@ export function view(c: any, p: any, appr: string[] = []) {
     id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
     items: (c.items || []).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date, slot_window: c.slot_window,
     destination: c.destination, missing: c.missing || [], fail_reason: c.fail_reason || '', approvals: appr, rated: c.rating != null,
+    // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
+    area: c.area || '',
   };
   if (addr) Object.assign(v, { full_phone: c.mobile || '', address: c.address || '', map_link: c.map_link || '', area: c.area || '', receiver: c.receiver || '', receiver_phone: c.receiver_phone || '' });
   return v;
