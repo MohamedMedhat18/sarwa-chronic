@@ -2427,7 +2427,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-20b'/.test(app), 'app version 2026-12-20b');
+  ok(/const APP_VERSION = '2026-12-20c'/.test(app), 'app version 2026-12-20c');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
   const m20b = fs.readFileSync(path.join(root, 'supabase/migrations/20261224090000_icare_read_all.sql'), 'utf8');
   ok(/add column if not exists prio int not null default 0/.test(m20b) && /order by 2 desc, i\.read_at nulls first/.test(m20b) && /read_at < now\(\) - interval '30 days'/.test(m20b), '20b: a priority on the queue; each chronic member once a month, ready items first');
@@ -2665,5 +2665,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(T.DLV_PRE_SEND.includes('details_confirmed') && !T.DLV_PRE_SEND.includes('at_provider'), 'the pharmacy is chosen only before the case is sent');
   ok(/chosen: !!g\.pref && p\.id === g\.pref/.test(app) && /\(b\.ok - a\.ok\) \|\| \(b\.chosen - a\.chosen\)/.test(app) && /pref: c\.pref_pharmacy \|\| null/.test(app), '“📤 Send to pharmacy” starts with the pharmacy chosen on the case');
   ok(/function dlvBulkBar\(set, redraw\)/.test(app) && /\.in\('stage', DLV_PRE_SEND\)/.test(app) && /dlvAgentAdmin\(save\)/.test(app) && /save\('dlvAgentWa', \{ on: !on \}\)/.test(app), 'ticked cases: agent, pharmacy, send; the agents’ switch is an Admin setting');
+}
+// ---- 20c (19 Dec 2026): Net falls back to the medicine cost, the area from the pharmacy, the totals of a selection, the member card ----
+{
+  const mc = fs.readFileSync(path.join(root, 'supabase/migrations/20261225090000_chronic_cost_area_card.sql'), 'utf8');
+  ok(/coalesce\(m\.net, m\.monthly_cost\) >= \(f->>'netMin'\)::numeric/.test(mc), '20c: Net ≥ uses GlobeMed’s net, else the monthly medicine cost (it found nobody while the net was empty)');
+  ok(/'contact', count\(\*\) filter \(where rdy and mob and not oo and not inc\)/.test(mc) && /'amount_contact'/.test(mc) && /x as materialized/.test(mc), '20c: the totals – who to contact now and what it costs');
+  ok(/'area', public\.member_area\(pg\.member\)/.test(mc) && /function public\.chronic_areas\(\)/.test(mc), '20c: the area on each member and in the Area box');
+  ok(/security invoker/.test(mc.slice(mc.indexOf('function public.chronic_member_card'))) && /'mobile', m\.mobile_masked/.test(mc) && /to_jsonb\(m\) - 'mobile_masked'/.test(mc) && !/member_contact/.test(mc), '20c: the member card follows the table rules and shows only the masked mobile');
+  ok(!/\b(delete|update|insert)\b/i.test(mc.replace(/^--.*$/gm, '')), '20c: read-only functions only');
+  const T = load(app, ['pharmArea', 'chrAmount']);
+  ok(T.pharmArea('Dr. Adel Pharmacy - Kalioub Master Provider') === 'Kalioub' && T.pharmArea('sss pharmacy ( Al Agouza )') === 'Al Agouza' && T.pharmArea('El Ezaby Master Provider') === null && T.pharmArea('') === null && T.pharmArea('Seif - Nasr City Branch') === 'Nasr City', '20c: the area from the pharmacy name');
+  ok(T.chrAmount({ net: 1200, cost: 3000 }).kind === 'net' && T.chrAmount({ net: null, cost: 3000 }).v === 3000 && T.chrAmount({ net: 0, cost: 0 }) === null && T.chrAmount(null) === null, '20c: net when it is in, else the medicine cost');
+  ok(/rows\.map\(r => el\('tr', pspClick\(\{ class: ticked\.has\(r\.member\) \? 'sel' : '', title: 'Open the member card' \}, \(\) => chrMemberCard\(/.test(app) && /chrRpc\('chronic_member_card', \{ p_member: r\.member \}\)/.test(app), '20c: clicking a member opens the member card');
+  ok(/chrKpis\(\), chrSumBox\(\), pspT\(/.test(app) && /mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no'/.test(app), '20c: the totals line and “Tick the N to contact”');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
