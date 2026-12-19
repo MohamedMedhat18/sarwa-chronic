@@ -1965,7 +1965,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/check \(source in \('psp', 'globemed'\)\)/.test(mg), 'a case says where it came from');
   const srv3 = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   ok((srv3.match(/admin: icareKeep\(admin\)/g) || []).length === 2 && /mobile: \/\^01\[0125\]\\d\{8\}\$\/\.test\(mob\) \? mob : ''/.test(grab(srv3, 'icareKeep')), 'each member’s latest i-CARE read keeps the i-CARE mobile and the blacklisting (night and ticket reads)');
-  ok(/'＋ New cycle'/.test(app) && /'＋ From the PSP register'/.test(app), 'both ways to start a cycle are on the Delivery page');
+  ok(/'＋ New cycle'/.test(app) && /'From PSP register'/.test(app), 'both ways to start a cycle are on the Delivery page');
 }
 // 15 Dec 2026: Chronic Delivery v2, step 2 – the WhatsApp offer, the branded PDF and the member's page (m.html + the function `member`)
 {
@@ -2061,7 +2061,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(A2.dlvOfferSplit([mk({ mobile: '01000000002' })], A2.DLV_OFFER_DEFAULT, null).go.length === 1, 'a Senior (no test-number list) leaves the test-number check to the server');
   ok(A2.DLV_OFFER_DEFAULT.on === false && A2.DLV_OFFER_DEFAULT.testOnly === true && A2.DLV_OFFER_DEFAULT.free === false, 'member offers start off, test numbers only, not “free”');
   ok(A2.dlvOfferState({ offer_status: 'sent' }).cls === 'p-ok' && A2.dlvOfferState({ offer_status: 'failed: x' }).cls === 'p-over' && A2.dlvOfferState({}) === null, 'the offer state shows on the case');
-  ok(/'📲 Send offers'/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\)[,\]]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
+  ok(/\}, 'Send offers'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\)[,\]]/.test(app) && /save\('dlvOffer'/.test(app), 'Send offers on the board; the switches in Admin › Pharmacy portal (saved as team settings, with their history)');
   // the page
   ok(/<meta name="referrer" content="no-referrer">/.test(page) && /noindex, nofollow/.test(page) && !/service_role/.test(page), 'the member page: no referrer, not indexed, no secret key');
   ok(page.includes('ثروة لايف للتأمين') && !page.includes('ساروا') && page.includes('01011990539') && page.includes('Chronic@sarwa.life') && !page.includes('01008033327'), 'the page is signed ثروة لايف للتأمين with the help line 01011990539 + Chronic@sarwa.life');
@@ -2206,7 +2206,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/m\.member in \(select l\.member from member_meds l/.test(mig), 'medicine filter: one pass over this month’s lines (not one check per member)');
   // the page
   const dv = grab(app, 'dlvView'), cv = grab(app, 'chrView'), cd = grab(app, 'dlvCycleDialog');
-  ok(/\['all', '📋 All chronic'\]/.test(dv) && /chrView\(\(\) => month, \(\) => load\(\)\)/.test(dv), 'delivery page has the 📋 All chronic tab');
+  ok(/\['all', 'All chronic'\]/.test(dv) && /chrView\(\(\) => month, \(\) => load\(\)\)/.test(dv), 'delivery page has the 📋 All chronic tab');
   ok(/chrRpc\('chronic_tree'/.test(cv) && /chrRpc\('chronic_browse'/.test(cv) && /chrRpc\('chronic_ids', \{ f, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)/.test(cv), 'the tab reads the tree, the pages and select-all from the server');
   ok(/my !== seq/.test(cv), 'an older answer never overwrites a newer search');
   ok(/isMgr\(\) \? el\('button'/.test(cv) && /dlvCycleDialog\(getMonth\(\), /.test(cv) && /ticked\.size > DLV_RUN_MAX/.test(cv), 'only a Supervisor / Senior / Admin creates cases, through the New-cycle check, at most one run');
@@ -2357,7 +2357,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/delete from|drop table|drop column|drop function|truncate/i.test(migC), 'the batches migration deletes nothing');
   ok(/agreed', 'details_confirmed'\), \('agreed', 'not_needed'\)/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261213090000_delivery_cases.sql'), 'utf8')) && /insert into public\.dlv_moves \(from_stage, to_stage\) values \('at_provider', 'details_confirmed'\) on conflict do nothing;/.test(mig), 'the one new move: at the pharmacy → details confirmed (take back)');
   // the app
-  ok(/\['pharmdays', '📅 Pharmacy days'\]/.test(app) && /tosend: \['Ready for the pharmacy', c => c\.stage === 'details_confirmed'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, '📤 Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(kpis, paceBox, dueBox, /.test(app), 'board: Ready for the pharmacy, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
+  ok(/\['pharmdays', 'Pharmacy days'\]/.test(app) && /tosend: \['Ready for the pharmacy', c => c\.stage === 'details_confirmed'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, 'Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(tabSeg\(\), kpis, paceBox, dueBox, /.test(app), 'board: Ready for the pharmacy, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
   ok(/SB\.rpc\('dlv_send_pharmacy', \{ p_cases: ids, p_provider: o\.p\.id, p_day: day, p_new_day: moved \}\)/.test(app) && /disabled: !o \|\| !o\.ok \|\| !n \|\| \(moved && !told\)/.test(app), 'Send only with a pharmacy that fits, and a new day only when the member agreed');
   ok(/if \(s === 'at_provider'\) return dlvSendFromCase\(c, reopen\);/.test(app) && /if \(\/Send to pharmacy\/\.test\(x\.message\)\) return dlvSendDialog\(\[c\]/.test(app) && /c\.stage === 'at_provider' && c\.batch_id \? el\('button'[^\n]*'↩ Take back'\)/.test(app) && /SB\.rpc\('dlv_take_back', \{ p_cases: \[c\.id\], p_reason: r \}\)/.test(app), 'case: "Sent to the provider" goes through the batch check for a portal pharmacy; ↩ Take back with a reason');
   ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
@@ -2427,7 +2427,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-20d'/.test(app), 'app version 2026-12-20d');
+  ok(/const APP_VERSION = '2026-12-20e'/.test(app), 'app version 2026-12-20e');
+  ok(/el\('header', \{ class: 'dlh' \}/.test(app) && /'aria-label': 'Previous month'/.test(app) && /class: 'pspx-tabs dlh-tabs', role: 'tablist'/.test(app), '20e: the Chronic delivery header and underlined tabs');
   ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
   const m20b = fs.readFileSync(path.join(root, 'supabase/migrations/20261224090000_icare_read_all.sql'), 'utf8');
@@ -2660,7 +2661,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     'agent numbers: a Supervisor / Senior / Admin sets them (logged); only they assign a case to someone else');
   const { stripTypeScriptTypes } = await import('node:module'); const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   ok(/if \(r\.kind === 'team'\) \{ const why = await dlvAgentCheck\(r\);/.test(srvP) && /not an agent’s number any more/.test(srvP) && /Agents’ WhatsApp \(case updates\)/.test(srvP), 'the PC sends an agent update only to an active agent’s number; the daily report counts them');
-  ok(/const tabs = \[\['all', '📋 All chronic'\], \['board', '🗂 Cases'\]/.test(app) && /r\.params\.get\('case'\) \? 'board' : 'all'/.test(app), 'All chronic first, then Cases; a link with ?case= opens the case');
+  ok(/const tabs = \[\['all', 'All chronic'\], \['board', 'Cases'\]/.test(app) && /r\.params\.get\('case'\) \? 'board' : 'all'/.test(app), 'All chronic first, then Cases; a link with ?case= opens the case');
   const T = load(app, ['dlvStep', 'DLV_TRACK', 'DLV_PRE_SEND']);
   ok(T.dlvStep('offered') === 0 && T.dlvStep('details_confirmed') === 2 && T.dlvStep('ready') === 3 && T.dlvStep('dispensed') === 4 && T.dlvStep('rated') === 5 && T.dlvStep('cancelled') === undefined && T.DLV_TRACK.length === 6, 'the progress track of a case');
   ok(T.DLV_PRE_SEND.includes('details_confirmed') && !T.DLV_PRE_SEND.includes('at_provider'), 'the pharmacy is chosen only before the case is sent');

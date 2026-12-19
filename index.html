@@ -402,6 +402,22 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin:0 0 12px}
 .pspx-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:9px 12px;font:inherit;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;margin-bottom:-1px}
 .pspx-tabs button:hover{color:var(--text)} .pspx-tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+/* (20e) the Chronic delivery header */
+.dlh{display:flex;justify-content:space-between;align-items:center;gap:12px 20px;flex-wrap:wrap;margin:0 0 6px}
+.dlh-title{display:flex;gap:12px;align-items:center;min-width:0}
+.dlh-ico{width:42px;height:42px;border-radius:11px;background:var(--accent-soft);display:grid;place-items:center;font-size:21px;flex:none}
+.dlh h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em;line-height:1.2}
+.dlh-sub{font-size:12.5px;color:var(--muted);margin-top:2px;max-width:640px}
+.dlh-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dlh-tools .btn{height:36px;box-sizing:border-box;font-size:13.5px}
+.dlh-ib{width:36px;padding:0!important;justify-content:center;font-size:16px!important}
+.dlh-month{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:8px;background:var(--surface);height:36px;box-sizing:border-box;overflow:hidden}
+.dlh-month button{border:0;background:none;width:30px;height:100%;cursor:pointer;color:var(--muted);font-size:17px;line-height:1}.dlh-month button:hover{background:var(--surface-2);color:var(--text)}
+.dlh-month input{border:0!important;border-radius:0!important;height:34px;padding:0 6px!important;font:inherit;font-size:13.5px;font-weight:600;background:none;width:150px;color:var(--text)}
+.dlh-sep{width:1px;height:24px;background:var(--border);margin:0 2px}
+.dlh-tabs{margin:10px 0 12px}
+.pspx-tabs .n{display:inline-block;margin-inline-start:6px;font-size:11px;font-weight:700;padding:0 7px;border-radius:9px;background:var(--surface-2);color:var(--muted);line-height:18px}
+.pspx-tabs button.on .n{background:var(--accent-soft);color:var(--accent)}
 .pspx-seg{display:inline-flex;flex-wrap:wrap;gap:2px;background:var(--surface-2);border-radius:10px;padding:3px}
 .pspx-seg button{border:0;background:none;font:inherit;font-size:12.5px;font-weight:600;color:var(--muted);padding:5px 10px;border-radius:8px;cursor:pointer}
 .pspx-seg button.on{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
@@ -9157,7 +9173,7 @@ const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' +
 
 function dlvView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
-  const tabs = [['all', '📋 All chronic'], ['board', '🗂 Cases'], ['calls', '☎ To contact'], ['pharmdays', '📅 Pharmacy days'], ['providers', '🏥 Providers'], ['reasons', '✖ Not needed']];
+  const tabs = [['all', 'All chronic'], ['board', 'Cases'], ['calls', 'To contact'], ['pharmdays', 'Pharmacy days'], ['providers', 'Providers'], ['reasons', 'Not needed']];
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : r.params.get('case') ? 'board' : 'all'; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
   let q = '', group = r.params.get('g') || 'all', prov = '', mine = false, chr = null, opened = 0; const picked = new Set();   // ticked cases (bulk: agent, pharmacy, send)
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), reqBox = el('div');
@@ -9168,7 +9184,10 @@ function dlvView(r) {
     problem: ['Problems', c => DLV_ST[c.stage][2] === 'problem'], way: ['On the way', c => DLV_ST[c.stage][2] === 'way'], done: ['Delivered', c => !!dlvFirst(c, 'delivered')], notneeded: ['Not needed', c => c.decision === 'not_needed'],
     renew: ['Renewal due', c => (c.renewals || []).length > 0], closed: ['Closed / cancelled', c => DLV_ST[c.stage][2] === 'closed'] };
   function draw() {
-    const tabSeg = () => el('div', { class: 'pspx-seg', role: 'tablist', style: 'margin:4px 0 8px' }, tabs.map(([k, l]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l)));
+    // (20e) underlined tabs with the number of cases / members to contact
+    const tabN = { board: (DLV.cases || []).length, calls: (DLV.cases || []).filter(c => (DLV_ST[c.stage] || [])[2] === 'contact').length };
+    const tabSeg = () => el('nav', { class: 'pspx-tabs dlh-tabs', role: 'tablist', 'aria-label': 'Chronic delivery' }, tabs.map(([k, l]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } },
+      l, tabN[k] ? el('span', { class: 'n' }, tabN[k].toLocaleString('en-US')) : null)));
     if (tab === 'all') { if (!chr) chr = chrView(() => month, () => load()); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
     const all = DLV.cases; const L = all.filter(c => match(c) && (!prov || pspProvKey(c.provider) === prov) && (!mine || c.agent === me()));
     const n = k => all.filter(GROUPS[k][1]).length; const rated = all.filter(c => c.rating); const avg = dlvAvg(rated.map(c => +c.rating));
@@ -9217,7 +9236,7 @@ function dlvView(r) {
     const dueBox = due.soon + due.late + due.past ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, '📤 Pharmacy: '), [due.soon ? due.soon + ' confirmed case(s) must go to the pharmacy today' : '',
       due.late ? due.late + ' too close to their day – choose another day' : '', due.past ? due.past + ' with a day that has passed' : ''].filter(Boolean).join(' · ') + ' ',
       el('button', { class: 'btn sm', type: 'button', onclick: () => dlvSendDialog(all, load) }, '📤 Send to pharmacy')) : null;
-    body.replaceChildren(kpis, paceBox, dueBox, el('div', { class: 'pspx-seg', role: 'tablist', style: 'margin:4px 0 8px' }, tabs.map(([k, l]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l))), bar, ...[content].flat());
+    body.replaceChildren(tabSeg(), kpis, paceBox, dueBox, bar, ...[content].flat());
   }
   async function load() {
     body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
@@ -9229,15 +9248,21 @@ function dlvView(r) {
     if (mgr) dlvpCall({ action: 'team_requests' }).then(r => { const n = (r.rows || []).filter(x => !x.closed).length; reqBox.replaceChildren(...(n ? [el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 8px' }, n + ' pharmacy password request(s) waiting – ', el('a', { href: '#/admin/dlvportal' }, 'Admin › Pharmacy portal'))] : [])); }, () => reqBox.replaceChildren());
   }
   DLV_VIEW = draw;
-  root.append(el('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' },
-    el('div', {}, el('h2', { style: 'margin:0' }, '🚚 Chronic delivery'), el('div', { class: 'small muted' }, 'One case per member and provider each month: contact, decision, delivery details, the provider’s steps, delivery and rating – every step with its time and person.')),
-    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, el('label', { class: 'row', style: 'gap:6px' }, 'Month ', mIn),
-      mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(month, load) }, '＋ New cycle') : null,
-      mgr ? el('button', { class: 'btn', type: 'button', title: 'Cases from the PSP register', onclick: () => dlvPrepareDialog(month, load) }, '＋ From the PSP register') : null,
-      mgr ? el('button', { class: 'btn', type: 'button', title: 'WhatsApp each member their offer and link (Admin › Pharmacy portal › Member offers)', onclick: () => dlvOfferDialog(month, load) }, '📲 Send offers') : null,
-      el('button', { class: 'btn', type: 'button', title: 'Send the cases with confirmed details to the pharmacy in batches (one pharmacy + one day; the 40 / 48 h rule)', onclick: () => dlvSendDialog(DLV.cases, load) }, '📤 Send to pharmacy'),
-      el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
-      el('button', { class: 'btn', type: 'button', title: 'Load again', onclick: load }, '↻'))), reqBox, body);
+  // (20e) the page header: title, month (‹ › steps), the actions, the main action last
+  const shift = d => { const [y, m] = month.split('-').map(Number); const t = new Date(y, m - 1 + d, 1); month = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'); mIn.value = month; load(); };
+  mIn.setAttribute('aria-label', 'Delivery month');
+  root.append(el('header', { class: 'dlh' },
+    el('div', { class: 'dlh-title' }, el('span', { class: 'dlh-ico', 'aria-hidden': 'true' }, '🚚'),
+      el('div', { style: 'min-width:0' }, el('h2', {}, 'Chronic delivery'), el('div', { class: 'dlh-sub' }, 'Monthly home delivery of chronic medicines – offer, answer, delivery details, pharmacy, delivery and rating, every step with its time and person.'))),
+    el('div', { class: 'dlh-tools' },
+      el('div', { class: 'dlh-month', title: 'Delivery month' }, el('button', { type: 'button', 'aria-label': 'Previous month', onclick: () => shift(-1) }, '‹'), mIn, el('button', { type: 'button', 'aria-label': 'Next month', onclick: () => shift(1) }, '›')),
+      el('span', { class: 'dlh-sep', 'aria-hidden': 'true' }),
+      mgr ? el('button', { class: 'btn', type: 'button', title: 'Cases from the PSP register', onclick: () => dlvPrepareDialog(month, load) }, 'From PSP register') : null,
+      mgr ? el('button', { class: 'btn', type: 'button', title: 'WhatsApp each member their offer and link (Admin › Pharmacy portal › Member offers)', onclick: () => dlvOfferDialog(month, load) }, 'Send offers') : null,
+      el('button', { class: 'btn', type: 'button', title: 'Send the cases with confirmed details to the pharmacy in batches (one pharmacy + one day; the 40 / 48 h rule)', onclick: () => dlvSendDialog(DLV.cases, load) }, 'Send to pharmacy'),
+      el('button', { class: 'btn dlh-ib', type: 'button', title: 'Download the cases (Excel)', 'aria-label': 'Download the cases (Excel)', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, '⤓'),
+      el('button', { class: 'btn dlh-ib', type: 'button', title: 'Load again', 'aria-label': 'Load again', onclick: load }, '↻'),
+      mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(month, load) }, '＋ New cycle') : null)), reqBox, body);
   load();
   return { el: root, update: () => { } };   // the app's page shape (render() puts .el on the screen)
 }
@@ -12602,7 +12627,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-20d';
+const APP_VERSION = '2026-12-20e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
