@@ -1381,7 +1381,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const lag = Date\.parse\(e\.ts\) - Date\.parse\(at\), overtaken = !d\.initial && !d\.historical && !d\.resumed && lag > 5 \* 60000 && lag < 3 \* 864e5 && Date\.parse\(at\) <= ref && Date\.parse\(e\.ts\) > ref && ref > 0;/.test(app) && /\(Date\.parse\(at\) > ref \|\| overtaken\);/.test(app), 'an email handed over late (5 min – 3 days) and overtaken by our reply or the closing counts as new; an older one is history and stays quiet');
   const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261208100000_answered_means_answered.sql'), 'utf8');
   ok(/create or replace function public\.answered_due\(p_since timestamptz, p_days int default 3\)/.test(sql) && /_noReplyWhy/.test(sql) && /revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated;/.test(sql) && !/\b(delete|drop table|truncate)\b/i.test(sql), 'server: an Answered ticket closes by itself only when a reply follows the last email, or somebody said why none was needed');
-  ok(/const APP_VERSION = '2026-12-(08[a-z]|09[a-z]|1\d[a-z])';/.test(app), 'version 2026-12-08');
+  ok(/const APP_VERSION = '2026-12-(08[a-z]|09[a-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-08');
 }
 
 // ---- 8 Dec 2026 (b): the emails never wait for Outlook – a send that waits on Outlook's question is not waited for ----
@@ -1439,7 +1439,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const S = { processed: new Set(), ignored: new Map(), mids: new Set() }; const d = { key: 'inbox/x/a.msg', file: 'inbox/x/a.msg', mid: '<M@x.example>', why: 'set aside by A – Spam or advertising', setAsideBy: 'A' };
   ok(/case 'email\.ignored': S\.processed\.add\(d\.key\); if \(!d\.silent\) S\.ignored\.set\(d\.key, \{ \.\.\.d, ts: e\.ts \}\); if \(d\.mid\) S\.mids\.add\(String\(d\.mid\)\.toLowerCase\(\)\); break;/.test(app), 'fold: a set-aside email is handled, listed, and its message id is known (not imported again)');
   ok(/const \{ count: setAside \} = await db\.from\('events'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('type', 'email\.ignored'\)\.not\('d->>setAsideBy', 'is', null\)/.test(srv) && /email\(s\) set aside by a supervisor/.test(srv), 'daily health report: counts the emails set aside in the last 24 h');
-  ok(/const APP_VERSION = '2026-12-(08[b-z]|09[a-z]|1\d[a-z])';/.test(app), 'version 2026-12-08b or later');
+  ok(/const APP_VERSION = '2026-12-(08[b-z]|09[a-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-08b or later');
 }
 
 // ---- 8 Dec 2026 (c): "Attachment missing" for a file that WAS saved – the mail server writes the name with two spaces, the saved file has one ----
@@ -1462,7 +1462,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(attProblems(m([{ name: 'x y.jpeg', failed: true, why: 'could not be saved' }], [{ name: 'x  y.jpeg' }])).length === 1 && attProblems(m([], [{ name: 'pic.png', inline: true }])).length === 0, 'ticket warning: a file that failed to save stays a problem (listed once); pictures inside the email text are not counted');
   ok(/const mi = m\.attCheck\.missing\.findIndex\(x => attKey\(x\.name\) === attKey\(a\.name\)\);/.test(app) && /const a = all\.find\(x => attKey\(x\.name\) === attKey\(p\.name\) &&/.test(app), 'Retry and a recovered file use the same name comparison');
   ok(!/daily attachment check also recovers|the daily check takes it from Outlook/.test(app), 'attachment warning: no promise of a daily Outlook check (mail is web only)');
-  ok(/const APP_VERSION = '2026-12-(08c|09[a-z]|1\d[a-z])';/.test(app), 'version 2026-12-08c or later');
+  ok(/const APP_VERSION = '2026-12-(08c|09[a-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-08c or later');
 }
 
 // ---- 9 Dec 2026: lighter database load (the database was overloaded from 21:50 Cairo on 8 Dec) ----
@@ -1485,7 +1485,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/try \{ const s = await teamCall\(\{ action: 'status' \}\); hasUsers = !\(s && s\.hasUsers === false\); \} catch \(x\) \{ down = true; \}/.test(f) && /if \(down\) return serverDownCard\(\);/.test(f) && f.indexOf('if (down) return serverDownCard();') < f.indexOf("'Set up the helpdesk'"), 'app: only an explicit "no users yet" shows the setup form; a server that cannot be reached shows "server busy"');
   const c = app.slice(app.indexOf('function serverDownCard() {'), app.indexOf('async function showSetup(msg) {'));
   ok(/serverDownCard\.t = setTimeout\(again, 20000\);/.test(c) && /'Try now'/.test(c) && /clearTimeout\(serverDownCard\.t\)/.test(c) && !/signOut\(/.test(c), '"server busy" card: tries again every 20 s and on "Try now", keeps the session');
-  ok(/const APP_VERSION = '2026-12-(09|1\d)[a-z]';/.test(app), 'version 2026-12-09a or later');
+  ok(/const APP_VERSION = '2026-12-(09|1\d|2\d)[a-z]';/.test(app), 'version 2026-12-09a or later');
 }
 
 // ---- 9 Dec 2026 (b): a 224,000-line history upload in working hours took the database down; start-up hung on an empty page ----
@@ -1497,7 +1497,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/function Save-Progress/.test(h) && /\$state\.hashes\[\$kk\] = \$newHashes\[\$kk\]/.test(h) && /\$try -le 3/.test(h), 'history upload: progress saved as it goes, so a stopped run never re-sends the same lines');
   ok(/function start\(\) \{\s*if \(start\.running\) return start\.running;/.test(app) && /setTimeout\(\(\) => \{ if \(!\(ME && STORE\.connected\) && !\$\('#view form'\)\) serverDownCard\(\); \}, 15000\)/.test(app), 'app: one start-up at a time; after 15 s without an answer the "server busy" card shows (no empty page)');
   ok(/if \(ME && STORE\.connected\) return; start\(\)/.test(app) && /clearTimeout\(serverDownCard\.t\); render\(true\); setSync\('ok', 'Synced'\)/.test(app), 'app: the busy card stops retrying once the helpdesk is connected');
-  ok(/const APP_VERSION = '2026-12-(09b|09[c-z]|1\d[a-z])';/.test(app), 'version 2026-12-09b or later');
+  ok(/const APP_VERSION = '2026-12-(09b|09[c-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-09b or later');
 }
 
 // ---- 9 Dec 2026 (c): the portal sweep read every portal.status event ever written once a minute ----
@@ -2360,7 +2360,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/\['pharmdays', '📅 Pharmacy days'\]/.test(app) && /tosend: \['Ready for the pharmacy', c => c\.stage === 'details_confirmed'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, '📤 Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(kpis, paceBox, dueBox, /.test(app), 'board: Ready for the pharmacy, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
   ok(/SB\.rpc\('dlv_send_pharmacy', \{ p_cases: ids, p_provider: o\.p\.id, p_day: day, p_new_day: moved \}\)/.test(app) && /disabled: !o \|\| !o\.ok \|\| !n \|\| \(moved && !told\)/.test(app), 'Send only with a pharmacy that fits, and a new day only when the member agreed');
   ok(/if \(s === 'at_provider'\) return dlvSendFromCase\(c, reopen\);/.test(app) && /if \(\/Send to pharmacy\/\.test\(x\.message\)\) return dlvSendDialog\(\[c\]/.test(app) && /c\.stage === 'at_provider' && c\.batch_id \? el\('button'[^\n]*'↩ Take back'\)/.test(app) && /SB\.rpc\('dlv_take_back', \{ p_cases: \[c\.id\], p_reason: r \}\)/.test(app), 'case: "Sent to the provider" goes through the batch check for a portal pharmacy; ↩ Take back with a reason');
-  ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)\]/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
+  ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
   ok(/Pharmacy batches: in 24 h \$\{casesN\(sent\)\} case\(s\) sent/.test(srv) && /await dlvBatchHealth\(now\)\.catch\(/.test(srv), 'the daily health report has the pharmacy batches line');
   ok(isNaN(A.dlvDayStartMs('')) && !A.dlvBatchRule(0, 1, '', now, {}).ok && A.dlvPharmCheck(ph(), '', 1, cnt, now, {}).why === 'the day has passed', 'a case without a day does not break the dialog (it cannot be sent)');
   ok(/S\.best \? null : el\('option', \{ value: '', selected: true, disabled: true \}, '— no pharmacy fits this day —'\)/.test(app), 'when no pharmacy fits, the list says so');
@@ -2427,7 +2427,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-19b'/.test(app), 'app version 2026-12-19b');
+  ok(/const APP_VERSION = '2026-12-20a'/.test(app), 'app version 2026-12-20a');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2626,5 +2626,26 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/كود الاستلام/.test(m) && /هتوصلك رسالة واتساب من ثروة لايف أول ما الصيدلية تصرف علاجك/.test(m), 'the member page: no delivery code; it says the WhatsApp updates will come');
   ok(/ready: \[\['upload', /.test(pg) && /call\('upload_approval'/.test(pg) && /'ready', 't_ready', c => c\.stage === 'ready'\],/.test(pg), 'the pharmacy portal: “Upload the approval & dispensed” on ready cases, no bulk dispensed');
   ok(/dlv_dispensed: '🚚 Member: dispensed \+ approval'/.test(app) && /createSignedUrl\(c\.approval_path, 300\)/.test(app) && !/' · code ' \+ c\.delivery_code/.test(app), 'the team sees the uploaded approval and the delivery messages; the code is gone');
+}
+// ---- 20 Dec 2026 (a): members list speed, agents' WhatsApp, the chosen pharmacy, the Cases table, All chronic first ----
+{
+  const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261223090000_delivery_agents_speed.sql'), 'utf8');
+  ok(/or m\.net >= \(f->>'netMin'\)::numeric\)/.test(mg) && /upper\(btrim\(m\.staff\)\) = any\(/.test(mg) && /'net', pg\.net, 'staff', pg\.staff,/.test(mg) && !/having sum\(coalesce\(l\.net/.test(mg),
+    'the Net ≥ and VIP filters read the number kept on the member (no adding up of 320 000 lines per search – the statement timeout)');
+  ok(/r := r \|\| jsonb_build_object\('extras', public\.chronic_member_extras\(\)\)/.test(mg) && /revoke all on function public\.chronic_member_extras\(\) from public, anon, authenticated/.test(mg), 'net and Staff Code are counted when the member table is rebuilt after the sync');
+  ok(/if by_name is not null and by_name = ag\.name then return null; end if;/.test(mg) && /on conflict do nothing/.test(mg) && /exception when others then/.test(mg) && /a\.on_wa/.test(mg) && /coalesce\(\(wa->>'on'\)::boolean, false\) is not true/.test(mg),
+    'agents’ WhatsApp: only to an agent with a number, never their own change, once per case and step, never blocks the case change, only while WhatsApp is on');
+  ok(/'Case #' \|\| c\.id \|\| ' – ' \|\| coalesce\(nullif\(split_part/.test(mg) && /right\(c\.member, 4\)/.test(mg) && !/c\.mobile|c\.address|c\.member_name \|\|/.test(mg.slice(mg.indexOf('function public.dlv_agent_text'), mg.indexOf('function public.dlv_case_agent_wa'))),
+    'the agent’s message: first name + last 4 of the card only, no mobile or address');
+  ok(/for insert with check \(public\.is_psp_mgr\(\)\)/.test(mg) && /'agent WhatsApp: '/.test(mg) && !/for delete/.test(mg) && /not public\.is_psp_mgr\(\) and new\.agent is distinct from me/.test(mg),
+    'agent numbers: a Supervisor / Senior / Admin sets them (logged); only they assign a case to someone else');
+  const { stripTypeScriptTypes } = await import('node:module'); const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/if \(r\.kind === 'team'\) \{ const why = await dlvAgentCheck\(r\);/.test(srvP) && /not an agent’s number any more/.test(srvP) && /Agents’ WhatsApp \(case updates\)/.test(srvP), 'the PC sends an agent update only to an active agent’s number; the daily report counts them');
+  ok(/const tabs = \[\['all', '📋 All chronic'\], \['board', '🗂 Cases'\]/.test(app) && /r\.params\.get\('case'\) \? 'board' : 'all'/.test(app), 'All chronic first, then Cases; a link with ?case= opens the case');
+  const T = load(app, ['dlvStep', 'DLV_TRACK', 'DLV_PRE_SEND']);
+  ok(T.dlvStep('offered') === 0 && T.dlvStep('details_confirmed') === 2 && T.dlvStep('ready') === 3 && T.dlvStep('dispensed') === 4 && T.dlvStep('rated') === 5 && T.dlvStep('cancelled') === undefined && T.DLV_TRACK.length === 6, 'the progress track of a case');
+  ok(T.DLV_PRE_SEND.includes('details_confirmed') && !T.DLV_PRE_SEND.includes('at_provider'), 'the pharmacy is chosen only before the case is sent');
+  ok(/chosen: !!g\.pref && p\.id === g\.pref/.test(app) && /\(b\.ok - a\.ok\) \|\| \(b\.chosen - a\.chosen\)/.test(app) && /pref: c\.pref_pharmacy \|\| null/.test(app), '“📤 Send to pharmacy” starts with the pharmacy chosen on the case');
+  ok(/function dlvBulkBar\(set, redraw\)/.test(app) && /\.in\('stage', DLV_PRE_SEND\)/.test(app) && /dlvAgentAdmin\(save\)/.test(app) && /save\('dlvAgentWa', \{ on: !on \}\)/.test(app), 'ticked cases: agent, pharmacy, send; the agents’ switch is an Admin setting');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

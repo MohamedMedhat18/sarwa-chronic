@@ -1310,6 +1310,19 @@ async function appSpeedHealth(now: number) {
     + ` · cache read ${x.cacheMed === null ? '–' : x.cacheMed + ' ms'} · full rebuild ${x.foldMed === null ? '–' : x.foldMed + ' ms'} (${x.events || 0} events) · ${x.inc} live update(s) one by one, ${x.late} full rebuild(s) for late events`
     + `${x.old ? ` · <b>${x.old} browser(s) on an older app version</b>` : ''}</p>`;
 }
+// (20 Dec 2026) agents' WhatsApp: the switch (Admin › Pharmacy portal) and the check before a job goes to the PC – only to an active team member's number
+async function dlvAgentCfg() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvAgentWa').order('seq', { ascending: false }).limit(1);
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean };
+}
+async function dlvAgentCheck(r: any) {
+  if ((await dlvAgentCfg()).on === false) return 'agents’ updates are switched off (Admin › Pharmacy portal)';
+  const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
+  const { data: a } = await db.from('dlv_agent_phone').select('profile_id,on_wa').eq('mobile', to).eq('on_wa', true).limit(1).maybeSingle();
+  if (!a) return 'not an agent’s number any more';
+  const { data: p } = await db.from('profiles').select('active').eq('id', (a as any).profile_id).maybeSingle();
+  return p && (p as any).active ? '' : 'the agent is no longer active';
+}
 async function dlvOfferHealth(now: number) {
   const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
   const { data: j } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_offer').gte('created_at', since);
@@ -1324,6 +1337,10 @@ async function dlvOfferHealth(now: number) {
     + await (async () => { const { data: u } = await db.from('wa_outbox').select('purpose,status').in('purpose', ['dlv_dispensed', 'dlv_delivered']).gte('created_at', since);
         const U = (u || []) as any[], n = (p: string, s: string[]) => U.filter((x) => x.purpose === p && s.includes(x.status)).length, bad = U.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
         return `<p>Member delivery updates in 24 h (pharmacy portal): ${n('dlv_dispensed', ['sent'])} “dispensed + approval” · ${n('dlv_delivered', ['sent'])} “delivered” sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
+    + await (async () => { const { data: g } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_agent').gte('created_at', since);   // (20 Dec 2026)
+        const G = (g || []) as any[], { count: phN } = await db.from('dlv_agent_phone').select('profile_id', { count: 'exact', head: true }).eq('on_wa', true), sw = (await dlvAgentCfg()).on !== false;
+        const bad = G.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
+        return `<p>Agents’ WhatsApp (case updates): <b>${sw ? 'on' : 'off'}</b> · ${phN || 0} agent number(s) · in 24 h: ${G.filter((x) => x.status === 'sent').length} sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
         const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).eq('status', 'queued');
         const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').eq('status', 'sent').gte('sent_at', since);
@@ -1890,6 +1907,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.kind === 'psp' && !allowedGroups.has(String(r.chat_id))) { await fail('group no longer linked to a provider'); continue; }
         if (r.kind === 'member') { const m = waMemberOk(cfg, String(r.chat_id).replace(/@c\.us$/, '')); if (!m.ok) { await fail('not sent: ' + m.why); continue; } }
         if (r.kind === 'ticket' && !waTicketChatOk(r.chat_id)) { await fail('not a member mobile'); continue; }
+        if (r.kind === 'team') { const why = await dlvAgentCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.kind === 'pharmacy') { const why = await dlvPwCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
