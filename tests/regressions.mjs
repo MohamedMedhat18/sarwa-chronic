@@ -2404,7 +2404,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(F.chrDefaultPick([{ id: '8', name: 'Sarwa Life Insurance', holders: [] }]) === null && F.chrDefaultPick(null) === null, 'default branch: no SLI SFP → All members, as before');
   ok(JSON.stringify(F.chrFilter({ ended: 'show', page: 1 })) === '{"ended":"show"}' && F.chrFilterLabel({ ended: 'show' }) === 'ended contracts too', 'filter: the switch goes to the server and into the run record');
   ok(/T\.open\.add\('c:' \+ d\.carrier\); return pick\(d\.carrier, d\.holder, ''\)/.test(app) && /loadTree\(\)\.finally\(\(\) => \{ if \(!seq\) load\(\); \}\)/.test(app), 'the tab opens on the default branch once, and counts all members only when there is none');
-  ok(/sel\('optout'\), sel\('ended'\)/.test(app) && /The contract’s Starting Day is ' \+ r\.day/.test(app) && /dlvCycleSpan\(getMonth\(\), r\.day\)/.test(app), 'the switch is in the filter bar; each member shows their own period (from the Starting Day)');
+  ok(/F\('Contracts', \['ended'\], sel\('ended'\)\)/.test(app) && /The contract’s Starting Day is ' \+ r\.day/.test(app) && /dlvCycleSpan\(getMonth\(\), r\.day\)/.test(app), 'the switch is in the filter bar; each member shows their own period (from the Starting Day)');
   // the loader and the case
   ok(/select\('contract,expiry,start_day,members,risk_carrier,risk_carrier_name'\)/.test(app) && /from\('holder_days'\)\.select\('policy_holder,start_day'\)/.test(app) && /m\.span = dlvCycleSpan\(C, m\.day\.day\)/.test(app), 'New cycle reads each contract\'s day and works out the member\'s cycle');
   ok(/cycle: res\.C \+ '-01', cycle_start: r\.m\.span \? r\.m\.span\.start : null/.test(app) && /cycleDay: r\.m\.span\.day, cycleEnd: r\.m\.span\.end/.test(app), 'the case keeps the member\'s cycle start (and day, end in its checks)');
@@ -2427,7 +2427,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-20c'/.test(app), 'app version 2026-12-20c');
+  ok(/const APP_VERSION = '2026-12-20d'/.test(app), 'app version 2026-12-20d');
+  ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
   const m20b = fs.readFileSync(path.join(root, 'supabase/migrations/20261224090000_icare_read_all.sql'), 'utf8');
   ok(/add column if not exists prio int not null default 0/.test(m20b) && /order by 2 desc, i\.read_at nulls first/.test(m20b) && /read_at < now\(\) - interval '30 days'/.test(m20b), '20b: a priority on the queue; each chronic member once a month, ready items first');

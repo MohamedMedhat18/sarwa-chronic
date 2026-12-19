@@ -489,10 +489,10 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .chr-n{flex:none;font-size:11px;color:var(--muted);padding-inline-end:4px;font-variant-numeric:tabular-nums}
 .chr-act{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin-top:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);z-index:2}
 .chr .pspx-t tr.sel td{background:var(--surface-2)}
-.chr-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0 0 10px}
-.chr-kpi{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:8px 12px;min-width:0}
-.chr-kpi b{display:block;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.25}
-.chr-kpi>span{font-size:11.5px;color:var(--muted)}
+.chr-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 12px}
+.chr-kpi{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:10px 14px;min-width:0}
+.chr-kpi b{display:block;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2;letter-spacing:-.01em}
+.chr-kpi>span{font-size:12px;color:var(--muted)}
 .chr-bar{height:4px;border-radius:2px;background:var(--surface-3);margin-top:6px;overflow:hidden}.chr-bar>i{display:block;height:100%;border-radius:2px;background:var(--accent)}
 .chr-medh{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:0 0 2px}.chr-medh.ok{color:var(--ok)}.chr-medh.warn{color:var(--warn)}
 .chr-med{font-size:12.5px;line-height:1.4;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -500,8 +500,26 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .chr-src{display:inline-block;font-size:10.5px;line-height:16px;padding:0 6px;border-radius:8px;background:var(--surface-2);color:var(--muted);margin-inline-start:4px;vertical-align:1px}
 .chr-period{font-size:11.5px;color:var(--text);margin-top:3px;font-variant-numeric:tabular-nums}
 /* (20c) the totals of the selection, the area tag, the member card */
-.chr-sum{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border:1px solid var(--border);border-inline-start:4px solid var(--accent);border-radius:10px;background:var(--surface);padding:9px 12px;margin:0 0 10px;font-size:13px}
-.chr-sum b{font-variant-numeric:tabular-nums}
+/* (20d) the filter panel and the totals strip */
+.chr-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.chr-search{flex:1;min-width:240px}
+.chr-search input{width:100%;box-sizing:border-box;height:38px;font-size:14px;border-radius:10px;padding-inline-start:36px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235e6b7a' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 3.5 3.5'/%3E%3C/svg%3E") no-repeat 12px center}
+.chr-branch{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 4px 0 12px;border-radius:15px;background:var(--accent-soft);color:var(--accent);font-size:12.5px;font-weight:600;max-width:340px}
+.chr-branch button{border:0;background:none;color:inherit;font-size:16px;line-height:1;cursor:pointer;width:24px;height:24px;border-radius:12px}.chr-branch button:hover{background:var(--surface)}
+.chr-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:10px 12px;align-items:end;border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px 14px;margin:0 0 12px}
+.chr-f{display:flex;flex-direction:column;gap:4px;min-width:0}
+.chr-fl{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chr-f input,.chr-f select{width:100%;box-sizing:border-box;height:34px;font-size:13px;min-width:0!important;max-width:none!important;border-radius:8px}
+.chr-f.on input,.chr-f.on select{border-color:var(--accent);background-color:var(--accent-soft)}.chr-f.on .chr-fl{color:var(--accent)}
+.chr-fr{display:flex;gap:6px;align-items:center}.chr-fr input{width:58px!important;flex:none}.chr-fr .btn{height:34px;white-space:nowrap}
+.chr-fend{justify-content:flex-end;align-items:flex-start}.chr-f.wide{grid-column:span 2}
+.chr-sum{display:flex;flex-wrap:wrap;align-items:stretch;border:1px solid var(--border);border-radius:12px;background:var(--surface);margin:0 0 12px;overflow:hidden}
+.chr-sc{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:10px 16px;border-inline-end:1px solid var(--border);min-width:96px}
+.chr-sc span{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+.chr-sc b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.chr-sc.txt b{font-size:14px}
+.chr-sc.hl{background:var(--accent-soft)}.chr-sc.hl b{color:var(--accent)}.chr-sc.warn b{color:var(--warn)}
+.chr-sum-act{margin-inline-start:auto;display:flex;align-items:center;padding:8px 14px}
+.chr-sum-note{flex-basis:100%;border-top:1px solid var(--border);padding:6px 16px;font-size:11.5px;color:var(--muted)}
 .chr-area{display:inline-block;font-size:11px;line-height:18px;padding:0 8px;border-radius:9px;background:var(--surface-2);margin-top:3px;font-weight:600}
 .chr .pspx-t tr.click{cursor:pointer}.chr .pspx-t tr.click:hover td{background:var(--surface-2)}
 .mc-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.mc-head .av{width:44px;height:44px;font-size:16px}
@@ -9451,20 +9469,22 @@ function chrView(getMonth, onCases) {
   }
   // (20c) the totals of everything that matches (not only this page): who to contact now and what their medicines cost
   function chrSumBox() {
-    const s = res && res.sum; if (!s || !+s.members) return null; const n = v => (+v || 0).toLocaleString();
+    const s = res && res.sum; if (!s || !+s.members) return null; const n = v => (+v || 0).toLocaleString('en-US');
     const days = S.dayFrom || S.dayTo ? chrFilterLabel(chrFilter({ dayFrom: S.dayFrom, dayTo: S.dayTo })) : '';
     const tickContact = async e => { e.target.disabled = true;
       try { const d = await chrRpc('chronic_ids', { f: { ...chrFilter(S), mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no' }, p_cycle: cyc(), p_max: DLV_RUN_MAX });
         for (const id of d.ids || []) ticked.add(id); toast((d.ids || []).length.toLocaleString() + ' ticked'); drawList(); }
       catch (x) { e.target.disabled = false; toast(x.message); } };
+    const cell = (label, value, cls, title) => el('div', { class: 'chr-sc' + (cls ? ' ' + cls : ''), title: title || '' }, el('span', {}, label), el('b', {}, value));
     return el('div', { class: 'chr-sum', role: 'status' },
-      el('span', {}, el('b', {}, days ? '🗓 ' + days[0].toUpperCase() + days.slice(1) + ': ' : 'This selection: '), n(s.members) + ' member(s) · ' + n(s.ready) + ' with items ready'),
-      el('span', {}, '☎ To contact now ', el('b', {}, n(s.contact)), ' · ≈ ', el('b', {}, fmtEgp(+s.amount_contact || 0) + ' EGP'), ' / month'),
-      +s.contact_no_mobile ? el('span', { class: 'small', title: 'Items ready but no mobile – an i-CARE read may bring it' }, '📵 ' + n(s.contact_no_mobile) + ' ready, no mobile') : null,
-      +s.in_cycle ? el('span', { class: 'small' }, '✓ ' + n(s.in_cycle) + ' already in ' + dmyMonth(getMonth())) : null,
-      +s.optout ? el('span', { class: 'small' }, '🚫 ' + n(s.optout) + ' do not contact') : null,
-      el('span', { class: 'small muted', title: 'Net = GlobeMed Total Price − Copayment; until it is in, the price of the medicines still covered' }, 'All ≈ ' + fmtEgp(+s.amount || 0) + ' EGP / month · ' + (+s.with_net ? 'GlobeMed net for ' + n(s.with_net) + ', medicine price for the rest' : 'medicine price (GlobeMed net comes with the night sync)')),
-      isMgr() && +s.contact ? el('button', { class: 'btn sm', type: 'button', title: 'Tick the members to contact now (items ready, a mobile, not opted out, not in the cycle)', onclick: tickContact }, 'Tick the ' + n(Math.min(+s.contact, DLV_RUN_MAX)) + ' to contact') : null);
+      cell('Selection', days ? days[0].toUpperCase() + days.slice(1) : 'All that match', 'txt'),
+      cell('Members', n(s.members)), cell('Items ready', n(s.ready)),
+      cell('To contact now', n(s.contact), 'hl', 'Items ready, a mobile, not opted out, not in the cycle yet'),
+      cell('Their cost / month', n(s.amount_contact) + ' EGP', 'hl', 'The monthly net (or medicine price) of the members to contact now'),
+      +s.contact_no_mobile ? cell('Ready, no mobile', n(s.contact_no_mobile), 'warn', 'An i-CARE read may bring the mobile') : null,
+      +s.in_cycle ? cell('Already in the cycle', n(s.in_cycle)) : null, +s.optout ? cell('Do not contact', n(s.optout)) : null,
+      isMgr() && +s.contact ? el('div', { class: 'chr-sum-act' }, el('button', { class: 'btn primary sm', type: 'button', title: 'Tick the members to contact now', onclick: tickContact }, 'Tick the ' + n(Math.min(+s.contact, DLV_RUN_MAX)) + ' to contact')) : null,
+      el('div', { class: 'chr-sum-note' }, 'All that match ≈ ' + n(s.amount) + ' EGP / month · ' + (+s.with_net ? 'GlobeMed net for ' + n(s.with_net) + ' member(s), medicine price for the rest' : 'medicine price for now – GlobeMed’s net comes with the night file sync')));
   }
   function drawList() {
     if (!res) return; const rows = res.rows || [], total = +res.total || 0, pages = Math.max(1, Math.ceil(total / CHR_PAGE));
@@ -9533,26 +9553,34 @@ function chrView(getMonth, onCases) {
     if (T.month !== getMonth()) { T.month = getMonth(); loadTree(); load(); }
     const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => el('button', { type: 'button', class: S.mode === k ? 'on' : '', onclick: () => { S.mode = k; draw(); } }, l)));
     if (S.mode === 'optout') { const box = el('div'); main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg), box); chrOptoutList(box, () => { load(); loadTree(); }); root.replaceChildren(main); return; }
-    const dayIn = k => el('input', { type: 'number', min: 1, max: 31, value: S[k], placeholder: k === 'dayFrom' ? 'from' : 'to', 'aria-label': k === 'dayFrom' ? 'Dispense day from' : 'Dispense day to', style: 'width:62px',
+    const dayIn = k => el('input', { type: 'number', min: 1, max: 31, value: S[k], placeholder: k === 'dayFrom' ? 'From' : 'To', 'aria-label': k === 'dayFrom' ? 'Dispense day from' : 'Dispense day to',
       oninput: e => { S[k] = e.target.value; S.page = 0; soon(); } });
     const today = pspToday(), thisMonth = today.slice(0, 7) === getMonth();
-    const areaIn = el('input', { type: 'search', value: S.area, placeholder: '📍 Area or pharmacy (i-CARE)', list: 'chr-pharms', style: 'min-width:190px', title: 'The area or pharmacy of the member’s approvals in i-CARE (for example Kalioub) – members read in i-CARE only',
+    const areaIn = el('input', { type: 'search', value: S.area, placeholder: 'For example Kalioub', list: 'chr-pharms', title: 'The area or pharmacy of the member’s approvals in i-CARE (for example Kalioub) – members read in i-CARE only',
       onfocus: () => { if (!pharms) Promise.all([chrRpc('chronic_areas', {}).catch(() => []), chrRpc('chronic_pharmacies', {}).catch(() => [])]).then(([a, p]) => { pharms = [...(a || []).map(([x, n]) => [x, '📍 area · ' + n]), ...(p || []).map(([x, n]) => [x, '🏥 ' + n])];
         dl.replaceChildren(...pharms.map(([p, n]) => el('option', { value: p }, n + ' member(s)'))); }); },
       oninput: e => { S.area = e.target.value; S.page = 0; soon(); } });
     const dl = el('datalist', { id: 'chr-pharms' }, ...(pharms || []).map(([p, n]) => el('option', { value: p }, n + ' member(s)')));
-    main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg, inp('q', 'Name, card, contract, holder…', 220), inp('medicine', 'Medicine', 140), inp('provider', 'Provider', 130), sel('items'), sel('mobile'), sel('cycle'), sel('optout'), sel('ended'),
-      el('span', { class: 'row', style: 'gap:4px;flex-wrap:nowrap', title: 'The day of the month the member dispenses (GlobeMed file)' }, el('span', { class: 'small' }, '🗓 Dispense day'), dayIn('dayFrom'), dayIn('dayTo'),
-        thisMonth ? el('button', { class: 'btn sm', type: 'button', title: 'Members who dispense from today (' + dmy(today) + ') to the month end – still to come this month', onclick: () => { S.dayFrom = String(+today.slice(8, 10)); S.dayTo = ''; S.page = 0; draw(); load(); } }, 'From today') : null,
-        (S.dayFrom || S.dayTo) ? el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Clear the dispense day', onclick: () => { S.dayFrom = S.dayTo = ''; S.page = 0; draw(); load(); } }, '✕') : null),
-      areaIn, dl,
-      el('span', { class: 'row', style: 'gap:4px;flex-wrap:nowrap', title: 'The member’s monthly net (GlobeMed Total Price − Copayment); until it is in, the price of the medicines still covered – from this amount up' }, el('span', { class: 'small' }, '💰 Net / cost ≥'),
-        el('select', { 'aria-label': 'Monthly net from', onchange: e => { S.netMin = e.target.value; S.page = 0; draw(); load(); } }, ['', '1000', '2000', '3000', '5000', '10000'].map(v => opt(v, v ? (+v).toLocaleString('en-US') + ' EGP' : 'any', S.netMin)),
-          S.netMin && !['1000', '2000', '3000', '5000', '10000'].includes(S.netMin) ? opt(S.netMin, (+S.netMin).toLocaleString('en-US') + ' EGP', S.netMin) : null),
-        el('input', { type: 'number', min: 1, step: 100, value: S.netMin, placeholder: 'other', 'aria-label': 'Monthly net from (other amount)', style: 'width:84px', onchange: e => { S.netMin = e.target.value.replace(/\D/g, ''); S.page = 0; draw(); load(); } })),
-      el('input', { type: 'search', value: S.staff, placeholder: '⭐ VIP – Staff Code(s)', 'aria-label': 'Staff codes (VIP)', style: 'min-width:170px', title: 'One or more GlobeMed Staff Codes, separated by a comma or a space (paste a VIP list)',
-        oninput: e => { S.staff = e.target.value; S.page = 0; soon(); } }),
-      (S.carrier || S.holder || S.contract) ? el('span', { class: 'chip', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), ' ', el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Clear', onclick: () => pick('', '', '') }, '✕')) : null),
+    // (20d) a labelled filter panel: one search, then each filter with its name; a used filter is marked; one “Clear filters”
+    const KEYS = ['q', 'medicine', 'provider', 'items', 'mobile', 'cycle', 'optout', 'ended', 'area', 'dayFrom', 'dayTo', 'netMin', 'staff'];
+    const used = KEYS.filter(k => String(S[k] || '').trim()).length;
+    const F = (label, keys, ...c) => el('div', { class: 'chr-f' + (keys.some(k => String(S[k] || '').trim()) ? ' on' : '') + (keys.includes('dayFrom') ? ' wide' : '') }, el('span', { class: 'chr-fl' }, label), ...c);
+    const netIn = el('input', { type: 'number', min: 1, step: 500, value: S.netMin, placeholder: 'Any amount', list: 'chr-net', 'aria-label': 'Net or cost per month from (EGP)',
+      title: 'GlobeMed net (Total Price − Copayment); until it is in, the price of the medicines still covered – from this amount up', onchange: e => { S.netMin = e.target.value.replace(/\D/g, ''); S.page = 0; draw(); load(); } });
+    const netDl = el('datalist', { id: 'chr-net' }, ['1000', '2000', '3000', '5000', '10000'].map(v => el('option', { value: v }, (+v).toLocaleString('en-US') + ' EGP')));
+    const staffIn = el('input', { type: 'search', value: S.staff, placeholder: 'Codes, comma separated', 'aria-label': 'Staff codes (VIP)', title: 'One or more GlobeMed Staff Codes, separated by a comma or a space (paste a VIP list)',
+      oninput: e => { S.staff = e.target.value; S.page = 0; soon(); } });
+    const q = inp('q', 'Search by name, card, contract or policy holder…', 260); q.setAttribute('aria-label', 'Search members');
+    main.replaceChildren(
+      el('div', { class: 'chr-top' }, seg, el('div', { class: 'chr-search' }, q),
+        (S.carrier || S.holder || S.contract) ? el('span', { class: 'chr-branch', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), el('button', { type: 'button', 'aria-label': 'Show all carriers', title: 'Show all carriers', onclick: () => pick('', '', '') }, '×')) : null),
+      el('div', { class: 'chr-filters' },
+        F('Items', ['items'], sel('items')), F('Mobile', ['mobile'], sel('mobile')), F('This month’s cycle', ['cycle'], sel('cycle')), F('Contact', ['optout'], sel('optout')), F('Contracts', ['ended'], sel('ended')),
+        F('Dispense day', ['dayFrom', 'dayTo'], el('div', { class: 'chr-fr' }, dayIn('dayFrom'), el('span', { class: 'muted' }, '–'), dayIn('dayTo'),
+          thisMonth ? el('button', { class: 'btn sm', type: 'button', title: 'Members who dispense from today (' + dmy(today) + ') to the month end', onclick: () => { S.dayFrom = String(+today.slice(8, 10)); S.dayTo = ''; S.page = 0; draw(); load(); } }, 'From today') : null)),
+        F('Medicine', ['medicine'], inp('medicine', 'Any medicine')), F('Provider (GlobeMed file)', ['provider'], inp('provider', 'Any provider')),
+        F('Area or pharmacy (i-CARE)', ['area'], areaIn, dl), F('Net / cost per month ≥ (EGP)', ['netMin'], netIn, netDl), F('VIP – Staff codes', ['staff'], staffIn),
+        el('div', { class: 'chr-f chr-fend' }, used ? el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { for (const k of KEYS) S[k] = ''; S.page = 0; draw(); load(); } }, 'Clear filters (' + used + ')') : el('span', { class: 'small muted' }, 'No filter'))),
       listBox, actBox);
     root.replaceChildren(el('div', { class: 'chr-grid' }, treeBox, main));
     drawList();
@@ -12574,7 +12602,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-20c';
+const APP_VERSION = '2026-12-20d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
