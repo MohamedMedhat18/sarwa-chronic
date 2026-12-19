@@ -8,14 +8,14 @@
 -- Read-only functions; nothing is changed or deleted. Undo: re-run 20261223090000 (chronic_match, chronic_browse) and
 --   drop function public.pharm_area(text), public.chronic_areas(), public.chronic_member_card(text).
 
--- "Dr. Adel Pharmacy - Kalioub Master Provider" → "Kalioub"; "sss pharmacy ( Al Agouza )" → "Al Agouza"; "El Ezaby Master Provider" → null
+-- "Dr. Adel Pharmacy - Kalioub Master Provider" → "Kalioub"; "sss pharmacy ( Al Agouza )" → "Al Agouza"; "El Ezaby Master Provider" and "Makka Pharmacies - Master" → null
 create or replace function public.pharm_area(p text) returns text
 language sql immutable parallel safe set search_path = public as $$
   select nullif(btrim(regexp_replace(
     case when p ~ '\(\s*[^()]*[[:alpha:]][^()]*\)\s*$' then substring(p from '\(\s*([^()]*)\)\s*$')
          when p ~ '\s[-–]\s' then regexp_replace(p, '^.*\s[-–]\s', '')
          else '' end,
-    '\s*(master\s+)?(provider|branch)\s*$', '', 'i')), '')
+    '\s*(master\s+provider|master|provider|branch)\s*$', '', 'i')), '')
 $$;
 
 -- the member's area: the area of their newest i-CARE approval that names one
