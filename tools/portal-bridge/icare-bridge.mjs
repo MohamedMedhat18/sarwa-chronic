@@ -13,6 +13,8 @@ import { join } from 'node:path';
 import { parseAdmin, parseClasses, pdfItems, parseCoverage, parseSnapshotRows, snapshotMeds } from './icare-parse.mjs';
 import { webcrypto, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { dirname } from 'node:path';
 import { uptime } from 'node:os';
 
 const env = process.env;
@@ -429,8 +431,22 @@ async function main() {
       await ctx.close(); return;
     }
     await health('ok', 'signed in');
+    let lastMember = '';
     for (;;) {
       beat = Date.now();
+      // (20 Dec 2026) a one-off READ-ONLY study asked on this PC (study-request.json in the bridge folder, never from the
+      // internet): icare-study.mjs is loaded fresh each time, reads pages with GET only, and writes study-result.json here
+      // (page structure only – numbers masked, no member data). Never a click on a button that saves anything.
+      if (existsSync(join(DATA, 'study-request.json'))) {
+        const out = join(DATA, 'study-result.json');
+        try {
+          const req = JSON.parse(readFileSync(join(DATA, 'study-request.json'), 'utf8')); renameSync(join(DATA, 'study-request.json'), join(DATA, 'study-request.taken.json'));
+          const mod = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'icare-study.mjs')).href + '?t=' + Date.now());
+          writeFileSync(out, JSON.stringify(await withTimeout(mod.run(page, req, { search, ICARE, lastMember }), 5 * 60000), null, 1));
+          log('study done (read-only):', String(req.step || ''));
+        } catch (e) { writeFileSync(out, JSON.stringify({ error: safe(e.message || e) })); log('study failed:', safe(e.message || e)); }
+        await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => { });
+      }
       let jobs = [];
       try { const j = await call('icare_next', { limit: 1 }); jobs = j.jobs || []; if (j.off) { await health('ok', 'switched off in Sarwa Chronic'); await sleep(60000); continue; } }
       catch (e) { log('queue not reachable:', safe(e.message)); await sleep(60000); continue; }
@@ -449,6 +465,7 @@ async function main() {
             throw e;
           }
         }
+        if (r.status === 'done') lastMember = job.member;   // (20 Dec 2026) the study uses the last member read (the number stays on this PC)
         if (r.status !== 'error') { markOk(); await saveSession(); }
         await call('icare_result', { id: job.id, ticket: job.ticket, member: job.member, ...r, error: r.error ? safe(r.error) : '' });
         done++; log(job.ticket, r.status, r.status === 'done' ? (r.limits.length + ' limit(s)' + (r.limitsNote ? ' – ' + r.limitsNote : '')) : safe(r.error));
