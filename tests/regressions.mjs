@@ -1265,7 +1265,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(V.waPollOpen({ purpose: 'poll' }, { status: 'issued', delivered_at: null }) && !V.waPollOpen({ purpose: 'poll' }, { status: 'issued', delivered_at: iso(1) }) && !V.waPollOpen({ purpose: 'poll' }, { status: 'cancelled' }) && !V.waPollOpen({ purpose: 'poll' }, undefined) && V.waPollOpen({ purpose: 'member_rating' }, { status: 'issued', delivered_at: iso(1), feedback_at: null }) && !V.waPollOpen({ purpose: 'member_rating' }, { status: 'issued', feedback_at: iso(1) }),
     'WhatsApp catch-up: only polls still open are read again (not delivered yet / not rated yet, approval not cancelled)');
   const wv = srv.slice(srv.indexOf("case 'wa_vote'"), srv.indexOf("case 'wa_inbound'")), wp = srv.slice(srv.indexOf("case 'wa_polls'"), srv.indexOf("case 'wa_vote'"));
-  ok(srv.indexOf("case 'wa_polls'") > srv.indexOf("if (!isTok) return { error: 'Bridge token required'") && /in\('purpose', \['poll', 'followup', 'member_rating'\]\)/.test(wp) && /WA_CATCHUP_DAYS \* DAY/.test(wp) && /filter\(\(r\) => waPollOpen\(r, byId\.get\(r\.issue_id\)\)\)/.test(wp) && /slice\(0, 60\)/.test(wp), 'server: only the Chronic PC can ask which polls to read again (ours, last 7 days, still open, at most 60)');
+  ok(srv.indexOf("case 'wa_polls'") > srv.indexOf("if (!isTok) return { error: 'Bridge token required'") && /in\('purpose', \['poll', 'followup', 'member_rating', 'dlv_rating'\]\)/.test(wp) && /WA_CATCHUP_DAYS \* DAY/.test(wp) && /r\.purpose === 'dlv_rating' \? unrated\.has\(dlvCaseOfRef\(r\.ref\)\) : waPollOpen\(r, byId\.get\(r\.issue_id\)\)/.test(wp) && /slice\(0, 60\)/.test(wp), 'server: only the Chronic PC can ask which polls to read again (ours, last 7 days, still open, at most 60)');
   ok(/const late = body\.catchup === true;/.test(wv) && /if \(late && waVoteKnown\(r\.purpose,/.test(wv) && wv.indexOf('waVoteKnown(') < wv.indexOf("if (r.purpose === 'member_rating')") && /late && hoursLate \* 3600000 > WA_LATE_MS \? 'not messaged – the answer was read '/.test(wv) && /action: 'wa_catchup'/.test(wv) && V.WA_LATE_MS === 3 * 3600000,
     'server: a late answer updates the register and is logged; the member is not messaged about an answer read more than 3 hours late');
   ok(/quiet = ''\) \{/.test(grab(srv, 'waApplyStatus')) && /if \(quiet\) member = quiet;/.test(grab(srv, 'waApplyStatus')) && /else if \(p && p\.status !== 'removed'\) member = await waMember\(/.test(grab(srv, 'waApplyStatus')), 'server: a live answer still messages the member as before');
@@ -1813,7 +1813,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   // the moves of the portal: allowed by the database, and inside the pharmacy list of dlv_provider_step
   const stepAllowed = (mig.match(/array\['received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivered', 'delivery_failed'\]/) || [''])[0].match(/'([a-z_]+)'/g).map(x => x.slice(1, -1));
   const NEXT = new Function(page.match(/const NEXT = \{[\s\S]*?\};/)[0] + ' return NEXT;')();
-  const pageMoves = Object.entries(NEXT).flatMap(([a, L]) => L.map(m => [a, m[0]]));
+  const pageMoves = Object.entries(NEXT).flatMap(([a, L]) => L.map(m => [a, m[0] === 'upload' ? 'dispensed' : m[0]]));   // 19 Dec: "upload" = dispensed
   ok(pageMoves.length > 10 && pageMoves.every(([a, b]) => (P.DLV_MOVES[a] || []).includes(b) && stepAllowed.includes(b)), 'every button of the portal is a move the database allows a pharmacy');
   ok(V.BULK_TO.every(x => stepAllowed.includes(x)) && !V.BULK_TO.includes('delivered'), 'select-many moves are pharmacy moves (never "delivered")');
   ok(/revoke all on function public\.dlv_provider_step[^;]+from public, anon, authenticated/.test(mig) && /grant execute on function public\.dlv_provider_step[^;]+to service_role/.test(mig), 'only the server function can make a pharmacy step');
@@ -1837,8 +1837,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/revoked_by: me\.name \+ ' \(new password\)'/.test(fnSrc) && /\.neq\('id', s\.id\)/.test(fnSrc), 'a new password signs that number out everywhere; changing it signs out the other devices');
   ok(!/team_code|'verify'|sixDigits/.test(fnSrc), 'the one-time codes are gone');
   ok(/enable row level security/.test(mig2) && !/create policy/.test(mig2) && !/for delete/.test(mig2) && /phone ~ '\^01\[0125\]\[0-9\]\{8\}\$'/.test(mig2), 'sign-in accounts: no access except the server, one valid mobile number each, no delete');
-  ok(!/sendMail|smtp|fetch\(/.test(fnSrc) && (fnSrc.match(/from\('wa_outbox'\)\.insert\(/g) || []).length === 1 && /insert\(\{ kind: 'pharmacy', purpose: 'portal_password'/.test(fnSrc) && /text: pwWhatsAppText\(phone\)/.test(fnSrc),
-    'the portal server sends no email and calls nothing outside; its only message is the password WhatsApp, queued like every other WhatsApp');
+  ok(!/sendMail|smtp|fetch\(/.test(fnSrc) && (fnSrc.match(/from\('wa_outbox'\)\.insert\(/g) || []).length === 3 && /insert\(\{ kind: 'pharmacy', purpose: 'portal_password'/.test(fnSrc) && /text: pwWhatsAppText\(phone\)/.test(fnSrc)
+    && /purpose: 'dlv_dispensed', ref: 'dlv:' \+ c\.id \+ ':dispensed'/.test(fnSrc) && /purpose: 'dlv_delivered', ref: 'dlv:' \+ c\.id \+ ':delivered'/.test(fnSrc) && /purpose: 'dlv_rating', ref: 'dlv:' \+ c\.id \+ ':rating'/.test(fnSrc),
+    'the portal server sends no email and calls nothing outside; its messages (the password, and since 19 Dec the member’s dispensed / delivered / rating) are queued like every other WhatsApp');
   // 13 Dec 2026: passwords by WhatsApp (approved by the user)
   const V2 = load(js, ['PW_MASK', 'PORTAL_URL', 'pwWhatsAppText']);
   const wt = V2.pwWhatsAppText('01012345678');
@@ -2022,7 +2023,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   let t = O.dlvOfferText({ ...CASE, items: [...CASE.items, { medicine: 'TESTMED B' }] }, link, false);
   ok(t.includes('أهلاً وسهلاً TEST') && !t.includes('MEMBER ONE') && !t.includes('99990012345'), 'the message uses the first name only, never the card');
   ok(t.includes(O.CO_AR_SRV) && O.CO_AR_SRV === 'ثروة لايف للتأمين' && !t.includes('ساروا'), 'signed ثروة لايف للتأمين');
-  ok(t.includes(link) && /القرار في الآخر قرارك/.test(t) && /تصرفه بنفسك/.test(t), 'the link, and the member is told the choice is theirs');
+  ok(t.includes(link) && t.includes('ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: والقرار في الآخر قرارك.') && !/تصرفه بنفسك/.test(t), 'the link, and the member is told the choice is theirs (the short sentence, 19 Dec)');
   ok(!t.includes('مجاناً') && O.dlvOfferText(CASE, link, true).includes('مجاناً'), '“free” only when Admin says delivery is free');
   ok(/بتنتهي يوم 20\/01\/2027/.test(t) && /صنفين/.test(t), 'an approval ending soon is mentioned; the item count is in words');
   ok(t.length < 1024, 'the text fits under the card (WhatsApp caption limit)');
@@ -2426,7 +2427,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-19a'/.test(app), 'app version 2026-12-19a');
+  ok(/const APP_VERSION = '2026-12-19b'/.test(app), 'app version 2026-12-19b');
 }
 
 // ---- 18 Dec 2026: a member link works until the member's own cycle ends + the link days ----
@@ -2588,10 +2589,42 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const prov = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
   const srvAr = [...prov.matchAll(/(?:error|fail)\(?[:(]\s*'([^']*[\u0600-\u06FF][^']*)'/g)].map((m) => m[1]).filter((x) => !/\$\{/.test(x));
   ok(srvAr.length > 5 && srvAr.every((m) => PV.SRV_EN[m]), 'every Arabic message of the pharmacy server has its English text in the portal');
-  ok(/area: c\.area \|\| '',\n  \};/.test(prov.replace(/\r\n/g, '\n')), 'the pharmacy sees the area (district only) from the start; the address still only from “Ready”');
+  ok(/area: c\.area \|\| '',\n/.test(prov.replace(/\r\n/g, '\n')) && /if \(addr\) Object\.assign\(v, \{ full_phone/.test(prov), 'the pharmacy sees the area (district only) from the start; the address still only from “Ready”');
   const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261221090000_delivery_vip_net_area.sql'), 'utf8');
   ok(/add column if not exists staff_code text, add column if not exists net numeric/.test(mg) && /f->>'netMin'/.test(mg) && /f->>'staff'/.test(mg) && /'net', \(select round\(sum/.test(mg) && (mg.match(/^\$\$;$/gm) || []).length === 2, 'the server filters by net and staff code and shows both');
   const sy = fs.readFileSync(path.join(root, 'tools/mail-bridge/Sync-ChronicHistory.ps1'), 'utf8');
   ok(/\$sig = 'h2\|'/.test(sy) && /'Staff Code'/.test(sy) && /'Total Price'/.test(sy) && /'Copayment'/.test(sy) && /staff_code = /.test(sy) && /net = \$v\.net/.test(sy), 'the GlobeMed sync sends the Staff Code and the net with every line (once more, at night)');
+}
+// ---- 19 Dec 2026 (b): offer sent again, the short sentence, like the PSP – approval upload → WhatsApp dispensed / delivered + rating ----
+{
+  const { stripTypeScriptTypes } = await import('node:module');
+  const pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['normPhone', 'HELP_LINE', 'CO_AR', 'WA_RATING', 'WA_RATING_Q', 'DAYS_AR', 'slotAr', 'dispensedText', 'deliveredText', 'memberGate', 'approvalFile', 'BULK_TO']);
+  const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const PO = load(stripTypeScriptTypes(['WA_RATING', 'WA_RATING_Q'].map((n) => grab(srvP, n)).join('\n')), ['WA_RATING', 'WA_RATING_Q']);
+  ok(JSON.stringify(PO.WA_RATING) === JSON.stringify(V.WA_RATING) && PO.WA_RATING_Q === V.WA_RATING_Q, 'the delivery rating poll has exactly the PSP options (the vote is matched by its text)');
+  const C = { id: 7, member_name: 'TEST Member', items: [{ medicine: 'A' }, { medicine: 'B' }], slot_date: '2026-12-26', slot_window: '09:00–13:00' };
+  const d1 = V.dispensedText(C, 'TEST Pharmacy', true), d2 = V.dispensedText({ ...C, slot_date: null }, 'TEST Pharmacy', false), d3 = V.deliveredText(C, 'TEST Pharmacy');
+  ok(/أهلاً TEST/.test(d1) && /اتصرف من TEST Pharmacy ✅/.test(d1) && /في الطريق ليك/.test(d1) && /يوم السبت 26\/12 من 09:00–13:00/.test(d1) && /مرفق صورة الموافقة/.test(d1) && d1.includes('01011990539') && d1.includes('ثروة لايف للتأمين') && !/ساروا/.test(d1), 'dispensed: on the way on the chosen day, the approval attached, the help line');
+  ok(/جاهز تستلمه من الصيدلية/.test(d2) && !/في الطريق/.test(d2), 'a pharmacy that does not deliver: ready to collect');
+  ok(/تم توصيل علاجك الشهري بنجاح/.test(d3) && /قيّم الخدمة/.test(d3) && d3.includes('Chronic@sarwa.life'), 'delivered: thank you + the rating poll after it');
+  const W = { on: true, memberOn: true, testNumbers: ['01000000077'] };
+  ok(V.memberGate(W, { testOnly: true }, '01000000077').ok && !V.memberGate(W, { testOnly: true }, '01000000078').ok && V.memberGate(W, { testOnly: false }, '01000000078').ok
+    && !V.memberGate({ ...W, memberOn: false }, { testOnly: false }, '01000000077').ok && !V.memberGate({ ...W, on: false }, {}, '01000000077').ok && !V.memberGate(W, { testOnly: false }, '123').ok, 'member delivery messages: WhatsApp + member messages on, a valid mobile, test numbers only while offers are “test numbers only”');
+  const B = (hex, n = 300) => { const a = new Uint8Array(n); hex.match(/../g).forEach((x, i) => { a[i] = parseInt(x, 16); }); return a; };
+  ok(V.approvalFile('application/pdf', B('25504446')).ext === 'pdf' && V.approvalFile('image/jpeg', B('ffd8ff')).ext === 'jpg' && V.approvalFile('image/png', B('89504e47')).ext === 'png'
+    && V.approvalFile('application/pdf', B('ffd8ff')).error && V.approvalFile('text/html', B('3c68746d')).error && V.approvalFile('application/pdf', B('25504446', 50)).error && V.approvalFile('application/pdf', B('25504446', 6 * 1024 * 1024 + 1)).error, 'the approval: a real PDF or picture (checked by its first bytes), 6 MB at most');
+  ok(!V.BULK_TO.includes('dispensed') && /if \(String\(b\.to \|\| ''\) === 'dispensed'\) return json\(\{ error: 'ارفع الموافقة أولاً' \}/.test(pv) && /if \(c\.stage !== 'ready'\)/.test(pv), 'dispensed only one case at a time, from “ready”, with its uploaded approval');
+  ok(/storage\.from\('chronic'\)\.upload\(path, bytes, \{ contentType: String\(b\.mime\), upsert: false \}\)/.test(pv) && /adminLog\('approval uploaded'/.test(pv) && /adminLog\('member WhatsApp: ' \+ kind/.test(pv), 'the upload is kept (never overwritten) and logged; every member message (or why not) is logged');
+  ok(/const member = c && c\.stage === 'delivered' \? await memberMsg\(p, c, 'delivered'\)/.test(pv) && /if \(!error && kind === 'delivered'\)/.test(pv), '“delivered” on the portal tells the member, then the rating poll (once – the ref is unique)');
+  const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261222090000_delivery_approval_upload.sql'), 'utf8');
+  ok(/if p_to = 'dispensed' and c\.approval_path is null then raise exception 'Upload the approval first'/.test(mg) && /grant execute on function public\.dlv_member_rate\(bigint, int, text\) to service_role/.test(mg) && /if c\.rating is not null then return 'already rated'/.test(mg) && !/drop |delete /i.test(mg), 'the database: no “dispensed” from the portal without the approval; a member rates once, server only');
+  ok(/update\(\{ ref: 'dlv:' \+ c\.id \+ ':offer@' \+ Date\.now\(\) \}\)\.eq\('ref', 'dlv:' \+ c\.id \+ ':offer'\)\.not\('status', 'in', '\(queued,sending\)'\)/.test(srvP)
+    && srvP.indexOf(":offer@' + Date.now()") < srvP.indexOf("db.rpc('dlv_offer_open'"), 'an offer sent before is put aside BEFORE the new link is made – a second offer no longer fails on the unique ref (and no longer kills the link)');
+  ok(/r\.purpose === 'dlv_rating'/.test(srvP) && /db\.rpc\('dlv_member_rate'/.test(srvP) && /dlv:\(\\d\+\):\(\?:offer\|remind\|dispensed\|delivered\|rating\)/.test(srvP), 'the member’s vote is saved on the delivery case');
+  const m = fs.readFileSync(path.join(root, 'm.html'), 'utf8'); const pg = fs.readFileSync(path.join(root, 'provider.html'), 'utf8');
+  ok(!/كود الاستلام/.test(m) && /هتوصلك رسالة واتساب من ثروة لايف أول ما الصيدلية تصرف علاجك/.test(m), 'the member page: no delivery code; it says the WhatsApp updates will come');
+  ok(/ready: \[\['upload', /.test(pg) && /call\('upload_approval'/.test(pg) && /'ready', 't_ready', c => c\.stage === 'ready'\],/.test(pg), 'the pharmacy portal: “Upload the approval & dispensed” on ready cases, no bulk dispensed');
+  ok(/dlv_dispensed: '🚚 Member: dispensed \+ approval'/.test(app) && /createSignedUrl\(c\.approval_path, 300\)/.test(app) && !/' · code ' \+ c\.delivery_code/.test(app), 'the team sees the uploaded approval and the delivery messages; the code is gone');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

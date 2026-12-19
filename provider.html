@@ -14,7 +14,9 @@
      No team code, no database login, no member data in the address bar. Nothing here sends a message to anyone.
      19 Dec 2026: a new professional design in Arabic and English (a switch at the top, kept on this device), a summary of the open
      orders by AREA and delivery day (the area the member picked – a district only, never the address before "Ready"), search,
-     an area filter and the cases grouped by delivery day. The server and its checks are unchanged. -->
+     an area filter and the cases grouped by delivery day. The server and its checks are unchanged.
+     19 Dec 2026 (like the PSP): "Dispensed" = upload the i-CARE approval (PDF or photo). The upload marks the case dispensed and the
+     member gets a WhatsApp from Sarwa Life (dispensed, on the way, the approval attached); "Delivered" sends a thank-you + rating. -->
 <style>
 :root{--bg:#f2f5f4;--card:#fff;--text:#15231f;--muted:#5f6d68;--line:#e0e7e4;--pri:#1d5c4f;--pri-d:#154338;--pri2:#e5f2ed;--gold:#c9a24b;
   --bad:#a32d2d;--bad2:#fcebeb;--warn:#8a5a10;--warn2:#fbf0dc;--ok:#2f7a45;--ok2:#e7f4ea;--info:#185fa5;--info2:#e6f1fb;--shadow:0 1px 2px rgba(16,40,33,.05),0 6px 18px rgba(16,40,33,.06)}
@@ -109,7 +111,10 @@ const L = {
     done: 'تم', notDone: 'لم يتم', noDate: 'بدون موعد', today: 'اليوم', tomorrow: 'غداً',
     areasTitle: 'الطلبات المفتوحة حسب المنطقة ويوم التوصيل', areasHint: 'المنطقة التي اختارها العضو (الحي فقط). تساعدك على تنظيم خط سير المندوب.', total: 'الإجمالي', orders: 'طلب',
     st_month: 'هذا الشهر', st_all: 'الشهر الماضي وهذا الشهر', st_cases: 'الحالات', st_delivered: 'تم التسليم', st_prep: 'متوسط التحضير', st_ontime: 'في الموعد', st_missing: 'أصناف ناقصة', st_rating: 'تقييم الأعضاء',
-    hours: ' ساعة', pct: '٪', of5: ' / ٥', sameNumbers: 'نفس الأرقام يراها فريق ثروة لايف.', noConn: 'لا يوجد اتصال – حاول مرة أخرى', err: 'حدث خطأ – حاول مرة أخرى', signAgain: 'سجل الدخول مرة أخرى' },
+    hours: ' ساعة', pct: '٪', of5: ' / ٥', sameNumbers: 'نفس الأرقام يراها فريق ثروة لايف.', noConn: 'لا يوجد اتصال – حاول مرة أخرى', err: 'حدث خطأ – حاول مرة أخرى', signAgain: 'سجل الدخول مرة أخرى',
+    upTitle: 'رفع الموافقة وتم الصرف', upHint: 'بعد سحب الموافقة من i-CARE ارفعها هنا (PDF أو صورة واضحة). بمجرد الرفع تتحول الحالة إلى "تم الصرف" وتصل للعضو رسالة واتساب من ثروة لايف بأن علاجه اتصرف وفي الطريق، ومعها صورة الموافقة.',
+    upPick: 'اختر ملف الموافقة', upSend: 'رفع وتأكيد الصرف', upNeed: 'اختر ملف الموافقة أولاً', upBusy: 'جار الرفع…', upDone: 'تم الرفع – الحالة الآن "تم الصرف"', upMsg: 'تم الرفع – وصلت رسالة للعضو بأن علاجه في الطريق',
+    approvalUp: 'الموافقة مرفوعة', deliveredMsg: 'تم – وصلت رسالة للعضو بالتوصيل والتقييم' },
   en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
     user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
     needPhone: 'Type the mobile number first, then press "First sign-in or forgot password".', needBoth: 'Type the mobile number and the password',
@@ -130,13 +135,19 @@ const L = {
     done: 'Done', notDone: 'not done', noDate: 'No date', today: 'Today', tomorrow: 'Tomorrow',
     areasTitle: 'Open orders by area and delivery day', areasHint: 'The area the member chose (the district only). Use it to plan the courier’s route.', total: 'Total', orders: 'orders',
     st_month: 'This month', st_all: 'Last month and this month', st_cases: 'Cases', st_delivered: 'Delivered', st_prep: 'Average preparation', st_ontime: 'On time', st_missing: 'Missing items', st_rating: 'Member rating',
-    hours: ' h', pct: '%', of5: ' / 5', sameNumbers: 'The Sarwa Life team sees the same figures.', noConn: 'No connection – try again', err: 'Something went wrong – try again', signAgain: 'Sign in again' } };
+    hours: ' h', pct: '%', of5: ' / 5', sameNumbers: 'The Sarwa Life team sees the same figures.', noConn: 'No connection – try again', err: 'Something went wrong – try again', signAgain: 'Sign in again',
+    upTitle: 'Upload the approval & dispensed', upHint: 'After pulling the approval in i-CARE, upload it here (a PDF or a clear photo). The upload marks the case dispensed and the member gets a WhatsApp from Sarwa Life: the medicine is dispensed and on its way, with the approval attached.',
+    upPick: 'Choose the approval file', upSend: 'Upload & confirm dispensed', upNeed: 'Choose the approval file first', upBusy: 'Uploading…', upDone: 'Uploaded – the case is now “Dispensed”', upMsg: 'Uploaded – the member got a WhatsApp that the medicine is on its way',
+    approvalUp: 'Approval uploaded', deliveredMsg: 'Done – the member got the delivered message and the rating' } };
 // the server answers in Arabic; the same messages in English
 const SRV_EN = { 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
   'طلبات كثيرة – حاول بعد قليل': 'Too many requests – try again shortly', 'رقم الموبايل أو كلمة السر غير صحيح': 'The mobile number or the password is wrong', 'محاولات كثيرة – حاول بعد قليل': 'Too many attempts – try again shortly',
   'هذا الرقم لم يعد مسجلاً للصيدلية – تواصل مع فريق ثروة لايف': 'This number is no longer registered for the pharmacy – contact the Sarwa Life team', 'حساب الصيدلية متوقف حالياً – تواصل مع فريق ثروة لايف': 'The pharmacy account is paused – contact the Sarwa Life team',
   'كلمة السر الحالية غير صحيحة': 'The current password is wrong', 'اختر كلمة سر جديدة أولاً': 'Choose a new password first', 'غير متاح للتحديد المتعدد': 'Not available for several cases at once',
-  'سجل الدخول مرة أخرى': 'Sign in again', 'الحالة غير موجودة': 'Case not found', 'اختر الصنف الناقص': 'Choose the missing item', 'اكتب سبب تعذر التسليم': 'Type why the delivery failed' };
+  'سجل الدخول مرة أخرى': 'Sign in again', 'الحالة غير موجودة': 'Case not found', 'اختر الصنف الناقص': 'Choose the missing item', 'اكتب سبب تعذر التسليم': 'Type why the delivery failed',
+  'ارفع الموافقة أولاً': 'Upload the approval first', 'ارفع ملف PDF أو صورة (JPG / PNG)': 'Upload a PDF or a picture (JPG / PNG)', 'الملف فاضي أو تالف': 'The file is empty or damaged',
+  'الملف أكبر من ٦ ميجا': 'The file is larger than 6 MB', 'الملف ليس PDF أو صورة صحيحة': 'The file is not a valid PDF or picture', 'لم يتم رفع الملف – حاول مرة أخرى': 'The file was not uploaded – try again',
+  'هذه الخطوة غير متاحة الآن – حدّث الصفحة': 'This step is not available now – refresh the page' };
 const FAIL = [['العضو لا يرد', 'The member does not answer'], ['العنوان غير صحيح', 'The address is wrong'], ['العضو غير موجود', 'The member is not there'], ['العضو رفض الاستلام', 'The member refused'], ['سبب آخر', 'Another reason']];
 const ST = {   // stage → [Arabic, English, tone]
   at_provider: ['جديد', 'New', 'info'], received: ['تم الاستلام', 'Received', ''], preparing: ['جاري التحضير', 'Preparing', ''], item_missing: ['صنف ناقص', 'Item missing', 'bad'], ready: ['جاهز', 'Ready', 'ok'],
@@ -148,7 +159,7 @@ const NEXT = {
   received: [['preparing', 'جاري التحضير', 'Preparing'], ['ready', 'جاهز للصرف', 'Ready to dispense', 'pri'], ['item_missing', 'صنف ناقص', 'Item missing', 'bad']],
   preparing: [['ready', 'جاهز للصرف', 'Ready to dispense', 'pri'], ['item_missing', 'صنف ناقص', 'Item missing', 'bad']],
   item_missing: [['preparing', 'رجوع للتحضير', 'Back to preparing'], ['ready', 'جاهز للصرف', 'Ready to dispense', 'pri']],
-  ready: [['dispensed', 'تم الصرف', 'Dispensed', 'pri']],
+  ready: [['upload', '📎 رفع الموافقة وتم الصرف', '📎 Upload the approval & dispensed', 'pri']],
   dispensed: [['out_for_delivery', 'خرج للتوصيل', 'Out for delivery'], ['delivered', 'تم التسليم', 'Delivered', 'pri']],
   out_for_delivery: [['delivered', 'تم التسليم', 'Delivered', 'pri'], ['delivery_failed', 'تعذر التسليم', 'Delivery failed', 'bad']],
   delivery_failed: [['out_for_delivery', 'خرج للتوصيل مرة أخرى', 'Out for delivery again', 'pri']] };
@@ -157,7 +168,7 @@ const CLOSED = ['delivered', 'rated', 'closed', 'cancelled'];
 const TABS = [['new', 't_new', c => c.stage === 'at_provider', 'received', 'b_received'],
   ['prep', 't_prep', c => c.stage === 'received' || c.stage === 'preparing', 'ready', 'b_ready'],
   ['missing', 't_missing', c => c.stage === 'item_missing'],
-  ['ready', 't_ready', c => c.stage === 'ready', 'dispensed', 'b_dispensed'],
+  ['ready', 't_ready', c => c.stage === 'ready'],   // dispensed: one case at a time, with its approval
   ['way', 't_way', c => ['dispensed', 'out_for_delivery', 'delivery_failed'].includes(c.stage), null, null, true],
   ['done', 't_done', c => CLOSED.includes(c.stage) || (c.stage === 'dispensed' && !S.delivers)],
   ['areas', 't_areas', null], ['stats', 't_stats', null]];
@@ -324,7 +335,8 @@ function card(c, selectable) {
     el('ul', {}, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
     el('div', { class: 'row' }, c.area ? el('span', { class: 'chip' }, '📍 ' + areaName(c.area)) : null,
       el('span', { class: 'chip' }, '🕒 ' + (dm(c.slot_date) || '—') + (c.slot_window ? ' · ' + c.slot_window : '')), isLate(c) ? el('span', { class: 'pill bad' }, t('late')) : null,
-      c.approvals.length ? el('span', { class: 'chip' }, t('approval') + ' ' + c.approvals.join(', ')) : null));
+      c.approvals.length ? el('span', { class: 'chip' }, t('approval') + ' ' + c.approvals.join(', ')) : null,
+      c.approval ? el('span', { class: 'pill ok' }, '📎 ' + t('approvalUp')) : null));
 }
 function closeDlg() { const d = $('#dlg'); if (d.open) d.close(); }
 function dialog(title, ...kids) { const d = $('#dlg'); d.dir = en() ? 'ltr' : 'rtl'; d.replaceChildren(el('div', { class: 'dh' }, el('b', { class: 'sp' }, title), el('button', { type: 'button', class: 'ghost', 'aria-label': t('close'), onclick: closeDlg }, '×')), el('div', { class: 'db' }, kids)); if (!d.open) d.showModal(); }
@@ -336,20 +348,46 @@ function details(c) {
   dialog(c.name || '—',
     el('div', { class: 'row' }, el('span', { class: 'pill ' + tone }, label), el('span', { class: 'muted' }, t('since') + ' ' + new Date(c.stage_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }))),
     el('h2', { style: 'margin:12px 0 4px' }, t('items')), el('ul', { style: 'margin:0 0 8px;padding-inline-start:18px' }, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
-    kv(t('approval'), c.approvals.join(', ')), kv(t('day'), c.slot_date ? dayName(c.slot_date) : ''), kv(t('window'), c.slot_window), kv(t('place'), c.destination ? t(c.destination) : ''), kv(t('area'), areaName(c.area)),
+    kv(t('approval'), c.approvals.join(', ')), kv('📎', c.approval ? t('approvalUp') + (c.approval_at ? ' · ' + new Date(c.approval_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '') : ''), kv(t('day'), c.slot_date ? dayName(c.slot_date) : ''), kv(t('window'), c.slot_window), kv(t('place'), c.destination ? t(c.destination) : ''), kv(t('area'), areaName(c.area)),
     c.address != null ? [kv(t('address'), c.address), kv(t('receiver'), c.receiver), kv(t('memberPhone'), c.full_phone), kv(t('receiverPhone'), c.receiver_phone),
       c.map_link && /^https?:\/\//.test(c.map_link) ? el('p', {}, el('a', { href: c.map_link, target: '_blank', rel: 'noopener noreferrer' }, '🗺 ' + t('openMap'))) : null]
       : (S.delivers && !CLOSED.includes(c.stage) ? el('p', { class: 'muted' }, t('addrLater')) : null),
     c.missing.length ? el('div', { class: 'box bad' }, el('b', {}, t('missingT')), c.missing.map(m => el('div', {}, m.medicine + (m.alternatives ? ' – ' + t('alts') + ': ' + m.alternatives : '') + (m.available_from ? ' – ' + t('availFrom') + ' ' + dm(m.available_from) : '') + (m.choice ? ' – ' + t('memberChoice') + ': ' + m.choice : ''))),
       c.stage === 'item_missing' ? el('div', { class: 'muted' }, t('missingNote')) : null) : null,
     c.fail_reason ? el('div', { class: 'box warn' }, t('failWhy') + ': ' + (en() && fr ? fr[1] + String(c.fail_reason).slice(fr[0].length) : c.fail_reason)) : null,
-    moves.map(([to, ar, enT, cls]) => el('button', { type: 'button', class: 'wide ' + (cls || ''), onclick: () => to === 'item_missing' ? missingForm(c) : to === 'delivery_failed' ? failForm(c) : move(c, to) }, en() ? enT : ar)));
+    moves.map(([to, ar, enT, cls]) => el('button', { type: 'button', class: 'wide ' + (cls || ''), onclick: () => to === 'upload' ? uploadForm(c) : to === 'item_missing' ? missingForm(c) : to === 'delivery_failed' ? failForm(c) : move(c, to) }, en() ? enT : ar)));
 }
 async function move(c, to, extra = {}) {
   if (S.busy) return; S.busy = true; [...document.querySelectorAll('#dlg button')].forEach(b => { b.disabled = true; });
-  try { await call('step', { case_id: c.id, to, ...extra }); closeDlg(); toast(t('saved')); await load(true); }
+  try { const r = await call('step', { case_id: c.id, to, ...extra }); closeDlg(); toast(r.member === 'queued' ? t('deliveredMsg') : t('saved')); await load(true); }
   catch (e) { toast(e.message); [...document.querySelectorAll('#dlg button')].forEach(b => { b.disabled = false; }); }
   finally { S.busy = false; }
+}
+// (19 Dec 2026) the i-CARE approval: a PDF as it is, a photo made smaller first (long side 1800 px, JPEG) – then upload = dispensed
+const readB64 = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => bad(new Error(t('err'))); r.readAsDataURL(blob); });
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error(srv('الملف ليس PDF أو صورة صحيحة'))); i.src = url; });
+    const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+function uploadForm(c) {
+  const f = el('input', { type: 'file', accept: 'application/pdf,image/*', 'aria-label': t('upPick') }), msg = el('p', { class: 'muted', role: 'alert' });
+  const go = el('button', { type: 'button', class: 'pri wide', onclick: async () => {
+    const file = f.files && f.files[0]; if (!file) { msg.textContent = t('upNeed'); return; }
+    if (S.busy) return; S.busy = true; go.disabled = true; go.textContent = t('upBusy'); msg.textContent = '';
+    try {
+      const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name), blob = pdf ? file : await shrinkImage(file);
+      if (blob.size > 6 * 1024 * 1024) throw new Error(srv('الملف أكبر من ٦ ميجا'));
+      const r = await call('upload_approval', { case_id: c.id, mime: pdf ? 'application/pdf' : 'image/jpeg', data: await readB64(blob) });
+      closeDlg(); toast(r.member === 'queued' ? t('upMsg') : t('upDone')); await load(true);
+    } catch (e) { msg.textContent = e.message; go.disabled = false; go.textContent = t('upSend'); } finally { S.busy = false; }
+  } }, t('upSend'));
+  dialog(t('upTitle') + ' – ' + (c.name || ''), el('p', { class: 'muted', style: 'margin:0 0 8px' }, t('upHint')),
+    el('ul', { style: 'margin:0 0 8px;padding-inline-start:18px' }, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))), el('label', {}, t('upPick')), f, go, msg);
 }
 function missingForm(c) {
   const rows = c.items.map(i => { const on = el('input', { type: 'checkbox' }), alt = el('input', { type: 'text', maxlength: '200', placeholder: t('altPh') }), from = el('input', { type: 'date', min: today() });

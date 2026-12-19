@@ -146,11 +146,11 @@ function done() {
     const row = (k, v) => v ? el('div', {}, el('span', {}, k), el('b', {}, v)) : null;
     kids.push(el('div', { class: 'card done' }, el('div', { class: 'ok' }, '✓'), el('h2', {}, 'تمام، طلبك اتسجّل'),
       el('p', { class: 'muted', style: 'margin:4px 0 0' }, 'هنوصّلك ' + itemsWord(chosen.length) + ' في المعاد اللي اخترته'),
+      el('p', { class: 'small muted', style: 'margin:6px 0 0' }, '📲 هتوصلك رسالة واتساب من ثروة لايف أول ما الصيدلية تصرف علاجك (ومعاها صورة الموافقة)، ورسالة تانية لما يوصلك.'),
       el('div', { class: 'rows' }, row('اليوم', dayText(a.slot_date)), row('المعاد', el('span', { class: 'ltr' }, a.slot_window)),
         row('المكان', (PLACES.find(p => p[0] === a.destination) || ['', ''])[1]), row('المنطقة', areaAr(a.area)), row('العنوان', a.address || (a.map_link ? 'الموقع على الخريطة' : '')),
         a.receiver || a.receiver_phone ? row('المستلم', [a.receiver, a.receiver_phone].filter(Boolean).join(' – ')) : null,
         row('الأصناف', chosen.map(i => i.medicine).join('، '))),
-      a.code ? el('div', { class: 'code' }, el('div', { class: 'small' }, 'كود الاستلام – ادّيه للمندوب لما يوصل'), el('b', {}, a.code)) : null,
       el('p', { class: 'small muted' }, 'هنبعتلك تأكيد قبل المعاد. لو حاجة اتغيرت تقدر تعدّل من هنا لحد ما الطلب يروح للصيدلية.')));
   } else if (a && a.choice === 'self') {
     kids.push(el('div', { class: 'card done' }, el('div', { class: 'ok' }, '👍'), el('h2', {}, 'تمام، اتسجّل إنك هتصرفه بنفسك'), el('p', { class: 'muted' }, 'السبب: ' + ((REASONS.find(r => r[0] === a.reason) || ['', ''])[1])),

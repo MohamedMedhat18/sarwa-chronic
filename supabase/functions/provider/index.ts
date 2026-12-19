@@ -25,7 +25,8 @@ const SESSION_DAYS = 30, MAX_FAILS = 5, LOCK_MIN = 15, PBKDF2_ITER = 100000;
 // what a pharmacy sees: from "sent to the provider" on (a case before that is not its business yet)
 const VISIBLE = ['at_provider', 'received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivery_failed', 'delivered', 'rated', 'closed', 'cancelled'];
 const ADDRESS_FROM = ['ready', 'dispensed', 'out_for_delivery', 'delivery_failed'];
-const BULK_TO = ['received', 'preparing', 'ready', 'dispensed'];
+// (19 Dec 2026) "dispensed" is no longer a bulk step: each case needs its own uploaded i-CARE approval
+const BULK_TO = ['received', 'preparing', 'ready'];
 
 export const provKey = (s: unknown) => String(s || '').toLowerCase().replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();   // = pspProvKey in the app
 export function normPhone(s: unknown) {
@@ -108,6 +109,69 @@ async function queuePassword(p: any, phone: string, byName: string, byId: string
   await adminLog('password queued for WhatsApp', p.id, { phone: maskPhone(phone), job: (row as any).id, auto }, byName, byId);
   return { id: (row as any).id, already: false, linked: wa.linked, state: wa.state };
 }
+// ---- 19 Dec 2026: like the PSP – the approval is uploaded here, and the member hears "dispensed / on the way" and "delivered" ----
+export const HELP_LINE = 'للاستفسار: واتساب فريق الأدوية المزمنة 01011990539 أو Chronic@sarwa.life';
+export const CO_AR = 'ثروة لايف للتأمين';
+// the same options as the PSP rating poll (portal function WA_RATING) – the vote is matched by its text (a test keeps them the same)
+export const WA_RATING: [number, string][] = [[5, '⭐⭐⭐⭐⭐ ممتازة'], [4, '⭐⭐⭐⭐ جيدة جداً'], [3, '⭐⭐⭐ جيدة'], [2, '⭐⭐ مقبولة'], [1, '⭐ غير راضٍ']];
+export const WA_RATING_Q = 'ما تقييمكم لخدمة صرف وتوصيل الدواء؟';
+const DAYS_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+export function slotAr(c: any) {   // "يوم السبت 22/12 من 09:00–13:00" (pure; tested)
+  const d = /^\d{4}-\d{2}-\d{2}/.test(String(c.slot_date || '')) ? new Date(String(c.slot_date).slice(0, 10) + 'T00:00:00Z') : null;
+  if (!d) return 'في المعاد اللي اخترته';
+  return 'يوم ' + DAYS_AR[d.getUTCDay()] + ' ' + d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + (c.slot_window ? ' من ' + c.slot_window : '');
+}
+export function dispensedText(c: any, pharmacy: string, delivers: boolean) {   // pure; tested
+  const first = String(c.member_name || '').trim().split(/\s+/)[0] || ''; const n = (c.items || []).length;
+  return [`أهلاً${first ? ' ' + first : ''} 🌿`, `علاجك الشهري (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) اتصرف من ${pharmacy || 'الصيدلية'} ✅`,
+    delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', 'مرفق صورة الموافقة.', '', HELP_LINE, CO_AR].join('\n');
+}
+export function deliveredText(c: any, pharmacy: string) {   // pure; tested
+  const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
+  return [`أهلاً${first ? ' ' + first : ''} 🌿`, 'تم توصيل علاجك الشهري بنجاح ✅', `• من: ${pharmacy || 'الصيدلية'}`, '', 'رأيك يهمنا – قيّم الخدمة من الاستطلاع اللي جاي 👇', '', HELP_LINE, CO_AR].join('\n');
+}
+// may this member get a delivery message now? WhatsApp on, member messages on, a valid mobile; while member offers are
+// "test numbers only" (Admin › Pharmacy portal › Member offers) only the WhatsApp test numbers (pure; tested)
+export function memberGate(wa: any, offer: any, mobile: unknown) {
+  const to = normPhone(mobile);
+  if (wa.on !== true) return { ok: false, to, why: 'WhatsApp sending is off' };
+  if (wa.memberOn !== true) return { ok: false, to, why: 'member messages are off (Admin › WhatsApp & SMS)' };
+  if (!/^01[0125]\d{8}$/.test(to)) return { ok: false, to, why: 'no valid mobile' };
+  if (offer.testOnly !== false && !(wa.testNumbers || []).map(String).includes(to)) return { ok: false, to, why: 'not a WhatsApp test number (member offers are “test numbers only”)' };
+  return { ok: true, to, why: '' };
+}
+async function offerCfg() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean };
+}
+// queue one member message (once per case and kind: the ref is unique, so a second press never sends twice) – logged either way
+async function memberMsg(p: any, c: any, kind: 'dispensed' | 'delivered') {
+  const { data: w } = await db.from('portal_state').select('value').eq('key', 'wa_config').maybeSingle();
+  const g = memberGate((w && (w as any).value) || {}, await offerCfg(), c.mobile);
+  let result = g.why;
+  if (g.ok) {
+    const base = { kind: 'member', chat_id: chatOf(g.to), chat_name: 'member …' + g.to.slice(-3), created_by_name: p.name + ' (pharmacy portal)', auto: true };
+    const ext = String(c.approval_path || '').split('.').pop();
+    const row = kind === 'dispensed'
+      ? { ...base, purpose: 'dlv_dispensed', ref: 'dlv:' + c.id + ':dispensed', text: dispensedText(c, p.name, !!p.delivers), media_path: c.approval_path || null, media_name: c.approval_path ? 'Sarwa-Life-approval.' + ext : null }
+      : { ...base, purpose: 'dlv_delivered', ref: 'dlv:' + c.id + ':delivered', text: deliveredText(c, p.name) };
+    const { error } = await db.from('wa_outbox').insert(row);
+    result = !error ? 'queued' : /duplicate key/.test(error.message) ? 'already sent' : 'not queued: ' + error.message.slice(0, 120);
+    if (!error && kind === 'delivered') await db.from('wa_outbox').insert({ ...base, purpose: 'dlv_rating', ref: 'dlv:' + c.id + ':rating', text: WA_RATING_Q, poll: { q: WA_RATING_Q, options: WA_RATING.map((x) => x[1]) } });
+  }
+  await adminLog('member WhatsApp: ' + kind, p.id, { case: c.id, result }, p.name);
+  return result;
+}
+// the uploaded approval: a PDF or a picture, checked by its first bytes, at most 6 MB (pure; tested)
+export function approvalFile(mime: unknown, bytes: Uint8Array) {
+  const ext = ({ 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as Record<string, string>)[String(mime)];
+  if (!ext) return { error: 'ارفع ملف PDF أو صورة (JPG / PNG)' };
+  if (bytes.length < 200) return { error: 'الملف فاضي أو تالف' };
+  if (bytes.length > 6 * 1024 * 1024) return { error: 'الملف أكبر من ٦ ميجا' };
+  const h = (n: number) => [...bytes.slice(0, n)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const ok = ext === 'pdf' ? h(4) === '25504446' : ext === 'jpg' ? h(3) === 'ffd8ff' : ext === 'png' ? h(4) === '89504e47' : h(4) === '52494646';
+  return ok ? { ext } : { error: 'الملف ليس PDF أو صورة صحيحة' };
+}
 async function adminLog(what: string, ref: number | null, changes: unknown, actorName: string, actor: string | null = null) {
   await db.from('dlv_admin_log').insert({ what, ref, changes, actor_name: actorName, actor });
 }
@@ -127,7 +191,7 @@ async function session(token: unknown) {
   return { s, p, acc };
 }
 
-const CASE_COLS = 'id,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating';
+const CASE_COLS = 'id,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at';
 async function myCases(p: any, ids: number[] | null = null) {
   const keys = new Set<string>((p.match_keys || []).map(provKey));
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);
@@ -162,6 +226,8 @@ export function view(c: any, p: any, appr: string[] = []) {
     destination: c.destination, missing: c.missing || [], fail_reason: c.fail_reason || '', approvals: appr, rated: c.rating != null,
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
     area: c.area || '',
+    // (19 Dec 2026) the i-CARE approval this pharmacy uploaded (yes / when – the file itself is not sent back)
+    approval: !!c.approval_path, approval_at: c.approval_at || null,
   };
   if (addr) Object.assign(v, { full_phone: c.mobile || '', address: c.address || '', map_link: c.map_link || '', area: c.area || '', receiver: c.receiver || '', receiver_phone: c.receiver_phone || '' });
   return v;
@@ -177,7 +243,7 @@ async function step(p: any, s: any, caseId: number, to: string, missing: unknown
   }
   if (to === 'delivery_failed' && !String(failReason || '').trim()) fail('اكتب سبب تعذر التسليم');
   const { data, error } = await db.rpc('dlv_provider_step', { p_case: caseId, p_provider: p.id, p_to: to, p_missing: miss, p_fail: failReason ? String(failReason) : null, p_actor: `${p.name} (${maskPhone(s.phone)})` });
-  if (error) fail(/not found/i.test(error.message) ? 'الحالة غير موجودة' : /Not allowed/.test(error.message) ? 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' : error.message);
+  if (error) fail(/not found/i.test(error.message) ? 'الحالة غير موجودة' : /Not allowed/.test(error.message) ? 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' : /approval first/.test(error.message) ? 'ارفع الموافقة أولاً' : error.message);
   return data;
 }
 export function stats(rows: any[], events: any[], today: string) {
@@ -348,8 +414,26 @@ Deno.serve(async (req) => {
       return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [])) });
     }
     if (a === 'step') {
+      if (String(b.to || '') === 'dispensed') return json({ error: 'ارفع الموافقة أولاً' }, 400);   // only with the upload below
       const c = await step(p, s, +b.case_id, String(b.to || ''), b.missing, b.fail_reason);
-      return json({ ok: true, case: view(c, p) });
+      const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : undefined;
+      return json({ ok: true, case: view(c, p), ...(member ? { member } : {}) });
+    }
+    if (a === 'upload_approval') {   // (19 Dec 2026) the i-CARE approval → the case is dispensed → the member gets a WhatsApp with it
+      const id = +b.case_id; const [c] = await myCases(p, [id]); if (!c) return json({ error: 'الحالة غير موجودة' }, 404);
+      if (c.stage !== 'ready') return json({ error: 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' }, 400);   // dispensed comes right after "ready"
+      const raw = String(b.data || ''); if (!raw || raw.length > 9_000_000) return json({ error: 'الملف أكبر من ٦ ميجا' }, 400);
+      let bytes: Uint8Array; try { bytes = Uint8Array.from(atob(raw), (ch) => ch.charCodeAt(0)); } catch { return json({ error: 'الملف ليس PDF أو صورة صحيحة' }, 400); }
+      const f = approvalFile(b.mime, bytes); if (f.error) return json({ error: f.error }, 400);
+      const path = `dlv-approval/${c.id}/${Date.now()}.${f.ext}`;
+      const { error: ue } = await db.storage.from('chronic').upload(path, bytes, { contentType: String(b.mime), upsert: false });
+      if (ue) return json({ error: 'لم يتم رفع الملف – حاول مرة أخرى' }, 500);
+      const { error: e2 } = await db.from('dlv_case').update({ approval_path: path, approval_at: nowIso(), approval_by: `${p.name} (${maskPhone(s.phone)})` }).eq('id', c.id).eq('stage', c.stage);
+      if (e2) return json({ error: e2.message }, 500);
+      await adminLog('approval uploaded', p.id, { case: c.id, size: bytes.length, type: f.ext }, p.name);
+      const c2 = await step(p, s, c.id, 'dispensed', null, null);
+      const member = await memberMsg(p, { ...c2, approval_path: path }, 'dispensed');
+      return json({ ok: true, case: view(c2, p), member });
     }
     if (a === 'bulk') {
       const to = String(b.to || ''); if (!BULK_TO.includes(to)) return json({ error: 'غير متاح للتحديد المتعدد' }, 400);

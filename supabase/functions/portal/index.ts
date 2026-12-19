@@ -1110,7 +1110,7 @@ export function dlvPaceDays(waiting: number, sentToday: number, cap: number) {
   if (!(waiting > 0)) return 0; const c = Math.max(1, cap || 1), today = Math.max(0, c - Math.max(0, sentToday || 0));
   return waiting <= today ? 1 : 1 + Math.ceil((waiting - today) / c);
 }
-const dlvCaseOfRef = (ref: unknown) => +((String(ref || '').match(/^dlv:(\d+):(?:offer|remind)/) || [])[1]) || 0;
+const dlvCaseOfRef = (ref: unknown) => +((String(ref || '').match(/^dlv:(\d+):(?:offer|remind|dispensed|delivered|rating)/) || [])[1]) || 0;
 const dlvRemindN = (ref: unknown) => +((String(ref || '').match(/^dlv:\d+:remind([12]):\d+$/) || [])[1]) || 0;
 async function dlvOfferMark(r: any, kind: string, status: string) {
   const id = dlvCaseOfRef(r.ref); if (!id) return;
@@ -1161,7 +1161,7 @@ function dlvOfferText(c: any, link: string, free: boolean) {
     `علاجك الشهري ${dlvPeriodAr(c)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
     `علشان نريّحك من مشوار الصيدلية: نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في اليوم والمعاد اللي يناسبك 🚚`,
     ...soon.slice(0, 3).map((i: any) => `⚠️ موافقة ${String(i.medicine).slice(0, 60)} بتنتهي يوم ${dlvDmy(i.cov_end)} – هنساعدك تجدّدها علشان علاجك مايقفش.`),
-    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: يا نوصّلهولك، يا تصرفه بنفسك من الصيدلية زي كل شهر – والقرار في الآخر قرارك.', '', `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`].join('\n');
+    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: والقرار في الآخر قرارك.', '', `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`].join('\n');
 }
 const dlvEsc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[ch]);
 // the branded PDF (pure; tested): A4, Arabic, the logo, this month's items – made into a PDF by the Chronic PC's Chrome
@@ -1250,6 +1250,10 @@ async function dlvOffer(who: any, body: any) {
       if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'not a WhatsApp test number – add it in Admin › WhatsApp & SMS › Test numbers (while “test numbers only” is on in Admin › Pharmacy portal › Member offers)' }); continue; }
       const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ref', 'dlv:' + c.id + ':offer').in('status', ['queued', 'sending']);
       if (count) { skipped.push({ id: c.id, why: 'an offer is already waiting to be sent' }); continue; }
+      // (19 Dec 2026) an offer sent before keeps its row, under its own name (dlv:<case>:offer@<time>), so this one can be queued –
+      // before, the second offer hit the unique ref, failed, and had already replaced the member's link (the old link stopped working)
+      const { error: eArc } = await db.from('wa_outbox').update({ ref: 'dlv:' + c.id + ':offer@' + Date.now() }).eq('ref', 'dlv:' + c.id + ':offer').not('status', 'in', '(queued,sending)');
+      if (eArc) { skipped.push({ id: c.id, why: 'the earlier offer could not be put aside: ' + str(eArc.message, 100) }); continue; }
     }
     const token = dlvToken(), link = DLV_PAGE + '#' + token;
     const until = dlvLinkUntil(String(c.cycle), c.cycle_start ? String(c.cycle_start) : '', cfg.linkDays);
@@ -1317,6 +1321,9 @@ async function dlvOfferHealth(now: number) {
   return `<p>Member offers: <b>${cfg.on === true ? 'on' : 'off'}</b>${cfg.testOnly !== false ? ' (test numbers only)' : ' (<b>real members</b>)'} · member areas: ${Array.isArray((cfg as any).areas) && (cfg as any).areas.length ? (cfg as any).areas.length + ' (Admin list)' : 'the default list'} · in 24 h: ${cnt(['sent'])} sent · ${cnt(['queued', 'sending'])} waiting`
     + `${cnt(['failed', 'cancelled']) ? ` · <b>${cnt(['failed', 'cancelled'])} not sent</b>` : ''} · ${opened || 0} link(s) opened · ${A.filter((a) => a.decision === 'agreed').length} chose delivery · `
     + `${A.filter((a) => a.decision === 'not_needed').length} collect it themselves${quiet ? ` · <b>${quiet} offered more than 2 days ago with no answer</b>` : ''}</p>`
+    + await (async () => { const { data: u } = await db.from('wa_outbox').select('purpose,status').in('purpose', ['dlv_dispensed', 'dlv_delivered']).gte('created_at', since);
+        const U = (u || []) as any[], n = (p: string, s: string[]) => U.filter((x) => x.purpose === p && s.includes(x.status)).length, bad = U.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
+        return `<p>Member delivery updates in 24 h (pharmacy portal): ${n('dlv_dispensed', ['sent'])} “dispensed + approval” · ${n('dlv_delivered', ['sent'])} “delivered” sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
         const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).eq('status', 'queued');
         const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').eq('status', 'sent').gte('sent_at', since);
@@ -1935,17 +1942,27 @@ async function waAction(who: any, body: any, isTok: boolean) {
       return { ok: true };
     }
     case 'wa_polls': {   // after a (re)start the PC reads the votes on our recent, still open polls again – answers given while it was down
-      const { data } = await db.from('wa_outbox').select('wa_msg_id,purpose,issue_id').eq('status', 'sent').in('purpose', ['poll', 'followup', 'member_rating']).not('wa_msg_id', 'is', null).gte('sent_at', new Date(Date.now() - WA_CATCHUP_DAYS * DAY).toISOString()).order('id', { ascending: false }).limit(150);
+      const { data } = await db.from('wa_outbox').select('wa_msg_id,purpose,issue_id,ref').eq('status', 'sent').in('purpose', ['poll', 'followup', 'member_rating', 'dlv_rating']).not('wa_msg_id', 'is', null).gte('sent_at', new Date(Date.now() - WA_CATCHUP_DAYS * DAY).toISOString()).order('id', { ascending: false }).limit(150);
       const ids = [...new Set(((data || []) as any[]).map((r) => r.issue_id).filter(Boolean))];
       const is = ids.length ? ((await db.from('psp_issue').select('id,status,delivered_at,feedback_at').in('id', ids)).data || []) as any[] : [];
       const byId = new Map(is.map((i) => [i.id, i]));
-      return { ok: true, polls: ((data || []) as any[]).filter((r) => waPollOpen(r, byId.get(r.issue_id))).map((r) => String(r.wa_msg_id)).slice(0, 60) };
+      const dIds = [...new Set(((data || []) as any[]).filter((r) => r.purpose === 'dlv_rating').map((r) => dlvCaseOfRef(r.ref)).filter(Boolean))];
+      const unrated = new Set(dIds.length ? (((await db.from('dlv_case').select('id').in('id', dIds).is('rating', null).eq('stage', 'delivered')).data || []) as any[]).map((c) => c.id) : []);
+      return { ok: true, polls: ((data || []) as any[]).filter((r) => r.purpose === 'dlv_rating' ? unrated.has(dlvCaseOfRef(r.ref)) : waPollOpen(r, byId.get(r.issue_id))).map((r) => String(r.wa_msg_id)).slice(0, 60) };
     }
     case 'wa_vote': {   // a vote on one of our polls: the provider's answer (its group) or the member's rating
       const pid = str(body.poll_id, 200); if (!pid) return { ok: true, matched: 0 };
-      const { data: r } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id').eq('wa_msg_id', pid).eq('status', 'sent').maybeSingle();
+      const { data: r } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,chat_id,ref').eq('wa_msg_id', pid).eq('status', 'sent').maybeSingle();
+      const opt = str(body.option, 200).trim();
+      if (r && r.purpose === 'dlv_rating') {   // (19 Dec 2026) the member rates a delivery case: delivered → rated, once
+        if (!opt) return { ok: true, matched: 0, ignored: 'vote removed' };
+        const sc = (WA_RATING.find(([, l]) => l === opt) || [])[0]; if (!sc) return { ok: true, matched: 0, ignored: 'unknown option' };
+        const { data: res, error: er } = await db.rpc('dlv_member_rate', { p_case: dlvCaseOfRef(r.ref), p_score: sc, p_note: 'WhatsApp: ' + opt });
+        await log({ direction: 'in', action: 'dlv_rating', ok: !er && res === 'rated', error: er ? str(er.message, 200) : null, detail: { case: dlvCaseOfRef(r.ref), score: sc, result: res } });
+        return { ok: true, matched: !er && res === 'rated' ? 1 : 0 };
+      }
       if (!r || !r.issue_id) return { ok: true, matched: 0, ignored: 'not one of our polls' };
-      const opt = str(body.option, 200).trim(); if (!opt) return { ok: true, matched: 0, ignored: 'vote removed' };
+      if (!opt) return { ok: true, matched: 0, ignored: 'vote removed' };
       const at = body.at && !isNaN(Date.parse(body.at)) ? new Date(body.at).toISOString() : nowIso();
       const late = body.catchup === true;   // read again after a restart: only what the register does not have yet
       if (late && waVoteKnown(r.purpose, (await db.from('psp_issue').select('provider_status_at,feedback_at').eq('id', r.issue_id).maybeSingle()).data, at)) return { ok: true, matched: 0, ignored: 'already recorded' };

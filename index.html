@@ -8424,7 +8424,8 @@ const pspIssueProv = i => pspProv(i.provider || (pspPlanOf(i) || {}).provider);
 const pspClick = (attrs, fn) => !fn ? attrs : { ...attrs, class: ((attrs.class || '') + ' click').trim(), tabindex: 0,
   onclick: e => { if (e.target.closest && e.target.closest('button,a,summary,details,input,select,textarea,label')) return; fn(e); }, onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); fn(e); } } };
 const WA_PURPOSE = { approval: '📄 Approval to the provider group', poll: '🗳 Status poll (group)', followup: '🔔 Follow-up (group)', member_approval: '👤 Member: approval issued', member_contacted: '👤 Member: provider contacted',
-  member_delivered: '👤 Member: delivered', member_rating: '👤 Member: rating poll', test: 'Test', ticket: '💬 Ticket message' };
+  member_delivered: '👤 Member: delivered', member_rating: '👤 Member: rating poll', test: 'Test', ticket: '💬 Ticket message',
+  dlv_offer: '🚚 Member: delivery offer', dlv_remind: '🚚 Member: offer reminder', dlv_dispensed: '🚚 Member: dispensed + approval', dlv_delivered: '🚚 Member: delivered', dlv_rating: '🚚 Member: delivery rating poll' };
 const pspKv = (k, v) => v == null || v === '' ? null : el('div', { class: 'pspx-kv2' }, el('span', {}, k), el('b', { dir: 'auto' }, v));
 // the approvals behind a number / bar / row
 function pspDrill(title, list, sub) {
@@ -9853,7 +9854,7 @@ function dlvAnswerBox(c) {
   const chosen = (c.items || []).filter((_, k) => (c.chosen || []).includes(k));
   return el('div', { class: 'pspx-pbox' + (c.not_needed_reason === 'bad_experience' ? ' warn' : '') }, el('b', {}, 'Member answered on the page · ' + fmtDate(c.answer_at)),
     c.decision === 'agreed' ? el('div', { dir: 'auto' }, 'Delivery: ' + chosen.length + ' of ' + (c.items || []).length + ' item(s)' + (chosen.length < (c.items || []).length ? ' (left out: ' + (c.items || []).filter((_, k) => !(c.chosen || []).includes(k)).map(i => i.medicine).join(', ') + ')' : '')
-      + (c.delivery_code ? ' · code ' + c.delivery_code : '') + (c.alt_phone ? ' · other number ' + c.alt_phone : '')) : null,
+      + (c.alt_phone ? ' · other number ' + c.alt_phone : '')) : null,
     c.not_needed_reason === 'bad_experience' ? el('div', {}, 'Bad experience before – open a ticket and call the member.') : null);
 }
 // the pace an Admin typed, checked (pure; tested)
@@ -10151,7 +10152,11 @@ function dlvCaseDialog(c) {
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, dlvPill(c), el('span', { class: 'small muted' }, 'since ' + fmtDate(c.stage_at)),
       el('span', { class: 'small' }, 'Agent: ', el('b', {}, c.agent || '—')), c.agent !== me() && !['closed', 'cancelled'].includes(c.stage) ? el('button', { class: 'btn sm', type: 'button', onclick: () => act({ agent: me() }, 'The case is yours') }, 'Take it') : null),
     el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider), pspKv('Portal pharmacy', c.pharmacy_id ? (DLV_PH.get(c.pharmacy_id) || { name: '#' + c.pharmacy_id }).name : ''), pspKv('Came back from the pharmacy', c.back_reason),
-      pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')), c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
+      pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
+      // (19 Dec 2026) the i-CARE approval the pharmacy uploaded (= dispensed; the member got it on WhatsApp)
+      c.approval_path ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Approval (pharmacy)'), el('a', { href: '#', onclick: async e => { e.preventDefault();
+        const { data, error } = await SB.storage.from('chronic').createSignedUrl(c.approval_path, 300); if (error || !data) return toast('Could not open: ' + (error ? error.message : 'no file'));
+        window.open(data.signedUrl, '_blank', 'noopener'); } }, '📎 open' + (c.approval_at ? ' · uploaded ' + fmtDate(c.approval_at) : '') + (c.approval_by ? ' by ' + c.approval_by : ''))) : null, c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
       pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? (DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
     dlvAnswerBox(c), dlvOfferButtons(c, reopen),
@@ -11257,7 +11262,7 @@ function waLinkBox() {
       el('div', { class: 'row', style: 'gap:8px' }, save, isAdm ? null : el('span', { class: 'small muted' }, 'Only an admin can change these.'), C.setBy ? el('span', { class: 'small muted' }, 'last change ' + C.setBy + ' · ' + fmtDate(C.setAt)) : null),
       sup ? el('div', { class: 'rule' }, el('b', {}, 'Test message'), el('div', { class: 'g2' }, el('label', {}, 'To (test number)', tTo), el('label', {}, 'Text', tTx)), el('div', { class: 'row', style: 'gap:8px' }, tBtn, tState)) : null,
       el('details', {}, el('summary', {}, 'Last messages (' + (st.recent || []).length + ')'), el('table', { class: 'tbl small' }, el('tbody', {}, (st.recent || []).map(r => el('tr', {}, el('td', {}, fmtDate(r.created_at)), el('td', {}, r.kind === 'test' ? 'test' : 'PSP #' + r.issue_id), el('td', { dir: 'auto' }, r.chat_name || ''), el('td', {}, r.created_by_name || ''),
-        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test', ticket: '💬 ticket ' + (r.ticket || '') })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
+        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test', ticket: '💬 ticket ' + (r.ticket || ''), dlv_offer: '🚚 offer', dlv_remind: '🚚 reminder', dlv_dispensed: '🚚 dispensed + approval', dlv_delivered: '🚚 delivered', dlv_rating: '🚚 rating poll' })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
         el('td', {}, el('b', { style: 'color:' + (r.status === 'sent' ? '#2f8a4f' : r.status === 'failed' ? 'var(--bad)' : '#8a5200') }, r.status), r.error ? el('div', { class: 'small muted' }, r.error) : null), el('td', {}, r.status === 'queued' ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await portalCall({ action: 'wa_cancel', id: r.id }); draw(); } catch (x) { toast(x.message); } } }, 'Cancel') : null)))))));
     clearTimeout(timer); if (L.state !== 'ready' && box.isConnected !== false) timer = setTimeout(() => { if (box.isConnected) draw(); }, 6000);
   };
@@ -12325,7 +12330,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-19a';
+const APP_VERSION = '2026-12-19b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
