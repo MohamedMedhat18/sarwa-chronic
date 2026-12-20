@@ -77,6 +77,9 @@ dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 20px))
 .login{max-width:420px;margin:40px auto 0}
 .login .logo{display:flex;align-items:center;gap:12px;margin:0 0 14px}.login .logo img{height:54px;border-radius:10px;background:#fff}
 @media (max-width:640px){.grid{grid-template-columns:1fr}.brand span{display:none}}
+/* (21h) print one order: only the open order card */
+@media print{body>*:not(#dlg){display:none!important}#dlg{position:static;display:block;inset:auto;margin:0;width:100%;max-width:none;max-height:none;border:0;box-shadow:none;overflow:visible}#dlg::backdrop{display:none}#dlg button{display:none!important}#dlg .print-head{display:block!important}}
+.print-head{display:none;margin:0 0 8px;font-size:13px}
 </style>
 </head>
 <body>
@@ -104,6 +107,7 @@ const L = {
     search: 'بحث بالاسم أو الصنف…', allAreas: 'كل المناطق', noArea: 'بدون منطقة', none: 'لا توجد حالات هنا الآن.', noMatch: 'لا توجد حالات تطابق البحث.',
     delivery: 'التوصيل', late: 'متأخر', approval: 'موافقة', since: 'منذ', items: 'الأصناف', day: 'يوم التوصيل', window: 'الموعد', place: 'المكان', home: 'المنزل', work: 'العمل', other: 'مكان آخر',
     address: 'العنوان', area: 'المنطقة', receiver: 'المستلم', memberPhone: 'تليفون العضو', receiverPhone: 'تليفون المستلم', openMap: 'فتح الخريطة',
+    cardNo: 'رقم الكارت', fullName: 'اسم العميل', reqNo: 'رقم الطلب', print: '🖨 طباعة',
     addrLater: 'العنوان والتليفون يظهران عند "جاهز".', missingT: 'الصنف الناقص', alts: 'البدائل', availFrom: 'متاح من', memberChoice: 'قرار العضو',
     missingNote: 'فريق ثروة لايف يتواصل مع العضو ويأخذ الموافقة الطبية على البديل.', failWhy: 'سبب تعذر التسليم', saved: 'تم الحفظ',
     missingForm: 'صنف ناقص', altPh: 'البدائل المتاحة (اختياري)', availPh: 'متاح من تاريخ (اختياري)', pickMissing: 'اختر الصنف الناقص', sendTeam: 'إرسال لفريق ثروة لايف',
@@ -128,6 +132,7 @@ const L = {
     search: 'Search a name or a medicine…', allAreas: 'All areas', noArea: 'No area', none: 'No cases here now.', noMatch: 'No case matches the search.',
     delivery: 'Delivery', late: 'late', approval: 'approval', since: 'since', items: 'Items', day: 'Delivery day', window: 'Time', place: 'Place', home: 'Home', work: 'Work', other: 'Other place',
     address: 'Address', area: 'Area', receiver: 'Receiver', memberPhone: 'Member phone', receiverPhone: 'Receiver phone', openMap: 'Open the map',
+    cardNo: 'Card (ID) no.', fullName: 'Member name', reqNo: 'Request no.', print: '🖨 Print',
     addrLater: 'The address and phone show at "Ready".', missingT: 'Missing item', alts: 'alternatives', availFrom: 'available from', memberChoice: 'member decision',
     missingNote: 'The Sarwa Life team contacts the member and gets the medical approval for the alternative.', failWhy: 'Why the delivery failed', saved: 'Saved',
     missingForm: 'Missing item', altPh: 'Alternatives available (optional)', availPh: 'Available from (optional)', pickMissing: 'Choose the missing item', sendTeam: 'Send to the Sarwa Life team',
@@ -280,7 +285,7 @@ function home() {
   clearInterval(S.timer); S.timer = setInterval(() => { if (!document.hidden && !S.busy && !$('#dlg').open) load(true); }, 60000);
 }
 const match = c => (!S.area || (S.area === '-' ? !c.area : c.area === S.area))
-  && (!S.q.trim() || [c.name, c.area, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(S.q.trim().toLowerCase()));
+  && (!S.q.trim() || [c.name, c.full_name, c.card, c.area, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(S.q.trim().toLowerCase()));
 function draw() {
   applyLang();
   const tabs = TABS.filter(x => x[0] !== 'way' || S.delivers);
@@ -331,7 +336,7 @@ function card(c, selectable) {
   const [label, tone] = stLabel(c);
   const cb = selectable ? el('input', { type: 'checkbox', 'aria-label': t('selected'), checked: S.sel.has(c.id), onclick: e => { e.stopPropagation(); e.target.checked ? S.sel.add(c.id) : S.sel.delete(c.id); draw(); } }) : null;
   return el('div', { class: 'case' + (S.sel.has(c.id) ? ' sel' : '') + (isLate(c) ? ' late' : ''), role: 'button', tabindex: '0', onclick: () => details(c), onkeydown: e => { if (e.key === 'Enter') details(c); } },
-    el('div', { class: 'row' }, cb, el('span', { class: 'nm' }, c.name || '—'), el('span', { class: 'muted ltr' }, c.phone), el('span', { class: 'sp' }), el('span', { class: 'pill ' + tone }, label)),
+    el('div', { class: 'row' }, cb, el('span', { class: 'nm' }, c.full_name || c.name || '—'), c.card ? el('span', { class: 'muted ltr' }, '🪪 ' + c.card) : null, el('span', { class: 'muted ltr' }, c.phone), el('span', { class: 'sp' }), el('span', { class: 'pill ' + tone }, label)),
     el('ul', {}, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
     el('div', { class: 'row' }, c.area ? el('span', { class: 'chip' }, '📍 ' + areaName(c.area)) : null,
       el('span', { class: 'chip' }, '🕒 ' + (dm(c.slot_date) || '—') + (c.slot_window ? ' · ' + c.slot_window : '')), isLate(c) ? el('span', { class: 'pill bad' }, t('late')) : null,
@@ -345,8 +350,10 @@ function details(c) {
   const kv = (k, v) => v ? el('div', { class: 'kv' }, el('span', {}, k), el('span', {}, v)) : null;
   const moves = (NEXT[c.stage] || []).filter(m => S.delivers || !DELIVERY.includes(m[0]));
   const fr = FAIL.find(f => String(c.fail_reason || '').startsWith(f[0]));
-  dialog(c.name || '—',
+  dialog(c.full_name || c.name || '—',
+    el('div', { class: 'print-head' }, el('b', {}, S.name || ''), ' · ' + new Date().toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' })),
     el('div', { class: 'row' }, el('span', { class: 'pill ' + tone }, label), el('span', { class: 'muted' }, t('since') + ' ' + new Date(c.stage_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }))),
+    kv(t('fullName'), c.full_name), kv(t('cardNo'), c.card ? el('b', { class: 'ltr' }, c.card) : ''), kv(t('reqNo'), '#' + c.id),
     el('h2', { style: 'margin:12px 0 4px' }, t('items')), el('ul', { style: 'margin:0 0 8px;padding-inline-start:18px' }, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
     kv(t('approval'), c.approvals.join(', ')), kv('📎', c.approval ? t('approvalUp') + (c.approval_at ? ' · ' + new Date(c.approval_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '') : ''), kv(t('day'), c.slot_date ? dayName(c.slot_date) : ''), kv(t('window'), c.slot_window), kv(t('place'), c.destination ? t(c.destination) : ''), kv(t('area'), areaName(c.area)),
     c.address != null ? [kv(t('address'), c.address), kv(t('receiver'), c.receiver), kv(t('memberPhone'), c.full_phone), kv(t('receiverPhone'), c.receiver_phone),
@@ -355,6 +362,7 @@ function details(c) {
     c.missing.length ? el('div', { class: 'box bad' }, el('b', {}, t('missingT')), c.missing.map(m => el('div', {}, m.medicine + (m.alternatives ? ' – ' + t('alts') + ': ' + m.alternatives : '') + (m.available_from ? ' – ' + t('availFrom') + ' ' + dm(m.available_from) : '') + (m.choice ? ' – ' + t('memberChoice') + ': ' + m.choice : ''))),
       c.stage === 'item_missing' ? el('div', { class: 'muted' }, t('missingNote')) : null) : null,
     c.fail_reason ? el('div', { class: 'box warn' }, t('failWhy') + ': ' + (en() && fr ? fr[1] + String(c.fail_reason).slice(fr[0].length) : c.fail_reason)) : null,
+    el('button', { type: 'button', class: 'wide ghost', onclick: () => window.print() }, t('print')),
     moves.map(([to, ar, enT, cls]) => el('button', { type: 'button', class: 'wide ' + (cls || ''), onclick: () => to === 'upload' ? uploadForm(c) : to === 'item_missing' ? missingForm(c) : to === 'delivery_failed' ? failForm(c) : move(c, to) }, en() ? enT : ar)));
 }
 async function move(c, to, extra = {}) {

@@ -1269,7 +1269,7 @@ async function dlvOffer(who: any, body: any) {
     if (mode === 'link') { url = link; sent.push(c.id); continue; }
     const doc = { name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvPeriodAr(c).replace(/^لشهر |^للفترة /, ''), link,
       items: (c.items || []).map((i: any) => ({ medicine: str(i.medicine, 160), qty: i.qty ?? null, qty_type: str(i.qty_type, 30), cov_end: i.cov_end || null, ends_soon: !!i.ends_soon })) };
-    const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && /^متابعة طلبك/.test(cl) ? cl : '';
+    const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && /^للاستفسار: واتساب فريق الأدوية المزمنة 01[0125]\d{8} /.test(cl) ? cl : '';   // (21h) the agent's number, no name
     const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + c.id + ':offer', chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3),
       text: dlvOfferText(c, link, cfg.free === true, contact), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false });
     if (e2) { await dlvOfferStatus(c.id, 'failed: not queued'); skipped.push({ id: c.id, why: 'not queued: ' + str(e2.message, 100) }); continue; }
@@ -1314,6 +1314,11 @@ export function memberFixLine(rows: { field: string, cases?: number }[]) {
   const a = rows.filter(r => r.field === 'area').length, m = rows.filter(r => r.field === 'mobile').length, c = rows.reduce((s, r) => s + (r.field === 'mobile' ? +(r.cases || 0) : 0), 0);
   return `Member corrections in 24 h: ${a} area, ${m} mobile${c ? ` (${c} open delivery case(s) got the new number)` : ''}`;
 }
+// (21h) the member's agent: changes in 24 h (pure; tested)
+export function memberOwnerLine(rows: { now_agent?: string | null, cases?: number }[]) {
+  const c = rows.reduce((s, r) => s + +(r.cases || 0), 0);
+  return `Member agents set in 24 h: ${rows.filter(r => r.now_agent).length} member(s), ${rows.filter(r => !r.now_agent).length} cleared${c ? ` (${c} open case(s) moved)` : ''}`;
+}
 async function chronicHealth(now: number) {
   const { data: st, error } = await db.from('chronic_member_state').select('last_at,last,file').eq('id', 1).maybeSingle();
   if (error) throw new Error(error.message);
@@ -1326,6 +1331,7 @@ async function chronicHealth(now: number) {
     + ` · asked not to be contacted: ${x.optouts} · full numbers opened in 24 h: ${x.one} one by one, ${x.bulk} in cycle checks</p>`
     + `<p>GlobeMed data: ${gf}</p>`
     + await (async () => { const { data: fx } = await db.from('member_fix_log').select('field,cases').gte('at', new Date(now - DAY).toISOString()).limit(5000); return `<p>${memberFixLine((fx || []) as any[])}</p>`; })().catch(() => '')
+    + await (async () => { const { data: ow } = await db.from('member_owner_log').select('now_agent,cases').gte('at', new Date(now - DAY).toISOString()).limit(5000); return `<p>${memberOwnerLine((ow || []) as any[])}</p>`; })().catch(() => '')
     + await (async () => { const { data: cr } = await db.rpc('dlv_carriers'); const L = Array.isArray(cr) ? cr as string[] : []; return `<p>Delivery carriers (Admin › Pharmacy portal): ${L.length ? L.join(', ') : 'every carrier'}</p>`; })().catch(() => '');
 }
 async function appSpeedHealth(now: number) {

@@ -1791,7 +1791,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const fnSrc = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
   const js = stripTypeScriptTypes(fnSrc).replace(/^export /gm, '');
-  const V = load(js, ['VISIBLE', 'ADDRESS_FROM', 'BULK_TO', 'provKey', 'normPhone', 'maskPhone', 'firstName', 'view', 'stats', 'hexBytes', 'passHash', 'tempPassword', 'passwordProblem']);
+  const V = load(js, ['VISIBLE', 'ADDRESS_FROM', 'BULK_TO', 'provKey', 'normPhone', 'maskPhone', 'firstName', 'chosenItems', 'view', 'stats', 'hexBytes', 'passHash', 'tempPassword', 'passwordProblem']);
   const P = load(app, ['pspProvKey', 'dlvpNormPhone', 'dlvpPassText', 'DLV_MOVES']);
   const mig2 = fs.readFileSync(path.join(root, 'supabase/migrations/20261213120000_provider_passwords.sql'), 'utf8');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261214090000_provider_portal.sql'), 'utf8');
@@ -1808,7 +1808,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!('address' in before) && !('full_phone' in before) && before.phone === '010•••••678', 'before "Ready": no address, no full number');
   ok(atReady.address === 'Test street 1' && atReady.full_phone === '01012345678', 'from "Ready" on, a delivering pharmacy sees the address and number');
   ok(!('address' in noDel), 'a pharmacy that does not deliver never sees the address');
-  ok(!JSON.stringify(atReady).includes('TST-1') && !JSON.stringify(atReady).includes('Test holder') && !JSON.stringify(atReady).includes('team only') && !('due' in atReady.items[0]), 'the pharmacy never gets the card number, the policy holder or the team note');
+  ok(atReady.card === 'TST-1' && atReady.full_name === 'Test Member' && !JSON.stringify(atReady).includes('Test holder') && !JSON.stringify(atReady).includes('team only') && !('due' in atReady.items[0]), '(21h) the pharmacy gets the card number and full name, never the policy holder or the team note');
   ok(!V.VISIBLE.some(x => ['prepared', 'offered', 'no_reply', 'call_list', 'agreed', 'not_needed', 'details_confirmed'].includes(x)), 'cases before "Sent to the provider" are not shown to the pharmacy');
   // the moves of the portal: allowed by the database, and inside the pharmacy list of dlv_provider_step
   const stepAllowed = (mig.match(/array\['received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivered', 'delivery_failed'\]/) || [''])[0].match(/'([a-z_]+)'/g).map(x => x.slice(1, -1));
@@ -2354,7 +2354,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/old\.stage = 'at_provider' and new\.stage = 'details_confirmed' and not via_batch/.test(mig) && /length\(trim\(coalesce\(p_reason, ''\)\)\) < 3/.test(mig) && /stage <> 'at_provider' or batch_id is null/.test(mig) && /update dlv_batch set n = greatest\(0, n - cardinality\(r\.cs\)\)/.test(mig), 'take back: only before the pharmacy received it, with the reason; the batch count goes down');
   ok(/old\.stage = 'at_provider' and old\.batch_id is not null and new\.slot_date is distinct from old\.slot_date/.test(mig), 'the day of a case in a batch cannot be edited – take it back first');
   ok(/case when c\.pharmacy_id is not null then c\.pharmacy_id = pv\.id else dlv_prov_key\(c\.provider\) = any \(pv\.match_keys\) end/.test(mig)
-    && /c\.pharmacy_id != null \? Number\(c\.pharmacy_id\) === Number\(p\.id\) : keys\.has\(provKey\(c\.provider\)\)/.test(prov) && /CASE_COLS = 'id,cycle,provider,pharmacy_id,/.test(prov), 'a sent case is seen and moved only by its pharmacy (portal and database); older cases by the PSP name as before');
+    && /c\.pharmacy_id != null \? Number\(c\.pharmacy_id\) === Number\(p\.id\) : keys\.has\(provKey\(c\.provider\)\)/.test(prov) && /CASE_COLS = 'id,(member,chosen,)?cycle,provider,pharmacy_id,/.test(prov), 'a sent case is seen and moved only by its pharmacy (portal and database); older cases by the PSP name as before');
   ok(/insert into dlv_batch_log \(batch_id, kind, by_name, cases, n_before, n_after, lead_h, need_h, new_day\)/.test(mig) && /'back', who, r\.cs/.test(mig) && /create policy "members read dlv_batch_log"/.test(mig) && !/policy[^;]*dlv_batch[^;]*for (insert|update|delete)/.test(migC), 'every send and take-back is logged (who, cases, rule); the tables are written by the functions only');
   ok(!/delete from|drop table|drop column|drop function|truncate/i.test(migC), 'the batches migration deletes nothing');
   ok(/agreed', 'details_confirmed'\), \('agreed', 'not_needed'\)/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261213090000_delivery_cases.sql'), 'utf8')) && /insert into public\.dlv_moves \(from_stage, to_stage\) values \('at_provider', 'details_confirmed'\) on conflict do nothing;/.test(mig), 'the one new move: at the pharmacy → details confirmed (take back)');
@@ -2428,7 +2428,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(D[0] === '2027-01-01' && D[D.length - 1] === '2027-01-31', 'member page: an older case (no cycle start) → the calendar month, as before');
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
-  ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
+  ok(/offerDays\(String\(c\.cycle\), (cairoToday\(\)|today), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
   ok(/const APP_VERSION = '2026-12-21[b-z]'/.test(app), 'app version 2026-12-21b or later');
   ok(/el\('header', \{ class: 'dlh' \}/.test(app) && /'aria-label': 'Previous month'/.test(app) && /class: 'pspx-tabs dlh-tabs', role: 'tablist'/.test(app), '20e: the Chronic delivery header and underlined tabs');
   ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
@@ -2621,7 +2621,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 {
   const { stripTypeScriptTypes } = await import('node:module');
   const pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
-  const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['normPhone', 'HELP_LINE', 'CO_AR', 'WA_RATING', 'WA_RATING_Q', 'DAYS_AR', 'slotAr', 'dispensedText', 'deliveredText', 'memberGate', 'approvalFile', 'BULK_TO']);
+  const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['normPhone', 'chosenItems', 'HELP_LINE', 'CO_AR', 'WA_RATING', 'WA_RATING_Q', 'DAYS_AR', 'slotAr', 'dispensedText', 'deliveredText', 'memberGate', 'approvalFile', 'BULK_TO']);
   const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   const PO = load(stripTypeScriptTypes(['WA_RATING', 'WA_RATING_Q'].map((n) => grab(srvP, n)).join('\n')), ['WA_RATING', 'WA_RATING_Q']);
   ok(JSON.stringify(PO.WA_RATING) === JSON.stringify(V.WA_RATING) && PO.WA_RATING_Q === V.WA_RATING_Q, 'the delivery rating poll has exactly the PSP options (the vote is matched by its text)');
@@ -2733,7 +2733,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/when 'at_provider' then 'sent' when 'ready' then 'ready' else null/.test(m) && /memberOn/.test(m) && /testOnly/.test(m) && /testNumbers/.test(m) && /status in \('queued', 'sending', 'sent'\)\) then return null/.test(m), '21c: member WhatsApp at "sent to pharmacy" and "ready" only – same switches, once per step');
   ok(/'متابعة طلبك: ' \|\| p\.name \|\| ' – واتساب ' \|\| a\.mobile/.test(m) && /'للاستفسار: واتساب فريق الأدوية المزمنة 01011990539 أو Chronic@sarwa\.life'/.test(m) && /'ثروة لايف للتأمين'/.test(m), '21c: the member’s contact = the case’s agent (name + WhatsApp), the team line when none');
   ok(/export const PULL_MEMBER_MSG = false/.test(srv) && /if \(PULL_MEMBER_MSG\) \{/.test(srv) && /dlvOfferText\(c, link, cfg\.free === true, contact\)/.test(srv), '21c: no "approval pulled" message to the member; the offer names the agent when one is set');
-  const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['normPhone', 'HELP_LINE', 'CO_AR', 'DAYS_AR', 'slotAr', 'dispensedText', 'deliveredText']);
+  const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['normPhone', 'chosenItems', 'HELP_LINE', 'CO_AR', 'DAYS_AR', 'slotAr', 'dispensedText', 'deliveredText']);
   const C = { id: 7, member_name: 'TEST Member', items: [{ medicine: 'A' }], slot_date: '2026-12-26', slot_window: '09:00–13:00' }, A = 'متابعة طلبك: Saad Taha – واتساب 01000000000';
   ok(V.dispensedText(C, 'P', true, A).includes(A) && !V.dispensedText(C, 'P', true, A).includes('01011990539') && V.deliveredText(C, 'P', A).includes(A) && V.deliveredText(C, 'P').includes('01011990539'), '21c: dispensed / delivered carry the agent’s line (the team line without one)');
   ok(/rpc\('dlv_contact_line_for', \{ p_case: c\.id \}\)/.test(pv) && /dispensedText\(c, p\.name, !!p\.delivers, contact\)/.test(pv), '21c (pharmacy): the agent’s line is read for every member message');
@@ -2789,6 +2789,39 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/العميل: TEST \(طلب #9\)/.test(t) && /الأصناف: A × 1 Box$/m.test(t) && !/Member Name/.test(t) && /رقم الموافقة: 123/.test(t), '21g: the approval message: first name, chosen items, approval number');
   const L = load(stripTypeScriptTypes(srv.slice(srv.indexOf('export function dlvGroupLine'), srv.indexOf('async function dlvPwCheck'))).replace(/^export /gm, ''), ['dlvGroupLine']);
   ok(L.dlvGroupLine(2, [{ status: 'sent', purpose: 'dlv_group_new' }, { status: 'sent', purpose: 'dlv_group_approval' }, { status: 'failed', purpose: 'dlv_group_new' }]) === 'Pharmacy WhatsApp groups: 2 pharmacy(ies) linked · in 24 h 1 new-cases message(s), 1 approval(s) sent · <b>1 not sent</b>', '21g: the daily report line');
-  ok(/wa_group: wgrp\.value \|\| null/.test(app) && /portalCall\(\{ action: 'wa_groups_refresh' \}\)/.test(app) && /pgroup: 'Pharmacy group'/.test(app) && /const APP_VERSION = '2026-12-21\[?g/.test(app.replace(/2026-12-21g/, '2026-12-21[g')), '21g (app): the group is chosen in the pharmacy editor');
+  ok(/wa_group: wgrp\.value \|\| null/.test(app) && /portalCall\(\{ action: 'wa_groups_refresh' \}\)/.test(app) && /pgroup: 'Pharmacy group'/.test(app) && /const APP_VERSION = '2026-12-21[g-z]'/.test(app), '21g (app): the group is chosen in the pharmacy editor');
 }
+{ // 21h (20 Dec 2026): chosen items only to the pharmacy, full name + card + print, agent NUMBER (no name), today/tomorrow, member's agent, Agents tab
+  const { stripTypeScriptTypes } = await import('node:module');
+  const pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8'), ms = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8');
+  const P = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['firstName', 'chosenItems', 'normPhone', 'maskPhone', 'ADDRESS_FROM', 'view']);
+  const items = [{ medicine: 'A med', qty: 3, qty_type: 'Strip' }, { medicine: 'B med', qty: 1, qty_type: 'Box' }];
+  ok(P.chosenItems({ items, chosen: [1] }).map(i => i.medicine).join() === 'B med' && P.chosenItems({ items, chosen: [] }).length === 2 && P.chosenItems({ items }).length === 2, '21h: the pharmacy gets only the items the member chose (all when nothing was chosen)');
+  const v = P.view({ id: 87, stage: 'at_provider', member_name: 'Test Member Name', member: 'TST-9', mobile: '01012345678', items, chosen: [1], missing: [] }, { delivers: true });
+  ok(v.items.length === 1 && v.items[0].medicine === 'B med' && v.full_name === 'Test Member Name' && v.card === 'TST-9' && !('address' in v), '21h: the pharmacy card: chosen items, full name, card number; the address still only from Ready');
+  ok(/const meds = new Set\(chosenItems\(c\)/.test(pv) && /const n = chosenItems\(c\)\.length;/.test(pv), '21h: "item missing" and the dispensed message count the chosen items only');
+  const page = fs.readFileSync(path.join(root, 'provider.html'), 'utf8');
+  ok(/onclick: \(\) => window\.print\(\)/.test(page) && /@media print\{body>\*:not\(#dlg\)\{display:none!important\}/.test(page) && /kv\(t\('cardNo'\)/.test(page), '21h: the pharmacy prints one order card (only the card on paper)');
+  const M = load(stripTypeScriptTypes(ms).replace(/^export /gm, ''), ['addDays', 'dayChoices', 'windowsFor']);
+  const base = ['2026-12-24', '2026-12-26'];
+  ok(M.dayChoices(base, '2026-12-21', 'posted', 10).join() === '2026-12-21,2026-12-22,2026-12-24,2026-12-26', '21h: the medicine waits on i-CARE: today and tomorrow are offered');
+  ok(M.dayChoices(base, '2026-12-21', 'posted', 16).join() === '2026-12-22,2026-12-24,2026-12-26' && M.dayChoices(base, '2026-12-21', 'dispensed', 10).join() === base.join(), '21h: today only until 15:00; not for a member whose medicine was dispensed');
+  ok(M.dayChoices(base, '2026-12-24', 'partial', 9).join() === '2026-12-24,2026-12-26', '21h: Friday (closed) is never added');
+  const W = ['09:00–13:00', '13:00–17:00', '17:00–21:00'];
+  ok(M.windowsFor('2026-12-21', '2026-12-21', W, 10).join() === '13:00–17:00,17:00–21:00' && M.windowsFor('2026-12-22', '2026-12-21', W, 10).length === 3, '21h: today only the windows starting 2 h from now');
+  ok(/checkAnswer\(b, c, days, windowsFor\(/.test(ms) && /dlv_agent_wa/.test(ms) && /help: \{ wa: typeof aw === 'string'/.test(ms), '21h: the server checks today\'s windows; the page help line is the agent\'s number');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231090000_delivery_21h.sql'), 'utf8');
+  ok(/'للاستفسار: واتساب فريق الأدوية المزمنة ' \|\| coalesce\(/.test(mig) && !/متابعة طلبك/.test(mig.split('create or replace function public.dlv_contact_line(')[1].split('$;')[0]), '21h: the member contact line has the agent\'s number and never the name');
+  ok(/if auth\.uid\(\) is null or not public\.is_psp_mgr\(\)/.test(mig) && /insert into member_owner_log/.test(mig) && /before insert on public\.dlv_case for each row execute function public\.dlv_case_owner/.test(mig), '21h: a manager gives members to an agent (logged); new cases start with that agent');
+  ok(/stage not in \('closed', 'cancelled', 'delivered', 'rated', 'not_needed'\)/.test(mig) && /removed_at is null/.test(mig), '21h: only open, not removed cases move to the agent');
+  const L = load(app, ['DLV_ST', 'DLV_LOAD_COLS', 'dlvAgentLoad']);
+  const R = L.dlvAgentLoad([{ agent: 'A', stage: 'agreed' }, { agent: 'A', stage: 'at_provider' }, { agent: 'A', stage: 'delivered' }, { agent: null, stage: 'prepared' }], [{ member: '1', agent: 'A' }, { member: '2', agent: 'B' }]);
+  const a = R.find(r => r.agent === 'A');
+  ok(a.members === 1 && a.cases.length === 3 && a.open === 2 && a.by.details === 1 && a.by.pharmacy === 1 && a.by.done === 1 && R[R.length - 1].agent === '' && R.some(r => r.agent === 'B' && r.members === 1), '21h: the Agents tab counts members and cases by where each stands');
+  ok(/agreedAll: \['Agreed', c => c\.decision === 'agreed'/.test(app) && /go\('agreedAll'\)/.test(app), '21h: the Agreed card opens all agreed cases');
+  ok(/Array\.isArray\(r\.groups\) \? r\.groups : \[\]/.test(app), '21h: the pharmacy group list reads the groups the portal returns');
+  ok(/const APP_VERSION = '2026-12-21[h-z]'/.test(app) && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
+  ok(/\/\^للاستفسار: واتساب فريق الأدوية المزمنة 01\[0125\]/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: the offer uses the agent number line');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

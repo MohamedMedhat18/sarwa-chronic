@@ -44,6 +44,17 @@ export const cairoToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA',
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // the same day one month later (31 Jan → 28 Feb): the start of the next cycle
 export const nextSameDay = (iso: string) => { const y = +iso.slice(0, 4), m = +iso.slice(5, 7), d = +iso.slice(8, 10); const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10); };
+// (21h) the hour in Cairo now (0–23)
+export const cairoHour = (now = new Date()) => +new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' }).format(now);
+// (21h) the medicine still waits on i-CARE (member type posted / partial): today (until 15:00) and tomorrow are offered too (pure; tested)
+export function dayChoices(base: string[], today: string, mtype: unknown, hour: number, cfg: { closedDays?: number[] } = {}) {
+  if (!['posted', 'partial'].includes(String(mtype || ''))) return base;
+  const closed = Array.isArray(cfg.closedDays) ? cfg.closedDays.map(Number) : [5];
+  const extra = [today, addDays(today, 1)].filter((d, i) => (i > 0 || hour < 15) && !closed.includes(new Date(d + 'T00:00:00Z').getUTCDay()));
+  return [...new Set([...extra, ...base])].sort();
+}
+// (21h) today only the windows that start at least 2 hours from now (pure; tested)
+export const windowsFor = (day: string, today: string, windows: string[], hour: number) => day !== today ? windows : windows.filter((w) => +String(w).slice(0, 2) >= hour + 2);
 const monthEnd = (cycle: string) => { const y = +cycle.slice(0, 4), m = +cycle.slice(5, 7); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
 // the days a member may choose: from (today + lead days) or the start of the member's cycle, to the cycle's last day, without closed
 // weekdays. (18 Dec 2026) The cycle starts on the contract's Starting Day (cycleStart, e.g. 15 Jan → to 14 Feb); old cases: the month.
@@ -121,21 +132,25 @@ Deno.serve(async (req) => {
     if (!c || c.stage === 'cancelled') return json({ gone: true, why: GONE });
     const cfg = await offerCfg();
     const windows = Array.isArray(cfg.windows) && cfg.windows.length ? cfg.windows.map((w) => clean(w, 20)).filter(Boolean).slice(0, 6) : DEFAULT_WINDOWS;
-    const days = offerDays(String(c.cycle), cairoToday(), cfg, c.cycle_start ? String(c.cycle_start) : ''), areas = areasOf(cfg);
+    const today = cairoToday(), hour = cairoHour();
+    const days = dayChoices(offerDays(String(c.cycle), today, cfg, c.cycle_start ? String(c.cycle_start) : ''), today, c.mtype, hour, cfg), areas = areasOf(cfg);
+    // (21h) the page: today's windows, and the case agent's number as the help line (the team number when none)
+    const { data: aw } = await db.rpc('dlv_agent_wa', { p_case: c.id });
+    const page = (x: any) => Object.assign(viewOf(x, days, windows, areas), { today, todayWindows: windowsFor(today, today, windows, hour), help: { wa: typeof aw === 'string' && /^01[0125]\d{8}$/.test(aw) ? aw : HELP.wa, mail: HELP.mail } });
     if (a === 'open') {
       await db.from('dlv_link').update({ opens: L.opens + 1, last_open_at: new Date().toISOString(), first_open_at: L.first_open_at || new Date().toISOString() }).eq('id', L.id);
-      return json({ ok: true, view: viewOf(c, days, windows, areas) });
+      return json({ ok: true, view: page(c) });
     }
     // answer
     if (!OPEN_STAGES.includes(c.stage)) return json({ ok: false, why: 'طلبك اتبعت للصيدلية خلاص. لو محتاج تغيّر حاجة كلّمنا على واتساب فريق الأدوية المزمنة.' });
     if (L.answers >= MAX_ANSWERS) return json({ ok: false, why: 'اتسجّلت تعديلات كتير – كلّمنا على واتساب علشان نساعدك.' });
-    const chk = checkAnswer(b, c, days, windows, areas) as any;
+    const chk = checkAnswer(b, c, days, windowsFor(String(b && b.slot_date || ''), today, windows, hour), areas) as any;
     if (!chk.ok) return json({ ok: false, why: chk.why });
     const { data: r, error } = await db.rpc('dlv_member_answer', { p_case: c.id, p: chk.value });
     if (error) return json({ ok: false, why: /locked/.test(error.message) ? 'طلبك اتبعت للصيدلية خلاص. لو محتاج تغيّر حاجة كلّمنا على واتساب فريق الأدوية المزمنة.' : 'حصلت مشكلة ومقدرناش نسجّل اختيارك – جرّب تاني بعد شوية.' });
     await db.from('dlv_link').update({ answers: L.answers + 1, answered_at: new Date().toISOString() }).eq('id', L.id);
     const { data: c2 } = await db.from('dlv_case').select('*').eq('id', c.id).maybeSingle();
-    return json({ ok: true, result: r, view: viewOf(c2 || c, days, windows, areas) });
+    return json({ ok: true, result: r, view: page(c2 || c) });
   } catch (_e) {
     return json({ error: 'server error' }, 500);
   }

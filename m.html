@@ -106,7 +106,9 @@ function el(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
   return e;
 }
-const dayLabel = iso => { const d = new Date(iso + 'T00:00:00Z'); return { wd: DAYS_AR[d.getUTCDay()], n: d.getUTCDate(), m: MON_AR[d.getUTCMonth()] }; };
+// (21h) today / tomorrow say so
+const relDay = iso => { if (!V || !V.today) return ''; const t = new Date(V.today + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + 1); return iso === V.today ? 'النهارده' : iso === t.toISOString().slice(0, 10) ? 'بكرة' : ''; };
+const dayLabel = iso => { const d = new Date(iso + 'T00:00:00Z'); return { wd: relDay(iso) || DAYS_AR[d.getUTCDay()], n: d.getUTCDate(), m: MON_AR[d.getUTCMonth()] }; };
 const dayText = iso => { const x = dayLabel(iso); return x.wd + ' ' + x.n + ' ' + x.m; };
 const normPhone = s => { let d = String(s || '').replace(/[٠-٩]/g, c => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, ''); if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2); if (d.length === 10 && d.startsWith('1')) d = '0' + d; return /^01[0125]\d{8}$/.test(d) ? d : ''; };
 const itemsWord = n => n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف';
@@ -183,9 +185,10 @@ function draw() {
     el('div', { class: 'choice' }, opt('delivery', '🚚', 'وصّلهولي', 'في اليوم والمعاد اللي يناسبك'), opt('self', '🏪', 'هصرفه بنفسي', 'زي كل شهر')))];
   if (F.choice === 'delivery') {
     kids.push(el('div', { class: 'card' }, step('١', 'الأصناف', 'شيل العلامة من أي صنف مش محتاجه الشهر ده'), itemsList(false)));
+    if (F.slot_date && F.slot_date === V.today && Array.isArray(V.todayWindows) && F.slot_window && !V.todayWindows.includes(F.slot_window)) F.slot_window = '';   // (21h) a passed window today
     kids.push(el('div', { class: 'card' }, step('٢', 'اليوم والمعاد'),
       V.days.length ? pick('days', V.days.map(d => [d]), 'slot_date', x => { const l = dayLabel(x[0]); return [l.wd, el('b', {}, l.n), l.m]; }, x => dayText(x[0])) : el('div', { class: 'box warn' }, 'مفيش أيام متاحة الشهر ده – كلّمنا على واتساب.'),
-      el('label', {}, 'المعاد'), pick('chips', V.windows.map(w => [w, w]), 'slot_window', x => el('span', { class: 'ltr' }, x[1]), x => 'من ' + x[1].replace('–', ' إلى '))));
+      el('label', {}, 'المعاد'), pick('chips', (F.slot_date && F.slot_date === V.today && Array.isArray(V.todayWindows) ? V.todayWindows : V.windows).map(w => [w, w]), 'slot_window', x => el('span', { class: 'ltr' }, x[1]), x => 'من ' + x[1].replace('–', ' إلى '))));
     const areas = V.areas || [];
     const areaSel = el('select', { id: 'areaSel', onchange: e => { F.areaPick = e.target.value; draw(); } },
       el('option', { value: '' }, 'اختار المنطقة'), areas.map(x => el('option', { value: x, selected: F.areaPick === x }, areaAr(x))), el('option', { value: OTHER_AREA, selected: F.areaPick === OTHER_AREA }, 'منطقة تانية…'));

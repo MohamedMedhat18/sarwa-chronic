@@ -37,6 +37,9 @@ export function normPhone(s: unknown) {
 }
 export const maskPhone = (p: string) => p ? p.slice(0, 3) + '•••••' + p.slice(-3) : '';
 export const firstName = (n: unknown) => String(n || '').trim().split(/\s+/)[0] || '';
+// (21h) only the items the member chose on the page (all of them when nothing was chosen) – what the pharmacy prepares and dispenses (pure; tested)
+export function chosenItems(c: any) { const all = Array.isArray(c?.items) ? c.items : []; const ch: number[] = Array.isArray(c?.chosen) ? c.chosen.map(Number) : [];
+  return ch.length ? all.filter((_: any, k: number) => ch.includes(k)) : all; }
 async function sha256(s: string) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -122,7 +125,7 @@ export function slotAr(c: any) {   // "يوم السبت 22/12 من 09:00–13:0
   return 'يوم ' + DAYS_AR[d.getUTCDay()] + ' ' + d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + (c.slot_window ? ' من ' + c.slot_window : '');
 }
 export function dispensedText(c: any, pharmacy: string, delivers: boolean, contact = HELP_LINE) {   // pure; tested; contact = the case's agent (21c)
-  const first = String(c.member_name || '').trim().split(/\s+/)[0] || ''; const n = (c.items || []).length;
+  const first = String(c.member_name || '').trim().split(/\s+/)[0] || ''; const n = chosenItems(c).length;
   return [`أهلاً${first ? ' ' + first : ''} 🌿`, `علاجك الشهري (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) اتصرف من ${pharmacy || 'الصيدلية'} ✅`,
     delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', 'مرفق صورة الموافقة.', '', contact || HELP_LINE, CO_AR].join('\n');
 }
@@ -193,7 +196,7 @@ async function session(token: unknown) {
   return { s, p, acc };
 }
 
-const CASE_COLS = 'id,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at';
+const CASE_COLS = 'id,member,chosen,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at';
 async function myCases(p: any, ids: number[] | null = null) {
   const keys = new Set<string>((p.match_keys || []).map(provKey));
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);
@@ -223,8 +226,8 @@ async function approvalsFor(rows: any[]) {
 export function view(c: any, p: any, appr: string[] = []) {
   const addr = p.delivers && ADDRESS_FROM.includes(c.stage);
   const v: Record<string, unknown> = {
-    id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
-    items: (c.items || []).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date, slot_window: c.slot_window,
+    id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
+    items: chosenItems(c).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date, slot_window: c.slot_window,
     destination: c.destination, missing: c.missing || [], fail_reason: c.fail_reason || '', approvals: appr, rated: c.rating != null,
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
     area: c.area || '',
@@ -238,7 +241,7 @@ async function step(p: any, s: any, caseId: number, to: string, missing: unknown
   let miss: unknown = null;
   if (to === 'item_missing') {
     const [c] = await myCases(p, [caseId]); if (!c) fail('الحالة غير موجودة', 404);
-    const meds = new Set((c.items || []).map((i: any) => String(i.medicine)));
+    const meds = new Set(chosenItems(c).map((i: any) => String(i.medicine)));
     miss = (Array.isArray(missing) ? missing : []).filter((m: any) => m && meds.has(String(m.medicine))).slice(0, 20).map((m: any) => ({
       medicine: String(m.medicine), alternatives: String(m.alternatives || '').slice(0, 200), available_from: /^\d{4}-\d{2}-\d{2}$/.test(String(m.available_from || '')) ? m.available_from : '', by: 'pharmacy', choice: '' }));
     if (!(miss as unknown[]).length) fail('اختر الصنف الناقص');
