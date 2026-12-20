@@ -10567,7 +10567,7 @@ function dlvIcareBox(c) {
 // ---- 21c: 🗑 Remove / Restore, the case's WhatsApp messages (managers = supervisor, and admins) ----
 const dlvBoss = () => ['admin', 'supervisor'].includes(roleOf());
 const dlvMaskChat = (s, n) => { const d = String(s || '').replace(/@.*$/, ''); return /^20\d{10}$/.test(d) ? '0' + d.slice(2, 4) + '•••••' + d.slice(-3) : (n || '—'); };
-const DLV_WA_WHO = { member: 'Member', team: 'Agent', pharmacy: 'Pharmacy', test: 'Test' };
+const DLV_WA_WHO = { member: 'Member', team: 'Agent', pharmacy: 'Pharmacy', pgroup: 'Pharmacy group', test: 'Test' };
 function dlvRemoveDialog(c, back) {
   const t = el('textarea', { rows: 2, style: 'width:100%', dir: 'auto', placeholder: 'Why is the case removed? (e.g. test case, made twice by mistake)' });
   openDialog('🗑 Remove case #' + c.id, [el('p', { class: 'small', style: 'margin:0 0 6px' }, 'The case leaves every list and a new case can be made for this member. Nothing is deleted: the history, the messages and the pulls stay, and an admin or supervisor can restore it.'),
@@ -10956,6 +10956,18 @@ function dlvpEditDialog(p, after) {
   const hols = el('textarea', { rows: 2, placeholder: 'Holidays, one per line: 25/12/2026' }, (cur.holidays || []).map(d => dmy(String(d).slice(0, 10))).join('\n'));
   const cap = el('input', { type: 'number', min: 1, max: 2000, value: cur.daily_cap || '', placeholder: 'no limit', style: 'width:110px' });
   const icode = el('input', { type: 'text', value: cur.icare_code || '', placeholder: 'e.g. 12345', style: 'width:130px', dir: 'ltr' });   // (21a) for the approval pull
+  // (21g) the pharmacy's WhatsApp group: one of the groups the team number is in (create the group with the pharmacy, add the team number, ↻)
+  const wgOpt = (id, nm) => el('option', { value: id, selected: id === (cur.wa_group || '') }, nm);
+  const wgrp = el('select', { style: 'max-width:100%' }, wgOpt('', '— no group (nothing is sent) —'), cur.wa_group ? wgOpt(cur.wa_group, cur.wa_group_name || cur.wa_group) : null);
+  const wgNote = el('span', { class: 'small muted' }, ' loading the team number’s groups…');
+  const wgLoad = () => portalCall({ action: 'wa_status' }).then(r => {
+    const keep = wgrp.value; [...wgrp.options].slice(cur.wa_group ? 2 : 1).forEach(o => o.remove());
+    const G = ((r && r.link && r.link.groups) || []).filter(g => g && /@g\.us$/.test(g.id)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    for (const g of G) if (g.id !== cur.wa_group) wgrp.append(wgOpt(g.id, g.name || g.id));
+    wgrp.value = keep;
+    wgNote.textContent = G.length ? ' ' + G.length + ' group(s) of the team number' : ' the team number is in no group yet – create the group with the pharmacy and add 01008033327, then ↻';
+  }).catch(x => { wgNote.textContent = ' could not read the groups: ' + x.message; });
+  wgLoad();
   pspLoad().then(() => {
     const M = pspProvNames([...PSP.plans.map(x => x.provider), ...PSP.issues.map(x => x.provider)]);
     const all = [...M.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -10975,6 +10987,8 @@ function dlvpEditDialog(p, after) {
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('span', {}, 'Works on:'), wdays),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' cases a day (empty = no limit)'),
     el('label', { class: 'row', style: 'gap:6px' }, 'i-CARE provider code ', icode, el('span', { class: 'small muted' }, ' – as in i-CARE Provider search (for the approval pull)')),
+    el('label', {}, 'WhatsApp group of the pharmacy', wgrp, el('div', { class: 'row', style: 'gap:6px' }, wgNote, el('button', { class: 'btn ghost sm', type: 'button', title: 'Read the team number’s groups again (a group just made)', onclick: () => { wgNote.textContent = ' asking the Chronic PC for its groups…'; portalCall({ action: 'wa_groups_refresh' }).catch(() => {}).then(() => setTimeout(wgLoad, 10000)); } }, '↻'))),
+    el('div', { class: 'small muted' }, 'The group gets: the cases of each “📤 Send to pharmacy” (first names + items, no card / mobile / address) and the i-CARE approval PDF right after it is pulled.'),
     el('label', {}, 'Holidays (closed)', hols), el('label', {}, 'Areas it serves (a hint for the suggestion)', areas),
     el('label', {}, 'Note (team only)', note)],
     [el('button', { class: 'btn primary', type: 'button', onclick: async e => {
@@ -10986,7 +11000,7 @@ function dlvpEditDialog(p, after) {
       const capV = cap.value.trim(); if (capV && !(Number.isInteger(+capV) && +capV >= 1 && +capV <= 2000)) return toast('Cases a day: a whole number 1–2000, or empty');
       const ic = icode.value.trim(); if (ic && !/^[A-Za-z0-9._ -]{2,40}$/.test(ic)) return toast('i-CARE provider code: letters and digits only');
       const row = { name: name.value.trim(), match_keys: [...keys], phones: [...new Set(ph.map(dlvpNormPhone))], delivers: delivers.checked, active: active.checked, note: note.value.trim() || null,
-        work_days: W, holidays: H.days, daily_cap: capV ? +capV : null, icare_code: ic || null, areas: [...new Set(areas.value.split(/\n+/).map(x => x.trim()).filter(Boolean))] };
+        work_days: W, holidays: H.days, daily_cap: capV ? +capV : null, icare_code: ic || null, wa_group: wgrp.value || null, wa_group_name: wgrp.value ? (wgrp.selectedOptions[0] || {}).textContent || null : null, areas: [...new Set(areas.value.split(/\n+/).map(x => x.trim()).filter(Boolean))] };
       e.target.disabled = true;
       const { error } = p ? await SB.from('dlv_provider').update(row).eq('id', p.id) : await SB.from('dlv_provider').insert(row);
       e.target.disabled = false;
@@ -11038,7 +11052,7 @@ function dlvPortalAdmin(save) {
         }), '') : el('p', { class: 'small muted' }, 'No pharmacy is waiting for a password.'),
         el('div', { class: 'row', style: 'justify-content:space-between;margin-top:14px' }, el('h3', { style: 'margin:0' }, 'Pharmacies (' + P.length + ')'),
           mgr ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => dlvpEditDialog(null, load) }, '＋ Add a pharmacy') : null),
-        P.length ? dlvpT(['Pharmacy', 'PSP names', 'Numbers', 'Delivers', 'Status', 'Last sign-in', ''], P.map(p => [el('div', {}, el('b', {}, p.name), el('div', { class: 'small muted' }, dlvPharmSummary(p))), (p.match_keys || []).join(' · '),
+        P.length ? dlvpT(['Pharmacy', 'PSP names', 'Numbers', 'Delivers', 'Status', 'Last sign-in', ''], P.map(p => [el('div', {}, el('b', {}, p.name), el('div', { class: 'small muted' }, dlvPharmSummary(p)), el('div', { class: 'small ' + (p.wa_group ? '' : 'muted') }, p.wa_group ? '💬 WhatsApp group: ' + (p.wa_group_name || 'linked') : '💬 no WhatsApp group')), (p.match_keys || []).join(' · '),
           el('div', {}, (p.phones || []).map(n => { const a = accOf.get(n), st = a ? accState(a) : ['no password yet', 'p-muted'];
             return el('div', { class: 'row', style: 'gap:6px;margin:2px 0' }, n, el('span', { class: 'pill ' + st[1] }, st[0]), waPill(n), passBtn(p, n)); })),
           p.delivers ? 'yes' : 'no', el('div', {}, el('span', { class: 'pill ' + (p.active ? 'p-ok' : 'p-muted') }, p.active ? 'active' : 'off'), p.active ? null : el('div', { class: 'small muted' }, 'cannot sign in'), !p.active && mgr ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-top:4px', onclick: async () => { const { error } = await SB.from('dlv_provider').update({ active: true }).eq('id', p.id); if (error) return toast('Not switched on: ' + error.message); toast(p.name + ' is on'); load(); } }, 'Switch on') : null), p.last_login_at ? fmtDate(p.last_login_at) : '—',
@@ -12816,7 +12830,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21e';
+const APP_VERSION = '2026-12-21g';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

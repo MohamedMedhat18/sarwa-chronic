@@ -1415,6 +1415,31 @@ async function pullPoll(body: any) {
   const { data: r } = await db.from('icare_pull').select('status,qty,fp,decided_by').eq('id', +body.id).maybeSingle();
   return r ? { ok: true, status: (r as any).status, qty: (r as any).qty, fp: (r as any).fp, by: (r as any).decided_by } : { error: 'no pull' };
 }
+// ---- (21g, 20 Dec 2026) the pharmacy's WhatsApp group: "new cases" (queued by the database at each send) and the pulled approval PDF ----
+export function dlvGroupApprovalText(c: any, pharmacy: string, ssnbr: string | null) {
+  const first = String(c?.member_name || '').trim().split(/\s+/)[0] || 'عميل';
+  const ch: number[] = Array.isArray(c?.chosen) ? c.chosen.map(Number) : [];
+  const its = (Array.isArray(c?.items) ? c.items : []).filter((_: any, k: number) => !ch.length || ch.includes(k))
+    .map((i: any) => String(i.medicine || '') + (i.qty != null && i.qty !== '' ? ' × ' + i.qty + (i.qty_type ? ' ' + i.qty_type : '') : '')).filter(Boolean);
+  return '✅ موافقة i-CARE جاهزة – ' + pharmacy + '\n' + 'العميل: ' + first + ' (طلب #' + c.id + ')' + (ssnbr ? '\nرقم الموافقة: ' + ssnbr : '') +
+    (its.length ? '\nالأصناف: ' + its.join(' + ') : '') + '\n\nالموافقة مرفقة هنا وعلى البوابة – مش محتاج ترفعها. اصرف وسجّل "اتصرف" على البوابة:\nhttps://mohamedmedhat18.github.io/sarwa-chronic/provider.html';
+}
+async function dlvGroupApproval(c: any, pharmacyId: number, path: string, ssnbr: string | null) {
+  const { data: pv } = await db.from('dlv_provider').select('name,active,wa_group,wa_group_name').eq('id', pharmacyId).maybeSingle();
+  if (!pv || !(pv as any).active || !(pv as any).wa_group) return;
+  await db.from('wa_outbox').insert({ kind: 'pgroup', purpose: 'dlv_group_approval', ref: 'dlv:' + c.id + ':group:approval', chat_id: (pv as any).wa_group, chat_name: (pv as any).wa_group_name || (pv as any).name,
+    text: dlvGroupApprovalText(c, (pv as any).name, ssnbr), media_path: path, media_name: 'approval-' + c.id + '.pdf', created_by_name: 'i-CARE pull', auto: true });
+}
+// before sending: the group is still this pharmacy's (any active pharmacy for a send message; the case's pharmacy for an approval) and the case is not removed
+async function dlvGroupCheck(r: any): Promise<string> {
+  const { data: pv } = await db.from('dlv_provider').select('id').eq('wa_group', String(r.chat_id)).eq('active', true).limit(1);
+  if (!pv || !pv.length) return 'the group is no longer linked to an active pharmacy';
+  const m = /^dlv:(\d+):group:/.exec(String(r.ref || ''));
+  if (m) { const { data: c } = await db.from('dlv_case').select('pharmacy_id,removed_at,stage').eq('id', +m[1]).maybeSingle();
+    if (!c || (c as any).removed_at || ['cancelled', 'closed', 'not_needed'].includes((c as any).stage)) return 'the case was removed / cancelled';
+    if (!(pv as any[]).some((x) => x.id === (c as any).pharmacy_id)) return 'the case is no longer at this pharmacy'; }
+  return '';
+}
 async function pullResult(body: any) {
   const id = +body.id; const st = String(body.status || '');
   if (!['done', 'failed', 'skipped', 'cancelled'].includes(st)) return { error: 'bad status' };
@@ -1432,7 +1457,9 @@ async function pullResult(body: any) {
         const { error } = await db.storage.from(BUCKET).upload(path, bytes, { contentType: 'application/pdf', upsert: false });
         if (!error) {
           upd.eob_path = path;
-          await db.from('dlv_case').update({ approval_path: path, approval_at: nowIso(), approval_by: 'i-CARE pull' + (p.decided_by ? ' (✓ ' + p.decided_by + ')' : ' (automatic)') + (upd.ssnbr ? ' · No. ' + upd.ssnbr : '') }).eq('id', p.case_id).is('approval_path', null);
+          const { data: att } = await db.from('dlv_case').update({ approval_path: path, approval_at: nowIso(), approval_by: 'i-CARE pull' + (p.decided_by ? ' (✓ ' + p.decided_by + ')' : ' (automatic)') + (upd.ssnbr ? ' · No. ' + upd.ssnbr : '') }).eq('id', p.case_id).is('approval_path', null).select('id,member_name,items,chosen');
+          // (21g) the pharmacy's WhatsApp group gets the approval PDF right after the pull (only when it was attached now and the pharmacy has a group)
+          if (att && att.length) await dlvGroupApproval(att[0], p.pharmacy_id, path, upd.ssnbr as string | null).catch((e) => log({ direction: 'out', action: 'dlv_group', ok: false, error: str(errMsg(e), 200), detail: { case: p.case_id } }));
         }
       }
     }
@@ -1515,11 +1542,14 @@ async function dlvHealthLine(now: number) {
   const { count: locked } = await db.from('dlv_portal_login').select('id', { count: 'exact', head: true }).gt('locked_until', new Date(now).toISOString());
   const { data: pj } = await db.from('wa_outbox').select('status').eq('kind', 'pharmacy').gte('created_at', since);
   const PJ = (pj || []) as any[], pjSent = PJ.filter((j) => j.status === 'sent').length, pjBad = PJ.filter((j) => j.status === 'failed' || j.status === 'cancelled').length;
+  const { data: gj } = await db.from('wa_outbox').select('status,purpose').eq('kind', 'pgroup').gte('created_at', since);
+  const { count: grp } = await db.from('dlv_provider').select('id', { count: 'exact', head: true }).eq('active', true).not('wa_group', 'is', null);
   return `<p>Chronic delivery (${month.slice(0, 7)}): ${C.length} case(s) · ${n(['prepared', 'offered', 'no_reply', 'call_list'])} to contact · ${n(['agreed'])} need details · `
     + `${n(['details_confirmed', 'at_provider', 'received', 'preparing', 'ready'])} on the way to / at the pharmacy · <b>${n(['item_missing'])} item missing</b> · <b>${n(['delivery_failed'])} delivery failed</b> · `
     + `${n(['delivered', 'rated', 'closed'])} delivered · ${n(['not_needed'])} not needed${stuck ? ` · <b>${stuck} waiting at the pharmacy for more than 48 h</b>` : ''}</p>`
     + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made || 0} password(s) set by the team · `
-    + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} · WhatsApp passwords (${on && setEv && (setEv[0] as any)?.d?.value?.waSend ? 'automatic' : 'off'}): ${pjSent} sent${pjBad ? ` · <b>${pjBad} not sent</b>` : ''} – nothing else is sent to a pharmacy</p>`;
+    + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} · WhatsApp passwords (${on && setEv && (setEv[0] as any)?.d?.value?.waSend ? 'automatic' : 'off'}): ${pjSent} sent${pjBad ? ` · <b>${pjBad} not sent</b>` : ''}</p>`
+    + `<p>${dlvGroupLine(grp || 0, (gj || []) as any[])}</p>`;
 }
 // 13 Dec 2026 – pharmacy portal passwords by WhatsApp (kind 'pharmacy', queued by the 'provider' function). The queued text holds
 // •••••••••• instead of the password; it is made here, only when the Chronic PC takes the job, kept as a hash (temp_*, 60 min)
@@ -1536,6 +1566,10 @@ function dlvTempPassword(): string {
   const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint32Array(10));
   let p = ''; for (const x of r) p += A[x % A.length];
   return /\d/.test(p) && /[a-z]/i.test(p) ? p : dlvTempPassword();
+}
+export function dlvGroupLine(groups: number, rows: { status: string, purpose: string }[]) {
+  const s = (p: string) => rows.filter((r) => r.purpose === p && r.status === 'sent').length, bad = rows.filter((r) => r.status === 'failed' || r.status === 'cancelled').length;
+  return `Pharmacy WhatsApp groups: ${groups} pharmacy(ies) linked · in 24 h ${s('dlv_group_new')} new-cases message(s), ${s('dlv_group_approval')} approval(s) sent${bad ? ` · <b>${bad} not sent</b>` : ''}`;
 }
 async function dlvPwCheck(r: any): Promise<string> {   // '' = may be sent; otherwise why not
   const { data: ev } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
@@ -2047,6 +2081,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.kind === 'member') { const m = waMemberOk(cfg, String(r.chat_id).replace(/@c\.us$/, '')); if (!m.ok) { await fail('not sent: ' + m.why); continue; } }
         if (r.kind === 'ticket' && !waTicketChatOk(r.chat_id)) { await fail('not a member mobile'); continue; }
         if (r.kind === 'team') { const why = await dlvAgentCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
+        if (r.kind === 'pgroup') { const why = await dlvGroupCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.kind === 'pharmacy') { const why = await dlvPwCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
