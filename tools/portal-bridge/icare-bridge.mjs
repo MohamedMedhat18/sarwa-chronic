@@ -11,6 +11,7 @@
 import { chromium } from 'playwright';
 import { join } from 'node:path';
 import { parseAdmin, parseClasses, pdfItems, parseCoverage, parseSnapshotRows, snapshotMeds } from './icare-parse.mjs';
+import { runPull } from './icare-pull.mjs';
 import { webcrypto, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -447,6 +448,17 @@ async function main() {
         } catch (e) { writeFileSync(out, JSON.stringify({ error: safe(e.message || e) })); log('study failed:', safe(e.message || e)); }
         await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => { });
       }
+      // (20 Dec 2026, 21a) the approval pull first – only when Admin › i-CARE reader › Approval pull is on (off = nothing here)
+      try {
+        const pj = await call('icare_pull_next');
+        if (pj.job) {
+          log('pull', pj.job.id, pj.job.dry ? 'dry run' : pj.job.auto ? 'automatic' : 'assisted');
+          const r = await withTimeout(runPull(page, pj.job, { call, search, readSnapshot, snapshotRows: (rows) => snapshotMeds(parseSnapshotRows(rows)), ICARE, alive: () => { beat = Date.now(); }, log }), 30 * 60000)
+            .catch((e) => ({ error: safe(e.message || e) }));
+          log('pull', pj.job.id, 'finished', r && r.error ? safe(r.error) : (r && r.member) || '');
+          markOk(); await saveSession(); await sleep(GAP_MS); continue;
+        }
+      } catch (e) { log('pull queue not reachable:', safe(e.message)); }
       let jobs = [];
       try { const j = await call('icare_next', { limit: 1 }); jobs = j.jobs || []; if (j.off) { await health('ok', 'switched off in Sarwa Chronic'); await sleep(60000); continue; } }
       catch (e) { log('queue not reachable:', safe(e.message)); await sleep(60000); continue; }

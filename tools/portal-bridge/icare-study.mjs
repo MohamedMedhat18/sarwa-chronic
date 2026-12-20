@@ -63,5 +63,13 @@ export async function run(page, req, { search, lastMember }) {
     const r = await get(page, String(req.url || ''));
     return { step, at: new Date().toISOString(), url: mask(req.url), status: r.status, ...structure(r.html) };
   }
+  if (step === 'script') {
+    // 3. (20 Dec 2026) the page's own scripts and click handlers (GET only), digits masked – how Provider search / Next work
+    const r = await get(page, String(req.url || ''));
+    const h = r.html;
+    const scripts = [...h.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1].replace(/\d{4,}/g, '#')).filter((s) => s.trim()).join('\n/* ---- */\n').slice(0, 60000);
+    const handlers = [...h.matchAll(/<(img|a|input|button|span|div|td)\b[^>]*\bon(click|change|blur)\s*=\s*("[^"]*"|'[^']*')[^>]*>/gi)].map((m) => String(m[0]).replace(/\d{4,}/g, '#').replace(/\s+/g, ' ').slice(0, 700)).slice(0, 80);
+    return { step, at: new Date().toISOString(), url: mask(req.url), status: r.status, scripts, handlers };
+  }
   return { error: 'unknown step' };
 }

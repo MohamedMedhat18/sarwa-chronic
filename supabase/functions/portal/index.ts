@@ -1330,6 +1330,108 @@ async function dlvAgentCheck(r: any) {
   const { data: p } = await db.from('profiles').select('active').eq('id', (a as any).profile_id).maybeSingle();
   return p && (p as any).active ? '' : 'the agent is no longer active';
 }
+// ---- (20 Dec 2026, 21a) the i-CARE approval pull – PILOT. The Chronic PC asks for the next pull, sends a picture of every
+// screen, waits on the medicines screen for the agent's ✓ in Sarwa Chronic (never its own, until the pilot is done and the
+// Admin turned "automatic" on), then reports the approval. DRY RUN (the default): it presses ✗ on the medicines screen.
+async function pullCfg() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'icarePull').order('seq', { ascending: false }).limit(1);
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; dry?: boolean; auto?: boolean; cap?: number };
+}
+export const PULL_WAIT_MIN = 10, PULL_PILOT = 20;
+// the member's line when the approval is ready on the pharmacy (pure; tested)
+export function pullMemberText(c: any, pharmacy: string) {
+  const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
+  return [`أهلاً${first ? ' ' + first : ''} 🌿`, `تم تجهيز موافقة علاجك الشهري على ${pharmacy || 'الصيدلية'} ✅`,
+    'الصيدلية بتجهّز طلبك دلوقتي، وهنبلغك أول ما يكون جاهز ويتحرك لك 🚚', '',
+    `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`, '', 'صحتك ورعايتك تهمّنا 💙', `فريق رعاية الأمراض المزمنة – ${CO_AR_SRV}`].join('\n');
+}
+async function pullNext(body: any) {
+  const cfg = await pullCfg(); if (cfg.on !== true) return { ok: true, off: true, job: null };
+  const now = Date.now(), iso = (t: number) => new Date(t).toISOString();
+  // no answer from the PC for 20 min → failed; the agent did not answer in 10 min → the PC presses ✗
+  await db.from('icare_pull').update({ status: 'failed', error: 'the Chronic PC did not finish (20 min)', done_at: nowIso() }).in('status', ['preparing', 'cancel']).lt('taken_at', iso(now - 20 * 60000));
+  // after the agent's ✓ the PC may have pressed ✓ in i-CARE: never "failed" (a new pull could approve twice) – "done", to check by hand
+  await db.from('icare_pull').update({ status: 'done', error: 'the Chronic PC stopped after the agent’s ✓ – check i-CARE (Snapshot) and attach the EOB by hand', done_at: nowIso() }).eq('status', 'approved').lt('taken_at', iso(now - 30 * 60000));
+  await db.from('icare_pull').update({ status: 'cancel', decided_by: 'timeout (' + PULL_WAIT_MIN + ' min)', decided_at: nowIso() }).eq('status', 'waiting').lt('waiting_at', iso(now - PULL_WAIT_MIN * 60000));
+  const day0 = iso(now - (now + cairoOffsetMs(now)) % DAY);
+  const { count } = await db.from('icare_pull').select('id', { count: 'exact', head: true }).eq('status', 'done').gte('done_at', day0);
+  if ((count || 0) >= Math.max(1, Math.min(500, +(cfg.cap || 150)))) return { ok: true, capped: true, job: null };
+  const { data } = await db.from('icare_pull').select('*').eq('status', 'queued').lte('due_at', iso(now)).order('due_at').limit(1);
+  const r: any = (data || [])[0]; if (!r) return { ok: true, job: null };
+  const { data: c } = await db.from('dlv_case').select('id,member,cycle,cycle_start,approval_path,stage').eq('id', r.case_id).maybeSingle();
+  if (!c || (c as any).approval_path || ['closed', 'cancelled', 'not_needed'].includes((c as any).stage)) {
+    await db.from('icare_pull').update({ status: 'skipped', error: !c ? 'no case' : (c as any).approval_path ? 'the case already has its approval' : 'the case is ' + (c as any).stage, done_at: nowIso() }).eq('id', r.id);
+    return { ok: true, job: null };
+  }
+  const { data: pd } = await db.rpc('icare_pull_pilot_done');
+  const mode = !r.dry && cfg.auto === true && (+(pd as any) || 0) >= PULL_PILOT ? 'auto' : 'assisted';
+  const { data: u } = await db.from('icare_pull').update({ status: 'preparing', taken_at: nowIso(), tries: (r.tries || 0) + 1, pc: str(body.pc, 40), mode }).eq('id', r.id).eq('status', 'queued').select('id').maybeSingle();
+  if (!u) return { ok: true, job: null };
+  // the Snapshot check on the PC: an approval of this period (since its first day) on any pharmacy = pull nothing
+  const since = (c as any).cycle_start || (c as any).cycle;
+  return { ok: true, job: { id: r.id, member: r.member, code: r.icare_code, items: r.items, mtype: r.mtype, dry: !!r.dry, auto: mode === 'auto', since, waitMin: PULL_WAIT_MIN } };
+}
+async function pullStep(body: any) {
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,status,steps,dry,mode').eq('id', id).maybeSingle();
+  if (!r || !['preparing', 'approved', 'cancel'].includes((r as any).status)) return { error: 'not running' };
+  const steps = Array.isArray((r as any).steps) ? (r as any).steps : []; if (steps.length >= 12) return { error: 'too many steps' };
+  let pic = '';
+  if (typeof body.pic === 'string' && body.pic.length > 100 && body.pic.length < 4_000_000) {
+    const bytes = Uint8Array.from(atob(body.pic), (ch) => ch.charCodeAt(0));
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) { pic = `icare-pull/${id}/${steps.length + 1}-${str(body.step, 20).replace(/[^a-z0-9]+/gi, '-')}.png`;
+      const { error } = await db.storage.from(BUCKET).upload(pic, bytes, { contentType: 'image/png', upsert: true }); if (error) pic = ''; }
+  }
+  steps.push({ step: str(body.step, 40), at: nowIso(), pic, page: (() => { try { const s = JSON.stringify(body.page ?? null); return s.length <= 20000 ? JSON.parse(s) : { cut: true, text: s.slice(0, 20000) }; } catch { return null; } })() });
+  const upd: Record<string, unknown> = { steps };
+  if (Array.isArray(body.rows)) {   // the medicines screen: the agent checks these rows (or the PC goes on, in auto)
+    upd.rows = body.rows.slice(0, 40).map((x: any) => ({ name: str(x.name, 120), presc: +x.presc || 0, claimed: +x.claimed || 0, qty: +x.qty || 0 }));
+    upd.fp = str(body.fp, 80);
+    if ((r as any).status === 'preparing' && !(r as any).dry && (r as any).mode !== 'auto') { upd.status = 'waiting'; upd.waiting_at = nowIso(); }
+  }
+  const { error } = await db.from('icare_pull').update(upd).eq('id', id); if (error) return { error: error.message };
+  return { ok: true, pic: !!pic };
+}
+async function pullPoll(body: any) {
+  const { data: r } = await db.from('icare_pull').select('status,qty,fp,decided_by').eq('id', +body.id).maybeSingle();
+  return r ? { ok: true, status: (r as any).status, qty: (r as any).qty, fp: (r as any).fp, by: (r as any).decided_by } : { error: 'no pull' };
+}
+async function pullResult(body: any) {
+  const id = +body.id; const st = String(body.status || '');
+  if (!['done', 'failed', 'skipped', 'cancelled'].includes(st)) return { error: 'bad status' };
+  const { data: r } = await db.from('icare_pull').select('*').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
+  const p: any = r; if (['done', 'failed', 'skipped', 'cancelled'].includes(p.status)) return { ok: true, already: p.status };
+  if (st === 'done' && (p.dry || !(p.status === 'approved' || p.mode === 'auto'))) return { error: 'a ✓ without the agent’s ✓ – refused' };
+  const upd: Record<string, unknown> = { status: st, done_at: nowIso(), error: body.error ? str(body.error, 300) : null };
+  let member = '';
+  if (st === 'done') {
+    upd.ssnbr = str(body.ssnbr, 40) || null;
+    if (typeof body.eob === 'string' && body.eob.length > 100 && body.eob.length < 9_000_000) {
+      const bytes = Uint8Array.from(atob(body.eob), (ch) => ch.charCodeAt(0));
+      if (bytes[0] === 0x25 && bytes[1] === 0x50) {   // %PDF
+        const path = `dlv-approval/${p.case_id}/${Date.now()}-icare.pdf`;
+        const { error } = await db.storage.from(BUCKET).upload(path, bytes, { contentType: 'application/pdf', upsert: false });
+        if (!error) {
+          upd.eob_path = path;
+          await db.from('dlv_case').update({ approval_path: path, approval_at: nowIso(), approval_by: 'i-CARE pull' + (p.decided_by ? ' (✓ ' + p.decided_by + ')' : ' (automatic)') + (upd.ssnbr ? ' · No. ' + upd.ssnbr : '') }).eq('id', p.case_id).is('approval_path', null);
+        }
+      }
+    }
+    // the member: "the approval is on pharmacy X, your order is being prepared" (same switches as the pharmacy's member messages)
+    const { data: c } = await db.from('dlv_case').select('id,member_name,mobile').eq('id', p.case_id).maybeSingle();
+    const { data: pv } = await db.from('dlv_provider').select('name').eq('id', p.pharmacy_id).maybeSingle();
+    const wa = await waCfg(), oc = await dlvOfferCfg(), to = waLocal(String((c as any)?.mobile || ''));
+    member = wa.on !== true ? 'WhatsApp sending is off' : (wa as any).memberOn !== true ? 'member messages are off' : !/^01[0125]\d{8}$/.test(to) ? 'no valid mobile'
+      : oc.testOnly !== false && !(wa.testNumbers || []).includes(to) ? 'not a WhatsApp test number (member offers are “test numbers only”)' : '';
+    if (!member) {
+      const { error } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_pulled', ref: 'dlv:' + p.case_id + ':pulled', chat_id: '20' + to.slice(1) + '@c.us', chat_name: 'member …' + to.slice(-3),
+        text: pullMemberText(c, (pv as any)?.name || ''), created_by_name: 'i-CARE pull', auto: true });
+      member = !error ? 'queued' : /duplicate key/.test(error.message) ? 'already sent' : 'not queued: ' + error.message.slice(0, 100);
+    }
+  }
+  const { error } = await db.from('icare_pull').update(upd).eq('id', id).not('status', 'in', '(done,failed,skipped,cancelled)'); if (error) return { error: error.message };
+  await log({ direction: 'system', action: 'icare_pull', ok: st !== 'failed', actor: 'i-CARE pull', detail: { id, case: p.case_id, status: st, dry: p.dry, mode: p.mode, member, error: upd.error } });
+  return { ok: true, member };
+}
 async function dlvOfferHealth(now: number) {
   const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
   const { data: j } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_offer').gte('created_at', since);
@@ -3596,6 +3698,10 @@ Deno.serve(async (req) => {
         case 'icare_otp_take': return json(await otpTake(body));
         case 'icare_otp_result': return json(await otpResult(body));
         case 'icare_otp_gate': return json(await otpGate());
+        case 'icare_pull_next': return json(await pullNext(body));
+        case 'icare_pull_step': return json(await pullStep(body));
+        case 'icare_pull_poll': return json(await pullPoll(body));
+        case 'icare_pull_result': return json(await pullResult(body));
       }
       return json({ error: 'Unknown i-CARE action' }, 400);
     }

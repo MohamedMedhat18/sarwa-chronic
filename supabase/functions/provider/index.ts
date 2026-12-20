@@ -414,9 +414,10 @@ Deno.serve(async (req) => {
       return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [])) });
     }
     if (a === 'step') {
-      if (String(b.to || '') === 'dispensed') return json({ error: 'ارفع الموافقة أولاً' }, 400);   // only with the upload below
+      // "dispensed" only with the approval: the upload below, or (21a) the approval Sarwa Life pulled in i-CARE is already on the case
+      if (String(b.to || '') === 'dispensed') { const [c0] = await myCases(p, [+b.case_id]); if (!c0 || !c0.approval_path) return json({ error: 'ارفع الموافقة أولاً' }, 400); }
       const c = await step(p, s, +b.case_id, String(b.to || ''), b.missing, b.fail_reason);
-      const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : undefined;
+      const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : c && c.stage === 'dispensed' ? await memberMsg(p, c, 'dispensed') : undefined;
       return json({ ok: true, case: view(c, p), ...(member ? { member } : {}) });
     }
     if (a === 'upload_approval') {   // (19 Dec 2026) the i-CARE approval → the case is dispensed → the member gets a WhatsApp with it
