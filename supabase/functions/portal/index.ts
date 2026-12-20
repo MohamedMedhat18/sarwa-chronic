@@ -1158,7 +1158,7 @@ async function dlvReminders(now: number) {
   if (queued || noReply || gaveUp) await log({ direction: 'out', action: 'dlv_remind', ok: true, actor: 'Reminders', detail: { queued, noReply, gaveUp, test: cfg.testOnly !== false } });
 }
 // the WhatsApp text (pure; tested) – warm, the member decides; "free" only when the Admin says delivery is free
-function dlvOfferText(c: any, link: string, free: boolean) {
+function dlvOfferText(c: any, link: string, free: boolean, contact = '') {   // contact (21c) = the case's agent line when an agent is set
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
   const n = (c.items || []).length; const soon = (c.items || []).filter((i: any) => i.ends_soon && i.cov_end);
   return [`أهلاً وسهلاً${first ? ' ' + first : ''} 🌿`, `معاك فريق الأدوية المزمنة من ${CO_AR_SRV}.`,
@@ -1168,7 +1168,7 @@ function dlvOfferText(c: any, link: string, free: boolean) {
     'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '',
     // (20 Dec 2026) the closing: delivery as the easier way, signed by the team (the user's choice)
     'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي – من غير مشوار ولا انتظار في الصيدلية: إحنا بنتابع كل حاجة لحد ما يوصلك في معاده كل شهر.', '',
-    `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`, '', 'صحتك ورعايتك تهمّنا 💙', `فريق رعاية الأمراض المزمنة – ${CO_AR_SRV}`].join('\n');
+    contact || `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`, '', 'صحتك ورعايتك تهمّنا 💙', `فريق رعاية الأمراض المزمنة – ${CO_AR_SRV}`].join('\n');
 }
 const dlvEsc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[ch]);
 // the branded PDF (pure; tested): A4, Arabic, the logo, this month's items – made into a PDF by the Chronic PC's Chrome
@@ -1269,8 +1269,9 @@ async function dlvOffer(who: any, body: any) {
     if (mode === 'link') { url = link; sent.push(c.id); continue; }
     const doc = { name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvPeriodAr(c).replace(/^لشهر |^للفترة /, ''), link,
       items: (c.items || []).map((i: any) => ({ medicine: str(i.medicine, 160), qty: i.qty ?? null, qty_type: str(i.qty_type, 30), cov_end: i.cov_end || null, ends_soon: !!i.ends_soon })) };
+    const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && /^متابعة طلبك/.test(cl) ? cl : '';
     const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + c.id + ':offer', chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3),
-      text: dlvOfferText(c, link, cfg.free === true), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false });
+      text: dlvOfferText(c, link, cfg.free === true, contact), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false });
     if (e2) { await dlvOfferStatus(c.id, 'failed: not queued'); skipped.push({ id: c.id, why: 'not queued: ' + str(e2.message, 100) }); continue; }
     sent.push(c.id);
   }
@@ -1338,6 +1339,7 @@ async function pullCfg() {
   return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; dry?: boolean; auto?: boolean; cap?: number };
 }
 export const PULL_WAIT_MIN = 10, PULL_PILOT = 20;
+export const PULL_MEMBER_MSG = false;   // 21c: no "approval pulled" message to the member
 // the member's line when the approval is ready on the pharmacy (pure; tested)
 export function pullMemberText(c: any, pharmacy: string) {
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
@@ -1416,6 +1418,9 @@ async function pullResult(body: any) {
         }
       }
     }
+    // (21c, the user's choice) the member is NOT told "approval pulled" – they hear at "sent to the pharmacy" and "ready"; the agent still gets it
+    member = 'not sent to the member (21c)';
+    if (PULL_MEMBER_MSG) {
     // the member: "the approval is on pharmacy X, your order is being prepared" (same switches as the pharmacy's member messages)
     const { data: c } = await db.from('dlv_case').select('id,member_name,mobile').eq('id', p.case_id).maybeSingle();
     const { data: pv } = await db.from('dlv_provider').select('name').eq('id', p.pharmacy_id).maybeSingle();
@@ -1426,6 +1431,7 @@ async function pullResult(body: any) {
       const { error } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_pulled', ref: 'dlv:' + p.case_id + ':pulled', chat_id: '20' + to.slice(1) + '@c.us', chat_name: 'member …' + to.slice(-3),
         text: pullMemberText(c, (pv as any)?.name || ''), created_by_name: 'i-CARE pull', auto: true });
       member = !error ? 'queued' : /duplicate key/.test(error.message) ? 'already sent' : 'not queued: ' + error.message.slice(0, 100);
+    }
     }
   }
   const { error } = await db.from('icare_pull').update(upd).eq('id', id).not('status', 'in', '(done,failed,skipped,cancelled)'); if (error) return { error: error.message };

@@ -2427,7 +2427,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-21b'/.test(app), 'app version 2026-12-21b');
+  ok(/const APP_VERSION = '2026-12-21[b-z]'/.test(app), 'app version 2026-12-21b or later');
   ok(/el\('header', \{ class: 'dlh' \}/.test(app) && /'aria-label': 'Previous month'/.test(app) && /class: 'pspx-tabs dlh-tabs', role: 'tablist'/.test(app), '20e: the Chronic delivery header and underlined tabs');
   ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
@@ -2582,7 +2582,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const R = F.dlvAreaCounts([{ stage: 'agreed', area: 'X', slot_date: '2026-12-22' }, { stage: 'ready', area: 'X', slot_date: '2026-12-23' }, { stage: 'cancelled', area: 'X', slot_date: '2026-12-22' }, { stage: 'details_confirmed', area: 'Y', slot_date: '2026-12-22' }, { stage: 'agreed', area: 'Y', slot_date: '2027-02-01' }], ['2026-12-22', '2026-12-23']);
   ok(R.length === 2 && R[0].area === 'X' && R[0].n === 2 && R[1].n === 1, 'orders by area and day: open stages in the days shown only');
   const dlg = app.slice(app.indexOf('function dlvCycleDialog('), app.indexOf('function dlvCheckRows('));
-  ok(/res\.exist = \[\]/.test(dlg) && /\.eq\('cycle', C \+ '-01'\)\.in\('member', hc/.test(dlg) && /if \(!go\.length\) \{ closeDialog\(\); return dlvOfferDialog\(res\.C, done, ex\); \}/.test(dlg), 'ticked members already in the cycle get the offer on their own case – never a second case');
+  ok(/res\.exist = \[\]/.test(dlg) && /\.eq\('cycle', C \+ '-01'\)(?:\.is\('removed_at', null\))?\.in\('member', hc/.test(dlg) && /if \(!go\.length\) \{ closeDialog\(\); return dlvOfferDialog\(res\.C, done, ex\); \}/.test(dlg), 'ticked members already in the cycle get the offer on their own case – never a second case');
   const one = app.slice(app.indexOf('function dlvNotSent('), app.indexOf('function dlvOfferButtons('));
   ok(/wa_test_add/.test(one) && /ME\.role === 'admin'/.test(one) && /confirm\(/.test(one), 'not a test number: an Admin can add it and send, after a question');
   const btn = app.slice(app.indexOf('function dlvOfferButtons('), app.indexOf('function dlvOfferButtons(') + 3000);
@@ -2715,5 +2715,28 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/#WorkArea input\[type=password\]/.test(pull) && /NOT saved\. Check the Snapshot before asking again/.test(pull), '21b (PC): i-CARE signed out at ✓ → reported "NOT saved", never "done"');
   ok(/mine = pulledRows\(sn2\.rows, job\.code, pressAt\)/.test(pull) && /eobByPrint\(page, mine\[0\]\.print, mine\[0\]\.ssnbr\)/.test(pull) && !/searchParams\.get\('numSeq'\)/.test(pull), '21b (PC): the SSNBR from the Snapshot (numSeq is random, never used); the EOB by Print when the window fails');
   ok(/'Amount \(EGP\)'/.test(app) && /At least one medicine above 0/.test(app), '21b (app): the agent sees signa, unit and the amount; whole numbers 0 … prescribed, not all 0');
+}
+{ // 21c (20 Dec 2026): the delivery cycle end to end – Remove / Restore, the pull asked at "Send to pharmacy", the agent's ✓, the member's messages with the agent's number
+  const { stripTypeScriptTypes } = await import('node:module');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261227090000_delivery_cycle_21c.sql'), 'utf8');
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  ok(!/\b(delete\s+from|truncate|drop\s+table)\b/i.test(m.replace(/--.*$/gm, '')), '21c: the migration deletes nothing (Remove = cancelled + hidden, kept)');
+  ok(/create unique index if not exists dlv_case_one on public\.dlv_case \(cycle, member, lower\(provider\)\) where removed_at is null/.test(m), '21c: a removed case no longer blocks a new case for the member');
+  ok(/role in \('admin', 'supervisor'\)/.test(m) && /if not public\.dlv_is_manager\(\) then raise exception 'Only a manager \(supervisor\) or an admin removes a case'/.test(m) && /if length\(why\) < 3 then raise exception 'Write why the case is removed'/.test(m), '21c: only a supervisor or an admin removes, always with a reason');
+  ok(/update wa_outbox set status = 'cancelled'[\s\S]{0,140}status = 'queued'/.test(m) && /update icare_pull set status = 'cancelled'[\s\S]{0,140}status = 'queued'/.test(m) && /status = 'waiting';   -- the PC presses ✗/.test(m) && /update dlv_link set revoked_at = now\(\)/.test(m), '21c: Remove stops queued messages, a waiting pull (✗) and the member page link');
+  ok(/insert into dlv_admin_log[\s\S]{0,120}'delivery case removed'/.test(m) && /'delivery case restored'/.test(m) && /removed_stage = stage, stage = 'cancelled'/.test(m) && /update dlv_case set stage = was/.test(m), '21c: Remove / Restore audited, Restore puts the stage back');
+  ok(/Use “🗑 Remove case” \/ “Restore”/.test(m) && /via_remove boolean := coalesce\(current_setting\('dlv\.remove', true\), ''\) = '1'/.test(m), '21c: the removed fields change only through the two functions');
+  ok(/perform icare_pull_request\(cid\); pulls := pulls \+ 1;/.test(m) && /exception when others then\s+pull_note := sqlerrm;/.test(m) && /'not asked: ' \|\| left\(sqlerrm, 160\)/.test(m) && /'pulls', pulls, 'pull_note', pull_note/.test(m), '21c: "Send to pharmacy" asks the approval pull on that pharmacy; a refusal is written on the case and never stops the send');
+  ok(/Only the case’s agent \(%\) or a manager \/ admin answers this pull/.test(m) && /if not public\.dlv_is_manager\(\) and \(c\.agent is null or c\.agent is distinct from me\)/.test(m), '21c: only the case’s agent (or a supervisor / admin) presses ✓');
+  ok(/when 'at_provider' then 'sent' when 'ready' then 'ready' else null/.test(m) && /memberOn/.test(m) && /testOnly/.test(m) && /testNumbers/.test(m) && /status in \('queued', 'sending', 'sent'\)\) then return null/.test(m), '21c: member WhatsApp at "sent to pharmacy" and "ready" only – same switches, once per step');
+  ok(/'متابعة طلبك: ' \|\| p\.name \|\| ' – واتساب ' \|\| a\.mobile/.test(m) && /'للاستفسار: واتساب فريق الأدوية المزمنة 01011990539 أو Chronic@sarwa\.life'/.test(m) && /'ثروة لايف للتأمين'/.test(m), '21c: the member’s contact = the case’s agent (name + WhatsApp), the team line when none');
+  ok(/export const PULL_MEMBER_MSG = false/.test(srv) && /if \(PULL_MEMBER_MSG\) \{/.test(srv) && /dlvOfferText\(c, link, cfg\.free === true, contact\)/.test(srv), '21c: no "approval pulled" message to the member; the offer names the agent when one is set');
+  const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['normPhone', 'HELP_LINE', 'CO_AR', 'DAYS_AR', 'slotAr', 'dispensedText', 'deliveredText']);
+  const C = { id: 7, member_name: 'TEST Member', items: [{ medicine: 'A' }], slot_date: '2026-12-26', slot_window: '09:00–13:00' }, A = 'متابعة طلبك: Saad Taha – واتساب 01000000000';
+  ok(V.dispensedText(C, 'P', true, A).includes(A) && !V.dispensedText(C, 'P', true, A).includes('01011990539') && V.deliveredText(C, 'P', A).includes(A) && V.deliveredText(C, 'P').includes('01011990539'), '21c: dispensed / delivered carry the agent’s line (the team line without one)');
+  ok(/rpc\('dlv_contact_line_for', \{ p_case: c\.id \}\)/.test(pv) && /dispensedText\(c, p\.name, !!p\.delivers, contact\)/.test(pv), '21c (pharmacy): the agent’s line is read for every member message');
+  ok(/const APP_VERSION = '2026-12-21c'/.test(app) && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /dlvBoss\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
+  ok(/DLV\.cases = out\.filter\(c => !c\.removed_at\); DLV\.removed = out\.filter\(c => c\.removed_at\)/.test(app) && /is\('removed_at', null\)\.in\('member', part\)/.test(app), '21c (app): removed cases leave every list and never block a new case');
+  ok(/dlvBoss\(\) \? dlvMsgBox\(c\) : null/.test(app) && /\.like\('ref', 'dlv:' \+ c\.id \+ ':%'\)/.test(app) && /dlvMaskChat/.test(app) && /i-CARE pull not asked: /.test(app), '21c (app): the case’s WhatsApp messages (masked) for managers; the send says whether the pull was asked');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

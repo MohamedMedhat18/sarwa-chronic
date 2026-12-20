@@ -121,14 +121,14 @@ export function slotAr(c: any) {   // "يوم السبت 22/12 من 09:00–13:0
   if (!d) return 'في المعاد اللي اخترته';
   return 'يوم ' + DAYS_AR[d.getUTCDay()] + ' ' + d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + (c.slot_window ? ' من ' + c.slot_window : '');
 }
-export function dispensedText(c: any, pharmacy: string, delivers: boolean) {   // pure; tested
+export function dispensedText(c: any, pharmacy: string, delivers: boolean, contact = HELP_LINE) {   // pure; tested; contact = the case's agent (21c)
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || ''; const n = (c.items || []).length;
   return [`أهلاً${first ? ' ' + first : ''} 🌿`, `علاجك الشهري (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) اتصرف من ${pharmacy || 'الصيدلية'} ✅`,
-    delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', 'مرفق صورة الموافقة.', '', HELP_LINE, CO_AR].join('\n');
+    delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', 'مرفق صورة الموافقة.', '', contact || HELP_LINE, CO_AR].join('\n');
 }
-export function deliveredText(c: any, pharmacy: string) {   // pure; tested
+export function deliveredText(c: any, pharmacy: string, contact = HELP_LINE) {   // pure; tested; contact = the case's agent (21c)
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
-  return [`أهلاً${first ? ' ' + first : ''} 🌿`, 'تم توصيل علاجك الشهري بنجاح ✅', `• من: ${pharmacy || 'الصيدلية'}`, '', 'رأيك يهمنا – قيّم الخدمة من الاستطلاع اللي جاي 👇', '', HELP_LINE, CO_AR].join('\n');
+  return [`أهلاً${first ? ' ' + first : ''} 🌿`, 'تم توصيل علاجك الشهري بنجاح ✅', `• من: ${pharmacy || 'الصيدلية'}`, '', 'رأيك يهمنا – قيّم الخدمة من الاستطلاع اللي جاي 👇', '', contact || HELP_LINE, CO_AR].join('\n');
 }
 // may this member get a delivery message now? WhatsApp on, member messages on, a valid mobile; while member offers are
 // "test numbers only" (Admin › Pharmacy portal › Member offers) only the WhatsApp test numbers (pure; tested)
@@ -152,9 +152,11 @@ async function memberMsg(p: any, c: any, kind: 'dispensed' | 'delivered') {
   if (g.ok) {
     const base = { kind: 'member', chat_id: chatOf(g.to), chat_name: 'member …' + g.to.slice(-3), created_by_name: p.name + ' (pharmacy portal)', auto: true };
     const ext = String(c.approval_path || '').split('.').pop();
+    // (21c) the member's contact is the case's agent (name + WhatsApp); the team line when no agent is set
+    const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && cl ? cl : HELP_LINE;
     const row = kind === 'dispensed'
-      ? { ...base, purpose: 'dlv_dispensed', ref: 'dlv:' + c.id + ':dispensed', text: dispensedText(c, p.name, !!p.delivers), media_path: c.approval_path || null, media_name: c.approval_path ? 'Sarwa-Life-approval.' + ext : null }
-      : { ...base, purpose: 'dlv_delivered', ref: 'dlv:' + c.id + ':delivered', text: deliveredText(c, p.name) };
+      ? { ...base, purpose: 'dlv_dispensed', ref: 'dlv:' + c.id + ':dispensed', text: dispensedText(c, p.name, !!p.delivers, contact), media_path: c.approval_path || null, media_name: c.approval_path ? 'Sarwa-Life-approval.' + ext : null }
+      : { ...base, purpose: 'dlv_delivered', ref: 'dlv:' + c.id + ':delivered', text: deliveredText(c, p.name, contact) };
     const { error } = await db.from('wa_outbox').insert(row);
     result = !error ? 'queued' : /duplicate key/.test(error.message) ? 'already sent' : 'not queued: ' + error.message.slice(0, 120);
     if (!error && kind === 'delivered') await db.from('wa_outbox').insert({ ...base, purpose: 'dlv_rating', ref: 'dlv:' + c.id + ':rating', text: WA_RATING_Q, poll: { q: WA_RATING_Q, options: WA_RATING.map((x) => x[1]) } });

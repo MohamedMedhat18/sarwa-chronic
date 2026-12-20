@@ -9161,7 +9161,7 @@ async function dlvLoad(month, force) {
   DLV.loading = (async () => {
     const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', month + '-01').order('id').range(from, from + 999); if (error) throw new Error('dlv_case: ' + error.message); out.push(...data); if (data.length < 1000) break; }
     out.sort((a, b) => (b.urgent === true) - (a.urgent === true));   // (21a) Top urgent first, then as before
-    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); DLV.cases = out;
+    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); DLV.cases = out.filter(c => !c.removed_at); DLV.removed = out.filter(c => c.removed_at);   // (21c) removed cases leave every list
     { const [{ data: ph }, { data: ap }] = await Promise.all([SB.from('dlv_provider').select('id,name,active,match_keys,areas,work_days,holidays,daily_cap').order('name'), SB.from('dlv_agent_phone').select('profile_id,mobile,on_wa')]);
       for (const p of ph || []) DLV_PH.set(p.id, { ...(DLV_PH.get(p.id) || {}), ...p });
       DLV_AGPH = new Map((ap || []).filter(a => a.on_wa).map(a => [((TEAM || []).find(t => t.id === a.profile_id) || {}).name, a.mobile]).filter(x => x[0])); } DLV.month = month; DLV.at = Date.now(); return DLV;
@@ -9250,7 +9250,9 @@ function dlvView(r) {
         if (c) { opened = 2; dlvCaseDialog(c); } else SB.from('dlv_case').select('cycle').eq('id', oc).maybeSingle().then(({ data }) => { if (data && data.cycle.slice(0, 7) !== month) { month = data.cycle.slice(0, 7); mIn.value = month; load(); } }); }
     } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the cases: ' + x.message)); }
     // pharmacies waiting for a portal sign-in code (Supervisor / Senior / Admin)
-    if (mgr) dlvpCall({ action: 'team_requests' }).then(r => { const n = (r.rows || []).filter(x => !x.closed).length; reqBox.replaceChildren(...(n ? [el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 8px' }, n + ' pharmacy password request(s) waiting – ', el('a', { href: '#/admin/dlvportal' }, 'Admin › Pharmacy portal'))] : [])); }, () => reqBox.replaceChildren());
+    const remN = (DLV.removed || []).length, remEl = dlvBoss() && remN ? el('div', { class: 'small muted', style: 'margin:0 0 8px' }, '🗑 ' + remN + ' removed case(s) this month – ', el('a', { href: '#', onclick: e => { e.preventDefault(); dlvRemovedDialog(); } }, 'view / restore')) : null;
+    reqBox.replaceChildren(...(remEl ? [remEl] : []));
+    if (mgr) dlvpCall({ action: 'team_requests' }).then(r => { const n = (r.rows || []).filter(x => !x.closed).length; reqBox.replaceChildren(...(remEl ? [remEl] : []), ...(n ? [el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 8px' }, n + ' pharmacy password request(s) waiting – ', el('a', { href: '#/admin/dlvportal' }, 'Admin › Pharmacy portal'))] : [])); }, () => reqBox.replaceChildren(...(remEl ? [remEl] : [])));
   }
   DLV_VIEW = draw;
   // (20e) the page header: title, month (‹ › steps), the actions, the main action last
@@ -9865,7 +9867,7 @@ async function dlvCycleLoad(C, by, values) {
       SB.from('member_meds').select(cols).in('member', part).gte('last_dist', E + '-01').limit(5000),
       SB.from('member_icare').select('member,d,read_at').in('member', part).limit(1000),
       SB.from('icare_queue').select('member,status').in('member', part).eq('ticket', '').gte('requested_at', since).in('status', ['queued', 'taken', 'notfound']).limit(2000),
-      SB.from('dlv_case').select('member').eq('cycle', C + '-01').in('member', part).limit(2000),
+      SB.from('dlv_case').select('member').eq('cycle', C + '-01').is('removed_at', null).in('member', part).limit(2000),
       SB.from('psp_plan').select('member,mobile').in('member', part).neq('status', 'removed').limit(2000),
       SB.from('dlv_optout').select('member').in('member', part).is('removed_at', null).limit(2000),
       SB.rpc('dlv_mobiles', { p_members: part })]);
@@ -9950,7 +9952,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     try { const r = await dlvCycleLoad(C, by, txt.value.split(/[\n,;]+/)); res = { ...r, C, by, values: txt.value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean), R: (r.members || []).map(m => ({ m, member: m.member, e: dlvEvalMember(m, C, r.E) })) }; tab = 'go';
       // (19 Dec 2026) members who already have a case this month: their own case gets the offer (never a second case)
       const hc = res.R.filter(x => x.e.out.includes('has_case')).map(x => x.member); res.exist = [];
-      if (hc.length) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', C + '-01').in('member', hc.slice(0, DLV_RUN_MAX)).order('id'); if (error) throw new Error(error.message); res.exist = data || []; } }
+      if (hc.length) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', C + '-01').is('removed_at', null).in('member', hc.slice(0, DLV_RUN_MAX)).order('id'); if (error) throw new Error(error.message); res.exist = data || []; } }
     catch (x) { toast(x.message); }
     busy = false; draw();
   }
@@ -10295,8 +10297,9 @@ function dlvSendDialog(cases, done) {
             sent += ids.length; D.counts.set(o.p.id + '|' + day, data.n);
             for (const id of ids) { const c = DLV.cases.find(x => x.id === id); if (c) Object.assign(c, { stage: 'at_provider', pharmacy_id: o.p.id, batch_id: data.batch, slot_date: day }); }
             g.cases = g.cases.filter(c => !pick.has(c.id)); g.n = g.cases.length; pick.clear(); g.cases.forEach(c => pick.add(c.id)); dlvRedraw();
-            if (!g.n) box.replaceChildren(el('div', {}, '✓ Sent ' + ids.length + ' case(s) to ', el('b', {}, data.pharmacy), ' for ' + dmy(day) + ' – its batch has ' + data.n + ' now (' + data.lead_h + ' h before the day; the rule asked ' + data.need_h + ' h).'));
-            else { toast('Sent ' + ids.length + ' to ' + data.pharmacy); draw(); }
+            const pullMsg = data.pulls ? ' i-CARE approval pull asked for ' + data.pulls + ' of them.' : data.pull_note ? ' i-CARE pull not asked: ' + data.pull_note + '.' : '';   // (21c)
+            if (!g.n) box.replaceChildren(el('div', {}, '✓ Sent ' + ids.length + ' case(s) to ', el('b', {}, data.pharmacy), ' for ' + dmy(day) + ' – its batch has ' + data.n + ' now (' + data.lead_h + ' h before the day; the rule asked ' + data.need_h + ' h).' + pullMsg));
+            else { toast('Sent ' + ids.length + ' to ' + data.pharmacy + '.' + pullMsg); draw(); }
           } }, o && o.ok && n ? '📤 Send ' + n + ' to ' + o.p.name : '📤 Send')));
       };
       draw(); return box;
@@ -10505,6 +10508,48 @@ function dlvIcareBox(c) {
   })().catch(x => box.replaceChildren(el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – could not load: ' + x.message)));
   return box;
 }
+// ---- 21c: 🗑 Remove / Restore, the case's WhatsApp messages (managers = supervisor, and admins) ----
+const dlvBoss = () => ['admin', 'supervisor'].includes(roleOf());
+const dlvMaskChat = (s, n) => { const d = String(s || '').replace(/@.*$/, ''); return /^20\d{10}$/.test(d) ? '0' + d.slice(2, 4) + '•••••' + d.slice(-3) : (n || '—'); };
+const DLV_WA_WHO = { member: 'Member', team: 'Agent', pharmacy: 'Pharmacy', test: 'Test' };
+function dlvRemoveDialog(c, back) {
+  const t = el('textarea', { rows: 2, style: 'width:100%', dir: 'auto', placeholder: 'Why is the case removed? (e.g. test case, made twice by mistake)' });
+  openDialog('🗑 Remove case #' + c.id, [el('p', { class: 'small', style: 'margin:0 0 6px' }, 'The case leaves every list and a new case can be made for this member. Nothing is deleted: the history, the messages and the pulls stay, and an admin or supervisor can restore it.'),
+    el('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'WhatsApp messages still queued for it, and an i-CARE pull not yet on the medicines screen, are stopped. A message already sent is not called back.'), t],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn danger', type: 'button', onclick: async e => {
+      if (t.value.trim().length < 3) return toast('Write why the case is removed'); e.target.disabled = true;
+      const { error } = await SB.rpc('dlv_case_remove', { p_case: c.id, p_reason: t.value.trim() });
+      if (error) { e.target.disabled = false; return toast('Not removed: ' + error.message); }
+      toast('Case #' + c.id + ' removed'); closeDialog(); await dlvLoad(c.cycle.slice(0, 7), true).catch(() => { }); dlvRedraw(); } }, '🗑 Remove')]);
+}
+async function dlvRestore(c) {
+  const { error } = await SB.rpc('dlv_case_restore', { p_case: c.id }); if (error) return toast('Not restored: ' + error.message);
+  toast('Case #' + c.id + ' restored'); await dlvLoad(c.cycle.slice(0, 7), true).catch(() => { }); dlvRedraw(); dlvRemovedDialog();
+}
+function dlvRemovedDialog() {
+  const R = DLV.removed || [];
+  openDialog('Removed cases · ' + (DLV.month ? dmyMonth(DLV.month) : ''), [R.length ? el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, ['#', 'Member', 'Was', 'Removed', 'By', 'Why', ''].map(h => el('th', {}, h)))),
+    el('tbody', {}, R.map(c => el('tr', {}, el('td', {}, String(c.id)), el('td', { dir: 'auto' }, (c.member_name || '') + ' · …' + String(c.member).slice(-4)), el('td', {}, (DLV_ST[c.removed_stage] || [c.removed_stage || '—'])[0]),
+      el('td', {}, fmtDate(c.removed_at)), el('td', {}, c.removed_by || '—'), el('td', { dir: 'auto' }, c.removed_reason || ''),
+      el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvRestore(c) }, '↩ Restore')))))) : el('p', { class: 'muted' }, 'No removed cases this month.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(820px, calc(100vw - 24px))');
+}
+// every WhatsApp of the case (member, agent, pharmacy): when, to whom (masked), what, and whether it went
+function dlvMsgBox(c) {
+  const box = el('details', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('summary', {}, el('b', {}, '💬 Messages'), el('span', { class: 'small muted' }, ' – every WhatsApp of this case')));
+  let done = false;
+  box.addEventListener('toggle', async () => {
+    if (!box.open || done) return; done = true;
+    const { data, error } = await SB.from('wa_outbox').select('id,created_at,sent_at,kind,purpose,chat_id,chat_name,text,status,error,media_name').like('ref', 'dlv:' + c.id + ':%').order('id').limit(300);
+    if (error) return box.append(el('p', { class: 'small', style: 'color:var(--bad)' }, error.message));
+    const P = { queued: '⏳ queued', sending: '⏳ sending', sent: '✓ sent', failed: '⛔ failed', cancelled: '✖ cancelled' };
+    box.append((data || []).length ? el('div', { style: 'max-height:320px;overflow:auto' }, (data || []).map(m => el('div', { class: 'small', style: 'padding:5px 0;border-bottom:1px solid var(--line)' },
+      el('b', {}, fmtDate(m.sent_at || m.created_at)), ' · ', DLV_WA_WHO[m.kind] || m.kind, ' ', el('span', { dir: 'ltr' }, dlvMaskChat(m.chat_id, m.chat_name)), ' · ', String(m.purpose || '').replace(/^dlv_/, ''), ' · ',
+      el('span', { style: m.status === 'failed' ? 'color:var(--bad)' : '' }, P[m.status] || m.status), m.error ? el('span', { class: 'muted' }, ' – ' + String(m.error).slice(0, 120)) : null, m.media_name ? ' · 📎' : null,
+      el('div', { class: 'muted', dir: 'auto', style: 'white-space:pre-wrap;margin-top:2px' }, String(m.text || '').slice(0, 700))))) : el('p', { class: 'small muted' }, 'No WhatsApp for this case yet.'));
+  });
+  return box;
+}
 function dlvCaseDialog(c) {
   const reopen = () => { const x = DLV.cases.find(y => y.id === c.id) || c; dlvCaseDialog(x); };
   // the buttons are locked while a change is saved (a double click is not a second "No answer")
@@ -10546,11 +10591,14 @@ function dlvCaseDialog(c) {
     moves.length ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:10px 0' }, moves.map(btn), c.stage === 'at_provider' && c.batch_id ? el('button', { class: 'btn sm', type: 'button', title: 'The pharmacy rejected it / is closed / is full – back to “Details confirmed”', onclick: () => dlvTakeBackDialog(c, reopen) }, '↩ Take back') : null, ['details_confirmed', 'at_provider'].includes(c.stage) ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvDetailsDialog(c, reopen) }, '✎ Edit delivery details') : null) : el('p', { class: 'small muted' }, 'This case is ' + (DLV_ST[c.stage] || [c.stage])[0].toLowerCase() + '.'),
     el('label', {}, 'Note', note), el('div', { class: 'row', style: 'gap:6px;align-items:center;margin-top:4px' }, el('span', { class: 'small' }, 'Ticket'), ticket, c.ticket ? el('a', { href: '#/t/' + c.ticket, onclick: closeDialog }, 'open') : null,
       el('button', { class: 'btn sm', type: 'button', onclick: () => { const t = ticket.value.trim().toUpperCase(); if (t && !/^CHR-\d{6}$/.test(t)) return toast('Ticket number like CHR-000123'); act({ note: note.value.trim() || null, ticket: t || null }); } }, 'Save note')),
+    dlvBoss() ? dlvMsgBox(c) : null,
     el('h4', { style: 'margin:12px 0 4px' }, 'History'),
     el('div', { style: 'max-height:220px;overflow:auto' }, E.length ? E.map(e => el('div', { class: 'small', style: 'padding:3px 0;border-bottom:1px solid var(--line)' }, el('b', {}, fmtDate(e.at)), ' · ', e.actor_name || '—', ' · ',
       e.to_stage ? (e.from_stage ? (DLV_ST[e.from_stage] || [e.from_stage])[0] + ' → ' : 'created: ') + (DLV_ST[e.to_stage] || [e.to_stage])[0] : '',
-      e.changes && e.from_stage ? el('div', { class: 'muted', dir: 'auto' }, Object.entries(e.changes).filter(([k, v]) => k !== 'stage' && !(Array.isArray(v) && v.every(x => x == null || x === ''))).map(([k, v]) => change(k, v)).join(' · ')) : null)) : el('p', { class: 'small muted' }, 'No history yet.'))
-  ], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(720px, calc(100vw - 24px))');
+      !e.to_stage && e.changes ? Object.keys(e.changes).map(k => ({ icare_pull: 'i-CARE pull', removed: '🗑 removed', restored: '↩ restored', stopped: 'stopped' }[k] || k)).join(' · ') : '',
+      e.changes && (e.from_stage || !e.to_stage) ? el('div', { class: 'muted', dir: 'auto' }, Object.entries(e.changes).filter(([k, v]) => k !== 'stage' && !(Array.isArray(v) && v.every(x => x == null || x === ''))).map(([k, v]) => change(k, v)).join(' · ')) : null)) : el('p', { class: 'small muted' }, 'No history yet.'))
+  ], [dlvBoss() ? el('button', { class: 'btn danger', type: 'button', title: 'Managers and admins: take the case out of every list (kept, can be restored)', onclick: () => dlvRemoveDialog(c, reopen) }, '🗑 Remove case') : null,
+    el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(720px, calc(100vw - 24px))');
 }
 function dlvReasonDialog(c, back) {
   const why = el('select', {}, opt('', 'Choose the reason…', ''), Object.entries(DLV_REASONS).map(([k, v]) => opt(k, v, c.not_needed_reason || ''))); const more = el('input', { type: 'text', placeholder: 'More detail (optional)', value: c.not_needed_note || '' });
@@ -12712,7 +12760,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21b';
+const APP_VERSION = '2026-12-21c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
