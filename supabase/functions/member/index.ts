@@ -72,15 +72,16 @@ export function checkAnswer(b: any, c: any, days: string[], windows: string[], a
   if (!days.includes(String(b.slot_date))) return { ok: false, why: 'اختار يوم من الأيام المتاحة' };
   if (!windows.includes(String(b.slot_window))) return { ok: false, why: 'اختار المعاد المناسب' };
   if (!['home', 'work', 'other'].includes(b.destination)) return { ok: false, why: 'اختار مكان التوصيل' };
-  const address = clean(b.address, 300), map = clean(b.map_link, 300);
+  let address = clean(b.address, 300); const map = clean(b.map_link, 300);
   if (map && !MAP_RE.test(map)) return { ok: false, why: 'رابط الموقع مش مفهوم – استخدم زر "حدد موقعي" أو اكتب العنوان' };
-  if (address.length < 8 && !map) return { ok: false, why: 'اكتب العنوان بالتفصيل أو حدد موقعك' };
   const rp = b.receiver_phone ? normPhone(b.receiver_phone) : '', ap = b.alt_phone ? normPhone(b.alt_phone) : '';
   if (b.receiver_phone && !rp) return { ok: false, why: 'رقم موبايل المستلم مش صحيح' };
   if (b.alt_phone && !ap) return { ok: false, why: 'الرقم الإضافي مش صحيح' };
   // (19 Dec 2026) the area: one of the list, or another area the member writes (at least 2 letters)
   const area = clean(b.area, 80);
   if (areas && !areas.includes(area) && area.length < 2) return { ok: false, why: 'اختار المنطقة' };
+  // (20 Dec 2026, 21f) the address is optional – the area is enough; the team confirms the details on the call. Empty → the area stands in.
+  if (!address && !map) { if (area.length < 2) return { ok: false, why: 'اختار المنطقة أو اكتب العنوان' }; address = area; }
   return { ok: true, value: { choice, items, slot_date: String(b.slot_date), slot_window: String(b.slot_window), destination: b.destination, address, map_link: map, area,
     receiver: clean(b.receiver, 80), receiver_phone: rp, alt_phone: ap } };
 }

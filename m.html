@@ -198,11 +198,11 @@ function draw() {
       if (!navigator.geolocation) return toastBox('الموبايل ده مش بيدعم تحديد الموقع – اكتب العنوان.');
       locBtn.disabled = true; locBtn.textContent = 'جاري تحديد موقعك…';
       navigator.geolocation.getCurrentPosition(p => { map.value = 'https://maps.google.com/?q=' + p.coords.latitude.toFixed(6) + ',' + p.coords.longitude.toFixed(6); keep(); locBtn.disabled = false; locBtn.textContent = '✅ اتحدد موقعك'; },
-        () => { locBtn.disabled = false; locBtn.textContent = '📍 حدد موقعي'; toastBox('مقدرناش نحدد موقعك – اكتب العنوان بالتفصيل.'); }, { enableHighAccuracy: true, timeout: 15000 });
+        () => { locBtn.disabled = false; locBtn.textContent = '📍 حدد موقعي'; toastBox('مقدرناش نحدد موقعك – اكتب العنوان لو حابب.'); }, { enableHighAccuracy: true, timeout: 15000 });
     } }, '📍 حدد موقعي');
     kids.push(el('div', { class: 'card' }, step('٣', 'المكان'), pick('chips', PLACES, 'destination'),
       el('label', { for: 'areaSel' }, 'المنطقة'), areaSel, areaOther,
-      el('label', { for: 'addr' }, 'العنوان بالتفصيل'), addr,
+      el('label', { for: 'addr' }, 'العنوان (اختياري)'), addr,
       el('div', { style: 'margin-top:10px' }, locBtn), el('label', { for: 'map' }, 'أو الصق رابط الموقع'), map));
     const rcv = el('input', { id: 'rcv', maxlength: 80, placeholder: 'اختياري', value: F.receiver != null ? F.receiver : a.receiver || '' });
     const rph = el('input', { id: 'rph', class: 'ltr', inputmode: 'tel', maxlength: 20, placeholder: '01xxxxxxxxx', value: F.receiver_phone != null ? F.receiver_phone : a.receiver_phone || '' });
@@ -232,7 +232,6 @@ function check() {
   if (!F.slot_window) return 'اختار المعاد';
   if (!F.destination) return 'اختار مكان التوصيل';
   if (areaValue().length < 2) return F.areaPick === OTHER_AREA ? 'اكتب المنطقة' : 'اختار المنطقة';
-  if (String(F.address || (V.answer || {}).address || '').trim().length < 8 && !String(F.map_link || '').trim()) return 'اكتب العنوان بالتفصيل أو حدد موقعك';
   if (F.receiver_phone && !normPhone(F.receiver_phone)) return 'رقم موبايل المستلم مش صحيح';
   if (F.alt_phone && !normPhone(F.alt_phone)) return 'الرقم الإضافي مش صحيح';
   return '';

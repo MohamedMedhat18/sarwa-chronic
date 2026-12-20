@@ -1997,7 +1997,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!M.checkAnswer({ ...good, items: [9] }, C, DD, W).ok, 'no real item chosen → refused');
   ok(!M.checkAnswer({ ...good, slot_date: '2027-01-08' }, C, DD, W).ok && !M.checkAnswer({ ...good, slot_window: '22:00–23:00' }, C, DD, W).ok, 'a day / time window that is not offered → refused');
   ok(!M.checkAnswer({ ...good, destination: 'moon' }, C, DD, W).ok, 'an unknown place → refused');
-  ok(!M.checkAnswer({ ...good, address: 'short' }, C, DD, W).ok && M.checkAnswer({ ...good, address: '', map_link: 'https://maps.google.com/?q=30.05,31.24' }, C, DD, W).ok, 'an address or a map pin is required');
+  ok(M.checkAnswer({ ...good, address: 'Maadi' }, C, DD, W).ok && M.checkAnswer({ ...good, address: '', map_link: 'https://maps.google.com/?q=30.05,31.24' }, C, DD, W).ok, 'a short address or only a map pin is accepted');
+  ok(M.checkAnswer({ ...good, address: '', area: 'maadi' }, C, DD, W).value.address === 'maadi' && !M.checkAnswer({ ...good, address: '' }, C, DD, W).ok, '21f: no address → the area stands in (the case still needs an address or pin); neither → refused');
+  ok(!/العنوان بالتفصيل/.test(fs.readFileSync(path.join(root, 'm.html'), 'utf8')) && /'العنوان \(اختياري\)'/.test(fs.readFileSync(path.join(root, 'm.html'), 'utf8')), '21f: the member page does not ask for a detailed address');
   for (const bad of ['javascript:alert(1)', 'http://maps.google.com/?q=1,2', 'https://evil.example/maps.google.com', 'https://maps.google.com.evil.io/x'])
     ok(!M.checkAnswer({ ...good, map_link: bad }, C, DD, W).ok, 'only Google Maps links are kept: ' + bad);
   ok(M.checkAnswer({ ...good, map_link: 'https://maps.app.goo.gl/AbC123' }, C, DD, W).ok, 'a shared Google Maps short link is accepted');
