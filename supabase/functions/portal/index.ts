@@ -1915,6 +1915,19 @@ async function waAction(who: any, body: any, isTok: boolean) {
     }
     // (19 Dec 2026) "Add as test number" from a delivery case (Admin): the case's own mobile joins the WhatsApp test numbers
     // (at most 5), so a test offer can be sent without typing the number. The number is never sent to the page; logged.
+    // (21k) 🗑 Delete forever: a removed (test) case and everything of it – admin only, typed DELETE + a reason; the files go too
+    case 'dlv_purge': {
+      if (!isAdmin(who) || who.kind !== 'user') return { error: 'Admin only', status: 403 };
+      const id = Number(body.case_id), why = String(body.reason || '').trim();
+      if (!Number.isInteger(id) || id <= 0) return { error: 'No case chosen', status: 400 };
+      if (body.confirm !== 'DELETE') return { error: 'Type DELETE to confirm', status: 400 };
+      const { data: r, error } = await db.rpc('dlv_case_purge', { p_case: id, p_reason: why, p_actor: who.id });
+      if (error) return { error: error.message, status: 400 };
+      const paths = (((r as any) || {}).paths || []).filter((p: unknown) => typeof p === 'string' && /^dlv-approval\//.test(p as string)) as string[];
+      let files = 0; if (paths.length) { const { data: gone } = await db.storage.from('chronic').remove(paths); files = (gone || []).length; }
+      await log({ direction: 'system', action: 'dlv_purge', ok: true, actor, detail: { case: id, files, history: (r as any).history, whatsapp: (r as any).whatsapp } });
+      return { ok: true, ...(r as any), paths: undefined, files };
+    }
     case 'wa_test_add': {
       if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
       const ids = [...new Set((Array.isArray(body.case_ids) ? body.case_ids : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0))].slice(0, 5) as number[];

@@ -9303,7 +9303,7 @@ function dlvView(r) {
         if (c) { opened = 2; dlvCaseDialog(c); } else SB.from('dlv_case').select('cycle').eq('id', oc).maybeSingle().then(({ data }) => { if (data && data.cycle.slice(0, 7) !== month) { month = data.cycle.slice(0, 7); mIn.value = month; load(); } }); }
     } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the cases: ' + x.message)); }
     // pharmacies waiting for a portal sign-in code (Supervisor / Senior / Admin)
-    const remN = (DLV.removed || []).length, remEl = dlvBoss() && remN ? el('div', { class: 'small muted', style: 'margin:0 0 8px' }, '🗑 ' + remN + ' removed case(s) this month – ', el('a', { href: '#', onclick: e => { e.preventDefault(); dlvRemovedDialog(); } }, 'view / restore')) : null;
+    const remN = (DLV.removed || []).length, remEl = dlvRmOk() && remN ? el('div', { class: 'small muted', style: 'margin:0 0 8px' }, '🗑 ' + remN + ' removed case(s) this month – ', el('a', { href: '#', onclick: e => { e.preventDefault(); dlvRemovedDialog(); } }, 'view / restore')) : null;
     reqBox.replaceChildren(...(remEl ? [remEl] : []));
     if (mgr) dlvpCall({ action: 'team_requests' }).then(r => { const n = (r.rows || []).filter(x => !x.closed).length; reqBox.replaceChildren(...(remEl ? [remEl] : []), ...(n ? [el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 8px' }, n + ' pharmacy password request(s) waiting – ', el('a', { href: '#/admin/dlvportal' }, 'Admin › Pharmacy portal'))] : [])); }, () => reqBox.replaceChildren(...(remEl ? [remEl] : [])));
   }
@@ -10649,11 +10649,13 @@ function dlvIcareBox(c) {
 }
 // ---- 21c: 🗑 Remove / Restore, the case's WhatsApp messages (managers = supervisor, and admins) ----
 const dlvBoss = () => ['admin', 'supervisor'].includes(roleOf());
+// (21k) Remove / Restore / Delete forever: admins only (the user's decision, 20 Dec)
+const dlvRmOk = () => roleOf() === 'admin';
 const dlvMaskChat = (s, n) => { const d = String(s || '').replace(/@.*$/, ''); return /^20\d{10}$/.test(d) ? '0' + d.slice(2, 4) + '•••••' + d.slice(-3) : (n || '—'); };
 const DLV_WA_WHO = { member: 'Member', team: 'Agent', pharmacy: 'Pharmacy', pgroup: 'Pharmacy group', test: 'Test' };
 function dlvRemoveDialog(c, back) {
   const t = el('textarea', { rows: 2, style: 'width:100%', dir: 'auto', placeholder: 'Why is the case removed? (e.g. test case, made twice by mistake)' });
-  openDialog('🗑 Remove case #' + c.id, [el('p', { class: 'small', style: 'margin:0 0 6px' }, 'The case leaves every list and a new case can be made for this member. Nothing is deleted: the history, the messages and the pulls stay, and an admin or supervisor can restore it.'),
+  openDialog('🗑 Remove case #' + c.id, [el('p', { class: 'small', style: 'margin:0 0 6px' }, 'The case leaves every list and a new case can be made for this member. Nothing is deleted yet: the history, the messages and the pulls stay, and an admin can restore it – or, for a test case, delete it forever from “view / restore”.'),
     el('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'WhatsApp messages still queued for it, and an i-CARE pull not yet on the medicines screen, are stopped. A message already sent is not called back.'), t],
     [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn danger', type: 'button', onclick: async e => {
       if (t.value.trim().length < 3) return toast('Write why the case is removed'); e.target.disabled = true;
@@ -10665,12 +10667,24 @@ async function dlvRestore(c) {
   const { error } = await SB.rpc('dlv_case_restore', { p_case: c.id }); if (error) return toast('Not restored: ' + error.message);
   toast('Case #' + c.id + ' restored'); await dlvLoad(c.cycle.slice(0, 7), true).catch(() => { }); dlvRedraw(); dlvRemovedDialog();
 }
+// (21k) a removed test case, erased everywhere: the case, its history, links, pulls, WhatsApp rows and files. One audit line stays.
+function dlvPurgeDialog(c) {
+  const t = el('textarea', { rows: 2, style: 'width:100%', dir: 'auto', placeholder: 'Why? (e.g. test case)' }), k = el('input', { type: 'text', placeholder: 'Type DELETE', autocomplete: 'off', style: 'width:160px' });
+  openDialog('🗑 Delete case #' + c.id + ' forever', [el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'This cannot be undone. '), 'For test cases only. Case #' + c.id + ' (…' + String(c.member).slice(-4) + ') and everything of it are erased: the case, its history, its links, its i-CARE pulls, its WhatsApp messages (queued or sent) and its approval files. A message already delivered to a phone stays on that phone.'),
+    el('p', { class: 'small muted', style: 'margin:8px 0 6px' }, 'Only one audit line stays: who deleted case #' + c.id + ', when and why.'), t, el('label', { class: 'row small', style: 'gap:8px;margin-top:8px' }, 'Confirm:', k)],
+    [el('button', { class: 'btn', type: 'button', onclick: dlvRemovedDialog }, 'Back'), el('button', { class: 'btn danger', type: 'button', onclick: async e => {
+      if (t.value.trim().length < 3) return toast('Write why the case is deleted'); if (k.value.trim() !== 'DELETE') return toast('Type DELETE to confirm'); e.target.disabled = true;
+      try { const r = await portalCall({ action: 'dlv_purge', case_id: c.id, reason: t.value.trim(), confirm: 'DELETE' });
+        toast('Case #' + c.id + ' deleted forever – ' + r.history + ' history line(s), ' + r.whatsapp + ' WhatsApp row(s), ' + r.files + ' file(s)', 9000);
+        await dlvLoad(c.cycle.slice(0, 7), true).catch(() => { }); dlvRedraw(); dlvRemovedDialog(); }
+      catch (x) { e.target.disabled = false; toast('Not deleted: ' + x.message); } } }, '🗑 Delete forever')]);
+}
 function dlvRemovedDialog() {
   const R = DLV.removed || [];
   openDialog('Removed cases · ' + (DLV.month ? dmyMonth(DLV.month) : ''), [R.length ? el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, ['#', 'Member', 'Was', 'Removed', 'By', 'Why', ''].map(h => el('th', {}, h)))),
     el('tbody', {}, R.map(c => el('tr', {}, el('td', {}, String(c.id)), el('td', { dir: 'auto' }, (c.member_name || '') + ' · …' + String(c.member).slice(-4)), el('td', {}, (DLV_ST[c.removed_stage] || [c.removed_stage || '—'])[0]),
       el('td', {}, fmtDate(c.removed_at)), el('td', {}, c.removed_by || '—'), el('td', { dir: 'auto' }, c.removed_reason || ''),
-      el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvRestore(c) }, '↩ Restore')))))) : el('p', { class: 'muted' }, 'No removed cases this month.')],
+      el('td', { style: 'white-space:nowrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvRestore(c) }, '↩ Restore'), ' ', el('button', { class: 'btn sm danger', type: 'button', onclick: () => dlvPurgeDialog(c) }, '🗑 Delete forever')))))) : el('p', { class: 'muted' }, 'No removed cases this month.')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(820px, calc(100vw - 24px))');
 }
 // every WhatsApp of the case (member, agent, pharmacy): when, to whom (masked), what, and whether it went
@@ -10736,7 +10750,7 @@ function dlvCaseDialog(c) {
       e.to_stage ? (e.from_stage ? (DLV_ST[e.from_stage] || [e.from_stage])[0] + ' → ' : 'created: ') + (DLV_ST[e.to_stage] || [e.to_stage])[0] : '',
       !e.to_stage && e.changes ? Object.keys(e.changes).map(k => ({ icare_pull: 'i-CARE pull', removed: '🗑 removed', restored: '↩ restored', stopped: 'stopped' }[k] || k)).join(' · ') : '',
       e.changes && (e.from_stage || !e.to_stage) ? el('div', { class: 'muted', dir: 'auto' }, Object.entries(e.changes).filter(([k, v]) => k !== 'stage' && !(Array.isArray(v) && v.every(x => x == null || x === ''))).map(([k, v]) => change(k, v)).join(' · ')) : null)) : el('p', { class: 'small muted' }, 'No history yet.'))
-  ], [dlvBoss() ? el('button', { class: 'btn danger', type: 'button', title: 'Managers and admins: take the case out of every list (kept, can be restored)', onclick: () => dlvRemoveDialog(c, reopen) }, '🗑 Remove case') : null,
+  ], [dlvRmOk() ? el('button', { class: 'btn danger', type: 'button', title: 'Admins: take the case out of every list (kept, can be restored; a test case can then be deleted forever)', onclick: () => dlvRemoveDialog(c, reopen) }, '🗑 Remove case') : null,
     el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(720px, calc(100vw - 24px))');
 }
 function dlvReasonDialog(c, back) {
@@ -12913,7 +12927,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21j';
+const APP_VERSION = '2026-12-21k';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

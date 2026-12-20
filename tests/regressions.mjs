@@ -2737,7 +2737,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const C = { id: 7, member_name: 'TEST Member', items: [{ medicine: 'A' }], slot_date: '2026-12-26', slot_window: '09:00–13:00' }, A = 'متابعة طلبك: Saad Taha – واتساب 01000000000';
   ok(V.dispensedText(C, 'P', true, A).includes(A) && !V.dispensedText(C, 'P', true, A).includes('01011990539') && V.deliveredText(C, 'P', A).includes(A) && V.deliveredText(C, 'P').includes('01011990539'), '21c: dispensed / delivered carry the agent’s line (the team line without one)');
   ok(/rpc\('dlv_contact_line_for', \{ p_case: c\.id \}\)/.test(pv) && /dispensedText\(c, p\.name, !!p\.delivers, contact\)/.test(pv), '21c (pharmacy): the agent’s line is read for every member message');
-  ok(/const APP_VERSION = '2026-12-21[c-z]'/.test(app) && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /dlvBoss\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
+  ok(/const APP_VERSION = '2026-12-21[c-z]'/.test(app) && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /(dlvBoss|dlvRmOk)\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
   ok(/DLV\.cases = out\.filter\(c => !c\.removed_at\); DLV\.removed = out\.filter\(c => c\.removed_at\)/.test(app) && /is\('removed_at', null\)\.in\('member', part\)/.test(app), '21c (app): removed cases leave every list and never block a new case');
   ok(/dlvBoss\(\) \? dlvMsgBox\(c\) : null/.test(app) && /\.like\('ref', 'dlv:' \+ c\.id \+ ':%'\)/.test(app) && /dlvMaskChat/.test(app) && /i-CARE pull not asked: /.test(app), '21c (app): the case’s WhatsApp messages (masked) for managers; the send says whether the pull was asked');
 }
@@ -2834,6 +2834,15 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(L.dlvNextSend(cfg, at('2026-12-24T19:00:00Z')).day === '2026-12-26' && L.dlvNextSend(cfg, at('2026-12-25T09:00:00Z')).day === '2026-12-26', '21j: Thursday night and Friday – it goes on Saturday');
   ok(/if \(\/already waiting\/i\.test\(why \|\| ''\)\)/.test(app) && /'Offer already queued'/.test(app) && /toast\(dlvQueuedToast\(\), 9000\)/.test(app), '21j: "already queued" explains when it goes; the toast says when');
   ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && /const APP_VERSION = '2026-12-21[j-z]'/.test(app), '21j: style fixes and version');
+}
+
+{ // 21k (20 Dec 2026): Remove / Restore admin only; 🗑 Delete forever for a removed test case (everything of it, one audit line)
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231100000_dlv_case_purge.sql'), 'utf8'), srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/role = 'admin'\)\s*\$\$;/.test(mig) && /if not public\.dlv_is_admin\(\) then raise exception 'Only an admin removes a case'/.test(mig) && /if not public\.dlv_is_admin\(\) then raise exception 'Only an admin restores a case'/.test(mig), '21k: Remove and Restore are admin only');
+  ok(/if c\.removed_at is null then raise exception 'Remove the case first/.test(mig) && /where id = p_actor and active and role = 'admin'/.test(mig) && /grant execute on function public\.dlv_case_purge\(bigint, text, uuid\) to service_role;/.test(mig) && /from public, anon, authenticated;\ngrant execute on function public\.dlv_case_purge/.test(mig), '21k: delete forever only a removed case, only an admin, only through the portal function');
+  ok(['delete from wa_outbox where ref like', 'delete from icare_pull where case_id', 'delete from dlv_link where case_id', 'delete from dlv_event where case_id', 'delete from dlv_case where id = c.id', "'delivery case deleted forever'"].every(x => mig.includes(x)), '21k: the case, its WhatsApp rows, pulls, links and history go; one audit line stays');
+  ok(/case 'dlv_purge': \{\n\s*if \(!isAdmin\(who\) \|\| who\.kind !== 'user'\)/.test(srv) && /body\.confirm !== 'DELETE'/.test(srv) && /storage\.from\('chronic'\)\.remove\(paths\)/.test(srv), '21k: the portal checks admin + DELETE and removes the files');
+  ok(/const dlvRmOk = \(\) => roleOf\(\) === 'admin';/.test(app) && /remEl = dlvRmOk\(\) && remN/.test(app) && /function dlvPurgeDialog\(c\)/.test(app) && /k\.value\.trim\(\) !== 'DELETE'/.test(app) && /const APP_VERSION = '2026-12-21[k-z]'/.test(app), '21k (app): admins see Remove, Restore and Delete forever (typed DELETE)');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
