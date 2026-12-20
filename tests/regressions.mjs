@@ -2824,4 +2824,16 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/\/\^للاستفسار: واتساب فريق الأدوية المزمنة 01\[0125\]/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: the offer uses the agent number line');
 }
 
+{ // 21j (20 Dec 2026): a queued offer says when it goes out (offer hours 10–20 Cairo, no Friday); "already queued" is not an error
+  const L = load(app, ['dlvNextSend']); const cfg = { sendFrom: 10, sendTo: 20, noFriday: true };
+  const at = iso => new Date(iso);   // UTC; Cairo = UTC+2 in December
+  ok(L.dlvNextSend(cfg, at('2026-12-20T12:00:00Z')).now === true, '21j: 14:00 Sunday – the offer goes within minutes');
+  const late = L.dlvNextSend(cfg, at('2026-12-20T19:35:00Z'));
+  ok(!late.now && late.day === '2026-12-21' && /10:00 tomorrow \(Mon 21\/12\)/.test(late.text), '21j: 21:35 Sunday – it goes at 10:00 tomorrow (Mon 21/12)');
+  ok(L.dlvNextSend(cfg, at('2026-12-21T05:00:00Z')).text.includes('10:00 today'), '21j: 07:00 – it goes at 10:00 today');
+  ok(L.dlvNextSend(cfg, at('2026-12-24T19:00:00Z')).day === '2026-12-26' && L.dlvNextSend(cfg, at('2026-12-25T09:00:00Z')).day === '2026-12-26', '21j: Thursday night and Friday – it goes on Saturday');
+  ok(/if \(\/already waiting\/i\.test\(why \|\| ''\)\)/.test(app) && /'Offer already queued'/.test(app) && /toast\(dlvQueuedToast\(\), 9000\)/.test(app), '21j: "already queued" explains when it goes; the toast says when');
+  ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && /const APP_VERSION = '2026-12-21[j-z]'/.test(app), '21j: style fixes and version');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
