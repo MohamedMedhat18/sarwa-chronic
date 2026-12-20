@@ -9288,7 +9288,40 @@ const CHR_SEL = {
   ended: [['', 'Active contracts'], ['show', 'Ended contracts too']] };
 const CHR_OPTOUT_REASONS = { member_asked: 'The member asked not to be contacted', wrong_number: 'Wrong number', deceased: 'Deceased', complaint: 'Complaint', other: 'Other' };
 const CHR_CHANNELS = { call: 'Call', whatsapp: 'WhatsApp', page: 'Member page', email: 'Email', ticket: 'Ticket', other: 'Other' };
-const CHR_MOB_SRC = { icare: 'i-CARE', psp: 'PSP register', file: 'GlobeMed file' };
+const CHR_MOB_SRC = { icare: 'i-CARE', psp: 'PSP register', file: 'GlobeMed file', manual: 'Corrected by the team' };
+// (21e, 20 Dec 2026) the areas offered when the team corrects a member's area (plus every area seen in i-CARE or typed before)
+const CHR_AREAS = ['Maadi', 'Mokattam', 'New Cairo', 'Fifth Settlement', 'Nasr City', 'Heliopolis', 'Masr El Gedida', 'El Rehab', 'Madinaty', 'El Shorouk', 'Obour',
+  'Ain Shams', 'Shubra', 'Downtown', 'Zamalek', 'Garden City', 'Abbassia', 'Sayeda Zeinab', 'Helwan', 'Mohandessin', 'Dokki', 'Agouza', 'Giza', 'Haram', 'Faisal',
+  'Sheikh Zayed', '6th of October', 'Hadayek El Ahram', 'Imbaba', 'Kalioub', 'Banha', 'Alexandria'];
+/* (21e) ✏️ correct a member's area or mobile in the member window – the whole team, every change logged (who, when, old → new, reason).
+   The area wins over the one read from i-CARE; the mobile wins over i-CARE / PSP / the GlobeMed file and also goes to the member's open delivery case. */
+function chrFixArea(box, m, cur, back) {
+  const id = 'chrAreaList' + m.member, inp = el('input', { list: id, value: cur || '', placeholder: 'e.g. Maadi', maxlength: 60, style: 'width:100%' });
+  const why = el('input', { placeholder: 'Why (optional) – e.g. the member said so on the call', maxlength: 300, style: 'width:100%' });
+  const dl = el('datalist', { id }, CHR_AREAS.map(a => el('option', { value: a })));
+  chrRpc('chronic_areas', {}).then(a => { const have = new Set(CHR_AREAS.map(x => x.toLowerCase())); for (const [x] of a || []) if (x && !have.has(String(x).toLowerCase())) { have.add(String(x).toLowerCase()); dl.append(el('option', { value: x })); } }).catch(() => {});
+  const save = async (e, clear) => { const v = clear ? '' : inp.value.trim(); if (!clear && v.length < 2) return toast('Pick or type the area');
+    e.target.disabled = true; try { const r = await chrRpc('member_fix_area', { p_member: m.member, p_area: v, p_reason: why.value.trim() }); toast(clear ? 'Back to the area from i-CARE' : 'Area saved: ' + (r && r.area || v)); back(); } catch (x) { e.target.disabled = false; toast(x.message); } };
+  box.replaceChildren(el('h4', {}, 'Where – correct the area'), el('div', { class: 'small muted' }, 'Pick from the list or type a new area (it joins the list for everyone).'), inp, dl, why,
+    el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: e => save(e) }, 'Save'),
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: back }, 'Cancel'),
+      m.area_fixed ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove the correction and use the area from i-CARE again', onclick: e => save(e, true) }, '↩ Back to i-CARE') : null));
+  inp.focus();
+}
+function chrFixMobile(box, m, back) {
+  const inp = el('input', { inputmode: 'tel', placeholder: '01xxxxxxxxx', maxlength: 16, style: 'width:100%' });
+  const why = el('input', { placeholder: 'Why (required) – e.g. the member gave a new number on the call', maxlength: 300, style: 'width:100%' });
+  const save = async (e, clear) => { const v = clear ? '' : phoneLocal(inp.value.trim());
+    if (!clear && !/^01[0125]\d{8}$/.test(v)) return toast('Not a valid Egyptian mobile (01xxxxxxxxx)');
+    if (why.value.trim().length < 3) return toast('Write why the number changes');
+    e.target.disabled = true; try { const r = await chrRpc('member_fix_mobile', { p_member: m.member, p_mobile: v, p_reason: why.value.trim() });
+      toast((clear ? 'Back to the i-CARE / file number' : 'Mobile saved: ' + (r && r.mobile || '')) + (r && r.cases ? ' · also on ' + r.cases + ' open delivery case(s)' : '')); back(); } catch (x) { e.target.disabled = false; toast(x.message); } };
+  box.replaceChildren(el('h4', {}, 'Contact – correct the mobile'), el('div', { class: 'small muted' }, 'The new number is used everywhere (📞 Show, new delivery cases, WhatsApp) and also goes to the member’s open delivery case. A message already sent is not sent again.'), inp, why,
+    el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: e => save(e) }, 'Save'),
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: back }, 'Cancel'),
+      m.mobile_src === 'manual' ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove the correction and use the i-CARE / PSP / file number again', onclick: e => save(e, true) }, '↩ Back to i-CARE / file') : null));
+  inp.focus();
+}
 // the tree from chronic_tree rows [carrier, carrier name, holder, contract, members, with mobile, ready, in cycle, opted out] (pure; tested)
 function chrTree(rows, showEnded) {
   const C = new Map(); const add = (x, n, mob, rdy, inc, oo) => { x.n += n; x.mob += mob; x.rdy += rdy; x.inc += inc; x.oo += oo; };
@@ -9403,8 +9436,10 @@ async function chrOptoutList(box, refresh) {
 function chrMemberCard(r, month, refresh) {
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading the member…'));
   openDialog('👤 ' + (r.name || r.member), body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(980px, calc(100vw - 24px))');
-  chrRpc('chronic_member_card', { p_member: r.member }).then(d => {
+  const load = () => chrRpc('chronic_member_card', { p_member: r.member }).then(d => {
     const m = d && d.m; if (!m) return body.replaceChildren(el('p', {}, 'This member is not in the newest GlobeMed file.'));
+    m.area_fixed = !!d.area_fix; const fixes = d.fixes || [];
+    const pen = (title, fn) => el('button', { class: 'btn ghost sm', type: 'button', title, style: 'float:right;padding:0 6px', onclick: fn }, '✏️ Edit');
     const kv = (...p) => el('div', { class: 'mc-kv' }, p.filter(x => x && x[1] != null && x[1] !== '').map(([k, v]) => [el('span', {}, k), el('span', { dir: 'auto' }, v)]));
     const amt = chrAmount({ net: m.net, cost: m.monthly_cost }), meds = d.meds || [], L = chrMeds({ meds }), days = chrDays({ meds: meds.filter(x => String(x.d || '') >= m.export_month + '-01') });
     const pharm = (() => { const P = (d.icare && d.icare.d && Array.isArray(d.icare.d.meds)) ? d.icare.d.meds : []; return P.filter(x => x.prov).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0]; })();
@@ -9418,13 +9453,14 @@ function chrMemberCard(r, month, refresh) {
     const grid = el('div', { class: 'mc-grid' },
       el('div', { class: 'mc-box' }, el('h4', {}, 'Contract'), kv(['Carrier', m.risk_carrier_name], ['Holder', m.policy_holder], ['Contract', m.contract],
         ['Period', sp ? dmy(sp.start) + ' – ' + dmy(sp.end) + ' (day ' + r.day + ')' : ''], ['Contract ends', m.contract_expiry ? dmy(m.contract_expiry) : ''], ['Cover ends', m.cov_end_max ? dmy(m.cov_end_max) : ''])),
-      el('div', { class: 'mc-box' }, el('h4', {}, 'Contact'), m.has_mobile ? el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'pspx-mono', style: 'font-size:15px' }, m.mobile),
+      el('div', { class: 'mc-box' }, pen('Correct the mobile (logged)', e => chrFixMobile(e.target.closest('.mc-box'), m, load)), el('h4', {}, 'Contact'), m.has_mobile ? el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'pspx-mono', style: 'font-size:15px' }, m.mobile),
           el('button', { class: 'btn sm', type: 'button', onclick: () => chrMobileDialog({ ...r, mobile_src: m.mobile_src }) }, '📞 Show (logged)')) : el('div', { class: 'pspx-flag warn', style: 'margin:0' }, 'No mobile'),
         kv(['From', CHR_MOB_SRC[m.mobile_src] || (m.has_mobile ? 'records' : '')], ['i-CARE read', m.icare_read_at ? fmtDate(m.icare_read_at) : 'not yet'])),
       el('div', { class: 'mc-box' }, el('h4', {}, 'Per month'), amt ? el('div', { class: 'mc-big' }, fmtEgp(Math.round(amt.v)) + ' EGP') : el('div', { class: 'muted' }, '—'),
         el('div', { class: 'small muted' }, amt ? (amt.kind === 'net' ? 'GlobeMed net (Total Price − Copayment)' : 'Price of the medicines still covered – GlobeMed’s net comes with the night sync') : ''),
         kv(['Medicine price', m.monthly_cost != null ? fmtEgp(Math.round(m.monthly_cost)) + ' EGP' : ''], ['Lines', m.ready + ' ready · ' + m.partial + ' partial · ' + m.dispensed + ' dispensed'])),
-      el('div', { class: 'mc-box' }, el('h4', {}, 'Where'), m.area ? el('div', { class: 'mc-big', dir: 'auto' }, '📍 ' + m.area) : el('div', { class: 'small muted' }, 'Area not known yet (comes from the i-CARE Snapshot)'),
+      el('div', { class: 'mc-box' }, pen('Correct the area (logged)', e => chrFixArea(e.target.closest('.mc-box'), m, m.area, load)), el('h4', {}, 'Where'), m.area ? el('div', { class: 'mc-big', dir: 'auto' }, '📍 ' + m.area) : el('div', { class: 'small muted' }, 'Area not known yet (comes from the i-CARE Snapshot) – ✏️ Edit to set it'),
+        d.area_fix ? el('div', { class: 'small muted' }, 'set by ' + (d.area_fix.by || 'the team') + ' · ' + fmtDate(d.area_fix.at)) : null,
         kv(['Pharmacy', pharm ? pharm.prov + (pharm.date ? ' · ' + dmy(String(pharm.date).slice(0, 10)) : '') : ''], ['GlobeMed provider', m.provider], ['Dispenses on day', days.join(', ')])));
     const medT = pspT(['Medicine', 'State', ['Qty', 'num'], 'Last dispensed', 'Covered until', ['EGP / month', 'num']], L.map((i, k) => { const x = meds[k], st = DLV_ITEM[i.state] || ['', i.state, ''];
       return el('tr', {}, el('td', { dir: 'auto' }, i.medicine), el('td', {}, el('span', { class: 'pspx-flag ' + st[2], style: 'margin:0' }, st[0] + ' ' + st[1])), el('td', { class: 'num' }, i.qty != null ? i.qty + ' ' + i.qty_type : ''),
@@ -9435,8 +9471,12 @@ function chrMemberCard(r, month, refresh) {
     body.replaceChildren(head, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines (GlobeMed, last three months)'), medT,
       el('h4', { style: 'margin:12px 0 0' }, '🩺 i-CARE'), dlvIcareBox({ member: m.member }),
       el('h4', { style: 'margin:12px 0 6px' }, '🚚 Delivery cases'), caseL,
+      fixes.length ? el('details', { style: 'margin-top:12px' }, el('summary', { class: 'small' }, '✏️ Changes by the team (' + fixes.length + ')'),
+        pspT(['When', 'Who', 'What', 'Old', 'New', 'Why'], fixes.map(x => el('tr', {}, el('td', { class: 'small' }, fmtDate(x.at)), el('td', {}, x.by || ''), el('td', {}, x.field === 'mobile' ? 'Mobile' + (x.cases ? ' (+' + x.cases + ' case)' : '') : 'Area'),
+          el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.old || '—'), el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.new || '—'), el('td', { dir: 'auto' }, x.why || ''))), '')) : null,
       !d.optout ? el('div', { style: 'margin-top:12px' }, el('button', { class: 'btn ghost sm', type: 'button', onclick: () => chrOptoutDialog(r, refresh) }, '🚫 The member asked not to be contacted')) : null);
   }).catch(x => body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the member: ' + x.message)));
+  load();
 }
 
 // the tab: built once per page, keeps its state while the page redraws
@@ -9892,13 +9932,14 @@ async function dlvCycleLoad(C, by, values) {
     for (const r of Q.data || []) { const m = M.get(r.member); if (m) { if (r.status === 'notfound') m.notFound = true; else m.waiting = true; } }
     for (const r of K.data) { const m = M.get(r.member); if (m) m.hasCase = true; }
     for (const r of P.data || []) { const m = M.get(r.member); if (m && !m.mobile && /^01[0125]\d{8}$/.test(phoneLocal(r.mobile))) { m.mobile = phoneLocal(r.mobile); m.mobileSrc = 'PSP register'; } }
+    for (const r of F.data || []) { const m = M.get(r.member); if (m && r.src === 'manual' && /^01[0125]\d{8}$/.test(phoneLocal(r.mobile))) { m.mobile = phoneLocal(r.mobile); m.mobileSrc = 'Corrected by the team'; m.mobileFixed = true; } }   // (21e) the team's correction first
     for (const r of F.data || []) { const m = M.get(r.member); if (m && !m.mobile && /^01[0125]\d{8}$/.test(phoneLocal(r.mobile))) { m.mobile = phoneLocal(r.mobile); m.mobileSrc = 'GlobeMed file'; } }
     for (const r of O.data || []) { const m = M.get(r.member); if (m) m.optout = true; }
   }
   const contracts = new Set();
   for (const m of M.values()) {
     const l0 = m.lines[0] || {}; m.name = l0.member_name || ''; m.holder = l0.policy_holder || ''; m.contract = l0.contract || ''; if (m.contract) contracts.add(m.contract);
-    const im = m.icare && m.icare.d && m.icare.d.admin && phoneLocal(m.icare.d.admin.mobile); if (im && /^01[0125]\d{8}$/.test(im)) { m.mobile = im; m.mobileSrc = 'i-CARE'; }   // i-CARE first
+    const im = m.icare && m.icare.d && m.icare.d.admin && phoneLocal(m.icare.d.admin.mobile); if (im && !m.mobileFixed && /^01[0125]\d{8}$/.test(im)) { m.mobile = im; m.mobileSrc = 'i-CARE'; }   // i-CARE first (after the team's correction)
     if (m.icare && m.icare.d && m.icare.d.admin && m.icare.d.admin.name) m.name = m.icare.d.admin.name;
   }
   const CI = new Map(), HD = new Map(), holders = [...new Set([...M.values()].map(m => m.holder).filter(Boolean))];
@@ -12775,7 +12816,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21d';
+const APP_VERSION = '2026-12-21e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

@@ -1309,6 +1309,11 @@ export function globemedFresh(f: any, now: number) {
   if (f.at && now - Date.parse(f.at) > 36 * 3600000) p.push('<b>no upload for more than 36 h</b>');
   return p.join(' · ');
 }
+// (21e) the team's corrections of members' areas and mobiles in the last 24 h
+export function memberFixLine(rows: { field: string, cases?: number }[]) {
+  const a = rows.filter(r => r.field === 'area').length, m = rows.filter(r => r.field === 'mobile').length, c = rows.reduce((s, r) => s + (r.field === 'mobile' ? +(r.cases || 0) : 0), 0);
+  return `Member corrections in 24 h: ${a} area, ${m} mobile${c ? ` (${c} open delivery case(s) got the new number)` : ''}`;
+}
 async function chronicHealth(now: number) {
   const { data: st, error } = await db.from('chronic_member_state').select('last_at,last,file').eq('id', 1).maybeSingle();
   if (error) throw new Error(error.message);
@@ -1320,6 +1325,7 @@ async function chronicHealth(now: number) {
     + `${x.noCarrier ? ` · ${x.noCarrier} without a Risk Carrier` : ''} · rebuilt ${x.at ? cairo(new Date(x.at)) : 'never'}${x.old ? ' (<b>more than a day ago</b>)' : ''}`
     + ` · asked not to be contacted: ${x.optouts} · full numbers opened in 24 h: ${x.one} one by one, ${x.bulk} in cycle checks</p>`
     + `<p>GlobeMed data: ${gf}</p>`
+    + await (async () => { const { data: fx } = await db.from('member_fix_log').select('field,cases').gte('at', new Date(now - DAY).toISOString()).limit(5000); return `<p>${memberFixLine((fx || []) as any[])}</p>`; })().catch(() => '')
     + await (async () => { const { data: cr } = await db.rpc('dlv_carriers'); const L = Array.isArray(cr) ? cr as string[] : []; return `<p>Delivery carriers (Admin › Pharmacy portal): ${L.length ? L.join(', ') : 'every carrier'}</p>`; })().catch(() => '');
 }
 async function appSpeedHealth(now: number) {
