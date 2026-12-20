@@ -1165,7 +1165,10 @@ function dlvOfferText(c: any, link: string, free: boolean) {
     `علاجك الشهري ${dlvPeriodAr(c)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
     `علشان نريّحك من مشوار الصيدلية: نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في اليوم والمعاد اللي يناسبك 🚚`,
     ...soon.slice(0, 3).map((i: any) => `⚠️ موافقة ${String(i.medicine).slice(0, 60)} بتنتهي يوم ${dlvDmy(i.cov_end)} – هنساعدك تجدّدها علشان علاجك مايقفش.`),
-    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '', 'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: والقرار في الآخر قرارك.', '', `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`].join('\n');
+    'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '',
+    // (20 Dec 2026) the closing: delivery as the easier way, signed by the team (the user's choice)
+    'ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي – من غير مشوار ولا انتظار في الصيدلية: إحنا بنتابع كل حاجة لحد ما يوصلك في معاده كل شهر.', '',
+    `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`, '', 'صحتك ورعايتك تهمّنا 💙', `فريق رعاية الأمراض المزمنة – ${CO_AR_SRV}`].join('\n');
 }
 const dlvEsc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[ch]);
 // the branded PDF (pure; tested): A4, Arabic, the logo, this month's items – made into a PDF by the Chronic PC's Chrome

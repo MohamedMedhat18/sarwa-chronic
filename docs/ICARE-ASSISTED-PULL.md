@@ -2,6 +2,29 @@
 
 Status: **design only, not built.** Nothing here presses anything in i-CARE until it is approved in writing.
 
+## v2 (20 Dec 2026): the cycle by member type
+
+The type is read from the member's lines in the newest GlobeMed file. The case shows it as a badge, and the offer, the order of work and the pull follow it.
+
+| Type | How we know it | What happens after the member agrees |
+|---|---|---|
+| **1 – Posted, not dispensed** | Every line of this period is “Ready to be dispensed” | The case becomes **🔴 Top urgent** (first in every list). The approval is pulled at once on the chosen pharmacy. The member, the pharmacy (portal + group) and the agent are told “the approval is on pharmacy X, your order is being prepared”. The case moves to *At the pharmacy*. |
+| **2 – Partly dispensed** | Some lines dispensed, some still ready (for example 8 of 10) | Only the remaining items go to the pharmacy. The member still gets the full list (all 10) with each end date, as today. Then the same pull as type 1. |
+| **3 – Already dispensed this period** (about 90%) | All lines dispensed; the member dispenses on the same day each month (day 1, day 2…) | The offer is for the **next** period. After *agreed*, the pharmacy gets the order form in advance (“items 1, 2, 3, due on day 2”). At **00:00 on the due day** the approval is pulled on that pharmacy and sent to it. The member, the pharmacy and the agent are told. |
+
+**Pull safety, for every type**
+- Before any pull, the PC reads the member's Snapshot. If an approval already exists in this period (by anyone, on any pharmacy), it pulls nothing and tells the agent. This prevents a second approval.
+- Only the items and quantities of the case. A missing item is 0.
+- Pulled once per case and period. A retry never makes a second approval.
+- The EOB PDF and the approval number go on the case. The member's message names the pharmacy.
+- Kill switch, a daily cap (for example 150 pulls), and a daily report line: pulled · skipped (already approved) · failed.
+
+**How the pull is pressed (your decision)**
+- **Assisted (decided 13 Dec):** the PC fills everything and stops before ✓. An agent presses ✓ in Sarwa Chronic. For type 3, the midnight pull is prepared at 00:00 and waits for the first agent in the morning.
+- **Automatic (what you asked for on 20 Dec):** the PC presses ✓ by itself. This needs your written OK, after a supervised pilot: the first 20 pulls are assisted and checked against the EOB, then automatic switches on. The kill switch and daily cap stay.
+
+**Agents' WhatsApp** (live since 20a; numbers entered 20 Dec for Mohamed Magdy and Saad Taha): assigned, member answered, sent to and received by the pharmacy, item missing, ready, dispensed + approval, delivered, delivery failed, rated. Next to add: 🔴 Top urgent, approval pulled, and *overdue* (a case stuck past its step's time).
+
 ## What the team does by hand today (from the 19 Dec screenshots)
 
 | Step | i-CARE screen | What is entered / pressed |

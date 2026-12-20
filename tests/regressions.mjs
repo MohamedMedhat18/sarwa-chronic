@@ -2023,7 +2023,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   let t = O.dlvOfferText({ ...CASE, items: [...CASE.items, { medicine: 'TESTMED B' }] }, link, false);
   ok(t.includes('أهلاً وسهلاً TEST') && !t.includes('MEMBER ONE') && !t.includes('99990012345'), 'the message uses the first name only, never the card');
   ok(t.includes(O.CO_AR_SRV) && O.CO_AR_SRV === 'ثروة لايف للتأمين' && !t.includes('ساروا'), 'signed ثروة لايف للتأمين');
-  ok(t.includes(link) && t.includes('ده نفس علاجك الشهري المعتاد، وبيتصرف مرة واحدة بس في الفترة دي: والقرار في الآخر قرارك.') && !/تصرفه بنفسك/.test(t), 'the link, and the member is told the choice is theirs (the short sentence, 19 Dec)');
+  ok(t.includes(link) && t.includes('من غير مشوار ولا انتظار في الصيدلية') && t.endsWith('صحتك ورعايتك تهمّنا 💙\nفريق رعاية الأمراض المزمنة – ثروة لايف للتأمين') && !/تصرفه بنفسك|القرار في الآخر/.test(t), 'the closing: delivery as the easier way, signed by the Chronic Care team (20 Dec)');
   ok(!t.includes('مجاناً') && O.dlvOfferText(CASE, link, true).includes('مجاناً'), '“free” only when Admin says delivery is free');
   ok(/بتنتهي يوم 20\/01\/2027/.test(t) && /صنفين/.test(t), 'an approval ending soon is mentioned; the item count is in words');
   ok(t.length < 1024, 'the text fits under the card (WhatsApp caption limit)');
