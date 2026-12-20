@@ -59,3 +59,21 @@ No OTP is needed for this chronic flow.
 1. If you stop at the medicines screen (✗ or close), does i-CARE keep anything from Next / Submit that must be deleted (Delete Transaction)?
 2. Reason Type and Reasons: which values do you pick for chronic delivery? The screenshot showed “Prior Approval Reason / IN Patient – Prior Approval”.
 3. When a member has two posted prescriptions (two diagnoses), should one agent press approve both together, or one at a time?
+
+## v3 – the real screens (walked through live on 20 Dec 2026, test card, release 21b)
+
+Seen live in i-CARE with the team, on the team's test card and the test pharmacy "sss pharmacy":
+
+1. **Enter Claim** – Reason Type / Reasons are already *Prior Approval Reason* / *IN Patient- Prior Approval*.
+2. **Provider Search** (🔍) – a window with Provider Name, **Provider Code**, Provider Type (Pharmacy). Searching by the code
+   with one match picks the pharmacy by itself. A list shows ended pharmacies with "Enddate"; only the active one is used.
+3. **Next** → the member area and an in-page box: "Chronic prescription is already prepared for this month; your patient
+   needs to dispense it now!" (Yes / No). No box = nothing posted for this card → the pull stops.
+4. **Yes** → *Posted Prescription* (doctor, diagnosis, date, Invoice Number may stay empty) → **Submit**.
+5. **Medicines**: Medicine · Signa · Prescribed Qty "3 (Strip)" · Total Claimed (the amount in EGP) · **Dispensed Qty**.
+   i-CARE's rules: whole numbers, 0 … prescribed, at least one above 0. **✗** only goes back – nothing is saved.
+6. **✓** → "Posted Prescription" + Ok = saved; i-CARE opens the EOB from its reports server in a new window.
+7. **The Snapshot** then lists the approval: pharmacy, item, qty approved, date and time, **SSNBR**, and **Print** (the EOB).
+   The PC takes the SSNBR from here, and the EOB by Print when the window fails.
+8. i-CARE signs out after about 30 minutes without activity. A ✓ on a signed-out page shows the sign-in page and saves
+   nothing – the PC reports "NOT saved" and the Snapshot check stops any second approval.

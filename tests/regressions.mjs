@@ -2427,7 +2427,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), cairoToday\(\), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-21a'/.test(app), 'app version 2026-12-21a');
+  ok(/const APP_VERSION = '2026-12-21b'/.test(app), 'app version 2026-12-21b');
   ok(/el\('header', \{ class: 'dlh' \}/.test(app) && /'aria-label': 'Previous month'/.test(app) && /class: 'pspx-tabs dlh-tabs', role: 'tablist'/.test(app), '20e: the Chronic delivery header and underlined tabs');
   ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
@@ -2705,5 +2705,15 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(t.startsWith('أهلاً Ahmed 🌿') && t.includes('على Wasfy Pharmacy ✅') && t.endsWith('فريق رعاية الأمراض المزمنة – ثروة لايف للتأمين'), '21a: the member is told the approval is on the pharmacy, signed by the Chronic Care team');
   ok(/dlvIcareBox\(c\), dlvPullBox\(c, reopen\),/.test(app) && /SB\.rpc\('icare_pull_decide', \{ p_id: r\.id, p_ok: true, p_fp: r\.fp, p_qty: q \}\)/.test(app) && /\.\.\.dlvAgentAdmin\(save\), \.\.\.dlvPullAdmin\(save\)\]/.test(app), '21a (app): the pull box on the case (agent’s ✓ with the fingerprint) and the Admin switch');
   ok(/dlvTypeTags\(c\)\)\)\),/.test(app) && /out\.sort\(\(a, b\) => \(b\.urgent === true\) - \(a\.urgent === true\)\)/.test(app) && /icare_code: ic \|\| null/.test(app), '21a (app): type + Top urgent tags, urgent first, the pharmacy’s i-CARE code');
+}
+{ // 21b (20 Dec 2026): the pull rebuilt on the REAL i-CARE screens (walked through live with the team on the test card)
+  const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8');
+  ok(/#ProviderSearch_body input\[name=txtnpcod\]/.test(pull) && /end\\s\*date/.test(pull) && /includes\("'" \+ code \+ "'"\)/.test(pull), '21b (PC): Provider search by the code box (txtnpcod), the active row only (no Enddate), matched on setProvider(…,CODE)');
+  ok(/\[id\^=jqi_state0_buttonYes\]/.test(pull) && /a\[onclick\*="med_check0"\]/.test(pull) && /input\[name=txtQtyDispensed\]/.test(pull), '21b (PC): the in-page "already prepared" box (Yes), Submit (med_check0), the real Dispensed Qty boxes');
+  ok(/input\[type=image\]\[src\*="butt1"\]/.test(pull) && /a:has\(img\[src\*="X-icon"\]\)/.test(pull), '21b (PC): ✓ = butt1 image, ✗ = the X-icon link (goes back, saves nothing)');
+  ok(/v > \(R\.rows\[k\]\.max \|\| R\.rows\[k\]\.presc\)/.test(pull) && /every quantity is 0 – nothing approved/.test(pull), '21b (PC): i-CARE’s quantity rules checked BEFORE ✓');
+  ok(/#WorkArea input\[type=password\]/.test(pull) && /NOT saved\. Check the Snapshot before asking again/.test(pull), '21b (PC): i-CARE signed out at ✓ → reported "NOT saved", never "done"');
+  ok(/mine = pulledRows\(sn2\.rows, job\.code, pressAt\)/.test(pull) && /eobByPrint\(page, mine\[0\]\.print, mine\[0\]\.ssnbr\)/.test(pull) && !/searchParams\.get\('numSeq'\)/.test(pull), '21b (PC): the SSNBR from the Snapshot (numSeq is random, never used); the EOB by Print when the window fails');
+  ok(/'Amount \(EGP\)'/.test(app) && /At least one medicine above 0/.test(app), '21b (app): the agent sees signa, unit and the amount; whole numbers 0 … prescribed, not all 0');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

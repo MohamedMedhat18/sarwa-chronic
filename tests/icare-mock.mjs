@@ -7,31 +7,56 @@ import { randomBytes, randomInt } from 'node:crypto';
 
 export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {}) {
   const S = new Map();   // sid -> { state: 'otp' | 'in', seen, code, codeAt, err }
-  const st = { logins: 0, otpSent: 0, otpOk: 0, otpBad: 0, homeHits: 0, searches: [], code: '', dropped: 0, approved: [], cancelled: 0, snapshot: [] };
+  const st = { logins: 0, otpSent: 0, otpOk: 0, otpBad: 0, homeHits: 0, searches: [], code: '', dropped: 0, approved: [], cancelled: 0, snapshot: [], eobAsked: [] };
   const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
   const loginPage = () => page('i-CARE', '<h3>i-CARE Login</h3><form method="post" action="/login"><input type="text" name="u"> <input type="password" name="p"> <button type="submit">Login</button></form>');
   const otpPage = (err) => page('OTP Verification', '<h3>OTP Verification</h3><p>Secure your account now</p>' + (err ? '<p style="color:red">' + err + '</p>' : '')
     + '<form method="post" action="/otp">Enter OTP: <input type="text" name="otp" maxlength="6" autocomplete="off"> <button type="submit">Verify</button></form><a href="/resend">Resend OTP</a> <a href="/cancel">Cancel</a>');
-  // (20 Dec 2026) the Enter Claim flow as the team's screenshots show it (a guess of the real page code – tests only)
+  // (20 Dec 2026, 21b) the Enter Claim flow as SEEN LIVE on i-CARE with the team (markup in the same shape, no real data)
   const load = 'const L = (u, t) => fetch("/" + u.replace(/^(\\.\\.\\/)+/, "")).then((r) => r.text()).then((h) => { document.getElementById(t).innerHTML = h; });';
+  const homeJs = String.raw`
+    window.ColdFusion = { navigate: (u, t) => L(u, t), Window: { create: (n, title, u) => L(u, "Win"), onHide: () => {} } };
+    window.jqiBox = (msg, names, cb) => { const d = document.createElement("div"); d.className = "jqi";
+      d.innerHTML = "<div class=jqimessage>" + msg + "</div><div class=jqibuttons>" + names.map((n) => "<button id=jqi_state0_button" + n + ">" + n + "</button>").join("") + "</div>";
+      document.body.appendChild(d); names.forEach((n) => { d.querySelector("#jqi_state0_button" + n).onclick = () => { d.remove(); if (cb) cb(n); }; }); };
+    window.setProvider = (n, c) => { document.getElementById("txtProvider").value = n; document.getElementById("txtProviderId").value = c; document.getElementById("Win").innerHTML = ""; };
+    window.mockProvSearch = () => { const b = document.getElementById("ProviderSearch_body"); const c = b.querySelector("input[name=txtnpcod]").value; const r = b.querySelector("#provRes");
+      if (c === "P123") return setProvider("Wasfy Pharmacy", "P123");
+      if (c === "P555") { r.innerHTML = "<table><tr><td><a href=# onclick=\"setProvider('Old Pharm','P555');\">Old Pharm ( )</a></td><td>Pharmacy Enddate: 01/04/2013</td></tr>"
+        + "<tr><td><a href=# onclick=\"setProvider('New Pharm','P555');\">New Pharm ( Giza )</a></td><td>Pharmacy</td></tr></table>"; return; }
+      r.innerHTML = "No record found"; };
+    window.mockNext = () => { const m = document.getElementById("IndNbr").value;
+      fetch("/__ctl/next?m=" + m + "&p=" + document.getElementById("txtProviderId").value + "&r=" + document.getElementById("getReasons").value);
+      document.getElementById("Benefits").innerHTML = "<a>Administrative Info</a> <a>Snap shot</a><p>Prescription Date <input> Prescribing Doctor <select></select></p>";
+      if (/^55/.test(m)) setTimeout(() => jqiBox("Chronic prescription is already prepared for this month ;your patient needs to dispense it now!", ["Yes", "No"], (n) => { if (n === "Yes") L("Chronic/index.cfm", "WorkArea"); }), 300);
+      return false; };
+    window.checkdispensedQty = () => { const q = [...document.querySelectorAll("input[name=txtQtyDispensed]")];
+      if (!q.some((e) => +e.value > 0)) { jqiBox("Chronic claim cannot be dispensed since none of the items has a valid quantity.", ["Ok"]); return false; }
+      fetch("/chronic/get_basket.cfm?q=" + q.map((e) => e.value).join(",")).then((r) => r.text()).then((h) => {
+        if (/type="password"/.test(h)) { document.getElementById("WorkArea").innerHTML = h; return; }
+        document.getElementById("WorkArea").innerHTML = ""; jqiBox("Posted Prescription", ["Ok"]);
+        fetch("/common/openEOB.cfm?&dbname=x&SSNBR=&npcod=P123&mcn=111&numSeq=48306").then((r) => r.json()).then((d) => window.open("/reports/rwservlet?cmdkey=k&report=eob.rdf&P_REP_SEQ=" + d)); });
+      return false; };`;
   const home = () => page('i-CARE', '<div>User Name : MOCK TEST USER &nbsp; <a href="/logout">[Log Out]</a></div><div>Check Eligibility · Prior Approval · Patient Information</div><div id="WorkArea"></div><div id="Win"></div>'
-    + '<script>' + load + 'window.ColdFusion = { navigate: (u, t) => L(u, t), Window: { create: (n, title, u) => L(u, "Win"), onHide: () => {} } };'
-    + 'window.mockReasons = () => { document.getElementById("getReasons").innerHTML = "<option value=7>IN Patient - Prior Approval</option>"; };'
-    + 'window.mockProvSearch = () => { const c = document.getElementById("txtProvCode").value; document.getElementById("provRes").innerHTML = c === "P123" ? "<table><tr><td><a href=# onclick=\'document.getElementById(&quot;txtProvider&quot;).value=&quot;Wasfy Pharmacy&quot;;document.getElementById(&quot;txtProviderId&quot;).value=&quot;9001&quot;;document.getElementById(&quot;Win&quot;).innerHTML=&quot;&quot;;return false;\'>P123</a></td><td>Wasfy Pharmacy</td></tr></table>" : "No providers"; };'
-    + 'window.mockNext = () => { fetch("/__ctl/next?m=" + document.getElementById("IndNbr").value + "&p=" + document.getElementById("txtProviderId").value + "&r=" + document.getElementById("getReasons").value); if (confirm("Chronic prescription is already prepared for this month; your patient needs to dispense it now!")) L("Eligibility/Posted.cfm", "WorkArea"); return false; };'
-    + 'window.mockApprove = () => { const q = [...document.querySelectorAll("input[name^=DispQty]")].map((e) => e.value).join(","); fetch("/__ctl/approve?q=" + q).then(() => { document.getElementById("WorkArea").innerHTML = "<h3>Explanation of Benefits</h3><p>SSNBR: 55667788</p>"; window.open("/eob.pdf"); }); };'
-    + 'window.mockCancel = () => { fetch("/__ctl/cancel"); document.getElementById("WorkArea").innerHTML = "Cancelled"; };</script>');
-  const enter = () => '<form id="FormName"><input type="text" id="txtProvider" readonly> <img src="../images/search.gif" alt="Search providers" onclick="ColdFusion.Window.create(\'ProviderSearch\', \'Provider Search\', \'Administration/ProviderSearch.cfm?SRC=FC\')"><input type="hidden" id="txtProviderId">'
-    + '<input id="TrxDate" value="20/12/2026"><select name="hours">' + [...Array(24).keys()].map((h) => '<option>' + h + '</option>').join('') + '</select><select name="minutes">' + [...Array(60).keys()].map((h) => '<option>' + h + '</option>').join('') + '</select>'
-    + '<select name="ddlReason" onchange="mockReasons()"><option value="">-</option><option value="2">Prior Approval Reason</option></select><select id="getReasons" name="getReasons"></select>'
-    + '<input type="text" id="IndNbr" name="IndNbr"><input type="text" id="txtOTPCode"><input type="image" id="Submit" name="Submit" src="next.gif" onclick="return mockNext()"></form>';
-  const provSearch = () => '<div>Provider Search <input type="text" id="txtProvCode" name="txtProvCode"> <input type="text" id="txtProvName" name="txtProvName"> <input type="button" value="Search" onclick="mockProvSearch()"></div><div id="provRes"></div>';
-  const posted = () => '<h3>Posted Prescription</h3><p>Doctor: Dr. Test · Diagnosis: Hypertension</p><input type="text" name="InvoiceNbr"> <input type="button" value="Submit" onclick="L(\'Eligibility/Meds.cfm\', \'WorkArea\')">';
-  const meds = () => '<table><tr><th>Medicine</th><th>Prescribed Qty</th><th>Total Claimed</th><th>Dispensed Qty</th></tr>'
-    + '<tr><td>AMLODIPINE 5MG 30 TAB</td><td>30</td><td>30</td><td><input type="text" name="DispQty_1" value="30"></td></tr>'
-    + '<tr><td>METFORMIN 500MG 50 TAB</td><td>60</td><td>60</td><td><input type="text" name="DispQty_2" value="60"></td></tr></table>'
-    + '<img src="images/check.png" alt="Approve" onclick="mockApprove()"> <img src="images/cancel.png" alt="Cancel" onclick="mockCancel()">';
-  const search = () => '<input id="Contnbr"> <input id="txtReference"> <input id="IndNbr"> <button id="btnPatientInfo" onclick="var v = document.getElementById(\'IndNbr\').value; fetch(\'/__ctl/searched?m=\' + encodeURIComponent(v)); document.getElementById(\'WorkArea\').innerHTML = /^77/.test(v) ? \'<b>Adherent not eligible : </b><span>Specified adherent is restricted to user</span>\' : /^55/.test(v) ? \'<a href=&quot;AdministrativeInfo.cfm?indnbr=\' + v + \'&amp;contnbr=900&quot;>Administrative Info</a>\' : \'No record found\';">Search</button>';   // 55… = a member with a posted prescription (tests)   // a card starting 77 = another insurer (like i-CARE)
+    + '<script>' + load + homeJs + '</script>');
+  const enter = () => '<form id="FormName" name="FormName" onsubmit="return mockNext()"><input type="text" name="txtProvider" id="txtProvider" readonly> <img src="../images/search.gif" alt="Search providers" onclick="WinName=\'ProviderSearch\';ColdFusion.Window.create(WinName, \'Provider Search\', \'Administration/ProviderSearch.cfm?SRC=FC\')"><input type="hidden" name="txtProviderId" id="txtProviderId">'
+    + '<input name="TrxDate" id="TrxDate" value="20/12/2026"><select name="hours">' + [...Array(24).keys()].map((h) => '<option>' + h + '</option>').join('') + '</select><select name="minutes">' + [...Array(60).keys()].map((h) => '<option>' + h + '</option>').join('') + '</select>'
+    + '<select name="ddlReason"><option value="1" selected>Prior Approval Reason</option><option value="2">Technical Reason</option></select><select name="getReasons" id="getReasons"><option value="96" selected>IN Patient- Prior Approval</option><option value="95">Dental- Prior Approval</option><option value="98">Pharmacies - Prior Approval</option></select>'
+    + '<input name="IndNbr" type="text" id="IndNbr"><input type="text" id="txtIQAMA" name="txtIQAMA"><input type="text" id="txtOTPCode" name="txtOTPCode"><input name="Submit" id="Submit" type="image" alt="Next" src="next.gif"></form><div id="Benefits"></div>';
+  // the Provider Search window: text boxes named txtProvider (name) and txtnpcod (code) – no ids – a type and an image button
+  const provSearch = () => '<div id="ProviderSearch_body">Provider Name <input type="text" name="txtProvider"> Provider Code <input type="text" name="txtnpcod"> Provider Type <select name="ddlprvType"><option></option><option value="H">Hospital</option><option value="P">Pharmacy</option></select> <input type="image" src="search.gif" onclick="mockProvSearch(); return false;"><div id="provRes"></div></div>';
+  const posted = () => '<form name="frm_chronic"><b>Posted Prescription</b><p>Prescribing Doctor : Default Doctor · Diagnosis : Hypertension · Prescription Date : 20/12/2026</p>Invoice Number: <input type="text" name="invoice_number" id="invoice_number">'
+    + '<a onclick="if(/^\\d*$/.test(document.getElementById(\'invoice_number\').value)) {ColdFusion.navigate(\'../chronic/med_check0.cfm\',\'WorkArea\');} else {alert(\'Invoice number must be numeric.\')}"><img src="../images/submit.gif"></a></form>';
+  const medRow = (i, name, signa, presc, unit, amt) => '<tr><td>' + name + '</td><td>' + signa + '</td><td>' + presc + ' (' + unit + ')</td><td><input type="text" id="txtapprovedAmt_' + i + '" name="txtapprovedAmt" value="' + amt + '"></td><td><input type="text" name="txtQtyDispensed" value="' + presc + '"></td><td><input type="hidden" name="txtCode" value="C' + i + '"></td><td><input type="hidden" name="txtqtycl" value="' + presc + '"></td></tr>';
+  const meds = () => '<form id="CFForm_1"><table id="tblChronic"><tr><th>Medicine</th><th>Signa</th><th>Prescribed Qty</th><th>Total Claimed</th><th>Dispensed Qty</th></tr>'
+    + medRow(1, 'AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 120) + medRow(2, 'METFORMIN 500MG 50 TAB', '2 Tabs per day', 60, 'Tab', 90) + '</table>'
+    + '<input type="image" src="../images/butt1.gif" onclick="return checkdispensedQty();"> <a href="#" onclick="ColdFusion.navigate(\'Welcome.cfm\',\'WorkArea\');return(false);"><img src="../images/X-icon.gif"></a></form>';
+  // a Snapshot row as i-CARE lists it after a ✓ (live shape, 20 Dec): … 9 date · 10 SSNBR · 13 Print
+  const snapRow = (ss, code, base) => { const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
+    return ["Chronic <input type='hidden' value='Medication' id='subcateg_desc' name='subcateg_desc'>", 'Wasfy Pharmacy', 'I10-Hypertension', 'AML5-AMLODIPINE 5MG 30 TAB(Tab)', '30', '30', 'approved/ Submitted', 'Approved', 'Default Doctor',
+      d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '.0', ss, '', '<a>View</a>',
+      "<a href='javascript:void(0);' onclick='printReceiptOnFinish1(" + [base + '/reports/rwservlet', 'k', 'U', ss, '020', '1', code, 'icare2', 'U', '2', '111'].map((x) => '"' + x + '"').join(',') + ");'>Print</a>"]; };
+  const search = () => '<input id="Contnbr"> <input id="txtReference"> <input id="IndNbr"> <button id="btnPatientInfo" onclick="var v = document.getElementById(\'IndNbr\').value; fetch(\'/__ctl/searched?m=\' + encodeURIComponent(v)); document.getElementById(\'WorkArea\').innerHTML = /^77/.test(v) ? \'<b>Adherent not eligible : </b><span>Specified adherent is restricted to user</span>\' : /^5[56]/.test(v) ? \'<a href=&quot;AdministrativeInfo.cfm?indnbr=\' + v + \'&amp;contnbr=900&quot;>Administrative Info</a>\' : \'No record found\';">Search</button>';   // 55… = a member with a posted prescription (tests)   // a card starting 77 = another insurer (like i-CARE)
   const sidOf = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-z0-9]+)/) || [])[1] || '';
   const body = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(new URLSearchParams(b))); });
   const send = (res, code, html, headers = {}) => { res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(html); };
@@ -46,8 +71,6 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
       if (k === 'expire-code') { for (const s of S.values()) s.codeAt = 0; return send(res, 200, '{}'); }
       if (k === 'searched') { st.searches.push(u.searchParams.get('m') || ''); return send(res, 200, '{}'); }
       if (k === 'next') { st.next = { m: u.searchParams.get('m'), p: u.searchParams.get('p'), r: u.searchParams.get('r') }; return send(res, 200, '{}'); }
-      if (k === 'approve') { st.approved.push(u.searchParams.get('q')); return send(res, 200, '{}'); }
-      if (k === 'cancel') { st.cancelled++; return send(res, 200, '{}'); }
       return send(res, 404, '{}');
     }
     let sid = sidOf(req); let s = S.get(sid);
@@ -58,7 +81,7 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
       st.logins++; sid = randomBytes(12).toString('hex'); s = { state: 'otp', seen: now }; S.set(sid, s); newCode(s);
       return go(res, '/otpVerification.cfm', { 'set-cookie': 'sid=' + sid + '; Path=/; HttpOnly' });
     }
-    if (!s) return u.pathname === '/Assistance/Index.cfm' ? send(res, 200, '<form><input type="password" name="p"></form>') : send(res, 200, loginPage());
+    if (!s) return u.pathname === '/Assistance/Index.cfm' || u.pathname.startsWith('/chronic/') ? send(res, 200, '<form><input type="password" name="p"></form>') : send(res, 200, loginPage());
     if (s.state === 'otp') {
       if (u.pathname === '/otp' && req.method === 'POST') {
         const c = (await body(req)).get('otp') || '';
@@ -72,9 +95,12 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
     if (u.pathname === '/Assistance/Index.cfm') return send(res, 200, search());
     if (u.pathname === '/Eligibility/Index.cfm') return send(res, 200, enter());
     if (u.pathname === '/Administration/ProviderSearch.cfm') return send(res, 200, provSearch());
-    if (u.pathname === '/Eligibility/Posted.cfm') return send(res, 200, posted());
-    if (u.pathname === '/Eligibility/Meds.cfm') return send(res, 200, meds());
-    if (u.pathname === '/eob.pdf') return send(res, 200, '%PDF-1.4\n% mock EOB SSNBR 55667788\n' + 'x'.repeat(300) + '\n%%EOF', { 'content-type': 'application/pdf' });
+    if (u.pathname === '/Chronic/index.cfm') return send(res, 200, posted());
+    if (u.pathname === '/chronic/med_check0.cfm') return send(res, 200, meds());
+    if (u.pathname === '/chronic/get_basket.cfm') { st.approved.push(u.searchParams.get('q')); st.snapshot.push(snapRow(String(141035000 + st.approved.length), 'P123', 'http://' + req.headers.host)); return send(res, 200, 'saved'); }
+    if (u.pathname === '/Welcome.cfm') { st.cancelled++; return send(res, 200, 'Welcome'); }
+    if (u.pathname === '/common/openEOB.cfm') { st.eobAsked.push(u.searchParams.get('SSNBR') || ''); return send(res, 200, st.eobAsked.length * 1000 + (u.searchParams.get('SSNBR') ? 1 : 0) + '', { 'content-type': 'application/json' }); }
+    if (u.pathname === '/reports/rwservlet') { const bySsnbr = /1$/.test(u.searchParams.get('P_REP_SEQ') || ''); if (st.eobWindowFails && !bySsnbr) return send(res, 200, 'report busy'); return send(res, 200, '%PDF-1.4\n% mock EOB\n' + 'x'.repeat(300) + '\n%%EOF', { 'content-type': 'application/pdf' }); }
     if (u.pathname === '/common/snapshot_new.cfm') return send(res, 200, '<input id="indnbr" value="' + (u.searchParams.get('indnbr') || '') + '"><input id="contnbr" value="900"><input id="tstdb" value="t"><input id="usercode" value="u"><input id="country" value="EG">');
     if (u.pathname === '/cfc/get_snapshot_claims.cfm') return send(res, 200, JSON.stringify({ aaData: st.snapshot }), { 'content-type': 'application/json' });
     if (u.pathname === '/logout') { S.delete(sid); return go(res, '/'); }

@@ -10436,15 +10436,16 @@ function dlvPullBox(c, reopen) {
     const steps = (r.steps || []).filter(s => s.pic).map(s => el('a', { href: '#', onclick: e => { e.preventDefault(); pic(s.pic); } }, '🖼 ' + s.step));
     let check = null;
     if (r.status === 'waiting' && Array.isArray(r.rows)) {
-      const qs = r.rows.map(x => el('input', { type: 'number', min: 0, step: 1, value: x.qty, 'aria-label': 'Quantity of ' + x.name }));
+      const qs = r.rows.map(x => el('input', { type: 'number', min: 0, max: x.max || x.presc || undefined, step: 1, value: x.qty, 'aria-label': 'Quantity of ' + x.name }));
       const left = Math.max(0, 10 - Math.floor((Date.now() - Date.parse(r.waiting_at)) / 60000));
       check = el('div', { class: 'slabox', style: 'margin-top:6px' },
-        el('div', { class: 'small' }, el('b', {}, 'Check the medicines screen in i-CARE'), ' (the pictures above) – set 0 for an item the pharmacy does not have. About ' + left + ' min left, then the PC presses ✗.'),
-        el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Prescribed', 'Claimed', 'Dispensed qty'].map(h => el('th', {}, h)))),
-          el('tbody', {}, ...r.rows.map((x, k) => el('tr', {}, el('td', { dir: 'auto' }, x.name), el('td', { class: 'num' }, x.presc), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k]))))),
+        el('div', { class: 'small' }, el('b', {}, 'Check the medicines screen in i-CARE'), ' (the pictures above) – set 0 for an item the member does not want this month or the pharmacy does not have (most = the prescribed quantity). About ' + left + ' min left, then the PC presses ✗.'),
+        el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Signa', 'Prescribed', 'Amount (EGP)', 'Dispensed qty'].map(h => el('th', {}, h)))),
+          el('tbody', {}, ...r.rows.map((x, k) => el('tr', {}, el('td', { dir: 'auto' }, x.name), el('td', { class: 'small' }, x.signa || ''), el('td', { class: 'num' }, x.presc + (x.unit ? ' (' + x.unit + ')' : '')), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k]))))),
         el('div', { class: 'row', style: 'gap:8px;margin-top:6px' },
           el('button', { class: 'btn sm primary', type: 'button', onclick: async e => {
-            const q = qs.map(i => +i.value); if (q.some(v => !Number.isFinite(v) || v < 0)) return toast('Quantities: 0 or more');
+            const q = qs.map(i => +i.value); const bad = q.findIndex((v, k) => !Number.isInteger(v) || v < 0 || v > (r.rows[k].max || r.rows[k].presc || 1e9));
+            if (bad >= 0) return toast('Quantity of ' + r.rows[bad].name + ': a whole number from 0 to ' + (r.rows[bad].max || r.rows[bad].presc)); if (!q.some(v => v > 0)) return toast('At least one medicine above 0 (i-CARE refuses all 0)');
             if (!confirm('Press ✓ in i-CARE for ' + c.member_name + '?\n\n' + r.rows.map((x, k) => '• ' + x.name + ' × ' + q[k]).join('\n') + '\n\nThis makes a REAL approval in i-CARE.')) return;
             e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: true, p_fp: r.fp, p_qty: q }); if (e2) { e.target.disabled = false; return toast(e2.message); } toast('✓ given – the PC presses ✓ once'); draw(); } }, '✓ Approve in i-CARE'),
           el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm('Cancel? The PC presses ✗ – nothing is approved.')) return; e.target.disabled = true;
@@ -12711,7 +12712,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21a';
+const APP_VERSION = '2026-12-21b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

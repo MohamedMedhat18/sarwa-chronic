@@ -1,6 +1,7 @@
 // Sarwa Chronic – i-CARE approval pull, PILOT (20 Dec 2026, release 21a). Loaded by icare-bridge.mjs on the Chronic PC.
 // The flow the team does by hand (docs/ICARE-ASSISTED-PULL.md): Enter Claim → Provider search → card → Next → "already
 // prepared" → Yes → Posted Prescription → Submit → Medicines (Dispensed Qty) → ✓ → EOB.
+// 21b (20 Dec 2026): rebuilt on the REAL screens, walked through live with the team on the test card (docs/ICARE-ASSISTED-PULL.md).
 // SAFETY
 //   * ✓ is pressed ONLY when Sarwa Chronic says the agent pressed ✓ on THIS screen (same rows = same fingerprint), or when
 //     the server says "auto" (after the 20-pull pilot AND the Admin switch). Once ✓ is pressed the pull is reported "done"
@@ -27,6 +28,33 @@ export function approvedSince(meds, since) {
   return (meds || []).filter((m) => iso(m.date) >= s);
 }
 
+// the approvals i-CARE's Snapshot lists for this pharmacy since a moment (pure; tested) – seen live 20 Dec 2026:
+// aaData row: 0 service · 1 provider · 3 item · 5 qty approved · 6 claim status · 9 "2026-12-20 12:31:44.0" · 10 SSNBR ·
+// 13 Print = printReceiptOnFinish1("<reports url>","<key>","<user>","<SSNBR>","<country>","<discount>","<provider code>","<db>","<user>","<lang>","<MCN>")
+export function pulledRows(aaData, code, since) {
+  const out = [];
+  for (const r of Array.isArray(aaData) ? aaData : []) {
+    if (!Array.isArray(r) || r.length < 14) continue;
+    const a = [...String(r[13]).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+    const when = String(r[9] || '').slice(0, 19), ssnbr = String(r[10] || '').replace(/\D/g, '');
+    if (a.length < 11 || a[6] !== code || !ssnbr || when < since || /reject/i.test(String(r[6]))) continue;
+    out.push({ ssnbr, when, item: String(r[3] || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 120), qty: +String(r[5]).replace(/<[^>]*>/g, '') || 0,
+      print: { network: a[0], key: a[1], user: a[2], country: a[4], discount: a[5], npcod: a[6], db: a[7], lang: a[9] } });
+  }
+  return out;
+}
+const localStamp = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':');
+// the EOB PDF the way i-CARE's own "Print" does it: openEOB.cfm (with the SSNBR) gives a report number → the reports server PDF
+async function eobByPrint(page, p, ssnbr) {
+  const url = await page.evaluate(async ({ p, ssnbr }) => {
+    const u = '/common/openEOB.cfm?&dbname=' + p.db + '&user_code=' + p.user + '&comp_country=' + p.country + '&lang=' + p.lang + '&SSNBR=' + ssnbr + '&npcod=' + p.npcod + '&discount=' + p.discount + '&network=' + p.network + '&authenticate=' + p.key + '&mcn=&numSeq=' + (Math.floor(Math.random() * 90000) + 10000);
+    const d = await (await fetch(u, { credentials: 'same-origin' })).json();
+    return p.network + '?cmdkey=' + p.key + '&report=eob.rdf&paramform=no&desformat=pdf&destype=cache&P_AR=0&P_REP_SEQ=' + d;
+  }, { p, ssnbr });
+  const b = await (await page.context().request.get(url, { timeout: 60000 })).body();
+  return b.slice(0, 4).toString() === '%PDF' ? b.toString('base64') : '';
+}
+
 // the page's layout for the team (labels, buttons, fields – no values)
 async function layout(fr) {
   return fr.evaluate(() => {
@@ -42,34 +70,32 @@ async function layout(fr) {
 const frames = (page) => page.frames();
 async function findIn(page, fn, arg) { for (const f of frames(page)) { try { const r = await f.evaluate(fn, arg); if (r) return { f, r }; } catch { } } return null; }
 async function textOf(page) { let s = ''; for (const f of frames(page)) { try { s += ' ' + await f.evaluate(() => document.body ? document.body.innerText : ''); } catch { } } return norm(s); }
-// click the first visible element matching a test on its text / value / alt / title / src / onclick
-async function clickBy(page, want, avoid) {
-  const hit = await findIn(page, ({ w, a }) => {
-    const W = new RegExp(w, 'i'), A = a ? new RegExp(a, 'i') : null;
-    const els = [...document.querySelectorAll('button,input[type=button],input[type=submit],input[type=image],img[onclick],a,span[onclick],div[onclick],td[onclick]')].filter((e) => e.offsetParent !== null);
-    for (const e of els) {
-      const s = [e.innerText, e.value, e.alt, e.title, e.getAttribute('src'), e.getAttribute('onclick'), e.id, e.name].filter(Boolean).join(' ');
-      if (W.test(s) && !(A && A.test(s))) { e.setAttribute('data-sc-click', '1'); return true; }
-    }
-    return false;
-  }, { w: want.source, a: avoid ? avoid.source : '' });
-  if (!hit) return false;
-  await hit.f.click('[data-sc-click="1"]', { timeout: 10000 }); await hit.f.evaluate(() => document.querySelectorAll('[data-sc-click]').forEach((e) => e.removeAttribute('data-sc-click'))).catch(() => { });
-  return true;
+// the visible in-page message box (i-CARE uses jQuery Impromptu: buttons #jqi_state0_buttonYes / …No / …Ok)
+async function jqi(page) {
+  const x = await findIn(page, () => {
+    const b = [...document.querySelectorAll('[id^=jqi_state0_button]')].filter((e) => e.offsetParent !== null);
+    if (!b.length) return null;
+    const box = b[0].closest('.jqi') || b[0].parentElement.parentElement;
+    const m = box.querySelector('.jqimessage') || box;
+    return { msg: (m.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 300), buttons: b.map((e) => e.id) };
+  });
+  return x ? { f: x.f, ...x.r } : null;
 }
 async function waitText(page, re, ms) { for (let t = 0; t < ms; t += 700) { const s = await textOf(page); if (re.test(s)) return s; await sleep(700); } return ''; }
 
-// the medicines screen: the rows that have a quantity box (Dispensed Qty)
+// the medicines screen (seen live 20 Dec 2026): table#tblChronic – Medicine | Signa | Prescribed Qty "3 (Strip)" |
+// Total Claimed (amount, EGP: txtapprovedAmt_N) | Dispensed Qty (txtQtyDispensed); hidden txtqtycl = the most allowed
 async function readRows(page) {
   const hit = await findIn(page, () => {
-    const inputs = [...document.querySelectorAll('input[type=text],input:not([type])')].filter((e) => e.offsetParent !== null && /disp|qty|quant/i.test((e.name || '') + ' ' + (e.id || '')));
+    const inputs = [...document.querySelectorAll('input[name=txtQtyDispensed]')].filter((e) => e.offsetParent !== null);
     if (!inputs.length) return null;
     return inputs.map((e, k) => {
       e.setAttribute('data-sc-row', String(k));
-      const tr = e.closest('tr'); const cells = tr ? [...tr.children].map((td) => (td.innerText || '').replace(/\s+/g, ' ').trim()) : [];
-      const name = cells.filter((c) => /[a-z]{3}/i.test(c)).sort((a, b) => b.length - a.length)[0] || '';
-      const nums = cells.filter((c) => /^\d+(\.\d+)?$/.test(c)).map(Number);
-      return { name: name.slice(0, 120), presc: nums[0] || 0, claimed: nums[1] || 0, qty: +e.value || 0 };
+      const tr = e.closest('tr'); const c = tr ? [...tr.children].map((td) => (td.innerText || '').replace(/\s+/g, ' ').trim()) : [];
+      const pm = String(c[2] || '').match(/(\d+)\s*(?:\(([^)]*)\))?/) || [];
+      const amt = tr && tr.querySelector('input[name=txtapprovedAmt]'); const mx = tr && tr.querySelector('input[name=txtqtycl]');
+      return { name: String(c[0] || '').slice(0, 120), signa: String(c[1] || '').slice(0, 60), presc: +pm[1] || 0, unit: pm[2] || '',
+        claimed: amt ? +amt.value || 0 : 0, qty: +e.value || 0, max: mx ? +mx.value || 0 : 0 };
     });
   });
   return hit ? { f: hit.f, rows: hit.r } : null;
@@ -85,7 +111,7 @@ export async function runPull(page, job, h) {
   };
   const leave = async () => { await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => { }); };
   const result = (status, x = {}) => call('icare_pull_result', { id: job.id, status, ...x });
-  let pressed = false;
+  let pressed = false, onDialog = () => { };
   try {
     // 0. the Snapshot: approved already in this period?
     const html = await search(page, job.member);
@@ -96,68 +122,78 @@ export async function runPull(page, job, h) {
     const done = approvedSince(snapshotRows(sn.rows), job.since);
     if (done.length && job.mtype !== 'partial') { await leave(); return result('skipped', { error: 'i-CARE already has an approval in this period (' + done.length + ' medicine(s), since ' + job.since + ') – nothing pulled' }); }
 
-    // 1. Enter Claim: provider (search by its i-CARE code), now, the reason, the card → Next
+    // 1. Enter Claim (seen live 20 Dec 2026): Provider search by the i-CARE code, the card, Reason Type/Reasons → Next
     await page.evaluate(() => window.ColdFusion.navigate('../Eligibility/Index.cfm?src=FC', 'WorkArea'));
-    const f1 = await (async () => { for (let i = 0; i < 40; i++) { const x = await findIn(page, () => !!document.getElementById('IndNbr') && !!document.getElementById('txtProvider')); if (x) return x.f; await sleep(700); } return null; })();
+    const f1 = await (async () => { for (let i = 0; i < 40; i++) { const x = await findIn(page, () => !!document.getElementById('IndNbr') && !!document.getElementById('txtProviderId')); if (x) return x.f; await sleep(700); } return null; })();
     if (!f1) { await shot('enter claim did not open'); await leave(); return result('failed', { error: 'Enter Claim did not open' }); }
     await f1.click('img[alt="Search providers"]', { timeout: 15000 });
-    const fs = await (async () => { for (let i = 0; i < 30; i++) { const x = await findIn(page, () => { const w = [...document.querySelectorAll('input[type=text]')].filter((e) => e.offsetParent !== null && /prov|code|name/i.test(e.name + e.id) && !/^(txtProvider|IndNbr|txtOTPCode|txtIQAMA|txtClmseq|MCN|PrescKey|txtFreshDeskID|TrxDate)$/i.test(e.id)); return w.length ? true : null; }); if (x) return x.f; await sleep(700); } return null; })();
-    if (!fs) { await shot('provider search did not open'); await leave(); return result('failed', { error: 'Provider search did not open' }); }
-    await fs.evaluate((code) => {
-      const box = [...document.querySelectorAll('input[type=text]')].filter((e) => e.offsetParent !== null && /code/i.test(e.name + e.id) && !/^(txtProvider|IndNbr|txtOTPCode|txtIQAMA|txtClmseq|MCN|PrescKey|txtFreshDeskID|TrxDate)$/i.test(e.id))[0]
-        || [...document.querySelectorAll('input[type=text]')].filter((e) => e.offsetParent !== null && /prov/i.test(e.name + e.id) && !/^(txtProvider|IndNbr|txtOTPCode|txtIQAMA|txtClmseq|MCN|PrescKey|txtFreshDeskID|TrxDate)$/i.test(e.id))[0];
-      box.value = code; box.dispatchEvent(new Event('change', { bubbles: true }));
+    // the Provider Search window: div#ProviderSearch_body – txtnpcod (code), ddlprvType (P = Pharmacy), an image button
+    let ps = null; for (let i = 0; i < 30 && !ps; i++) { await sleep(500); ps = await findIn(page, () => !!document.querySelector('#ProviderSearch_body input[name=txtnpcod]') || null); }
+    if (!ps) { await shot('provider search did not open'); await leave(); return result('failed', { error: 'Provider search did not open' }); }
+    await ps.f.evaluate((code) => {
+      const b = document.getElementById('ProviderSearch_body'); b.querySelector('input[name=txtnpcod]').value = code;
+      const t = b.querySelector('select[name=ddlprvType]'); if (t) t.value = 'P';
     }, job.code);
-    await clickBy(page, /search|find|go\b/, /search providers|search\.gif|close/);
-    // the result row with the code: its link sets the provider on Enter Claim
-    let picked = false;
-    for (let i = 0; i < 20 && !picked; i++) {
-      await sleep(800);
-      picked = !!(await findIn(page, (code) => {
-        const rows = [...document.querySelectorAll('tr')].filter((tr) => tr.offsetParent !== null && new RegExp('\\b' + code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(tr.innerText));
-        if (rows.length !== 1) return null;
-        const a = rows[0].querySelector('a,[onclick]') || rows[0]; a.click(); return true;
-      }, job.code));
+    await ps.f.click('#ProviderSearch_body input[type=image]', { timeout: 10000 });
+    // one match → i-CARE picks it by itself; a list → the one active row whose link is setProvider(…,'CODE') (no "Enddate")
+    let picked = '';
+    for (let i = 0; i < 30 && !picked; i++) {
+      await sleep(700);
+      picked = await f1.evaluate((code) => {
+        if (document.getElementById('txtProviderId').value) return 'auto';
+        const b = document.getElementById('ProviderSearch_body'); if (!b) return '';
+        const links = [...b.querySelectorAll('a[onclick]')].filter((a) => (a.getAttribute('onclick') || '').includes("'" + code + "'"));
+        if (!links.length) return /no\s+(record|provider)|not\s+found/i.test(b.innerText) ? 'none' : '';
+        const live = links.filter((a) => !/end\s*date/i.test((a.closest('tr') || a.parentElement).innerText));
+        if (live.length !== 1) return 'many';
+        live[0].click(); return 'list';
+      }, job.code).catch(() => '');
+      if (picked === 'none' || picked === 'many') break;
     }
-    if (!picked) { await shot('provider not picked'); await leave(); return result('failed', { error: 'the pharmacy code ' + job.code + ' was not found (exactly once) in Provider search' }); }
-    for (let i = 0; i < 10; i++) { const v = await f1.evaluate(() => document.getElementById('txtProviderId').value).catch(() => ''); if (v) break; await sleep(500); }
+    const pid = await f1.evaluate(() => document.getElementById('txtProviderId').value).catch(() => '');
+    if (!pid || (pid !== job.code && /^[A-Z]\d+$/i.test(pid))) { await shot('provider not picked'); await leave(); return result('failed', { error: picked === 'many' ? 'the pharmacy code ' + job.code + ' matches more than one active pharmacy in Provider search' : 'the pharmacy code ' + job.code + ' was not found (exactly once, active) in Provider search' }); }
     const ok1 = await f1.evaluate(({ member }) => {
-      const pid = document.getElementById('txtProviderId').value; if (!pid) return 'no provider';
-      const now = new Date(), sel = (n, v) => { const s = document.querySelector('select[name=' + n + ']'); if (s) { s.value = String(v); s.dispatchEvent(new Event('change', { bubbles: true })); } };
+      const now = new Date(), sel = (n, v) => { const s = document.querySelector('select[name=' + n + ']'); if (s && s.value !== String(v)) { s.value = String(v); s.dispatchEvent(new Event('change', { bubbles: true })); } };
       sel('hours', now.getHours()); sel('minutes', now.getMinutes());
-      const r = document.querySelector('select[name=ddlReason]'); const o = r && [...r.options].find((x) => /prior\s*approval/i.test(x.text));
-      if (!o) return 'no reason type "Prior Approval Reason"'; r.value = o.value; r.dispatchEvent(new Event('change', { bubbles: true }));
-      const ind = document.getElementById('IndNbr'); ind.value = member; return '';
+      const r = document.querySelector('select[name=ddlReason]'); const o = r && [...r.options].find((x) => /prior\s*approval\s*reason/i.test(x.text));
+      if (!o) return 'no reason type "Prior Approval Reason"';
+      if (r.value !== o.value) { r.value = o.value; r.dispatchEvent(new Event('change', { bubbles: true })); }
+      const ind = document.getElementById('IndNbr'); ind.value = member; ind.dispatchEvent(new Event('blur', { bubbles: true })); return '';
     }, { member: job.member });
     if (ok1) { await shot('enter claim'); await leave(); return result('failed', { error: 'Enter Claim: ' + ok1 }); }
-    // the Reasons list fills from the server after the Reason Type
-    let ok2 = 'no reason "IN Patient – Prior Approval"';
-    for (let i = 0; i < 15 && ok2; i++) { await sleep(700); ok2 = await f1.evaluate(() => { const s = document.getElementById('getReasons'); const o = s && [...s.options].find((x) => /prior\s*approval/i.test(x.text)); if (!o) return 'no reason "IN Patient – Prior Approval"'; s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return ''; }); }
+    // Reasons (filled by i-CARE after the Reason Type): "IN Patient- Prior Approval" – the team's choice (20 Dec)
+    let ok2 = 'no reason "IN Patient- Prior Approval"';
+    for (let i = 0; i < 15 && ok2; i++) { ok2 = await f1.evaluate(() => { const s = document.getElementById('getReasons'); const o = s && [...s.options].find((x) => /in\s*patient/i.test(x.text) && /prior\s*approval/i.test(x.text)); if (!o) return 'no reason "IN Patient- Prior Approval"'; if (s.value !== o.value) { s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); } return ''; }); if (ok2) await sleep(700); }
     if (ok2) { await shot('enter claim'); await leave(); return result('failed', { error: 'Enter Claim: ' + ok2 }); }
     await shot('1 enter claim');
     let popMsg = '';
-    page.once('dialog', async (d) => { popMsg = d.message().replace(/\d{6,}/g, '#').slice(0, 200); /already\s+prepared|dispense\s+it\s+now/i.test(d.message()) ? d.accept() : d.dismiss(); });
+    onDialog = async (d) => { popMsg = d.message().replace(/\d{6,}/g, '#').slice(0, 200); await d.dismiss().catch(() => { }); };
+    page.on('dialog', onDialog);
     await f1.click('#Submit', { timeout: 15000 });   // Next
 
-    // 2. the "already prepared" pop-up (a browser box – answered above – or a window with Yes)
-    const t2 = await waitText(page, /already\s+prepared|dispense\s+it\s+now|posted\s+prescription|dispensed\s+qty|not\s+eligible|error/i, 30000);
-    if (/already\s+prepared|dispense\s+it\s+now/i.test(t2)) { await shot('2 pop-up'); await clickBy(page, /^\s*yes\s*$|\byes\b/, /no\b/); }
-    else if (popMsg) await shot('2 pop-up answered: ' + popMsg.slice(0, 30));
-    if (popMsg && !/already\s+prepared|dispense\s+it\s+now/i.test(popMsg)) { await leave(); return result('failed', { error: 'i-CARE said: ' + popMsg }); }
-    if (/not\s+eligible/i.test(t2)) { await shot('not eligible'); await leave(); return result('failed', { error: 'i-CARE: the member is not eligible' }); }
+    // 2. "Chronic prescription is already prepared for this month…" – an in-page box (jQuery Impromptu) with Yes / No
+    let J = null; for (let i = 0; i < 40 && !(J && /already\s+prepared|dispense\s+it\s+now/i.test(J.msg)); i++) { await sleep(700); J = await jqi(page); if (popMsg || (i > 8 && !J && /prescribing\s+doctor/i.test(await textOf(page)))) break; }
+    if (!J || !/already\s+prepared|dispense\s+it\s+now/i.test(J.msg)) {
+      await shot('no posted prescription'); page.off('dialog', onDialog); await leave();
+      return result('failed', { error: popMsg ? 'i-CARE said: ' + popMsg : J ? 'i-CARE said: ' + J.msg.slice(0, 160) : /not\s+eligible/i.test(await textOf(page)) ? 'i-CARE: the member is not eligible' : 'no posted chronic prescription for this card this month (no "already prepared" box)' });
+    }
+    await shot('2 already prepared');
+    await J.f.click('[id^=jqi_state0_buttonYes]', { timeout: 10000 });
 
-    // 3. Posted Prescription → Submit
-    const t3 = await waitText(page, /posted\s+prescription|dispensed\s+qty/i, 30000);
-    if (!t3) { await shot('no posted prescription'); await leave(); return result('failed', { error: 'no Posted Prescription screen (nothing posted for this card?)' }); }
-    if (/posted\s+prescription/i.test(t3) && !/dispensed\s+qty/i.test(t3)) { await shot('3 posted prescription'); await clickBy(page, /submit/, NO_RE); }
+    // 3. Posted Prescription (Invoice Number may stay empty) → Submit (an image link to chronic/med_check0.cfm)
+    let f3 = null; for (let i = 0; i < 40 && !f3; i++) { await sleep(700); const x = await findIn(page, () => !!document.getElementById('invoice_number') || null); if (x) f3 = x.f; }
+    if (!f3) { await shot('no posted prescription screen'); page.off('dialog', onDialog); await leave(); return result('failed', { error: 'the Posted Prescription screen did not open' }); }
+    await shot('3 posted prescription');
+    await f3.click('a[onclick*="med_check0"]', { timeout: 10000 });
 
-    // 4. the medicines: read the rows, show them to the agent
+    // 4. the medicines (table#tblChronic): read the rows, show them to the agent
     let R = null; for (let i = 0; i < 40 && !(R && R.rows.length); i++) { await sleep(700); R = await readRows(page); }
-    if (!R || !R.rows.length) { await shot('no medicines'); await leave(); return result('failed', { error: 'the medicines screen (Dispensed Qty) did not open' }); }
+    if (!R || !R.rows.length) { await shot('no medicines'); page.off('dialog', onDialog); await leave(); return result('failed', { error: 'the medicines screen (Dispensed Qty) did not open' }); }
     const fp = rowsFp(R.rows);
     await shot('4 medicines', { rows: R.rows, fp });
+    const cross = async () => { const x = await R.f.click('a:has(img[src*="X-icon"])', { timeout: 8000 }).then(() => true, () => false); await sleep(1200); return x; };
     if (job.dry) {   // DRY RUN: ✗, never ✓
-      const x = await clickBy(page, NO_RE, OK_RE); await sleep(1500); await shot('5 dry run – ✗ pressed'); await leave();
+      const x = await cross(); await shot('5 dry run – ✗ pressed'); page.off('dialog', onDialog); await leave();
       return result('skipped', { error: 'dry run – ' + (x ? '✗ pressed' : 'left the screen') + ', nothing approved' });
     }
     let qty = R.rows.map((r) => r.qty);
@@ -165,36 +201,62 @@ export async function runPull(page, job, h) {
       let st = 'waiting', ans = null;
       for (let t = 0; t < (job.waitMin + 1) * 60000 && st === 'waiting'; t += 3000) { alive(); await sleep(3000); ans = await call('icare_pull_poll', { id: job.id }).catch(() => ({ status: 'waiting' })); st = ans.status; }
       if (st !== 'approved' || !ans || ans.fp !== fp || !Array.isArray(ans.qty) || ans.qty.length !== R.rows.length) {
-        await clickBy(page, NO_RE, OK_RE); await sleep(1000); await shot('5 ✗ pressed'); await leave();
+        await cross(); await shot('5 ✗ pressed'); page.off('dialog', onDialog); await leave();
         return result('cancelled', { error: st === 'approved' ? 'the screen changed – nothing approved' : st === 'cancel' ? 'cancelled by the agent / no answer in time – ✗ pressed' : 'no answer – ✗ pressed' });
       }
-      qty = ans.qty;
-      const again = await readRows(page); if (!again || rowsFp(again.rows) !== fp) { await clickBy(page, NO_RE, OK_RE); await leave(); return result('cancelled', { error: 'the i-CARE screen changed while waiting – ✗ pressed' }); }
+      qty = ans.qty.map((v) => +v);
+      const again = await readRows(page); if (!again || rowsFp(again.rows) !== fp) { await cross(); page.off('dialog', onDialog); await leave(); return result('cancelled', { error: 'the i-CARE screen changed while waiting (or i-CARE signed out) – nothing approved' }); }
       R = again;
     }
+    // i-CARE's own rules (checkdispensedQty): whole numbers, 0 … prescribed, at least one above 0
+    const bad = qty.findIndex((v, k) => !Number.isInteger(v) || v < 0 || v > (R.rows[k].max || R.rows[k].presc));
+    if (bad >= 0 || !qty.some((v) => v > 0)) { await cross(); page.off('dialog', onDialog); await leave(); return result('cancelled', { error: bad >= 0 ? 'quantity for "' + R.rows[bad].name.slice(0, 40) + '" must be 0 … ' + (R.rows[bad].max || R.rows[bad].presc) + ' – nothing approved' : 'every quantity is 0 – nothing approved' }); }
     await R.f.evaluate((q) => { q.forEach((v, k) => { const e = document.querySelector('[data-sc-row="' + k + '"]'); if (e) { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); e.dispatchEvent(new Event('blur', { bubbles: true })); } }); }, qty);
     await shot('5 quantities set');
-    // ✓ – once. From here the pull is "done" whatever happens (never a second approval)
-    const popup = page.context().waitForEvent('page', { timeout: 60000 }).catch(() => null);
-    pressed = await clickBy(page, OK_RE, NO_RE);
-    if (!pressed) { await shot('no ✓ button'); await leave(); return result('failed', { error: 'the ✓ button was not found – nothing approved' }); }
+    // ✓ – once. From here the pull is never tried again by itself (never a second approval)
+    const pressAt = localStamp(new Date(Date.now() - 2 * 60000));
+    const popup = page.context().waitForEvent('page', { timeout: 45000 }).catch(() => null);
+    pressed = await R.f.click('input[type=image][src*="butt1"]', { timeout: 10000 }).then(() => true, () => false);
+    if (!pressed) { await shot('no ✓ button'); page.off('dialog', onDialog); await leave(); return result('failed', { error: 'the ✓ button was not found – nothing approved' }); }
     log('pull', job.id, '✓ pressed');
-    // 5. the EOB: a new window (PDF) or the screen itself; the approval number
-    let eob = '', ssnbr = '';
-    const t5 = await waitText(page, /ssnbr|explanation\s+of\s+benefits/i, 45000);
-    ssnbr = ((t5.match(/SSNBR\D{0,20}(\d{4,})/i) || t5.match(/approval\s*(?:no|number|#)\D{0,10}(\d{4,})/i) || [])[1]) || '';
-    const pp = await popup;
+    // 5. the answer: "Posted Prescription" + Ok = saved; the sign-in page = i-CARE had signed out (not saved); a rule message
+    let ans5 = '', J5 = null;
+    for (let i = 0; i < 60 && !ans5; i++) {
+      await sleep(700); J5 = await jqi(page);
+      if (J5 && /posted\s+prescription/i.test(J5.msg)) ans5 = 'saved';
+      else if (J5 && /qty|quantit|cannot|none of the items|numeric/i.test(J5.msg)) ans5 = 'rule';
+      else if (await findIn(page, () => !!document.querySelector('#WorkArea input[type=password]') || null)) ans5 = 'signedout';
+    }
+    if (ans5 === 'signedout') {
+      await shot('6 i-CARE signed out'); page.off('dialog', onDialog); await leave();
+      return result('failed', { error: '✓ was pressed but i-CARE had signed out (the sign-in page came back) – NOT saved. Check the Snapshot before asking again.' });
+    }
+    // the EOB window i-CARE opens by itself (the reports server PDF)
+    const pp = ans5 === 'saved' ? await popup : null;
+    let eob = '';
     if (pp) {
-      await pp.waitForLoadState('load', { timeout: 60000 }).catch(() => { });
-      eob = await pp.evaluate(async () => { try { const b = new Uint8Array(await (await fetch(location.href, { credentials: 'include' })).arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return s.startsWith('%PDF') ? btoa(s) : ''; } catch { return ''; } }).catch(() => '');
-      if (!ssnbr) ssnbr = ((norm(await pp.evaluate(() => document.body ? document.body.innerText : '').catch(() => '')).match(/SSNBR\D{0,20}(\d{4,})/i) || [])[1]) || '';
+      try { const b = await (await page.context().request.get(pp.url(), { timeout: 60000 })).body(); if (b.slice(0, 4).toString() === '%PDF') eob = b.toString('base64'); } catch { }
       await pp.close().catch(() => { });
     }
-    await shot('6 approved');
+    await shot(ans5 === 'saved' ? '6 approved' : ans5 === 'rule' ? '6 i-CARE refused' : '6 no answer');
+    if (J5) await J5.f.click('[id^=jqi_state0_button]', { timeout: 5000 }).catch(() => { });
+    page.off('dialog', onDialog);
+    // 6. the truth: i-CARE's Snapshot – this pharmacy's approval since ✓, its SSNBR; the EOB by "Print" if the window failed
+    let mine = [];
+    for (let i = 0; i < 4 && !mine.length; i++) {
+      const sn2 = await readSnapshot(page, job.member, m[2]).catch(() => ({ error: 'x' }));
+      if (sn2 && Array.isArray(sn2.rows)) mine = pulledRows(sn2.rows, job.code, pressAt);
+      if (!mine.length) await sleep(4000);
+    }
+    const ssnbr = [...new Set(mine.map((x) => x.ssnbr))].join(' ');
+    if (mine.length && !eob) eob = await eobByPrint(page, mine[0].print, mine[0].ssnbr).catch(() => '');
     await leave();
-    return result('done', { ssnbr, eob, error: eob ? '' : 'approved in i-CARE – the EOB PDF was not saved, attach it by hand' });
+    if (!mine.length && ans5 === 'rule') return result('failed', { error: '✓ was pressed, i-CARE refused it (' + J5.msg.slice(0, 120) + ') and the Snapshot shows no new approval – nothing approved' });
+    if (!mine.length) return result('done', { error: '✓ was pressed but the Snapshot shows no new approval for this pharmacy – check i-CARE by hand (never pulled again by itself)' });
+    return result('done', { ssnbr, eob, error: eob ? '' : 'approved in i-CARE (SSNBR ' + ssnbr + ') – the EOB PDF was not saved, use Print in the Snapshot' });
   } catch (e) {
     const msg = String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 200);
+    page.off('dialog', onDialog);
     await shot('error').catch(() => { }); await leave();
     return pressed ? result('done', { error: '✓ was pressed, then: ' + msg + ' – check i-CARE and attach the EOB by hand' }) : result('failed', { error: msg });
   }
