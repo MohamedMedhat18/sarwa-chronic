@@ -408,6 +408,31 @@ Deno.serve(async (req) => {
         return json({ ok: true, n: data });
       }
 
+      case 'history_fresh': {   // (20 Dec 2026) the newest GlobeMed file, when it was saved, what went up / still waits, the sample check – shown in the app
+        const n = (x: unknown) => Number.isFinite(+(x as number)) ? Math.trunc(+(x as number)) : null;
+        const v = { name: String(body.file || '').slice(0, 40), saved_at: /^\d{4}-\d{2}-\d{2}T/.test(String(body.saved_at || '')) ? new Date(String(body.saved_at)).toISOString() : null,
+          at: new Date().toISOString(), kind: ['day', 'full'].includes(String(body.kind)) ? String(body.kind) : 'wait', uploaded: n(body.uploaded), waiting: n(body.waiting), check_n: n(body.check_n), check_bad: n(body.check_bad) };
+        const { error } = await db.from('chronic_member_state').update({ file: v }).eq('id', 1);
+        if (error) return json({ error: error.message }, 400);
+        return json({ ok: true });
+      }
+
+      case 'history_check': {   // (20 Dec 2026) a sample of the file's lines compared with the helpdesk after an upload
+        const rows = (Array.isArray(body.rows) ? body.rows.slice(0, 100) : []).filter((r: any) => r && /^\d{4,12}$/.test(String(r.member || '')) && r.med_code);
+        if (!rows.length) return json({ ok: true, n: 0, bad: 0 });
+        const { data, error } = await db.from('member_meds').select('member,med_code,status,qty,units_taken,last_dist').in('member', [...new Set(rows.map((r: any) => String(r.member)))]);
+        if (error) return json({ error: error.message }, 400);
+        const have = new Map(((data || []) as any[]).map((x) => [x.member + '|' + x.med_code, x]));
+        const same = (a: unknown, b: unknown) => (a == null || a === '' ? null : String(a)) === (b == null || b === '' ? null : String(b)) || (Number.isFinite(+(a as number)) && a !== '' && a != null && +(a as number) === +(b as number));
+        const bad: string[] = [];
+        for (const r of rows as any[]) {
+          const x = have.get(r.member + '|' + r.med_code);
+          const f = !x ? 'missing' : ['status', 'qty', 'units_taken', 'last_dist'].find((k) => !same(r[k], x[k]));
+          if (f) bad.push('…' + String(r.member).slice(-4) + ' ' + r.med_code + ' (' + f + ')');
+        }
+        return json({ ok: true, n: rows.length, bad: bad.length, ex: bad.slice(0, 5) });
+      }
+
       case 'catalog_refresh': {
         // separate requests: each request through the API may take at most 8 seconds
         const { data, error } = await db.rpc('refresh_med_catalog');

@@ -1299,15 +1299,27 @@ export function chronicSummary(st: any, optouts: number, views: any[], now: numb
   const one = (views || []).filter((x) => x && x.member).length, bulk = (views || []).filter((x) => x && !x.member).reduce((a, x) => a + (+x.n || 0), 0);
   return { members: L.members ?? null, month: L.month || '', icare: +M.icare || 0, psp: +M.psp || 0, file: +M.file || 0, none: M.none ?? null, noCarrier: +L.carrier_missing || 0, at: isNaN(at) ? null : at, old, optouts: +optouts || 0, one, bulk };
 }
+// (20 Dec 2026) the GlobeMed file freshness line of the daily report (pure; tested)
+export function globemedFresh(f: any, now: number) {
+  if (!f || !f.name) return 'no report from the Chronic PC yet';
+  const t = (s: string) => new Date(s).toLocaleString('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const p = [`file ${f.name}${f.saved_at ? ' saved ' + t(f.saved_at) : ''}`];
+  if (f.waiting > 0) p.push(`<b>${f.waiting} changed lines wait for the night upload</b>`); else if (f.at) p.push(`in the helpdesk ${t(f.at)} (${f.kind === 'day' ? 'day refresh' : 'full check'}, ${f.uploaded ?? 0} lines sent)`);
+  if (f.check_n > 0) p.push(f.check_bad > 0 ? `<b>sample check: ${f.check_bad} of ${f.check_n} lines differ</b>` : `sample check ${f.check_n}/${f.check_n} ✓`);
+  if (f.at && now - Date.parse(f.at) > 36 * 3600000) p.push('<b>no upload for more than 36 h</b>');
+  return p.join(' · ');
+}
 async function chronicHealth(now: number) {
-  const { data: st, error } = await db.from('chronic_member_state').select('last_at,last').eq('id', 1).maybeSingle();
+  const { data: st, error } = await db.from('chronic_member_state').select('last_at,last,file').eq('id', 1).maybeSingle();
   if (error) throw new Error(error.message);
+  const gf = globemedFresh((st as any)?.file || {}, now);
   const { count: oo } = await db.from('dlv_optout').select('id', { count: 'exact', head: true }).is('removed_at', null);
   const { data: v } = await db.from('member_contact_view').select('member,n').gte('at', new Date(now - DAY).toISOString()).limit(5000);
   const x = chronicSummary(st, oo || 0, (v || []) as any[], now);
   return `<p>Chronic members: ${x.members ?? '–'} in the ${x.month || '–'} GlobeMed file · mobile from i-CARE ${x.icare}, PSP ${x.psp}, file ${x.file} · <b>no mobile ${x.none ?? '–'}</b>`
     + `${x.noCarrier ? ` · ${x.noCarrier} without a Risk Carrier` : ''} · rebuilt ${x.at ? cairo(new Date(x.at)) : 'never'}${x.old ? ' (<b>more than a day ago</b>)' : ''}`
     + ` · asked not to be contacted: ${x.optouts} · full numbers opened in 24 h: ${x.one} one by one, ${x.bulk} in cycle checks</p>`
+    + `<p>GlobeMed data: ${gf}</p>`
     + await (async () => { const { data: cr } = await db.rpc('dlv_carriers'); const L = Array.isArray(cr) ? cr as string[] : []; return `<p>Delivery carriers (Admin › Pharmacy portal): ${L.length ? L.join(', ') : 'every carrier'}</p>`; })().catch(() => '');
 }
 async function appSpeedHealth(now: number) {

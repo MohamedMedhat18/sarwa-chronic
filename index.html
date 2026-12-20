@@ -9440,6 +9440,21 @@ function chrMemberCard(r, month, refresh) {
 }
 
 // the tab: built once per page, keeps its state while the page redraws
+// (20 Dec 2026) how fresh the GlobeMed data is: the newest file on the Chronic PC, when it was saved, whether all of it is in the
+// helpdesk (or still waits for the night), and the sample check after the upload. Filled in later (one small read).
+function chrFreshLine() {
+  const box = el('span', { class: 'small' });
+  SB.from('chronic_member_state').select('file,last_at').eq('id', 1).maybeSingle().then(({ data }) => {
+    const f = (data && data.file) || {}; if (!f.name) return;
+    const parts = [' · file ' + f.name + (f.saved_at ? ' saved ' + fmtDate(f.saved_at) : '')];
+    let warn = false;
+    if (f.waiting > 0) { parts.push(' · ⏳ ' + f.waiting.toLocaleString('en-US') + ' changed lines wait for the night upload'); warn = true; }
+    else if (f.at) parts.push(' · in the helpdesk ' + fmtDate(f.at) + (data.last_at && data.last_at < f.at ? ' (lists rebuild within ~25 min)' : ''));
+    if (f.check_n > 0) { const ok = f.check_n - Math.max(0, f.check_bad || 0); parts.push(' · check ' + ok + '/' + f.check_n + (f.check_bad > 0 ? ' ⚠' : ' ✓')); if (f.check_bad > 0) warn = true; }
+    box.textContent = parts.join(''); if (warn) box.style.color = 'var(--warn, #b45309)';
+  }, () => { });
+  return box;
+}
 function chrView(getMonth, onCases) {
   const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', page: 0, mode: 'members' };
   let pharms = null;   // the pharmacy branches seen in i-CARE, for the Area box
@@ -9473,7 +9488,7 @@ function chrView(getMonth, onCases) {
       if (hs.length > (q ? 200 : 400)) kids.push(el('div', { class: 'small muted', style: 'padding:4px 20px' }, (hs.length - (q ? 200 : 400)) + ' more – search to find them'));
     }
     treeBox.replaceChildren(el('input', { type: 'search', placeholder: 'Find a carrier, holder or contract…', value: T.q, style: 'width:100%;box-sizing:border-box;margin-bottom:6px', oninput: e => { T.q = e.target.value; drawTree(); } }),
-      T.data ? el('div', { class: 'small muted', style: 'margin:0 0 6px' }, 'GlobeMed file of ' + (T.data.month ? dmyMonth(T.data.month) : '—') + (T.data.refreshed ? ' · updated ' + fmtDate(T.data.refreshed) : '') + ' · ✓ = in ' + dmyMonth(getMonth())) : null,
+      T.data ? el('div', { class: 'small muted', style: 'margin:0 0 6px' }, 'GlobeMed file of ' + (T.data.month ? dmyMonth(T.data.month) : '—') + (T.data.refreshed ? ' · updated ' + fmtDate(T.data.refreshed) : '') + ' · ✓ = in ' + dmyMonth(getMonth()), chrFreshLine()) : null,
       el('div', { class: 'chr-nodes' }, kids));
   }
   async function loadTree() {
@@ -9926,7 +9941,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     const needRead = res.R.filter(r => (r.e.person.includes('no_read') || r.e.person.includes('stale')) && !r.m.waiting && !r.e.out.length);
     const why2 = new Map(); for (const r of [...xo, ...pe]) for (const k of [...r.e.out, ...r.e.person]) why2.set(k, (why2.get(k) || 0) + 1);
     out.replaceChildren(...[   // (replaceChildren would write a skipped part as the word "null")
-      el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in the member’s cycle counts as due.' : '') + ' Each member’s cycle starts on the contract’s Starting Day (day 15 → 15th to 14th of the next month).'),
+      el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in the member’s cycle counts as due.' : '') + ' Each member’s cycle starts on the contract’s Starting Day (day 15 → 15th to 14th of the next month).', el('div', {}, chrFreshLine())),
       el('div', { class: 'pspx-kpis' }, pspxKpi('Will be contacted', go.length, go.reduce((s, r) => s + r.e.items.length, 0) + ' item(s)', go.length ? 'good' : '', '✅', () => { tab = 'go'; draw(); }),
         pspxKpi('Excluded', xo.length, 'never contacted', xo.length ? 'bad' : '', '✖', () => { tab = 'out'; draw(); }), pspxKpi('Needs a person', pe.length, needRead.length ? needRead.length + ' to read in i-CARE' : 'check before contact', pe.length ? 'warn' : '', '☎', () => { tab = 'person'; draw(); })),
       (() => { const cur = pspToday().slice(0, 7), n = xo.filter(r => r.e.out.includes('nothing_due')).length;
@@ -12760,7 +12775,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21c';
+const APP_VERSION = '2026-12-21d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
