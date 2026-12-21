@@ -1458,14 +1458,38 @@ async function pullResult(body: any) {
   await log({ direction: 'system', action: 'icare_pull', ok: (data as any)?.status !== 'failed' && !(data as any)?.error, actor: 'i-CARE pull', detail: { id, case: p.case_id, asked: str(body.status, 20), dry: p.dry, ...(data as any), got: undefined, missing: undefined } });
   return data;
 }
+// ---- (22e, 21 Dec 2026) the approval PDF a person downloaded from i-CARE: the Chronic PC asks which cases wait for one, and sends it ----
+async function pdfWaits() {
+  if ((await pullCfg()).pdfAuto === false) return [];
+  const { data, error } = await db.from('icare_pull').select('id,case_id,ssnbr,status,alert,code').eq('dry', false).is('eob_path', null).not('ssnbr', 'is', null).in('status', ['done', 'skipped'])
+    .gte('done_at', new Date(Date.now() - 14 * DAY).toISOString()).order('id', { ascending: false }).limit(200); if (error) throw new Error(error.message);
+  const L = ((data || []) as any[]).filter((x) => x.ssnbr && (x.status === 'done' ? !x.alert : x.code === 'here')); if (!L.length) return [];
+  const { data: cs, error: e2 } = await db.from('dlv_case').select('id,member').in('id', [...new Set(L.map((x) => x.case_id))]).is('removed_at', null); if (e2) throw new Error(e2.message);
+  const card = new Map(((cs || []) as any[]).map((c) => [c.id, String(c.member || '')]));
+  return L.filter((x) => card.get(x.case_id)).map((x) => ({ pull: x.id, case: x.case_id, ssnbr: x.ssnbr, card: card.get(x.case_id) }));
+}
+async function pdfAttach(body: any) {
+  const w = (await pdfWaits()).find((x) => x.pull === +body.pull), no = str(body.ssnbr, 14);
+  if (!w || !String(w.ssnbr).split(' ').includes(no) || w.card !== str(body.card, 20)) return { error: 'no case waits for this approval' };
+  if (typeof body.pdf !== 'string' || body.pdf.length < 100 || body.pdf.length > 8_400_000) return { error: 'the file is empty or bigger than 6 MB' };
+  const bytes = Uint8Array.from(atob(body.pdf), (ch) => ch.charCodeAt(0));
+  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') return { error: 'not a PDF' };
+  const path = `dlv-approval/${w.case}/${Date.now()}-pc.pdf`;
+  const up = await db.storage.from(BUCKET).upload(path, bytes, { contentType: 'application/pdf', upsert: false }); if (up.error) return { error: up.error.message };
+  const { data, error } = await db.rpc('dlv_approval_put', { p_case: w.case, p_path: path, p_ssnbr: no, p_group: (await pullCfg()).pdfGroup === true, p_by: 'the Chronic PC (downloaded from i-CARE)' });
+  if (error) { await db.storage.from(BUCKET).remove([path]); return { error: error.message }; }   // only the copy uploaded a moment ago
+  await log({ direction: 'system', action: 'icare_pdf_attach', ok: true, actor: 'i-CARE pull', detail: { pull: w.pull, case: w.case, group: (data as any)?.group || '' } });
+  return { ok: true, group: (data as any)?.group || '' };
+}
 async function dlvPullHealth(now: number) {   // (22a) the daily report's line
   const cfg = await pullCfg(), since = new Date(now - DAY).toISOString();
   const { data, error } = await db.from('icare_pull').select('status,code,alert,dry,due_at,done_at,missing').or('done_at.gte.' + since + ',status.in.(queued,preparing,waiting,approved,cancel)').limit(3000); if (error) throw new Error(error.message);
   const L = ((data || []) as any[]).filter((x) => !x.dry), dn = L.filter((x) => x.done_at), open = L.filter((x) => !x.done_at);
   const late = open.filter((x) => x.status === 'queued' && Date.parse(x.due_at) < now - 30 * 60000).length, bad = dn.filter((x) => x.status === 'failed' || ['unconfirmed', 'wrong_pharmacy'].includes(x.alert)).length;
   const { count: un } = await db.from('dlv_notice').select('id', { count: 'exact', head: true }).eq('audience', 'team').eq('level', 'bad').is('seen_at', null);
+  const noPdf = cfg.pdfAuto === false ? -1 : (await pdfWaits()).length;
   return `<p>Approval withdrawals (i-CARE): <b>${cfg.on !== true ? 'off' : cfg.dry !== false ? 'dry run' : cfg.auto === true ? 'on, automatic after the pilot' : 'on, the agent checks'}</b> · in 24 h: ${dn.filter((x) => x.status === 'done' && !x.alert).length} withdrawn`
-    + `${bad ? ` · <b>${bad} need a person</b>` : ''} · ${open.length} planned / running${late ? ` · <b>${late} late</b>` : ''} · ${un || 0} red notice(s) not read</p>`;
+    + `${bad ? ` · <b>${bad} need a person</b>` : ''} · ${open.length} planned / running${late ? ` · <b>${late} late</b>` : ''} · ${un || 0} red notice(s) not read · PDF by itself: ${noPdf < 0 ? 'off' : 'on' + (noPdf ? `, <b>${noPdf} wait for Print in i-CARE</b>` : '')}</p>`;
 }
 async function dlvOfferHealth(now: number) {
   const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
@@ -3761,6 +3785,8 @@ Deno.serve(async (req) => {
         case 'icare_pull_result': return json(await pullResult(body));
         case 'icare_pull_check': return json(await pullCheck(body));
         case 'icare_pull_gate': return json(await pullGate(body));
+        case 'icare_pdf_wait': return json({ ok: true, waits: await pdfWaits() });
+        case 'icare_pdf_attach': return json(await pdfAttach(body));
       }
       return json({ error: 'Unknown i-CARE action' }, 400);
     }

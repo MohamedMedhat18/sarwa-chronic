@@ -3015,4 +3015,41 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const grp = el\('input', \{ type: 'checkbox' \}\)/.test(app), '22d: sending to the group is off until the agent ticks it');
 }
 
+{ // 22e (21 Dec 2026): the approval PDF downloaded on the Chronic PC attaches by itself
+  const os = await import('node:os'), zl = await import('node:zlib'), { stripTypeScriptTypes: strip } = await import('node:module'), url = await import('node:url');
+  const W = await import(url.pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pdf.mjs')).href);
+  const mk = (lines) => { const hex = (t) => [...t].map((ch) => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');   // a small PDF built like Oracle's (hex text + ToUnicode)
+    const body = zl.deflateSync(Buffer.from('BT /F0 7 Tf ' + lines.map((l, k) => (k ? '0 -10' : '20 500') + ' Td <' + hex(l) + '> Tj').join(' ') + ' ET')), cm = zl.deflateSync(Buffer.from('1 begincodespacerange <0000> <FFFF> endcodespacerange 95 beginbfchar ' + Array.from({ length: 95 }, (_, k) => '<' + hex(String.fromCharCode(32 + k)) + '> <' + hex(String.fromCharCode(32 + k)) + '>').join('\n') + ' endbfchar'));
+    const st = (n, b) => Buffer.concat([Buffer.from(n + ' 0 obj\n<< /Length ' + b.length + ' /Filter /FlateDecode >>\nstream\n'), b, Buffer.from('\nendstream\nendobj\n')]);
+    return Buffer.concat([Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Page /Resources << /Font << /F0 2 0 R >> >> /Contents 3 0 R >>\nendobj\n2 0 obj\n<< /Type /Font /ToUnicode 4 0 R >>\nendobj\n'), st(3, body), st(4, cm), Buffer.from('%%EOF')]); };
+  const eob = (no, card) => mk(['Explanation of Benefits', 'Member : 50000001 ' + card + ' Staff # : 1', 'SSNBR : ' + no]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eob-')), put = (n, b) => fs.writeFileSync(path.join(dir, n), b);
+  ok(['900000001.pdf', '900000001 (1).pdf', 'rwservlet.pdf', 'rwservlet (2).PDF'].every(W.eobName) && !['55123456.pdf', 'salary.pdf', '20268086639.pdf', '900000001.docx', 'ref 12030.pdf'].some(W.eobName), '22e: only approval-named PDFs are opened, nothing else in Downloads');
+  let waits = [{ pull: 7, case: 150, ssnbr: '900000001', card: '55123456' }], sent = [], asked = 0, T0 = Date.now(), refuse = 0; const logs = [];
+  const call = async (a, b) => { if (a === 'icare_pdf_wait') { asked++; return { waits }; } if (refuse-- > 0) throw new Error('refused 900000001'); sent.push(b); return { ok: true, group: '' }; };
+  const look = W.pdfWatch({ call, dir, log: (...x) => logs.push(x.join(' ')), now: () => T0 });
+  await look(); ok(asked === 0, '22e: nothing downloaded → the server is not even asked');
+  put('900000001.pdf', eob('900000001', '55999999')); await look(); ok(asked === 1 && sent.length === 0, '22e: the right number on another card is not sent');
+  put('900000002.pdf', eob('900000002', '55123456')); await look(); ok(sent.length === 0, '22e: another approval of the same card is not sent');
+  put('900000003.pdf', mk(['Coverage report', '900000001', '55123456'])); put('900000004.pdf', Buffer.from('not a pdf '.repeat(30))); await look(); ok(sent.length === 0, '22e: a report that is not an EOB, or a broken file, is not sent');
+  refuse = 1; put('rwservlet.pdf', eob('900000001', '55123456')); await look(); ok(sent.length === 0 && /case 150 not attached/.test(logs.join()) && !/900000001|55123456/.test(logs.join()), '22e: refused by the server → logged without numbers');
+  const a0 = asked; await look(); ok(asked === a0, '22e: nothing new → the server is not asked again at once'); T0 += 6 * 60000; await look();
+  ok(sent.length === 1 && sent[0].pull === 7 && sent[0].ssnbr === '900000001' && Buffer.from(sent[0].pdf, 'base64').equals(eob('900000001', '55123456')), '22e: tried again after 5 minutes; the right file goes to its case, unchanged');
+  T0 += 6 * 60000; await look(); ok(sent.length === 1, '22e: sent once only'); ok(fs.readdirSync(dir).length === 5, '22e: the files stay in Downloads'); fs.rmSync(dir, { recursive: true });
+  // the server's side on fake rows
+  const ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/\r\n/g, '\n'), code = strip(ps.slice(ps.indexOf('async function pdfWaits()'), ps.indexOf('async function dlvPullHealth(')));
+  const rows = [{ id: 7, case_id: 150, ssnbr: '900000001', status: 'done', alert: null }, { id: 8, case_id: 151, ssnbr: '900000005', status: 'done', alert: 'unconfirmed' }, { id: 9, case_id: 152, ssnbr: '900000006', status: 'skipped', code: 'elsewhere' }, { id: 10, case_id: 153, ssnbr: '900000007', status: 'done', alert: null }];
+  let cfg = {}, up = [], gone = [], rpc = [], rpcErr = null; const chain = (data) => { const p = { then: (f) => f({ data, error: null }) }; for (const k of ['select', 'eq', 'is', 'not', 'in', 'gte', 'order', 'limit']) p[k] = () => p; return p; };
+  const db = { from: (t) => chain(t === 'icare_pull' ? rows : [{ id: 150, member: 55123456 }, { id: 151, member: 1 }, { id: 152, member: 2 }]), storage: { from: () => ({ upload: async (p) => { up.push(p); return {}; }, remove: async (L) => { gone.push(...L); } }) }, rpc: async (n, a) => { rpc.push([n, a]); return rpcErr ? { error: { message: rpcErr } } : { data: { group: a.p_group ? 'queued' : '' } }; } };
+  const V = new Function('db', 'pullCfg', 'str', 'DAY', 'BUCKET', 'log', code + '\nreturn { pdfWaits, pdfAttach };')(db, async () => cfg, (v, n) => String(v ?? '').slice(0, n), 86400000, 'b', async () => {});
+  const good = { pull: 7, ssnbr: '900000001', card: '55123456', pdf: eob('900000001', '55123456').toString('base64') };
+  ok(JSON.stringify(await V.pdfWaits()) === JSON.stringify([{ pull: 7, case: 150, ssnbr: '900000001', card: '55123456' }]), '22e server: only confirmed withdrawals of a live case wait for a PDF');
+  for (const [b, w] of [[{ card: '55999999' }, 'another card'], [{ ssnbr: '900000009' }, 'another number'], [{ pull: 8 }, 'an open question'], [{ pdf: Buffer.from('x'.repeat(300)).toString('base64') }, 'not a PDF'], [{ pdf: '' }, 'empty']]) ok((await V.pdfAttach({ ...good, ...b })).error && !up.length, '22e server refuses: ' + w);
+  ok((await V.pdfAttach(good)).ok && /^dlv-approval\/150\/\d+-pc\.pdf$/.test(up[0]) && rpc[0][0] === 'dlv_approval_put' && rpc[0][1].p_group === false, '22e server: attached, the group is off by default');
+  cfg = { pdfGroup: true }; await V.pdfAttach(good); ok(rpc[1][1].p_group === true, '22e server: the group only with the Admin switch'); rpcErr = 'This approval already has its PDF'; const n0 = up.length; ok((await V.pdfAttach(good)).error && gone.length === 1 && gone[0] === up[n0], '22e server: refused by the database → only the new copy is removed');
+  cfg = { pdfAuto: false }; ok((await V.pdfWaits()).length === 0 && (await V.pdfAttach(good)).error, '22e server: switched off = nothing');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231170000_approval_pdf_auto.sql'), 'utf8');
+  ok(/dlv_approval_put\(bigint, text, text, boolean, text\) from public, anon, authenticated;/.test(m) && /if not public\.is_member\(\)/.test(m) && /alert is null/.test(m) && /already has its PDF/.test(m), '22e: the inner function is for the server only; the checks are the same for a person and the PC');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

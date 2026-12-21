@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import { join } from 'node:path';
 import { parseAdmin, parseClasses, pdfItems, parseCoverage, parseSnapshotRows, snapshotMeds } from './icare-parse.mjs';
 import { runPull } from './icare-pull.mjs';
+import { pdfWatch } from './icare-pdf.mjs';
 import { webcrypto, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -418,6 +419,8 @@ async function main() {
   if (!SB || !TOKEN.startsWith('chp_')) { console.error('SUPABASE_URL and PORTAL_TOKEN are required (Start-IcareBridge.ps1 sets them)'); process.exit(2); }
   const test = process.argv.includes('--test') ? process.argv[process.argv.indexOf('--test') + 1] : '';
   loadLocalState();
+  // (22e) an approval PDF a person downloaded goes to its case by itself – on its own clock, also while i-CARE waits for a sign-in
+  if (!test && !process.argv.includes('--login')) { const look = pdfWatch({ call, dir: env.EOB_DIR || join(env.USERPROFILE || '.', 'Downloads'), log }); look(); setInterval(look, 30000).unref(); }
   const ctx = await chromium.launchPersistentContext(join(DATA, 'icare-profile'), { channel: 'chrome', headless: HEADLESS, viewport: { width: 1300, height: 900 } });
   CTX = ctx; const restored = await restoreSession(); if (restored) log('saved i-CARE session restored (' + restored + ' cookie(s))');
   if (HEADLESS) await ctx.route('**/*', (route) => (['image', 'font', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue()));
