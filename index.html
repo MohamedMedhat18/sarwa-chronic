@@ -10787,6 +10787,16 @@ function dlvEobBox(c, need, done) {
     (DB.settings.icarePull || {}).pdfAuto !== false ? el('div', { class: 'small' }, el('b', {}, 'On the Chronic PC that is all: '), 'it is attached here by itself in about a minute. Downloaded on another PC? Drop it here or choose it.') : el('div', { class: 'small' }, 'Then drop the file here or choose it.'), inp, out);
   return zone;
 }
+// (22f) our own approval notice, as the member gets it: shown in a frame without scripts; Print = paper or "Save as PDF"
+async function dlvNoticeOpen(id) {
+  try {
+    const r = await portalCall({ action: 'dlv_notice', case_id: id }); if (!r || !r.html) throw new Error((r && r.error) || 'no notice');
+    const f = el('iframe', { sandbox: 'allow-same-origin allow-modals', title: 'Approval notice', style: 'width:100%;height:100%;border:0;background:#fff' }); f.srcdoc = r.html;
+    const w = el('dialog', { style: 'width:min(900px,96vw);height:94vh;padding:0;border:0;border-radius:12px;overflow:hidden' }, el('div', { style: 'display:flex;flex-direction:column;height:100%' },
+      el('div', { class: 'row', style: 'gap:8px;padding:8px 12px;align-items:center' }, el('b', { style: 'flex:1' }, 'Approval notice · No. ' + r.no), el('button', { class: 'btn sm primary', type: 'button', onclick: () => f.contentWindow.print() }, '🖨 Print / save as PDF'), el('button', { class: 'btn sm', type: 'button', onclick: () => w.close() }, 'Close')), el('div', { style: 'flex:1;min-height:0' }, f)));
+    w.addEventListener('close', () => w.remove()); document.body.append(w); w.showModal();
+  } catch (x) { toast('The notice did not open: ' + x.message, 7000); }
+}
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
   let timer = null, last = '';
@@ -10852,6 +10862,7 @@ function dlvPullBox(c, reopen) {
         el('span', { class: 'small muted' }, 'asked by ' + (r.requested_by || '?') + ' ' + fmtDate(r.created_at) + (Date.parse(r.due_at) > Date.now() + 60000 ? ' · runs at ' + fmtDate(r.due_at) : '') + (r.decided_by ? ' · ' + r.decided_by : '') + (r.ssnbr ? ' · No. ' + r.ssnbr : '')),
         r.status === 'queued' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const { error: e2 } = await SB.rpc('icare_pull_cancel', { p_id: r.id }); if (e2) return toast(e2.message); draw(); } }, 'Cancel') : null),
       r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, r.error) : null,
+      cfg.notice !== false && P.some(x => dlvPullOut(x) && x.ssnbr) ? el('div', { style: 'margin-top:4px' }, el('button', { class: 'btn sm', type: 'button', title: 'The PDF the member gets: the approval number and the items, with the Sarwa Life logo', onclick: () => dlvNoticeOpen(c.id) }, '🧾 Sarwa Life approval notice')) : null,
       own ? el('div', { class: 'small' }, el('a', { href: '#', onclick: e => { e.preventDefault(); pic(own.eob_path); } }, '📄 Open the approval PDF')) : null,
       qBox, noPdf.length ? dlvEobBox(c, noPdf, () => reopen ? reopen() : draw()) : null, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
     if (r.status === 'done' && reopen) DLV.at = 0;   // (22c) it keeps looking while the window is open: the next pull's ✓ has 10 minutes only
@@ -10865,6 +10876,7 @@ function dlvPullAdmin(save) {
   const on = el('input', { type: 'checkbox', checked: cfg.on === true, disabled: !isAdm }), dry = el('input', { type: 'checkbox', checked: cfg.dry !== false, disabled: !isAdm });
   const auto = el('input', { type: 'checkbox', checked: cfg.auto === true, disabled: !isAdm }), cap = el('input', { type: 'number', min: 1, max: 500, value: cfg.cap || 150, disabled: !isAdm, style: 'width:90px' });
   const tell = el('input', { type: 'checkbox', checked: cfg.tellMember !== false, disabled: !isAdm });
+  const ntc = el('input', { type: 'checkbox', checked: cfg.notice !== false, disabled: !isAdm });
   const pAuto = el('input', { type: 'checkbox', checked: cfg.pdfAuto !== false, disabled: !isAdm }), pGrp = el('input', { type: 'checkbox', checked: cfg.pdfGroup === true, disabled: !isAdm });
   const pilot = el('span', { class: 'small muted' }, 'pilot: …');
   SB.rpc('icare_pull_pilot_done').then(({ data }) => { pilot.textContent = 'pilot: ' + (+data || 0) + ' of 20 pulls approved by an agent' + ((+data || 0) >= 20 ? ' – automatic may be turned on' : ' – automatic stays off until 20'); });
@@ -10874,11 +10886,12 @@ function dlvPullAdmin(save) {
     el('label', { class: 'row', style: 'gap:6px' }, dry, 'Dry run only – the PC goes to the medicines screen and presses ✗ (nothing approved). Keep on until a dry run looked right.'),
     el('label', { class: 'row', style: 'gap:6px' }, auto, 'Automatic ✓ (no agent check) – used only after 20 pulls approved by agents. ', pilot),
     el('label', { class: 'row', style: 'gap:6px' }, tell, 'Tell the member on WhatsApp when the approval is withdrawn (09:00–22:00; the same test-numbers rule as the offers)'),
+    el('label', { class: 'row', style: 'gap:6px' }, ntc, 'Sarwa Life approval notice – a PDF with our logo, the approval number and the items goes with that WhatsApp (instead of the i-CARE EOB)'),
     el('label', { class: 'row', style: 'gap:6px' }, pAuto, 'Attach the approval PDF by itself – press Print in i-CARE and download on the Chronic PC; the number and the card must match the case'),
     el('label', { class: 'row', style: 'gap:6px' }, pGrp, 'Send that PDF to the pharmacy’s WhatsApp group too'),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' pulls a day'),
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
-      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, tellMember: tell.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
+      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
       if (v.on && !v.dry && !confirm('The pull will make REAL approvals in i-CARE after an agent’s ✓. Save?')) return;
       if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot). Save?')) return;
       await save('icarePull', v); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
@@ -13186,7 +13199,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22e';
+const APP_VERSION = '2026-12-22f';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

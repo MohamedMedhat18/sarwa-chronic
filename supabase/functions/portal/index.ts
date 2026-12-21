@@ -1199,6 +1199,39 @@ td.n,td.c{text-align:center} .ok{color:#2f8a4f;font-weight:600} .w{color:#b4690e
 <div class="foot"><span>للمساعدة: واتساب فريق الأدوية المزمنة <span dir="ltr">${DLV_HELP_WA}</span> · <span dir="ltr">${DLV_HELP_MAIL}</span></span><span>${CO_AR_SRV}</span></div>
 </body></html>`;
 }
+// ---- (22f, 21 Dec 2026) Sarwa Life's own approval notice: A4, Arabic, the number, the items – made into a PDF by the WhatsApp PC like the offer ----
+const NOTICE_UNIT: Record<string, string> = { strip: 'شريط', strips: 'شريط', box: 'علبة', boxes: 'علبة', tab: 'قرص', tabs: 'قرص', tablet: 'قرص', tablets: 'قرص', cap: 'كبسولة', caps: 'كبسولة', capsule: 'كبسولة', capsules: 'كبسولة', vial: 'فيال', vials: 'فيال', pen: 'قلم', pens: 'قلم', amp: 'أمبول', amps: 'أمبول', bottle: 'زجاجة' };
+const noticeUnit = (u: unknown) => NOTICE_UNIT[String(u || '').trim().toLowerCase()] || String(u || '');
+// i-CARE's dose in Arabic only when it is the plain "N Tabs per day"; anything else stays exactly as i-CARE wrote it (pure; tested)
+function noticeDose(s: unknown) { const t = String(s || '').trim(), m = t.match(/^(\d+(?:\.\d+)?)\s*([A-Za-z]+)\s+per\s+day$/i); return m && NOTICE_UNIT[m[2].toLowerCase()] ? m[1] + ' ' + NOTICE_UNIT[m[2].toLowerCase()] + ' يومياً' : t || '—'; }
+function dlvNoticeHtml(d: any) {
+  const items = (d.items || []) as any[], ltr = (s: string) => /[A-Za-z]/.test(s) ? `<span dir="ltr">${dlvEsc(s)}</span>` : dlvEsc(s);
+  const rows = items.map((i, k) => `<tr><td class="c">${k + 1}</td><td class="med"><b dir="ltr">${dlvEsc(i.medicine)}</b></td><td class="c">${ltr(noticeDose(i.signa))}</td><td class="c q">${i.qty != null ? `<b>${dlvEsc(i.qty)}</b> ` + ltr(noticeUnit(i.unit)) : '—'}</td></tr>`).join('');
+  const next = d.stage === 'delivered' ? 'علاجك وصلك بالفعل، ومش محتاج تعمل أي حاجة.' : d.stage === 'way' ? 'علاجك في الطريق ليك.' : 'الصيدلية بتجهّز علاجك بالموافقة دي، وهنبلغك أول ما يكون جاهز.';
+  const nos = String(d.no || '').split(' ').filter(Boolean);
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>إشعار موافقة ${dlvEsc(nos.join(' - '))}</title><style>
+@page{size:A4;margin:12mm 15mm 10mm} *{box-sizing:border-box} body{margin:0;font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#17312b;font-size:13.5px;line-height:1.55}
+.page{position:relative;min-height:273mm;display:flex;flex-direction:column} .bar{height:3mm;border-radius:99px;background:linear-gradient(90deg,#1d5c4f 0 78%,#c9a24b 78%)}
+.top{display:flex;justify-content:space-between;align-items:center;margin-top:3mm} .top img{height:82px} .co{text-align:left;color:#1d5c4f;font-weight:700;font-size:16px} .co small{display:block;font-weight:400;color:#6d7f79;font-size:11.5px}
+h1{font-size:25px;color:#1d5c4f;margin:7mm 0 0;line-height:1.3} .en{color:#8b7434;font-size:12px;letter-spacing:.6px;margin-bottom:5mm}
+.hero{display:flex;justify-content:space-between;align-items:center;background:#1d5c4f;color:#fff;border-radius:14px;padding:16px 22px} .hero small{display:block;color:#cfe3dc;font-size:12px} .no{font-size:32px;font-weight:700;letter-spacing:2px;line-height:1.25} .st{background:#fff;color:#1f7a45;border-radius:99px;padding:7px 18px;font-weight:700;font-size:14px}
+.who{display:grid;grid-template-columns:1.35fr .8fr 1.25fr;border:1px solid #dfe8e4;border-radius:14px;margin:5mm 0 6mm;overflow:hidden} .who div{padding:10px 16px;border-bottom:1px solid #edf2f0} .who div:nth-last-child(-n+3){border-bottom:0} .who small{display:block;color:#6d7f79;font-size:11.5px} .who b{font-size:14.5px}
+h2{font-size:15.5px;color:#1d5c4f;margin:0 0 6px} table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid #dfe8e4;border-radius:14px;overflow:hidden} th{background:#eef5f2;color:#1d5c4f;font-size:12.5px;padding:9px 14px;text-align:right} td{padding:11px 14px;border-top:1px solid #edf2f0} .c{text-align:center} .med{text-align:right} .q b{font-size:17px;color:#1d5c4f} tr{break-inside:avoid}
+.next{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6mm 0} .box{background:#f6f9f8;border-radius:14px;padding:12px 16px;border-right:4px solid #1d5c4f} .box.g{border-color:#c9a24b;background:#fbf7ec} .box b{display:block;color:#1d5c4f;margin-bottom:2px} .box p{margin:0;font-size:12.8px}
+.next,.foot{break-inside:avoid} thead{display:table-header-group} .many td{padding:3px 14px} .foot{margin-top:auto;border-top:1px solid #dfe8e4;padding-top:8px;font-size:11px;color:#6d7f79} .foot div{display:flex;justify-content:space-between} .foot p{margin:0 0 4px}
+.late{margin-top:5mm;border:1px solid #ecd9a8;background:#fbf7ec;border-radius:14px;padding:10px 16px;font-size:12.8px}
+</style></head><body><div class="page"><div class="bar"></div>
+<div class="top"><img src="${DLV_LOGO}" alt="Sarwa Life"><div class="co">${CO_AR_SRV}<small>فريق الأدوية المزمنة · Chronic Medication Team</small></div></div>
+<h1>إشعار موافقة على صرف علاجك الشهري</h1><div class="en" dir="ltr" style="text-align:right">MEDICATION APPROVAL NOTICE</div>
+<div class="hero"><div><small>رقم الموافقة · <span dir="ltr">Approval No.</span></small><div class="no" dir="ltr">${nos.map(dlvEsc).join('<br>')}</div></div><div class="st">✓ تمت الموافقة</div></div>
+<div class="who"><div><small>الاسم</small><b dir="auto">${dlvEsc(d.name || '—')}</b></div><div><small>رقم الكارت</small><b dir="ltr">${dlvEsc(d.card || '—')}</b></div><div><small>تاريخ الموافقة</small><b dir="ltr">${dlvEsc(dlvDmy(d.date) || '—')}</b></div>
+<div><small>الصيدلية</small><b dir="auto">${dlvEsc(d.pharmacy || '—')}</b></div><div><small>رقم الطلب</small><b dir="ltr">#${dlvEsc(d.case)}</b></div><div><small>معاد التوصيل</small><b dir="ltr">${dlvEsc(d.slot || 'هنبلغك بيه')}</b></div></div>
+<h2>الأصناف الموافق عليها</h2><table${items.length > 6 ? ' class="many"' : ''}><thead><tr><th class="c" style="width:44px">#</th><th>الصنف</th><th class="c" style="width:130px">الجرعة</th><th class="c" style="width:120px">الكمية</th></tr></thead><tbody>${rows}</tbody></table>
+${(d.missing || []).length ? `<div class="late"><b>لسه موافقته ما طلعتش:</b> <span dir="ltr">${(d.missing as unknown[]).map(dlvEsc).join(' · ')}</span><br>بنتابعها، وهنبلغك أول ما تطلع.</div>` : ''}
+<div class="next"><div class="box"><b>الخطوة الجاية</b><p>${next}</p></div><div class="box g"><b>مساهمتك في التكلفة</b><p>لو عليك نسبة تحمّل حسب وثيقتك، بتدفعها وقت الاستلام. اسأل الصيدلية عن قيمتها.</p></div></div>
+<div class="foot"><p>الإشعار ده صادر من ${CO_AR_SRV} للعلم. الموافقة نفسها مسجّلة على نظام i-CARE بالرقم اللي فوق، وبتتصرف مرة واحدة من الصيدلية المذكورة.</p><div><span>${dlvEsc(d.contact || '')}</span><span>${CO_AR_SRV}</span></div></div>
+</div></body></html>`;
+}
 function dlvToken() { const b = new Uint8Array(32); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 // when the Chronic PC takes an offer: still allowed? ('' = yes). The kill switch and "test numbers only" are checked again here,
 // the case must still wait for the member, and the link in the text must still be the case's live link (a newer one stops it).
@@ -1930,6 +1963,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
       await log({ direction: 'system', action: 'dlv_purge', ok: true, actor, detail: { case: id, files, history: (r as any).history, whatsapp: (r as any).whatsapp } });
       return { ok: true, ...(r as any), paths: undefined, files };
     }
+    case 'dlv_notice': {   // (22f) the approval notice of a case, as the member gets it – for the team's button
+      if (who.kind !== 'user') return { error: 'Team members only', status: 403 };
+      const id = Number(body.case_id); if (!Number.isInteger(id) || id <= 0) return { error: 'No case chosen', status: 400 };
+      const { data: d, error } = await db.rpc('dlv_notice_doc', { p_case: id }); if (error) return { error: error.message, status: 400 };
+      return d ? { ok: true, html: dlvNoticeHtml(d), no: (d as any).no } : { error: 'No confirmed approval number on this case (or the notice is switched off)', status: 400 };
+    }
     case 'wa_test_add': {
       if (!isAdmin(who)) return { error: 'Admin only', status: 403 };
       const ids = [...new Set((Array.isArray(body.case_ids) ? body.case_ids : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0))].slice(0, 5) as number[];
@@ -2109,6 +2148,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.kind === 'member' && DLV_MEMBER_PURPOSES.includes(r.purpose)) { const why = await dlvOfferCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id);
           if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, 'failed: ' + why); else if (!/answered|moved on/.test(why)) await dlvOfferStatus(r, 'reminder ' + dlvRemindN(r.ref) + ' not sent: ' + why); continue; } }
         if (r.doc && r.purpose === 'dlv_offer') media = { html: dlvPdfHtml(r.doc), name: r.media_name || 'Sarwa-Life.pdf', mime: 'application/pdf' };
+        if (r.doc && r.purpose === 'dlv_pulled') media = { html: dlvNoticeHtml(r.doc), name: r.media_name || 'Sarwa-Life-approval.pdf', mime: 'application/pdf' };
         if (r.media_path) { const { data: s, error: se } = await db.storage.from(BUCKET).createSignedUrl(r.media_path, 600); if (se || !s?.signedUrl) { await fail('the approval PDF could not be read: ' + str(se?.message, 120)); continue; } media = { url: s.signedUrl, name: r.media_name || 'approval.pdf', mime: 'application/pdf' }; }
         const q = db.from('wa_outbox').update({ status: 'sending', taken_at: nowIso(), tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
@@ -3740,7 +3780,7 @@ Deno.serve(async (req) => {
     if (body.action === 'dlv_offer') { const r: any = await dlvOffer(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'cloud_fetch') { const r: any = await cloudFetch(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // (21l) dlv_purge lives in the same handler (it reached "Unknown action" before)
-    if (typeof body.action === 'string' && (body.action.startsWith('wa_') || body.action === 'dlv_purge')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
+    if (typeof body.action === 'string' && (body.action.startsWith('wa_') || ['dlv_purge', 'dlv_notice'].includes(body.action))) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
     if (body.action === 'otp_status') return json(await otpStatus());
     if (body.action === 'otp_submit') return json(await otpSubmit(who, body));

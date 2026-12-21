@@ -3052,4 +3052,20 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/dlv_approval_put\(bigint, text, text, boolean, text\) from public, anon, authenticated;/.test(m) && /if not public\.is_member\(\)/.test(m) && /alert is null/.test(m) && /already has its PDF/.test(m), '22e: the inner function is for the server only; the checks are the same for a person and the PC');
 }
 
+{ // 22f (21 Dec 2026): Sarwa Life's own approval notice
+  const { stripTypeScriptTypes: strip } = await import('node:module'), ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const X = load(strip(['CO_AR_SRV', 'DLV_LOGO', 'dlvDmy', 'dlvEsc', 'NOTICE_UNIT', 'noticeUnit', 'noticeDose', 'dlvNoticeHtml'].map((n) => grab(ps, n)).join('\n')), ['CO_AR_SRV', 'DLV_LOGO', 'dlvDmy', 'dlvEsc', 'NOTICE_UNIT', 'noticeUnit', 'noticeDose', 'dlvNoticeHtml']);
+  ok(X.noticeDose('1 Caps per day') === '1 كبسولة يومياً' && X.noticeDose('2 Tabs per day') === '2 قرص يومياً' && X.noticeDose('20 IU at bedtime') === '20 IU at bedtime' && X.noticeDose('1 Tabs per week') === '1 Tabs per week' && X.noticeDose(null) === '—', '22f: only a plain daily dose is put in Arabic, any other dose stays as i-CARE wrote it');
+  const d = { kind: 'notice', case: 1, no: '900000001', name: '<script>x</script>TEST', card: '•••3456', date: '2026-12-21', pharmacy: 'TEST PHARMACY', slot: null, stage: 'prepare', items: [{ medicine: 'TESTMED 5MG', qty: 3, unit: 'Strip', signa: '1 Caps per day' }], missing: [], contact: 'للاستفسار: واتساب' };
+  const h = X.dlvNoticeHtml(d);
+  ok(h.includes('900000001') && h.includes('21/12/2026') && h.includes('TESTMED 5MG') && h.includes('<b>3</b> شريط') && h.includes('1 كبسولة يومياً') && h.includes('ثروة لايف للتأمين') && !/ساروا/.test(h) && h.includes('sarwa-life-logo.png'), '22f: number, date, item, dose, quantity, the logo and the company name');
+  ok(!/<script/i.test(h) && h.includes('&lt;script&gt;') && !/undefined|null/.test(h), '22f: names are escaped, nothing empty is printed');
+  ok(!/EGP|جنيه|تشخيص|Diagnosis/i.test(h) && /مسجّلة على نظام i-CARE/.test(h) && !/نموذج/.test(h), '22f: no amount and no diagnosis; it says where the approval is kept; no sample mark');
+  ok(!h.includes('ما طلعتش') && X.dlvNoticeHtml({ ...d, missing: ['MED2'] }).includes('ما طلعتش') && X.dlvNoticeHtml({ ...d, stage: 'way' }).includes('في الطريق') && X.dlvNoticeHtml({ ...d, no: '900000001 900000002' }).includes('900000001<br>900000002'), '22f: missing items, the stage and two numbers are shown right');
+  ok(/r\.purpose === 'dlv_pulled'\) media = \{ html: dlvNoticeHtml/.test(ps) && /case 'dlv_notice': \{[^\n]*\n\s*if \(who\.kind !== 'user'\)/.test(ps), '22f: made when the WhatsApp goes out; the button is for the team only');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231180000_approval_notice.sql'), 'utf8').replace(/\r\n/g, '\n');
+  ok(/not r\.dry and r\.alert is null/.test(m) && /icare_pull_notice\(public\.dlv_case, public\.icare_pull, text\) from public, anon, authenticated;/.test(m) && /dlv_notice_doc\(bigint\) from public, anon, authenticated;/.test(m) && /'•••' \|\| right\(c\.member, 4\)/.test(m) && !/\bdelete\b/i.test(m), '22f: never for a dry run or an open question; server only; the card is masked');
+  ok(/sandbox: 'allow-same-origin allow-modals'/.test(app) && /notice: ntc\.checked/.test(app), '22f: the notice opens without scripts; an Admin switch turns it off');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
