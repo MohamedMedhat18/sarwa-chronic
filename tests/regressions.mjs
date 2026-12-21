@@ -2856,4 +2856,13 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(called.length > 10 && !lost.length, '21l: every action the app calls has a handler: ' + lost.join());
 }
 
+{ // 21m (21 Dec 2026): All chronic ignores removed delivery cases – checked on the LAST definition of each function
+  const dir = path.join(root, 'supabase/migrations'), files = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort();
+  for (const [fn, n] of [['chronic_tree', 1], ['chronic_match', 1], ['chronic_browse', 3], ['chronic_member_card', 1]]) {
+    let body = ''; for (const f of files) { const s = fs.readFileSync(path.join(dir, f), 'utf8'), i = s.lastIndexOf('create or replace function public.' + fn + '('); if (i >= 0) body = s.slice(i, s.indexOf('\n$$;', i)); }
+    const reads = body.split('\n').filter(l => /from dlv_case\b/.test(l));
+    ok(reads.length === n && reads.every(l => /from dlv_case[^()]*removed_at is null/.test(l)), '21m: ' + fn + ' reads only cases that are not removed');
+  }
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
