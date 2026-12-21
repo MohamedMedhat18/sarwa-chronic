@@ -1229,12 +1229,16 @@ export function dlvLinkUntil(cycle: string, cycleStart: string, linkDays: unknow
   const after = new Date(Date.UTC(y, mo, Math.min(d, new Date(Date.UTC(y, mo + 1, 0)).getUTCDate())));
   after.setUTCDate(after.getUTCDate() + n); return after;
 }
+// (21n) "Send now": a waiting offer goes outside the offer hours – a test number at any time, a real member 8:00–22:00 Cairo ('' = yes) (pure; tested)
+export function dlvNowWhy(test: boolean, hour: number) { return test || (hour >= 8 && hour < 22) ? '' : 'a real member gets no message between 22:00 and 8:00 – it goes at the next offer time'; }
 async function dlvOffer(who: any, body: any) {
   if (!who || who.kind !== 'user') return { error: 'Sign in first', status: 403 };
   if (!(isSupervisor(who) || who.role === 'senior')) return { error: 'Only a Supervisor, Senior or Admin sends offers', status: 403 };
   const mode = body.mode === 'link' ? 'link' : 'whatsapp';
   const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter((x: number) => Number.isInteger(x) && x > 0))].slice(0, 200) as number[];
   if (!ids.length) return { error: 'No case chosen', status: 400 };
+  const sendNow = body.now === true && mode === 'whatsapp';
+  if (sendNow && ids.length > 5) return { error: '“Send now” is for at most 5 cases – the others go at the safe pace', status: 400 };
   if (mode === 'link' && ids.length !== 1) return { error: 'A link is made for one case at a time', status: 400 };
   const cfg = await dlvOfferCfg(), wcfg = await waCfg();
   if (mode === 'whatsapp') {
@@ -1242,7 +1246,8 @@ async function dlvOffer(who: any, body: any) {
     if (wcfg.on !== true) return { error: 'WhatsApp sending is switched off (Admin › WhatsApp & SMS)', status: 400 };
   }
   const { data: cases } = await db.from('dlv_case').select('*').in('id', ids);
-  const sent: number[] = [], skipped: { id: number; why: string }[] = []; let url = '';
+  const sent: number[] = [], skipped: { id: number; why: string }[] = []; let url = '', wait = '', nowN = 0;
+  const hourNow = new Date(Date.now() + cairoOffsetMs(Date.now())).getUTCHours();
   const mems = [...new Set(((cases || []) as any[]).map((c) => String(c.member || '')).filter(Boolean))];
   const { data: oo, error: eo } = mems.length ? await db.from('dlv_optout').select('member').in('member', mems).is('removed_at', null) : { data: [], error: null };
   const optOut = new Set(((oo || []) as any[]).map((r) => r.member));
@@ -1256,28 +1261,36 @@ async function dlvOffer(who: any, body: any) {
       if (!/^01[0125]\d{8}$/.test(to)) { skipped.push({ id: c.id, why: 'no valid mobile' }); continue; }
       if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'not a WhatsApp test number – add it in Admin › WhatsApp & SMS › Test numbers (while “test numbers only” is on in Admin › Pharmacy portal › Member offers)' }); continue; }
       const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ref', 'dlv:' + c.id + ':offer').in('status', ['queued', 'sending']);
+      if (count && sendNow) {   // the same queued offer, only sooner – never a second one
+        const why = dlvNowWhy((wcfg.testNumbers || []).includes(to), hourNow); if (why) { skipped.push({ id: c.id, why }); continue; }
+        const { data: up, error: eN } = await db.from('wa_outbox').update({ send_now: true }).eq('ref', 'dlv:' + c.id + ':offer').in('status', ['queued', 'sending']).select('id');
+        if (eN || !(up || []).length) { skipped.push({ id: c.id, why: eN ? str(eN.message, 100) : 'the offer has just been sent' }); continue; }
+        await dlvOfferStatus(c.id, 'queued (sending now)'); sent.push(c.id); nowN++; continue;
+      }
       if (count) { skipped.push({ id: c.id, why: 'an offer is already waiting to be sent' }); continue; }
       // (19 Dec 2026) an offer sent before keeps its row, under its own name (dlv:<case>:offer@<time>), so this one can be queued –
       // before, the second offer hit the unique ref, failed, and had already replaced the member's link (the old link stopped working)
       const { error: eArc } = await db.from('wa_outbox').update({ ref: 'dlv:' + c.id + ':offer@' + Date.now() }).eq('ref', 'dlv:' + c.id + ':offer').not('status', 'in', '(queued,sending)');
       if (eArc) { skipped.push({ id: c.id, why: 'the earlier offer could not be put aside: ' + str(eArc.message, 100) }); continue; }
     }
+    const nw = sendNow ? dlvNowWhy((wcfg.testNumbers || []).includes(to), hourNow) : 'no'; if (sendNow && nw) wait = nw;
     const token = dlvToken(), link = DLV_PAGE + '#' + token;
     const until = dlvLinkUntil(String(c.cycle), c.cycle_start ? String(c.cycle_start) : '', cfg.linkDays);
-    const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : 'queued' });
+    const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : !nw ? 'queued (sending now)' : 'queued' });
     if (e1) { skipped.push({ id: c.id, why: str(e1.message, 120) }); continue; }
     if (mode === 'link') { url = link; sent.push(c.id); continue; }
     const doc = { name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvPeriodAr(c).replace(/^لشهر |^للفترة /, ''), link,
       items: (c.items || []).map((i: any) => ({ medicine: str(i.medicine, 160), qty: i.qty ?? null, qty_type: str(i.qty_type, 30), cov_end: i.cov_end || null, ends_soon: !!i.ends_soon })) };
     const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && /^للاستفسار: واتساب فريق الأدوية المزمنة 01[0125]\d{8} /.test(cl) ? cl : '';   // (21h) the agent's number, no name
     const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + c.id + ':offer', chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3),
-      text: dlvOfferText(c, link, cfg.free === true, contact), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false });
+      text: dlvOfferText(c, link, cfg.free === true, contact), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false, send_now: !nw });
+    if (!e2 && !nw) nowN++;
     if (e2) { await dlvOfferStatus(c.id, 'failed: not queued'); skipped.push({ id: c.id, why: 'not queued: ' + str(e2.message, 100) }); continue; }
     sent.push(c.id);
   }
   for (const id of ids) if (!sent.includes(id) && !skipped.some((s) => s.id === id)) skipped.push({ id, why: 'case not found' });
-  await log({ direction: 'out', action: 'dlv_offer', ok: true, actor: who.name, detail: { mode, sent: sent.length, skipped: skipped.length, test: cfg.testOnly !== false, why: [...new Set(skipped.map((x) => x.why))].slice(0, 5) } });
-  return { ok: true, mode, sent: sent.length, skipped, ...(mode === 'link' ? { url } : {}) };
+  await log({ direction: 'out', action: 'dlv_offer', ok: true, actor: who.name, detail: { mode, sent: sent.length, ...(sendNow ? { now: nowN } : {}), skipped: skipped.length, test: cfg.testOnly !== false, why: [...new Set(skipped.map((x) => x.why))].slice(0, 5) } });
+  return { ok: true, mode, sent: sent.length, skipped, ...(sendNow ? { now: nowN, wait } : {}), ...(mode === 'link' ? { url } : {}) };
 }
 // 15 Dec 2026 – member offers: on / off, test numbers only, offers in 24 h (sent / waiting / failed), links opened, answers
 // (delivery / self) and cases offered more than 2 days ago with no answer. Counts only.
@@ -2078,7 +2091,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
       const WCOLS = 'id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
       // A-3: every other message first; member offers / reminders only at the safe pace (reminders before new offers)
-      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).not('purpose', 'in', '(' + DLV_MEMBER_PURPOSES.join(',') + ')').order('id').limit(1); let paced = '';
+      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + DLV_MEMBER_PURPOSES.join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
       // the PC asks every 5 s: while the pace says "not now" the offer queries are skipped (5 min; between two offers: the pause)
       if (!(data || []).length) {
         const now = Date.now(), pace = await getState('dlv_pace'), hold = Date.parse(pace.holdUntil || '') || 0;

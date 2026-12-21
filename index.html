@@ -9219,12 +9219,16 @@ function dlvAgentsTab(L, month, picked, draw, st) {
     sel ? [el('h3', { style: 'margin:16px 0 6px' }, (sel.agent || 'Unassigned') + ' – ' + sel.cases.length + ' case(s)'), dlvTable(sel.cases.slice().sort((a, b) => DLV_LOAD_COLS.findIndex(x => x[2](a)) - DLV_LOAD_COLS.findIndex(x => x[2](b)) || String(a.slot_date || '9').localeCompare(String(b.slot_date || '9'))), 'No cases.', { set: picked, redraw: draw }), dlvBulkBar(picked, draw)] : null];
 }
 // (21h) a Supervisor / Senior / Admin gives members to an agent: their open cases move and every new month's case starts with that agent
-async function dlvMemberAssign(members, agent) {
-  const { data, error } = await SB.rpc('member_assign', { p_members: members, p_agent: agent || '' });
-  if (error) throw new Error(error.message); DLV.owners = null;
+async function dlvMemberAssign(members, agent, quiet) {   // quiet: the agent is told when the cases are made right after (New cycle)
+  const data = { members: 0, cases: 0, told: false };
+  for (const part of dlvChunks(members, 500)) { const { data: d, error } = await SB.rpc('member_assign', { p_members: part, p_agent: agent || '', p_quiet: !!quiet }); if (error) throw new Error(error.message); data.members += d.members || 0; data.cases += d.cases || 0; data.told = data.told || !!d.told; }
+  DLV.owners = null;
   if (agent) for (const c of DLV.cases || []) if (members.includes(c.member) && !c.removed_at && !['closed', 'cancelled', 'delivered', 'rated', 'not_needed'].includes(c.stage)) c.agent = agent;
-  return data || {};
+  return data;
 }
+// (21n) the agent list for "assign": 📲 = gets the updates on WhatsApp
+const dlvTeamOpts = cur => (TEAM || []).filter(p => p.active && p.name).map(p => opt(p.name, p.name + (DLV_AGPH.has(p.name) ? ' 📲' : ''), cur || ''));
+const dlvToldText = (r, v) => r.told ? ' · told on WhatsApp' : DLV_AGPH.has(v) ? '' : ' · no WhatsApp number for ' + v + ' (Admin › Pharmacy portal)';
 
 function dlvView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
@@ -9553,7 +9557,7 @@ function chrView(getMonth, onCases) {
   const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', page: 0, mode: 'members' };
   let pharms = null;   // the pharmacy branches seen in i-CARE, for the Area box
   const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: false };
-  let ticked = new Set(), res = null, seq = 0, timer = 0;
+  let ticked = new Set(), res = null, seq = 0, timer = 0, owners = new Map();   // owners: member → agent, of the page shown
   const root = el('div', { class: 'chr' }), treeBox = el('div', { class: 'chr-tree' }), main = el('div', { class: 'chr-main' }), listBox = el('div'), actBox = el('div', { class: 'chr-act' });
   const cyc = () => getMonth() + '-01';
   const carrierName = id => (T.tree.find(a => a.id === id) || {}).name || '';
@@ -9601,7 +9605,8 @@ function chrView(getMonth, onCases) {
   }
   async function load() {
     const my = ++seq; listBox.replaceChildren(el('p', { class: 'muted small' }, 'Loading…'));
-    try { const d = await chrRpc('chronic_browse', { f: chrFilter(S), p_cycle: cyc(), p_offset: S.page * CHR_PAGE, p_limit: CHR_PAGE }); if (my !== seq) return; res = d; drawList(); }
+    try { const d = await chrRpc('chronic_browse', { f: chrFilter(S), p_cycle: cyc(), p_offset: S.page * CHR_PAGE, p_limit: CHR_PAGE }); if (my !== seq) return; res = d; drawList();
+      const ids = (d.rows || []).map(r => r.member); if (ids.length) { const { data: ow } = await SB.from('member_owner').select('member,agent').in('member', ids).limit(1000); if (my !== seq) return; owners = new Map((ow || []).map(o => [o.member, o.agent])); if (owners.size) drawList(); } }
     catch (x) { if (my === seq) listBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the members: ' + x.message)); }
   }
   const stageOf = r => r.optout ? el('span', { class: 'pill p-over' }, '🚫 Do not contact') : r.stage ? el('span', { class: 'pill ' + ((DLV_ST[r.stage] || [])[1] || 'p-muted') }, (DLV_ST[r.stage] || [r.stage])[0]) : el('span', { class: 'muted small' }, '—');
@@ -9658,7 +9663,7 @@ function chrView(getMonth, onCases) {
         el('td', {}, r.has_mobile ? [el('div', { class: 'row', style: 'gap:4px;flex-wrap:nowrap' }, el('span', { class: 'pspx-mono' }, r.mobile), el('button', { class: 'btn ghost sm', type: 'button', title: 'Show the full number (logged)', 'aria-label': 'Show the full number', onclick: () => chrMobileDialog(r) }, '📞')),
             el('div', {}, el('span', { class: 'chr-src', style: 'margin:0' }, CHR_MOB_SRC[r.mobile_src] || 'records'))]
           : [el('div', { class: 'pspx-flag warn', style: 'margin:0' }, 'No mobile'), el('div', { class: 'pspx-sub' }, r.wait ? '⏳ i-CARE read waiting (tonight)' : 'Not read in i-CARE yet')]),
-        el('td', {}, stageOf(r)),
+        el('td', {}, stageOf(r), owners.has(r.member) ? el('div', { class: 'pspx-sub', title: 'The member’s agent: every new case starts with them' }, '👤 ' + owners.get(r.member)) : null),
         el('td', {}, r.optout ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'The member asked not to be contacted', onclick: () => chrOptoutDialog(r, () => { load(); loadTree(); }) }, '🚫')))),
         total ? '' : 'No member matches.'),
       el('div', { class: 'row', style: 'gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:6px' },
@@ -9678,6 +9683,10 @@ function chrView(getMonth, onCases) {
         catch (x) { e.target.disabled = false; toast(x.message); }
       } }, 'Tick all ' + Math.min(total, DLV_RUN_MAX).toLocaleString() + ' that match') : null,
       ticked.size ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { ticked = new Set(); drawList(); } }, 'Clear') : null,
+      isMgr() && ticked.size ? el('select', { 'aria-label': 'Assign the ticked members to an agent', title: 'Their open cases move, every new case starts with this agent, and the agent is told on WhatsApp', onchange: async e => { const s = e.target, v = s.value; if (!v) return; const ids = [...ticked];
+        if (ids.length > 20 && !confirm((v === '-' ? 'Take the agent off ' : 'Assign ') + ids.length.toLocaleString() + ' member(s)' + (v === '-' ? '?' : ' to ' + v + '?'))) { s.value = ''; return; } s.disabled = true;
+        try { const r = await dlvMemberAssign(ids, v === '-' ? '' : v); toast(v === '-' ? r.members + ' member(s) have no agent now' : r.members + ' member(s) → ' + v + ' · ' + r.cases + ' open case(s) moved' + dlvToldText(r, v), 7000); load(); onCases && onCases(); }
+        catch (x) { toast('Not saved: ' + x.message); s.disabled = false; s.value = ''; } } }, opt('', '👤 Assign to agent…', ''), dlvTeamOpts(), opt('-', '— no agent', '')) : null,
       el('span', { style: 'flex:1' }),
       total ? el('button', { class: 'btn sm', type: 'button', title: 'Every matching member (up to ' + CHR_EXPORT_MAX.toLocaleString() + '), masked mobiles', onclick: e => chrExport(e, f, label) }, '⬇ Excel') : null,
       isMgr() ? el('button', { class: 'btn primary', type: 'button', disabled: !ticked.size || ticked.size > DLV_RUN_MAX, title: 'The New-cycle check: limits, coverage, dispensed, mobile, opt-out – nothing is made before you confirm',
@@ -9785,7 +9794,7 @@ function dlvBulkBar(set, redraw) {
   // (21h) the member stays with the agent: open cases + every new month
   const mem = [...new Set(cs.map(c => c.member).filter(Boolean))];
   const own = el('select', { 'aria-label': 'Give the members of the ticked cases to', onchange: async () => { const v = own.value; if (!v) return; own.disabled = true;
-    try { const r = await dlvMemberAssign(mem, v === '-' ? '' : v); toast(v === '-' ? r.members + ' member(s) have no agent now' : r.members + ' member(s) → ' + v + ' · ' + r.cases + ' open case(s) moved · new months start with ' + v); redraw(); }
+    try { const r = await dlvMemberAssign(mem, v === '-' ? '' : v); toast(v === '-' ? r.members + ' member(s) have no agent now' : r.members + ' member(s) → ' + v + ' · ' + r.cases + ' open case(s) moved · new months start with ' + v + dlvToldText(r, v), 7000); redraw(); }
     catch (e) { toast('Not saved: ' + e.message); own.disabled = false; own.value = ''; } } },
     opt('', '👥 Member’s agent (this + next months)…', ''), team.map(p => opt(p.name, p.name, '')), opt('-', '— member has no agent', ''));
   const phs = [...DLV_PH.values()].filter(p => p.active), pre = cs.filter(c => DLV_PRE_SEND.includes(c.stage)).length;
@@ -10024,7 +10033,7 @@ const DLV_BY = { contract: ['Contract', 'Contract number(s) – one per line or 
 // New cycle: select → check → preview (three lists) → one confirmation creates the cases; nothing is sent
 function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } – a selection from 📋 All chronic
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin starts a cycle');
-  let by = pre ? 'cards' : 'contract', C = month0, res = null, tab = 'go', busy = false;
+  let by = pre ? 'cards' : 'contract', C = month0, res = null, tab = 'go', busy = false, agent = '';   // agent (21n): '' = each member's own agent
   const ok2 = new Set();   // (18 Dec 2026) “Needs a person” members a person checked and took into the cycle
   const mIn = el('input', { type: 'month', value: C, onchange: () => { C = mIn.value || month0; ok2.clear(); if (pre) check(); else { res = null; draw(); } } });
   const txt = el('textarea', { rows: 2, style: 'width:100%;box-sizing:border-box', placeholder: DLV_BY[by][1] });
@@ -10067,6 +10076,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn', type: 'button', onclick: () => { res = null; draw(); } }, '← Change the selection'),
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-check-' + res.C, [{ name: 'Check', rows: dlvCheckRows(res.R) }]).catch(x => toast(x.message)) }, '⬇ Excel'),
       needRead.length ? el('button', { class: 'btn', type: 'button', title: 'The i-CARE reader reads them first (in the day too when Admin › i-CARE reader allows it)', onclick: e => askRead(e, needRead) }, '🔄 Read ' + needRead.length + ' in i-CARE now') : null,
+      el('label', { class: 'row small', style: 'gap:6px', title: 'The agent works these members from now on: told on WhatsApp now, then at every step (agreed, sent to the pharmacy, ready, delivered…)' }, '👤 Agent', el('select', { disabled: busy, onchange: e => { agent = e.target.value; } }, opt('', 'each member’s own agent', agent), dlvTeamOpts(agent))),
       ((n, m) => el('button', { class: 'btn primary', type: 'button', disabled: (!n && !m) || busy, title: 'Creates the new cases, then shows the offer for them and for the existing ones – nothing is sent before you press Send', onclick: confirm },
         n && m ? '✅ Create ' + n + ' case(s) + ' + m + ' existing → send the offers' : n ? '✅ Create ' + n + ' case(s) → send the offers' : m ? '📲 Send the offer to ' + m + ' existing case(s)' : 'Nobody to contact'))(goAll().length, dlvExistOfferable(res.exist).length));
   }
@@ -10086,9 +10096,12 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
   }
   async function confirm(e) {
     const go = goAll(), ex = dlvExistOfferable(res.exist); if ((!go.length && !ex.length) || busy) return;
-    if (!go.length) { closeDialog(); return dlvOfferDialog(res.C, done, ex); }   // only existing cases: straight to the offer
     busy = true; e.target.disabled = true;
     try {
+      // (21n) the chosen agent first: the new cases start with them (told once, when the cases are made), the existing ones move
+      if (agent && ex.length) { await dlvMemberAssign([...new Set(ex.map(c => c.member))], agent); for (const c of ex) c.agent = agent; }
+      if (agent && go.length) await dlvMemberAssign(go.map(r => r.member), agent, true);
+      if (!go.length) { closeDialog(); return dlvOfferDialog(res.C, done, ex); }   // only existing cases: straight to the offer
       const { data: run, error } = await SB.from('dlv_run').insert({ cycle: res.C + '-01', export_month: res.E, created_by_name: me(), scope: { by: res.by, values: res.values.slice(0, 200), n: res.values.length, ...(pre ? { from: 'all_chronic', label: pre.label, filter: pre.filter } : {}) },
         counts: { go: go.length, out: lst('out').length, person: lst('person').length, personOk: go.filter(r => r.e.bucket === 'person').length, items: go.reduce((s, r) => s + r.e.items.length, 0) },
         excluded: res.R.filter(r => r.e.bucket !== 'go' && !go.includes(r)).map(r => ({ member: r.member, bucket: r.e.bucket, reasons: [...r.e.out, ...r.e.person] })) }).select('id').single();
@@ -10163,6 +10176,7 @@ function dlvOfferState(c) {
   return { text: 'Offer ' + s, cls: s === 'sent' ? 'p-ok' : /^failed/.test(s) ? 'p-over' : 'p-due' };
 }
 function dlvOfferPill(c) { const s = dlvOfferState(c); if (!s) return null; const q = /^queued/.test(String(c.offer_status || '')) ? dlvNextSend(dlvOfferCfg()) : null;
+  if (/sending now/.test(s.text)) return el('span', { class: 'pill ' + s.cls }, s.text);
   return el('span', { class: 'pill ' + s.cls, title: (c.offer_at ? 'since ' + fmtDate(c.offer_at) : '') + (q && !q.now ? ' · ' + q.why : '') }, s.text + (q && !q.now ? ' · goes ' + q.text.replace(/^at /, '') : '')); }
 // which cases a bulk send takes, and why the others are left (pure; tested)
 function dlvOfferSplit(cases, cfg, testNumbers) {
@@ -10174,7 +10188,7 @@ function dlvOfferSplit(cases, cfg, testNumbers) {
     if (!(c.items || []).length) add('no items', c);
     else if (!/^01[0125]\d{8}$/.test(mob)) add('no valid mobile', c);
     else if (cfg.testOnly !== false && testNumbers && !testNumbers.includes(mob)) add('not a test number (test numbers only)', c);
-    else if (c.offer_status === 'queued' || c.offer_status === 'queued (trying again)') add('an offer is already waiting', c);
+    else if (/^queued/.test(String(c.offer_status || ''))) add('an offer is already waiting', c);
     else if (c.offer_status === 'sent' && c.stage === 'offered') add('already sent – use the case to send again', c);
     else go.push(c);
   }
@@ -10185,12 +10199,13 @@ async function dlvOfferDialog(month, done, list) {   // list: the cases of one r
   // the test numbers are shown to Supervisors / Admins only; for a Senior the server checks them (null = not known here)
   let tn = null; if (ME && ['admin', 'supervisor'].includes(ME.role)) { try { const r = await portalCall({ action: 'wa_status' }); tn = ((r && r.config && r.config.testNumbers) || []).map(x => String(x)); } catch { } }
   const { go, left } = dlvOfferSplit(list || DLV.cases, cfg, tn);
-  const off = cfg.on !== true;
+  const off = cfg.on !== true, nx = dlvNextSend(cfg), nowBox = !nx.now && go.length > 0 && go.length <= 5 ? el('input', { type: 'checkbox' }) : null;   // (21n) a few offers can go now, outside the offer hours
   const notTest = left['not a test number (test numbers only)'] || [];
   openDialog('📲 Send offers · ' + dmyMonth(month) + (list ? ' · the cases you chose' : ''), [
     off ? el('div', { class: 'pspx-pbox bad' }, 'Member offers are switched off. An Admin switches them on in ', el('a', { href: '#/admin/dlvportal', onclick: closeDialog }, 'Admin › Pharmacy portal › Member offers'), '.') : null,
     cfg.testOnly !== false ? el('div', { class: 'pspx-pbox warn' }, 'Test numbers only: offers go only to the WhatsApp test numbers (' + (tn ? (tn.length ? tn.join(', ') : 'none set') : 'the server checks them') + '). Real members get nothing until an Admin switches this off.') : null,
     el('p', {}, el('b', {}, go.length), ' case(s) will get the offer: the Sarwa Life card with a short Arabic message and their link, then the PDF with this month’s items. Each case moves to “Offered – waiting”.'),
+    !nx.now && go.length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'They go out ' + nx.text + '. '), nx.why + '.', nowBox ? el('label', { class: 'row', style: 'gap:6px;margin-top:6px;font-weight:600' }, nowBox, 'Send now, do not wait') : null) : null,
     Object.keys(left).length ? el('div', { class: 'small' }, el('b', {}, 'Left out:'), Object.entries(left).map(([k, L]) => el('div', {}, '· ' + k + ': ' + L.length))) : null,
     notTest.length && ME && ME.role === 'admin' ? el('div', { class: 'pspx-pbox info' }, notTest.length + ' case(s) are left out because their mobile is not a WhatsApp test number. ',
       notTest.length + (tn || []).length <= 5 ? el('button', { class: 'btn sm', type: 'button', title: 'Adds these members’ own mobiles to Admin › WhatsApp & SMS › Test numbers (at most 5, logged) – for testing only', onclick: async e => {
@@ -10203,13 +10218,13 @@ async function dlvOfferDialog(month, done, list) {   // list: the cases of one r
   ], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'),
     el('button', { class: 'btn primary', type: 'button', disabled: off || !go.length, onclick: async e => {
       if (!confirm('Send the offer to ' + go.length + ' member(s) by WhatsApp from the team number?')) return;
-      e.target.disabled = true; let sent = 0; const why = {};
+      e.target.disabled = true; let sent = 0, nowN = 0, wait = ''; const why = {}, now = !!(nowBox && nowBox.checked);
       try {
         for (let i = 0; i < go.length; i += 100) {
-          const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: go.slice(i, i + 100).map(c => c.id) });
-          sent += r.sent || 0; for (const s of r.skipped || []) why[s.why] = (why[s.why] || 0) + 1;
+          const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: go.slice(i, i + 100).map(c => c.id), ...(now ? { now: true } : {}) });
+          sent += r.sent || 0; nowN += r.now || 0; wait = r.wait || wait; for (const s of r.skipped || []) why[s.why] = (why[s.why] || 0) + 1;
         }
-        closeDialog(); toast(sent + ' offer(s) queued' + (Object.keys(why).length ? ' · not sent: ' + Object.entries(why).map(([k, n]) => k + ' (' + n + ')').join(', ') : ''), 8000); done && done();
+        closeDialog(); toast(sent + ' offer(s) ' + (nowN ? 'being sent now' : 'queued' + (nx.now || !sent ? '' : ' – they go out ' + nx.text)) + (wait ? ' · ' + wait : '') + (Object.keys(why).length ? ' · not sent: ' + Object.entries(why).map(([k, n]) => k + ' (' + n + ')').join(', ') : ''), 8000); done && done();
       } catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); }
     } }, 'Send ' + go.length + ' offer(s)')], 'min(620px, calc(100vw - 24px))');
 }
@@ -10218,9 +10233,14 @@ async function dlvOfferDialog(month, done, list) {   // list: the cases of one r
 function dlvNotSent(c, why, back) {
   const testWhy = /test number/i.test(why || ''), adm = ME && ME.role === 'admin';
   // (21j) the offer is already in the WhatsApp queue: say when it goes, never a second copy
-  if (/already waiting/i.test(why || '')) { const n = dlvNextSend(dlvOfferCfg());
-    return openDialog('Offer already queued', [el('div', { class: 'pspx-pbox info' }, el('b', {}, '⏳ The offer is in the WhatsApp queue' + (c.offer_at ? ' since ' + fmtDate(c.offer_at) : '') + '. '),
-      'It goes out ' + n.text + (n.now ? '' : ' – ' + n.why) + '. Nothing else to do; it is never sent twice.')], [el('button', { class: 'btn primary', type: 'button', onclick: () => back ? back() : closeDialog() }, 'OK')]); }
+  if (/already waiting/i.test(why || '')) { const n = dlvNextSend(dlvOfferCfg()), going = /sending now/.test(String(c.offer_status || ''));
+    if (going) return openDialog('Offer is being sent', [el('div', { class: 'pspx-pbox info' }, el('b', {}, '📲 WhatsApp is sending it now. '), 'It takes up to a minute; the case shows “Offer sent” after that.')], [el('button', { class: 'btn primary', type: 'button', onclick: () => back ? back() : closeDialog() }, 'OK')]);
+    return openDialog('Offer queued', [el('div', { class: 'pspx-pbox info' }, el('b', {}, '⏳ The offer is in the WhatsApp queue' + (c.offer_at ? ' since ' + fmtDate(c.offer_at) : '') + '. '),
+      'It goes out ' + n.text + (n.now ? '' : ' – ' + n.why) + '. It is never sent twice.')], [el('button', { class: 'btn' + (n.now ? ' primary' : ''), type: 'button', onclick: () => back ? back() : closeDialog() }, n.now ? 'OK' : 'Wait for ' + n.text.replace(/^at /, '')),
+      n.now || !isMgr() ? null : el('button', { class: 'btn primary', type: 'button', title: 'Sends this one offer now. A real member gets no message between 22:00 and 8:00.', onclick: async e => { e.target.disabled = true;
+        try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id], now: true }); if (!r.sent) throw new Error(((r.skipped || [])[0] || {}).why || 'not sent');
+          toast('Sending now – it arrives within a minute', 7000); await dlvLoad(DLV.month, true); DLV_VIEW && DLV_VIEW(); back ? back() : closeDialog(); }
+        catch (x) { e.target.disabled = false; toast('Not sent now: ' + x.message, 8000); } } }, '📲 Send it now')]); }
   openDialog('Offer not sent', [el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'Nothing was sent. '), (why || 'unknown reason') + '.'),
     testWhy ? el('p', { class: 'small' }, 'Offers go only to the WhatsApp test numbers while “test numbers only” is on (Admin › Pharmacy portal › Member offers). ' + (adm ? 'For a test member, add the number and send:' : 'An Admin can add this number as a test number.')) : null],
     [el('button', { class: 'btn', type: 'button', onclick: () => back ? back() : closeDialog() }, 'Back to the case'),
@@ -10239,7 +10259,8 @@ function dlvOfferButtons(c, reopen) {
     canSend ? el('button', { class: 'btn sm', type: 'button', onclick: async e => {
       if (!confirm('Send the delivery offer to this member by WhatsApp from the team number?')) return; e.target.disabled = true;
       try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id] }); await dlvLoad(DLV.month, true); DLV_VIEW && DLV_VIEW();
-        if (r.sent) { toast(dlvQueuedToast(), 9000); reopen(); } else dlvNotSent(c, ((r.skipped || [])[0] || {}).why, reopen); }
+        if (r.sent && !dlvNextSend(dlvOfferCfg()).now) dlvNotSent(DLV.cases.find(x => x.id === c.id) || c, 'already waiting', reopen);   // (21n) outside the offer hours: say when it goes, with “Send it now”
+        else if (r.sent) { toast(dlvQueuedToast(), 9000); reopen(); } else dlvNotSent(c, ((r.skipped || [])[0] || {}).why, reopen); }
       catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); } } }, '📲 Send offer') : null,
     el('button', { class: 'btn sm', type: 'button', title: 'A new link for this member (the old link stops). Nothing is sent.', onclick: async e => {
       if (!confirm('Make a new link for this member? The previous link stops working. Nothing is sent – you send it by hand.')) return; e.target.disabled = true;
@@ -10332,10 +10353,12 @@ function dlvDayStartMs(day) { const u = Date.parse(String(day || '').slice(0, 10
 const dlvCairoToday = (now = Date.now()) => new Date(now + dlvCairoOffset(now)).toISOString().slice(0, 10);
 const dlvDow = day => new Date(String(day).slice(0, 10) + 'T12:00:00Z').getUTCDay();
 // the rule: nBefore cases already in the batch + nAdd now; more than cfg.big → cfg.bigLeadH hours before the day, else cfg.smallLeadH
-function dlvBatchRule(nBefore, nAdd, day, now, cfg) {
+// near (21n): posted / partial cases for today or tomorrow – the member was offered these days, so the small batch rule is not asked
+const dlvNearOk = (cases, day, now = Date.now()) => cases.length > 0 && String(day) <= dlvAddDays(dlvCairoToday(now), 1) && cases.every(c => ['posted', 'partial'].includes(c.mtype));
+function dlvBatchRule(nBefore, nAdd, day, now, cfg, near) {
   const C = { ...DLV_BATCH_DEFAULT, ...(cfg || {}) }, nAfter = (+nBefore || 0) + (+nAdd || 0);
-  const lead = Math.round((dlvDayStartMs(day) - now) / 36e5 * 10) / 10, big = nAfter > C.big, need = big ? C.bigLeadH : C.smallLeadH;
-  return { nAfter, lead, need, big, ok: lead >= need };
+  const lead = Math.round((dlvDayStartMs(day) - now) / 36e5 * 10) / 10, big = nAfter > C.big, need = big ? C.bigLeadH : near ? 0 : C.smallLeadH;
+  return { nAfter, lead, need, big, ok: lead >= need || (!!near && !big) };
 }
 function dlvPharmClosed(p, day) {
   const d = dlvDow(day); if (!(p.work_days || DLV_WORK_DAYS).map(Number).includes(d)) return 'does not work on ' + DLV_WEEKDAYS[d];
@@ -10344,8 +10367,8 @@ function dlvPharmClosed(p, day) {
 const dlvAreaKey = t => String(t || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[^a-z0-9ء-ي]+/g, ' ').trim();
 function dlvServes(p, area) { const A = (p.areas || []).map(dlvAreaKey).filter(Boolean); if (!A.length) return true; const a = dlvAreaKey(area); return !!a && A.some(x => a.includes(x) || x.includes(a)); }
 // can pharmacy p take nAdd more cases for day now? counts: Map 'id|day' → cases already in its batch
-function dlvPharmCheck(p, day, nAdd, counts, now, cfg) {
-  const nBefore = counts.get(p.id + '|' + day) || 0, rule = dlvBatchRule(nBefore, nAdd, day, now, cfg), closed = dlvPharmClosed(p, day); let why = '';
+function dlvPharmCheck(p, day, nAdd, counts, now, cfg, near) {
+  const nBefore = counts.get(p.id + '|' + day) || 0, rule = dlvBatchRule(nBefore, nAdd, day, now, cfg, near), closed = dlvPharmClosed(p, day); let why = '';
   if (!p.active) why = 'not active on the portal';
   else if (day < dlvCairoToday(now)) why = 'the day has passed';
   else if (closed) why = closed;
@@ -10357,7 +10380,7 @@ function dlvPharmCheck(p, day, nAdd, counts, now, cfg) {
 // if none fits that day: the earliest day in the next 14 that one does
 function dlvSuggest(g, provs, counts, now, cfg) {
   const room = o => o.room === Infinity ? 1e9 : o.room;
-  const opts = provs.filter(p => p.active).map(p => ({ ...dlvPharmCheck(p, g.day, g.n, counts, now, cfg), usual: (p.match_keys || []).includes(g.provKey), serves: dlvServes(p, g.area), chosen: !!g.pref && p.id === g.pref }))
+  const opts = provs.filter(p => p.active).map(p => ({ ...dlvPharmCheck(p, g.day, g.n, counts, now, cfg, g.near), usual: (p.match_keys || []).includes(g.provKey), serves: dlvServes(p, g.area), chosen: !!g.pref && p.id === g.pref }))
     .sort((a, b) => (b.ok - a.ok) || (b.chosen - a.chosen) || (b.usual - a.usual) || (b.serves - a.serves) || (room(b) - room(a)) || a.p.name.localeCompare(b.p.name));
   const best = opts.find(o => o.ok) || null; let next = null;
   if (!best && opts.length) { const base = g.day < dlvCairoToday(now) ? dlvCairoToday(now) : g.day;
@@ -10377,7 +10400,7 @@ function dlvSendGroups(cases) {
 function dlvSendDue(cases, now = Date.now(), cfg) {
   const C = { ...DLV_BATCH_DEFAULT, ...(cfg || {}) }, today = dlvCairoToday(now); const r = { soon: 0, late: 0, past: 0 };
   for (const c of cases) { if (c.stage !== 'details_confirmed' || !c.slot_date) continue; const d = String(c.slot_date).slice(0, 10), lead = (dlvDayStartMs(d) - now) / 36e5;
-    if (d < today) r.past++; else if (lead < C.smallLeadH) r.late++; else if (lead < C.smallLeadH + 24) r.soon++; }
+    if (d < today) r.past++; else if (lead < C.smallLeadH && !dlvNearOk([c], d, now)) r.late++; else if (lead < C.smallLeadH + 24) r.soon++; }
   return r;
 }
 async function dlvPharmLoad(from, to) {
@@ -10405,7 +10428,7 @@ function dlvParseDays(text) {
 function dlvSendDialog(cases, done) {
   const G = dlvSendGroups(cases); if (!G.length) return toast('No case with confirmed details to send');
   const cfg = dlvBatchCfg(), body = el('div', {}, el('p', { class: 'muted' }, 'Checking the pharmacies…')); let sent = 0;
-  openDialog('📤 Send to pharmacy', [el('p', { class: 'small', style: 'margin:0 0 8px' }, 'One batch = one pharmacy + one delivery day. A batch of more than ' + cfg.big + ' cases must reach the pharmacy ' + cfg.bigLeadH + ' h before the day starts (00:00 Cairo), a smaller one ' + cfg.smallLeadH + ' h before. The cases appear on the pharmacy’s portal when you press Send – not before.'), body],
+  openDialog('📤 Send to pharmacy', [el('p', { class: 'small', style: 'margin:0 0 8px' }, 'One batch = one pharmacy + one delivery day. A batch of more than ' + cfg.big + ' cases must reach the pharmacy ' + cfg.bigLeadH + ' h before the day starts (00:00 Cairo), a smaller one ' + cfg.smallLeadH + ' h before; medicine that waits on i-CARE can go for today and tomorrow too. The cases appear on the pharmacy’s portal when you press Send – not before.'), body],
     [el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); if (sent && done) done(); } }, 'Close')], 'min(760px, calc(100vw - 24px))');
   const today = dlvCairoToday(), last = G.map(g => g.day).filter(Boolean).sort().pop() || today;
   dlvPharmLoad(today, dlvAddDays(last > today ? last : today, 15)).then(D => {
@@ -10413,7 +10436,7 @@ function dlvSendDialog(cases, done) {
     const card = g => {
       const pick = new Set(g.cases.map(c => c.id)), box = el('div', { class: 'pspx-pbox', style: 'margin:0 0 10px' }); let day = g.day, choice = null, told = false;
       const draw = () => {
-        const n = pick.size, S = dlvSuggest({ ...g, day, n }, D.provs, D.counts, Date.now(), cfg);
+        const n = pick.size, S = dlvSuggest({ ...g, day, n, near: dlvNearOk(g.cases.filter(c => pick.has(c.id)), day) }, D.provs, D.counts, Date.now(), cfg);
         if (!S.opts.some(o => o.p.id === choice && o.ok)) choice = S.best ? S.best.p.id : null;
         const moved = day !== g.day, o = S.opts.find(x => x.p.id === choice);
         const label = x => (x.ok ? '✓ ' : '✖ ') + x.p.name + (x.chosen ? ' (chosen on the case)' : x.usual ? ' (usual)' : '') + ' – ' + (x.ok ? x.nBefore + (x.p.daily_cap ? ' of ' + x.p.daily_cap : '') + ' already that day'
@@ -12927,7 +12950,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21k';
+const APP_VERSION = '2026-12-21n';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

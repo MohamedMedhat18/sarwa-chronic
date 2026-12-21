@@ -2273,7 +2273,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(has('some', { decision: 'agreed', items: [1, 2, 3], chosen: [0] }) && !has('some', { decision: 'agreed', items: [1, 2], chosen: [0, 1] }), 'tab: some items only');
   // the queue: every other message first, offers only at the pace, reminders before new offers
   const next = srvS.slice(srvS.indexOf("case 'wa_next'"), srvS.indexOf("case 'wa_joined'"));
-  ok(/\.not\('purpose', 'in', '\(' \+ DLV_MEMBER_PURPOSES\.join\(','\) \+ '\)'\)\.order\('id'\)/.test(next) && next.indexOf(".not('purpose', 'in'") < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)"), 'pharmacy passwords, PSP and ticket messages are picked before member offers');
+  ok(/\.or\('purpose\.not\.in\.\(' \+ DLV_MEMBER_PURPOSES\.join\(','\) \+ '\),send_now\.is\.true'\)\.order\('id'\)/.test(next) && next.indexOf(".or('purpose.not.in") < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)"), 'pharmacy passwords, PSP and ticket messages are picked before member offers');
   ok(/paced = dlvPaceWhy\(pc, now, off, await dlvSentToday\(now, off\)/.test(next) && /if \(!paced\) \{ data = m;/.test(next) && /if \(hold > now\) paced = /.test(next) && next.indexOf('hold > now') < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)") && /order\('purpose', \{ ascending: false \}\)/.test(next), 'a member offer is handed out only when the pace allows it; reminders before offers');
   ok(/await dlvReminders\(Date\.now\(\)\)\.catch/.test(next), 'reminders run every 10 minutes with the WhatsApp follow-ups');
   const chk = grab(srvS, 'dlvOfferCheck');
@@ -2294,7 +2294,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261218090000_delivery_batches.sql'), 'utf8'), migC = mig.replace(/--.*$/gm, '');
   const prov = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
   const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
-  const A = load(app, ['pspProvKey', 'DLV_WEEKDAYS', 'DLV_BATCH_DEFAULT', 'DLV_WORK_DAYS', 'dlvCairoOffset', 'dlvDayStartMs', 'dlvCairoToday', 'dlvAddDays', 'dlvDow', 'dlvBatchRule', 'dlvPharmClosed',
+  const A = load(app, ['pspProvKey', 'DLV_WEEKDAYS', 'DLV_BATCH_DEFAULT', 'DLV_WORK_DAYS', 'dlvCairoOffset', 'dlvDayStartMs', 'dlvCairoToday', 'dlvAddDays', 'dlvDow', 'dlvNearOk', 'dlvBatchRule', 'dlvPharmClosed',
     'dlvAreaKey', 'dlvServes', 'dlvPharmCheck', 'dlvSuggest', 'dlvSendGroups', 'dlvSendDue', 'dlvParseDays', 'dlvBatchInput', 'dlvPharmSummary']);
   const H = 36e5, start = A.dlvDayStartMs('2026-12-20');
   // the day starts at 00:00 Cairo (winter UTC+2, summer UTC+3)
@@ -2832,7 +2832,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!late.now && late.day === '2026-12-21' && /10:00 tomorrow \(Mon 21\/12\)/.test(late.text), '21j: 21:35 Sunday – it goes at 10:00 tomorrow (Mon 21/12)');
   ok(L.dlvNextSend(cfg, at('2026-12-21T05:00:00Z')).text.includes('10:00 today'), '21j: 07:00 – it goes at 10:00 today');
   ok(L.dlvNextSend(cfg, at('2026-12-24T19:00:00Z')).day === '2026-12-26' && L.dlvNextSend(cfg, at('2026-12-25T09:00:00Z')).day === '2026-12-26', '21j: Thursday night and Friday – it goes on Saturday');
-  ok(/if \(\/already waiting\/i\.test\(why \|\| ''\)\)/.test(app) && /'Offer already queued'/.test(app) && /toast\(dlvQueuedToast\(\), 9000\)/.test(app), '21j: "already queued" explains when it goes; the toast says when');
+  ok(/if \(\/already waiting\/i\.test\(why \|\| ''\)\)/.test(app) && /'Offer queued'/.test(app) && /toast\(dlvQueuedToast\(\), 9000\)/.test(app), '21j: "already queued" explains when it goes; the toast says when');
   ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && /const APP_VERSION = '2026-12-21[j-z]'/.test(app), '21j: style fixes and version');
 }
 
@@ -2863,6 +2863,45 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     const reads = body.split('\n').filter(l => /from dlv_case\b/.test(l));
     ok(reads.length === n && reads.every(l => /from dlv_case[^()]*removed_at is null/.test(l)), '21m: ' + fn + ' reads only cases that are not removed');
   }
+}
+
+{ // 21n (21 Dec 2026): the agent from the start of the cycle (told at once) + "Send it now"
+  const { stripTypeScriptTypes } = await import('node:module');
+  const srvS = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/^export /gm, ''), mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231120000_agent_from_start_send_now.sql'), 'utf8');
+  const { dlvNowWhy } = load(stripTypeScriptTypes(grab(srvS, 'dlvNowWhy')), ['dlvNowWhy']);
+  ok(dlvNowWhy(true, 3) === '' && dlvNowWhy(false, 9) === '' && dlvNowWhy(false, 21) === '' && /22:00/.test(dlvNowWhy(false, 22)) && /22:00/.test(dlvNowWhy(false, 7)), '21n: send now – a test number any time, a real member 8:00–22:00');
+  // the real dlvOffer against a small in-memory table
+  const run = async (body, o = {}) => {
+    const T = { dlv_case: [{ id: 93, member: '1', mobile: o.mobile || '01000000001', stage: 'offered', items: [{ medicine: 'TEST' }], cycle: '2026-12-01' }], dlv_optout: [], wa_outbox: (o.box || []).map(x => ({ ...x })) }, st = [];
+    const from = t => { const fl = []; let up = null, ins = null, head = false; const hit = () => T[t].filter(r => fl.every(x => x(r)));
+      const q = { select: (c, p) => { if (p && p.head) head = true; return q; }, eq: (c, v) => (fl.push(r => r[c] === v), q), in: (c, v) => (fl.push(r => v.includes(r[c])), q), is: () => q, not: () => (fl.push(r => !['queued', 'sending'].includes(r.status)), q),
+        update: p => (up = p, q), insert: p => (ins = p, q), then: (a, b) => { try { if (ins) { T[t].push({ status: 'queued', ...ins }); return Promise.resolve({ data: null, error: null }).then(a, b); } const h = hit(); if (up) h.forEach(r => Object.assign(r, up)); return Promise.resolve({ data: h, count: h.length, error: null }).then(a, b); } catch (e) { return Promise.reject(e).then(a, b); } } }; return q; };
+    const env = { db: { from, rpc: async (n, a) => { st.push([n, a.p_status]); return { data: null, error: null }; } }, isSupervisor: () => true, dlvOfferCfg: async () => ({ on: true, testOnly: false }), waCfg: async () => ({ on: true, testNumbers: o.test || [] }), waLocal: x => x, str: x => String(x), dlvToken: () => 't', DLV_PAGE: 'p', sha256: async () => 'h',
+      dlvLinkUntil: () => new Date(), dlvPeriodAr: () => '', dlvOfferText: () => 'x', waChatOfPhone: x => x, dlvOfferStatus: async (id, s) => st.push(['status', s]), log: async () => { }, cairoOffsetMs: () => 0, dlvNowWhy, Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(2026, 11, 21); } getUTCHours() { return o.hour; } } };
+    const fn = new Function(...Object.keys(env), stripTypeScriptTypes(grab(srvS, 'dlvOffer')) + '\nreturn dlvOffer;')(...Object.values(env));
+    return { r: await fn({ kind: 'user', id: 'u', name: 'T', role: 'admin' }, body), box: T.wa_outbox, st }; };
+  const Q = [{ ref: 'dlv:93:offer', status: 'queued', send_now: false }];
+  let x = await run({ ids: [93], now: true }, { box: Q, hour: 9 });
+  ok(x.r.sent === 1 && x.r.now === 1 && x.box.length === 1 && x.box[0].send_now === true && x.st.some(s => s[1] === 'queued (sending now)'), '21n: a waiting offer is only sent sooner – the same row, never a second message');
+  x = await run({ ids: [93], now: true }, { box: Q, hour: 23 }); ok(x.r.sent === 0 && x.box[0].send_now === false && /22:00/.test(x.r.skipped[0].why), '21n: a real member is not messaged at night');
+  x = await run({ ids: [93], now: true }, { box: Q, hour: 23, test: ['01000000001'] }); ok(x.r.sent === 1 && x.box[0].send_now === true, '21n: a test number can be sent at night');
+  x = await run({ ids: [93] }, { box: Q, hour: 9 }); ok(x.r.sent === 0 && x.box[0].send_now === false && /already waiting/.test(x.r.skipped[0].why), '21n: without “now” a waiting offer stays as it was');
+  x = await run({ ids: [93], now: true }, { hour: 9 }); ok(x.r.sent === 1 && x.box.length === 1 && x.box[0].send_now === true, '21n: a new offer can go now');
+  x = await run({ ids: [93] }, { hour: 9 }); ok(x.r.sent === 1 && x.box[0].send_now === false, '21n: a normal offer keeps the safe pace');
+  x = await run({ ids: [1, 2, 3, 4, 5, 6], now: true }, { hour: 9 }); ok(/at most 5/.test(x.r.error), '21n: send now is for a few offers only');
+  ok(/after insert on public\.dlv_case referencing new table as added for each statement/.test(mig) && /after update on public\.dlv_case referencing old table as was_rows new table as now_rows for each statement/.test(mig) && /if new\.agent is distinct from old\.agent then return null;/.test(mig), '21n: the agent is told once per action, also for new cases');
+  ok(/p_quiet boolean default false/.test(mig) && /drop function if exists public\.member_assign\(text\[\], text\)/.test(mig) && /not public\.is_psp_mgr\(\)/.test(mig), '21n: member_assign keeps its rule and has one version');
+  ok(/'👤 Assign to agent…'/.test(app) && /dlvMemberAssign\(go\.map\(r => r\.member\), agent, true\)/.test(app) && /each member’s own agent/.test(app) && /'📲 Send it now'/.test(app) && /const APP_VERSION = '2026-12-21[n-z]'/.test(app), '21n (app): assign in All chronic and in New cycle; Send it now');
+}
+
+{ // 21n: two faults found by the full trial of 21 Dec
+  const sql = fs.readdirSync(path.join(root, 'supabase/migrations')).filter(f => f.endsWith('.sql')).sort().map(f => fs.readFileSync(path.join(root, 'supabase/migrations', f), 'utf8').replace(/\r/g, ''));
+  const last = new Map(); for (const s of sql) for (const m of s.matchAll(/create or replace function public\.(\w+)\((?:(?!\n\$\$;)[\s\S])*?\nend \$\$;/g)) last.set(m[1], m[0]);
+  const bad = [...last].filter(([, b]) => { const d = (b.match(/\ndeclare ([\s\S]*?)\nbegin/) || [])[1] || ''; return /(^|[;\s])(key|value) (text|jsonb)/.test(d) && /from portal_state where (key|value) =/.test(b); }).map(x => x[0]);
+  ok(last.size > 40 && !bad.length, '21n: no function names a variable like a portal_state column it reads (every agent step message failed silently): ' + bad.join());
+  const names = ['DLV_BATCH_DEFAULT', 'dlvCairoOffset', 'dlvDayStartMs', 'dlvCairoToday', 'dlvAddDays', 'dlvNearOk', 'dlvBatchRule'], A = load(app, names), now = Date.parse('2026-12-21T07:30:00Z'), P = [{ mtype: 'posted' }];
+  ok(A.dlvNearOk(P, '2026-12-22', now) && A.dlvNearOk(P, '2026-12-21', now) && !A.dlvNearOk(P, '2026-12-23', now) && !A.dlvNearOk([...P, { mtype: 'dispensed' }], '2026-12-22', now) && !A.dlvNearOk([], '2026-12-22', now), '21n: today / tomorrow for medicine that waits on i-CARE');
+  ok(A.dlvBatchRule(0, 1, '2026-12-22', now, {}, true).ok && A.dlvBatchRule(0, 1, '2026-12-21', now, {}, true).ok && !A.dlvBatchRule(0, 1, '2026-12-22', now, {}).ok && !A.dlvBatchRule(0, 41, '2026-12-22', now, {}, true).ok, '21n: such a case can be sent for tomorrow; others and big batches keep the rule');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
