@@ -10750,6 +10750,42 @@ function dlvTypeTags(c) {
 const PULL_ST = { queued: ['p-muted', 'Waiting for its time / the Chronic PC'], preparing: ['p-due', 'The PC is filling i-CARE…'], waiting: ['p-bad', 'Waiting for YOUR check'], approved: ['p-due', '✓ given – the PC is pressing ✓'],
   cancel: ['p-due', 'Cancelling (✗)…'], done: ['p-ok', 'Approval withdrawn'], cancelled: ['p-muted', 'Cancelled – nothing approved'], failed: ['p-bad', 'Failed – nothing approved'], skipped: ['p-muted', 'Not pulled'] };
 const dlvPullPill = r => r.status === 'done' && r.alert === 'unconfirmed' ? ['p-bad', 'Not sure – check i-CARE'] : r.status === 'done' && r.alert === 'wrong_pharmacy' ? ['p-bad', 'On the wrong pharmacy'] : r.status === 'done' && r.alert === 'items_changed' ? ['p-bad', 'Items changed – check'] : r.status === 'done' && r.alert === 'reversed' ? ['p-muted', 'Cancelled in i-CARE'] : PULL_ST[r.status] || ['p-muted', r.status];
+// (22d) the approval PDF by hand: GlobeMed blocks it for the PC's browser, a person's "Print" in the Snapshot opens it.
+// Is this EOB the approval of this case? (pure; tested) '' = yes, else the reason in plain words
+function dlvEobWrong(e, c, need) {
+  if (!e || !e.approval) return 'This is not an i-CARE approval PDF (Explanation of Benefits)';
+  if (e.member !== String(c.member)) return 'This approval is for another card – not attached';
+  if (!need.some(r => String(r.ssnbr).split(' ').includes(e.approval))) return 'Approval ' + e.approval + ' is not the one of this case (' + need.map(r => r.ssnbr).join(', ') + ')';
+  return '';
+}
+function dlvEobBox(c, need, done) {
+  const out = el('div', { class: 'small', style: 'margin-top:6px' });
+  const take = async f => {
+    if (!f) return; out.replaceChildren('Reading the PDF…');
+    try {
+      if (f.size > 6 * 1024 * 1024) throw new Error('The file is bigger than 6 MB');
+      const buf = await f.arrayBuffer(); if (new TextDecoder('latin1').decode(buf.slice(0, 4)) !== '%PDF') throw new Error('This is not a PDF');
+      const e = parseEOB(await pdfLines(buf.slice(0))), bad = dlvEobWrong(e, c, need); if (bad) throw new Error(bad);
+      const grp = el('input', { type: 'checkbox' });
+      out.replaceChildren(el('div', { style: 'color:var(--ok)' }, '✓ The right approval: No. ' + e.approval + ' · ' + e.provider), ...e.items.map(i => el('div', { dir: 'auto' }, '• ' + i.item + ' × ' + i.qtyApproved + ' ' + i.unit)),
+        e.patientShare != null ? el('div', {}, 'The member pays: ' + e.patientShare.toFixed(2) + ' EGP') : '',
+        el('label', { style: 'display:flex;gap:6px;align-items:center;margin:6px 0' }, grp, 'Also send this PDF to the pharmacy’s WhatsApp group'),
+        el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => {
+          const b = ev.target; b.disabled = true;
+          try {
+            const path = 'dlv-approval/' + c.id + '/' + Date.now() + '-team.pdf'; await FS.write(path, new Blob([buf], { type: 'application/pdf' }));
+            const { data, error } = await SB.rpc('dlv_approval_attach', { p_case: c.id, p_path: path, p_ssnbr: e.approval, p_group: grp.checked }); if (error) throw new Error(error.message);
+            c.approval_path = data.path; c.approval_at = data.at; c.approval_by = data.by; DLV.at = 0;
+            toast('Approval PDF attached' + (data.group === 'queued' ? ' and sent to the pharmacy group' : data.group ? ' – group: ' + data.group : ''), 6000); done();
+          } catch (x) { b.disabled = false; toast('Not attached: ' + x.message, 8000); } } }, '📎 Attach to the case'));
+    } catch (x) { out.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message)); }
+  };
+  const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', 'aria-label': 'Approval PDF', onchange: e => { take(e.target.files[0]); e.target.value = ''; } });
+  const zone = el('div', { class: 'pspx-pbox warn', style: 'margin:6px 0 0',
+    ondragover: e => { e.preventDefault(); zone.style.outline = '2px dashed var(--accent)'; }, ondragleave: () => { zone.style.outline = ''; }, ondrop: e => { e.preventDefault(); e.stopPropagation(); zone.style.outline = ''; take(e.dataTransfer.files[0]); } },
+    el('b', {}, '📎 Add the approval PDF'), el('div', { class: 'small' }, 'In i-CARE: Snapshot → approval ' + need.map(r => r.ssnbr).join(', ') + ' → Print → download. Then drop the file here or choose it.'), inp, out);
+  return zone;
+}
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
   let timer = null, last = '';
@@ -10771,7 +10807,7 @@ function dlvPullBox(c, reopen) {
       '🧾 ' + (cfg.dry !== false ? 'Dry run in i-CARE' : 'Pull the approval in i-CARE')) : null;
     const head = [el('b', {}, 'i-CARE approval'), cfg.on !== true ? el('span', { class: 'small muted' }, ' – the pull is switched off (Admin › Pharmacy portal)') : null];
     if (!r) return box.replaceChildren(...[...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not withdrawn yet.'), ask].filter(Boolean));
-    const st = dlvPullPill(r);
+    const st = dlvPullPill(r), noPdf = P.filter(x => dlvPullOut(x) && x.ssnbr && !x.eob_path && (!c.approval_path || P.some(y => y.eob_path)));
     const steps = (r.steps || []).filter(s => s.pic).map(s => el('a', { href: '#', onclick: e => { e.preventDefault(); pic(s.pic); } }, '🖼 ' + s.step));
     let check = null;
     if (r.status === 'waiting' && Array.isArray(r.rows)) {
@@ -10814,7 +10850,7 @@ function dlvPullBox(c, reopen) {
         el('span', { class: 'small muted' }, 'asked by ' + (r.requested_by || '?') + ' ' + fmtDate(r.created_at) + (Date.parse(r.due_at) > Date.now() + 60000 ? ' · runs at ' + fmtDate(r.due_at) : '') + (r.decided_by ? ' · ' + r.decided_by : '') + (r.ssnbr ? ' · No. ' + r.ssnbr : '')),
         r.status === 'queued' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const { error: e2 } = await SB.rpc('icare_pull_cancel', { p_id: r.id }); if (e2) return toast(e2.message); draw(); } }, 'Cancel') : null),
       r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, r.error) : null,
-      qBox, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
+      qBox, noPdf.length ? dlvEobBox(c, noPdf, () => reopen ? reopen() : draw()) : null, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
     if (r.status === 'done' && reopen) DLV.at = 0;   // (22c) it keeps looking while the window is open: the next pull's ✓ has 10 minutes only
   };
   draw(); timer = setInterval(draw, 5000);
@@ -10947,7 +10983,7 @@ function dlvCaseDialog(c) {
     el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider), pspKv('Portal pharmacy', c.pharmacy_id ? (DLV_PH.get(c.pharmacy_id) || { name: '#' + c.pharmacy_id }).name : ''), pspKv('Came back from the pharmacy', c.back_reason),
       pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
       // (19 Dec 2026) the i-CARE approval the pharmacy uploaded (= dispensed; the member got it on WhatsApp)
-      c.approval_path ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Approval (pharmacy)'), el('a', { href: '#', onclick: async e => { e.preventDefault();
+      c.approval_path ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Approval'), el('a', { href: '#', onclick: async e => { e.preventDefault();
         const { data, error } = await SB.storage.from('chronic').createSignedUrl(c.approval_path, 300); if (error || !data) return toast('Could not open: ' + (error ? error.message : 'no file'));
         window.open(data.signedUrl, '_blank', 'noopener'); } }, '📎 open' + (c.approval_at ? ' · uploaded ' + fmtDate(c.approval_at) : '') + (c.approval_by ? ' by ' + c.approval_by : ''))) : null, c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
       pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? (DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
@@ -13144,7 +13180,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22c';
+const APP_VERSION = '2026-12-22d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

@@ -2989,18 +2989,30 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   let rows = [{ id: 1, dry: true, status: 'skipped', created_at: '2026-12-21T10:00:00Z', due_at: '2026-12-21T10:00:00Z', steps: [], error: 'dry run' }], tick = null;
   const q = { select: () => q, eq: () => q, order: () => q, limit: async () => ({ data: JSON.parse(JSON.stringify(rows)) }) };
   globalThis.__t22c = { el, SB: { from: () => q }, DB: { settings: { icarePull: { on: true, dry: false } } }, DLV: {}, setInterval: (fn) => { tick = fn; return 7; }, clearInterval: () => { tick = null; }, fmtDate: (x) => x, toast: () => {}, DLV_PULL_WHY: {} };
-  const X = load(app, ['PULL_ST', 'dlvPullPill', 'dlvPullOut', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c;\n');
+  const X = load(app, ['PULL_ST', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c;\n');
   const wait = () => new Promise((r) => setTimeout(r, 5)), kase = { id: 149, decision: 'agreed', stage: 'at_provider', items: [], chosen: [0] }, box = X.dlvPullBox(kase, true); await wait();
   const w = { id: 2, dry: false, status: 'waiting', waiting_at: new Date().toISOString(), created_at: 'x', due_at: 'x', steps: [], rows: [{ name: 'MED', m: 'agreed', want: 3, qty: 3, presc: 3, max: 3 }] };
   ok(typeof tick === 'function', '22c: a finished pull does not stop the case window from looking'); rows.unshift(w); if (tick) await tick(); await wait();
   ok(/✓ Approve in i-CARE/.test(txt(box)), '22c: the next pull shows its ✓ button in the open window, no reopen');
   rows[0] = { ...w, status: 'done', ssnbr: '900', got: [{ medicine: 'MED', qty: 3 }], error: 'only the PDF is missing' }; if (tick) await tick(); await wait();
   ok(/900/.test(txt(box)) && /only the PDF is missing/.test(txt(box)) && !/Pull the approval in i-CARE/.test(txt(box)), '22c: withdrawn without a PDF: number and reason shown, never offered again');
+  ok(/Add the approval PDF/.test(txt(box)), '22d: withdrawn without its PDF → the box to add it');
+  rows[0] = { ...rows[0], eob_path: 'x.pdf', error: null }; if (tick) await tick(); await wait(); ok(!/Add the approval PDF/.test(txt(box)), '22d: with its PDF the box is gone');
   box.isConnected = false; if (tick) await tick(); ok(tick === null, '22c: a closed window stops looking'); delete globalThis.__t22c;
   const P = load(fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8').replace(/^export /gm, ''), ['eobWhy']);
   ok(P.eobWhy(200, Buffer.from('%PDF-1.4')) === '' && P.eobWhy(500, Buffer.from('<h1>Web Page Blocked!</h1>')) === 'blocked' && /answered 200 without a PDF/.test(P.eobWhy(200, Buffer.from('busy'))), '22c (PC): PDF / blocked by the firewall / something else');
   const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231150000_approval_without_pdf.sql'), 'utf8'), pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
   ok(/pharmacy_id = pv\.id and \(\(status = 'done' and alert is null\)/.test(m) && /not dry/.test(m) && /to service_role/.test(m) && /\['planned', 'done'\]\.includes/.test(pv), '22c: "dispensed" is open with a confirmed withdrawal on THIS pharmacy, never with a dry run or an open question');
+}
+
+{ // 22d (21 Dec 2026): the approval PDF added by the team
+  const E = load(app, ['num', 'parseEOB', 'dlvEobWrong']), need = [{ ssnbr: '900000001' }];
+  const e = E.parseEOB(['Explanation of Benefits', 'Member : 50000001 55123456 Staff # : 1', 'Provider : TEST PHARMACY', 'Med File : Cons. Fees : 0.00 EGP SSNBR : 900000001', 'PHARMACY 1- TESTMED Caps 1000 mg 20 130.000 Strip 3 EGP 390.000 3 390.000 39.000', 'Net Amount 280.800 EGP Total Patient Share 70.200 EGP']);
+  ok(e.approval === '900000001' && e.member === '55123456' && e.items.length === 1 && e.items[0].qtyApproved === 3 && e.patientShare === 70.2, '22d: number, card, items and what the member pays are read from the PDF');
+  ok(E.dlvEobWrong(e, { member: '55123456' }, need) === '' && /another card/.test(E.dlvEobWrong(e, { member: '55999999' }, need)) && /not the one of this case/.test(E.dlvEobWrong(e, { member: '55123456' }, [{ ssnbr: '900000002' }])) && /not an i-CARE approval/.test(E.dlvEobWrong(null, { member: '1' }, need)), '22d: only the PDF of this card and this approval is accepted');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231160000_attach_approval_pdf.sql'), 'utf8');
+  ok(/if not public\.is_member\(\)/.test(m) && /alert is null/.test(m) && /not dry/.test(m) && /from public, anon;/.test(m) && /if p_group then/.test(m) && !/\bdelete\b/i.test(m.replace(/--.*$/gm, '')), '22d: the server checks the approval again; the group only when asked');
+  ok(/const grp = el\('input', \{ type: 'checkbox' \}\)/.test(app), '22d: sending to the group is off until the agent ticks it');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

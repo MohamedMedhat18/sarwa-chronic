@@ -63,7 +63,7 @@ export function eobWhy(status, body) {
   if (body.slice(0, 4).toString() === '%PDF') return '';
   return /web page blocked|has been blocked/i.test(body.toString('latin1')) ? 'blocked' : 'the reports server answered ' + status + ' without a PDF';
 }
-const eobNote = (ssnbr, why) => 'approved in i-CARE (SSNBR ' + ssnbr + ') – the approval is right, only the PDF is missing: ' + (why === 'blocked' ? 'GlobeMed’s firewall blocked the PDF page (Web Page Blocked) – ask GlobeMed to allow it' : why || 'no PDF window opened');
+const eobNote = (ssnbr, why) => 'approved in i-CARE (SSNBR ' + ssnbr + ') – the approval is right, only the PDF is missing: ' + (why === 'blocked' ? 'GlobeMed’s firewall blocked the PDF page for this PC. Open Print in the Snapshot yourself and add the PDF to the case' : why || 'no PDF window opened');
 async function eobByPrint(page, p, ssnbr) {
   const url = await page.evaluate(async ({ p, ssnbr }) => {
     const u = '/common/openEOB.cfm?&dbname=' + p.db + '&user_code=' + p.user + '&comp_country=' + p.country + '&lang=' + p.lang + '&SSNBR=' + ssnbr + '&npcod=' + p.npcod + '&discount=' + p.discount + '&network=' + p.network + '&authenticate=' + p.key + '&mcn=&numSeq=' + (Math.floor(Math.random() * 90000) + 10000);
