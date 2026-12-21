@@ -8,5 +8,5 @@ self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // cloud data / sign-in: never cached
   const fresh = e.request.mode === 'navigate' ? fetch(e.request.url, { cache: 'no-store' }) : fetch(e.request, { cache: 'no-cache' });
-  e.respondWith(fresh.then(r => { const copy = r.clone(); if (r.ok) caches.open(CACHE).then(c => c.put(e.request, copy)); return r; }).catch(() => caches.match(e.request).then(m => m || caches.match('./index.html'))));
+  e.respondWith(fresh.then(r => { const copy = r.clone(); if (r.ok) caches.open(CACHE).then(c => c.put(e.request, copy)); return r; }).catch(() => caches.match(e.request).then(m => m || (/\/(m|provider)\.html$/.test(u.pathname) ? Response.error() : caches.match('./index.html')))));
 });

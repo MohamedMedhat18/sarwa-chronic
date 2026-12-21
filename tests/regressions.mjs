@@ -1869,7 +1869,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const adm = grab(app, 'dlvPortalAdmin');
   ok(/isAdm \? el\('button'/.test(adm) && /save\('dlvPortal'/.test(adm) && /if \(!isMgr\(\)\) return toast/.test(grab(app, 'dlvpPassDialog')), 'the portal switch is Admin only; passwords are set by a Supervisor / Senior / Admin');
   ok(/The pharmacy is off: it cannot sign in/.test(grab(app, 'dlvpPassDialog')) && /'cannot sign in'/.test(adm) && /'Switch on'\)/.test(adm) && /Switch the pharmacy on \(it is off and cannot sign in\)/.test(grab(app, 'dlvpSendDialog')) && /off – switch it on \(Edit\)/.test(adm), 'a pharmacy that is off says so (13 Dec: the test pharmacy was off and the screen did not say why)');
-  ok(/type: 'password', autocomplete: ac/.test(page) && /'current-password'/.test(page) && /'new-password'/.test(page) && !/one-time-code|'verify'|request_code/.test(page) && /j\.must_change\) \{ changePw\(true/.test(page), 'the portal: number + password, a password manager can fill it, a temporary password must be changed first');
+  ok(/pwInput\(t\('pw'\), 'pharmacy-code'\)/.test(page) && !/one-time-code|'verify'|request_code/.test(page) && /j\.must_change\) \{ changePw\(true/.test(page), 'the portal: number + password, a temporary password must be changed first');
   ok(/\['dlvportal', 'Pharmacy portal'\]/.test(app) && /dlvportal\(\) \{ return dlvPortalAdmin\(save\); \}/.test(app), 'Admin › Pharmacy portal is listed');
   const dlvpBlock = app.slice(app.indexOf('const DLVP_URL = () =>'), app.indexOf('function pspAdmin(save) {'));
   ok(!/[^v]pspT\(/.test(dlvpBlock.replace(/const dlvpT = [^\n]+/, '')) && /dlvpT\(\['Pharmacy'/.test(dlvpBlock), 'the Admin screen builds table rows (a list of cells is not a row – the cells ran together)');
@@ -2902,6 +2902,15 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const names = ['DLV_BATCH_DEFAULT', 'dlvCairoOffset', 'dlvDayStartMs', 'dlvCairoToday', 'dlvAddDays', 'dlvNearOk', 'dlvBatchRule'], A = load(app, names), now = Date.parse('2026-12-21T07:30:00Z'), P = [{ mtype: 'posted' }];
   ok(A.dlvNearOk(P, '2026-12-22', now) && A.dlvNearOk(P, '2026-12-21', now) && !A.dlvNearOk(P, '2026-12-23', now) && !A.dlvNearOk([...P, { mtype: 'dispensed' }], '2026-12-22', now) && !A.dlvNearOk([], '2026-12-22', now), '21n: today / tomorrow for medicine that waits on i-CARE');
   ok(A.dlvBatchRule(0, 1, '2026-12-22', now, {}, true).ok && A.dlvBatchRule(0, 1, '2026-12-21', now, {}, true).ok && !A.dlvBatchRule(0, 1, '2026-12-22', now, {}).ok && !A.dlvBatchRule(0, 41, '2026-12-22', now, {}, true).ok, '21n: such a case can be sent for tomorrow; others and big batches keep the rule');
+}
+
+{ // 21 Dec: the browser put a saved helpdesk (Admin) login into the pharmacy portal – same web address
+  const page = fs.readFileSync(path.join(root, 'provider.html'), 'utf8').replace(/\r/g, ''), js = page.slice(page.indexOf('<script>'));
+  ok(!/type: 'password'|current-password|new-password|autocomplete: 'username'|name: 'username'/.test(js) && /type: DOTS \? 'text' : 'password', \.\.\.NOFILL/.test(js) && /\.dots\{-webkit-text-security:disc\}/.test(page), 'the pharmacy portal has no field a browser fills with a saved helpdesk login, or offers to save');
+  const nm = new Function(js.match(/const notMobile = .*/)[0] + ' return notMobile;')();
+  ok(nm('someone@example.com') && nm('admin') && !nm('01012345678') && !nm('+20 101 234 5678') && !nm('٠١٠١٢٣٤٥٦٧٨') && !nm('۰۱۰۱۲۳۴۵۶۷۸') && !nm(''), 'only a mobile number is a pharmacy username');
+  ok((js.match(/if \(foreign\(\)\) return;/g) || []).length === 2 && js.indexOf('if (foreign()) return;') < js.indexOf("call('forgot'") && js.lastIndexOf('if (foreign()) return;') < js.indexOf("call('login'"), 'a team login in the portal is cleared and never sent');
+  ok(/\(m\|provider\)\\\.html\$\/\.test\(u\.pathname\) \? Response\.error\(\)/.test(fs.readFileSync(path.join(root, 'sw.js'), 'utf8')), 'offline: a pharmacy or member link never opens the helpdesk sign-in');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

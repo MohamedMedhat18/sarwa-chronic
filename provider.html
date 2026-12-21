@@ -74,6 +74,7 @@ td.n,th.n{text-align:center;font-variant-numeric:tabular-nums}tr.tot td{font-wei
 dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 20px));background:var(--card);color:var(--text);box-shadow:0 20px 60px rgba(0,0,0,.25)}dialog::backdrop{background:rgba(10,25,20,.5)}
 .dh{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line)}.db{padding:14px 16px;max-height:72vh;overflow:auto}
 .kv{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dashed var(--line);padding:7px 0;font-size:14px}.kv span:first-child{color:var(--muted)}.kv span:last-child{text-align:end}
+.dots{-webkit-text-security:disc}
 .login{max-width:420px;margin:40px auto 0}
 .login .logo{display:flex;align-items:center;gap:12px;margin:0 0 14px}.login .logo img{height:54px;border-radius:10px;background:#fff}
 @media (max-width:640px){.grid{grid-template-columns:1fr}.brand span{display:none}}
@@ -96,7 +97,7 @@ const KEY = 'sarwa-pharmacy-portal';
 const L = {
   ar: { portal: 'بوابة الصيدليات', company: 'ثروة لايف للتأمين', sub: 'صرف وتوصيل الأدوية المزمنة', loading: 'جار التحميل…', refresh: 'تحديث', password: 'كلمة السر', logout: 'خروج',
     user: 'اسم المستخدم (رقم موبايل الصيدلية)', pw: 'كلمة السر', signin: 'دخول', forgot: 'أول دخول أو نسيت كلمة السر', show: 'إظهار', hide: 'إخفاء',
-    needPhone: 'اكتب رقم الموبايل أولاً، ثم اضغط "أول دخول أو نسيت كلمة السر".', needBoth: 'اكتب رقم الموبايل وكلمة السر',
+    needPhone: 'اكتب رقم الموبايل أولاً، ثم اضغط "أول دخول أو نسيت كلمة السر".', needBoth: 'اكتب رقم الموبايل وكلمة السر', badPhone: 'اسم المستخدم هنا هو رقم موبايل الصيدلية فقط (01xxxxxxxxx).',
     loginHelp: 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة أو إذا نسيت كلمة السر: اكتب رقمك واضغط "أول دخول أو نسيت كلمة السر" لتصلك كلمة سر مؤقتة على واتساب، ثم تختار كلمة سر خاصة بك.',
     newPw: 'كلمة السر الجديدة', newPwHint: 'كلمة السر الجديدة (٨ أحرف على الأقل)', curPw: 'كلمة السر الحالية', again: 'اكتبها مرة أخرى', confirmPw: 'تأكيد كلمة السر الجديدة', savePw: 'حفظ كلمة السر',
     pwShort: 'كلمة السر ٨ أحرف على الأقل', pwDiff: 'كلمتا السر غير متطابقتين', pwSaved: 'تم حفظ كلمة السر الجديدة', changePw: 'تغيير كلمة السر', choosePw: 'اختر كلمة سر جديدة',
@@ -120,7 +121,7 @@ const L = {
     upPick: 'اختر ملف الموافقة', upSend: 'رفع وتأكيد الصرف', upNeed: 'اختر ملف الموافقة أولاً', upBusy: 'جار الرفع…', upDone: 'تم الرفع – الحالة الآن "تم الصرف"', upMsg: 'تم الرفع – وصلت رسالة للعضو بأن علاجه في الطريق',
     approvalUp: 'الموافقة مرفوعة', deliveredMsg: 'تم – وصلت رسالة للعضو بالتوصيل والتقييم' },
   en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
-    user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
+    badPhone: 'The username here is the pharmacy mobile number only (01xxxxxxxxx).', user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
     needPhone: 'Type the mobile number first, then press "First sign-in or forgot password".', needBoth: 'Type the mobile number and the password',
     loginHelp: 'The username is the pharmacy mobile number registered with Sarwa Life. First time, or forgot the password: type the number and press "First sign-in or forgot password" – a temporary password arrives on WhatsApp, then you choose your own.',
     newPw: 'New password', newPwHint: 'New password (at least 8 characters)', curPw: 'Current password', again: 'Type it again', confirmPw: 'Confirm the new password', savePw: 'Save the password',
@@ -224,24 +225,36 @@ async function call(action, body = {}) {
   return j;
 }
 
-const pwInput = (ph, ac) => el('input', { type: 'password', autocomplete: ac, placeholder: ph, class: 'ltr', maxlength: '72' });
+// (21 Dec 2026) This page has the same address as the team's helpdesk, so on a team computer the browser put the saved helpdesk login (an
+// Admin's) into these fields. They are therefore not "password" fields: text drawn as dots, which a browser neither fills nor offers to save.
+const DOTS = !!(window.CSS && CSS.supports && CSS.supports('-webkit-text-security', 'disc'));
+const NOFILL = { autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true' };
+const pwInput = (ph, name) => el('input', { type: DOTS ? 'text' : 'password', ...NOFILL, name, placeholder: ph, class: DOTS ? 'ltr dots' : 'ltr', maxlength: '72' });
+const pwHidden = inp => DOTS ? inp.classList.contains('dots') : inp.type === 'password';
+const pwHide = (inp, on) => { if (DOTS) inp.classList.toggle('dots', on); else inp.type = on ? 'password' : 'text'; };
+// the username is a mobile number: anything with a letter or @ was put there by the browser
+const notMobile = v => /[a-z@\u0600-\u065F\u066A-\u06EF]/i.test(String(v || ''));
 function pwRow(inp) {   // the password field with a show / hide button
-  const b = el('button', { type: 'button', style: 'min-height:44px;padding:6px 12px', onclick: () => { inp.type = inp.type === 'password' ? 'text' : 'password'; b.textContent = inp.type === 'password' ? t('show') : t('hide'); } }, t('show'));
+  const b = el('button', { type: 'button', style: 'min-height:44px;padding:6px 12px', onclick: () => { pwHide(inp, !pwHidden(inp)); b.textContent = pwHidden(inp) ? t('show') : t('hide'); } }, t('show'));
   inp.style.flex = '1'; return el('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, b);
 }
 function login() {
   clearInterval(S.timer); S.cases = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
-  const phone = el('input', { type: 'tel', inputmode: 'tel', autocomplete: 'username', placeholder: '01xxxxxxxxx', class: 'ltr', name: 'username' });
-  const pw = pwInput(t('pw'), 'current-password');
+  const phone = el('input', { type: 'tel', inputmode: 'tel', ...NOFILL, placeholder: '01xxxxxxxxx', class: 'ltr', name: 'pharmacy-mobile' });
+  const pw = pwInput(t('pw'), 'pharmacy-code');
   const msg = el('p', { class: 'muted', role: 'alert' });
+  const foreign = () => { if (!notMobile(phone.value)) return false; phone.value = ''; pw.value = ''; msg.textContent = t('badPhone'); phone.focus(); return true; };   // cleared, never sent
+  for (const ev of ['input', 'change']) phone.addEventListener(ev, foreign);
   const go = el('button', { type: 'submit', class: 'pri wide' }, t('signin'));
   const forgot = el('button', { type: 'button', class: 'wide', onclick: async () => {
+    if (foreign()) return;
     if (!phone.value.trim()) { msg.textContent = t('needPhone'); phone.focus(); return; }
     forgot.disabled = true; msg.textContent = '';
     try { const r = await call('forgot', { phone: phone.value }); msg.textContent = srv(r.msg); } catch (e) { msg.textContent = e.message; } finally { forgot.disabled = false; }
   } }, t('forgot'));
   const form = el('form', { onsubmit: async e => {
     e.preventDefault(); msg.textContent = '';
+    if (foreign()) return;
     if (!phone.value.trim() || !pw.value) { msg.textContent = t('needBoth'); return; }
     go.disabled = true;
     try {
@@ -257,7 +270,7 @@ function login() {
 }
 // choose a new password: forced after a temporary one, or from the header
 function changePw(forced, current) {
-  const old = pwInput(t('curPw'), 'current-password'), nw = pwInput(t('newPw'), 'new-password'), nw2 = pwInput(t('again'), 'new-password');
+  const old = pwInput(t('curPw'), 'pharmacy-code'), nw = pwInput(t('newPw'), 'pharmacy-code-new'), nw2 = pwInput(t('again'), 'pharmacy-code-again');
   if (current) old.value = current;
   const msg = el('p', { class: 'muted', role: 'alert' });
   const go = el('button', { type: 'submit', class: 'pri wide' }, t('savePw'));
