@@ -24,6 +24,15 @@ export function rowsFp(rows) {
   let h = 0; for (const ch of JSON.stringify((rows || []).map((r) => [norm(r.name).toLowerCase(), +r.presc || 0, +r.claimed || 0, +r.qty || 0]))) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return 'r' + (rows || []).length + '-' + h.toString(36);
 }
+// (22b) the medicines screen after typing (pure; tested): '' = the same medicines in the same order, each with the quantity asked
+export function typedWrong(before, now, qty) {
+  if (!Array.isArray(now) || now.length !== (before || []).length) return 'the medicines screen changed after typing';
+  for (let k = 0; k < now.length; k++) {
+    if (norm(now[k].name).toLowerCase() !== norm(before[k].name).toLowerCase()) return 'the medicines screen changed after typing';
+    if (now[k].qty !== +qty[k]) return '"' + now[k].name.slice(0, 40) + '" shows ' + now[k].qty + ' instead of ' + qty[k];
+  }
+  return '';
+}
 // already approved in this period? (pure; tested) – Snapshot meds with a date on/after the period's first day
 export function approvedSince(meds, since) {
   const s = String(since || '').slice(0, 10); if (!s) return [];
@@ -103,6 +112,14 @@ async function readRows(page) {
     });
   });
   return hit ? { f: hit.f, rows: hit.r } : null;
+}
+
+// (22b) type the quantities, then read them back from the screen: '' = every box shows exactly what was asked, else what is wrong
+async function typeQty(page, R, qty) {
+  await R.f.evaluate((q) => { q.forEach((v, k) => { const e = document.querySelector('[data-sc-row="' + k + '"]'); if (e) { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); e.dispatchEvent(new Event('blur', { bubbles: true })); } }); }, qty);
+  await sleep(600);   // i-CARE's own scripts may answer the change
+  const now = await readRows(page).catch(() => null);
+  return typedWrong(R.rows, now && now.rows, qty);
 }
 
 export async function runPull(page, job, h) {
@@ -208,9 +225,12 @@ export async function runPull(page, job, h) {
     const S4 = await shot('4 medicines', { rows: R.rows, fp, have, part });
     const plan = S4 && S4.plan;
     const cross = async () => { const x = await R.f.click('a:has(img[src*="X-icon"])', { timeout: 8000 }).then(() => true, () => false); await sleep(1200); return x; };
-    if (job.dry) {   // DRY RUN: ✗, never ✓
-      const x = await cross(); await shot('5 dry run – ✗ pressed'); page.off('dialog', onDialog); await leave();
-      return result('skipped', { error: 'dry run – ' + (x ? '✗ pressed' : 'left the screen') + ', nothing approved' });
+    if (job.dry) {   // DRY RUN: ✗, never ✓ (22b: the quantities are typed and read back first)
+      const want = plan && Array.isArray(plan.want) && plan.want.length === R.rows.length && !plan.none ? plan.want.map((v) => +v) : null;
+      const wrong = want ? await typeQty(page, R, want) : ''; if (want) await shot('5 quantities typed');
+      const x = await cross(); await shot('6 dry run – ✗ pressed'); page.off('dialog', onDialog); await leave();
+      const said = !want ? 'no agreed medicine to type' : wrong ? 'typing FAILED: ' + wrong : 'quantities typed and checked (' + want.join(', ') + ')';
+      return result('skipped', { error: 'dry run – ' + said + ', ' + (x ? '✗ pressed' : 'left the screen') + ', nothing approved' });
     }
     if (!plan || !Array.isArray(plan.want) || plan.want.length !== R.rows.length) { await cross(); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'icare_down', error: 'Sarwa Chronic did not answer which medicines were agreed – nothing approved' }); }
     if (plan.none) { await cross(); await shot('5 ✗ pressed'); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'not_posted', error: 'none of the agreed medicines is on i-CARE’s screen now – nothing approved' }); }
@@ -232,8 +252,10 @@ export async function runPull(page, job, h) {
     // i-CARE's own rules (checkdispensedQty): whole numbers, 0 … prescribed, at least one above 0
     const bad = qty.findIndex((v, k) => !Number.isInteger(v) || v < 0 || v > (R.rows[k].max || R.rows[k].presc));
     if (bad >= 0 || !qty.some((v) => v > 0)) { await cross(); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'qty', error: bad >= 0 ? 'quantity for "' + R.rows[bad].name.slice(0, 40) + '" must be 0 … ' + (R.rows[bad].max || R.rows[bad].presc) + ' – nothing approved' : 'every quantity is 0 – nothing approved' }); }
-    await R.f.evaluate((q) => { q.forEach((v, k) => { const e = document.querySelector('[data-sc-row="' + k + '"]'); if (e) { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); e.dispatchEvent(new Event('blur', { bubbles: true })); } }); }, qty);
+    const wrongQty = await typeQty(page, R, qty);
     await shot('5 quantities set');
+    // (22b) ✓ only when i-CARE's screen shows exactly these quantities
+    if (wrongQty) { await cross(); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'qty', error: 'stopped before ✓: ' + wrongQty + ' – nothing approved' }); }
     // ✓ – once. From here the pull is never tried again by itself (never a second approval)
     const pressAt = localStamp(new Date(Date.now() - 2 * 60000));
     const popup = page.context().waitForEvent('page', { timeout: 45000 }).catch(() => null);

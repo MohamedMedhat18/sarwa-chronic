@@ -2975,4 +2975,13 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/disabled: other\(x\)/.test(app) && /SB\.rpc\('icare_pull_resolve'/.test(app) && /SB\.rpc\('dlv_notice_seen'/.test(app) && /dispense_date: inp\.value \|\| null/.test(app) && !/pulled at 00:00/.test(app), '22a (app): “not agreed” is locked, the answers to an open question, the bell, the dispense date at 00:01');
 }
 
+{ // 22b (21 Dec 2026): the dry run types the quantities and reads them back; the pharmacy's day is counted
+  const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  const at = (x) => { const i = pull.indexOf(x); if (i < 0) throw new Error('22b: missing ' + x); return i; }, dry = pull.slice(at('if (job.dry) {'), at("if (!plan || !Array.isArray(plan.want)"));
+  ok(/await typeQty\(page, R, want\)/.test(dry) && dry.indexOf('typeQty') < dry.indexOf('await cross()') && !/butt1/.test(dry) && /return result\('skipped'/.test(dry), '22b (PC): a dry run types the quantities, then ✗ – the ✓ button is not in it');
+  ok(at('const wrongQty = await typeQty(page, R, qty)') < at('if (wrongQty) { await cross()') && at('if (wrongQty) { await cross()') < at('src*="butt1"'), '22b (PC): the real pull reads the typed quantities back before ✓');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231140000_batch_count.sql'), 'utf8').replace(/\r\n/g, '\n');
+  ok(/where id = b for update;[\s\S]*c\.removed_at is null and c\.stage <> 'cancelled'/.test(m) && /after update on public\.dlv_case/.test(m) && /after delete on public\.dlv_case/.test(m) && /revoke all on function public\.dlv_case_batch_count\(\) from public, anon, authenticated/.test(m), '22b: a pharmacy day = its cases that are not removed and not cancelled, counted under a lock');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

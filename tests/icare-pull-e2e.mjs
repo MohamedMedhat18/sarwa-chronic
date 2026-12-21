@@ -6,7 +6,7 @@ import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL, 
 import { startMock } from './icare-mock.mjs';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), src = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const { chromium } = await import(pathToFileURL(path.join(process.argv[2], 'node_modules', 'playwright', 'index.mjs')).href);
-const { runPull, rowsFp, approvedSince, pulledRows } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pull.mjs')).href);
+const { runPull, rowsFp, approvedSince, pulledRows, typedWrong } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pull.mjs')).href);
 const { parseSnapshotRows, snapshotMeds } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-parse.mjs')).href);
 const MATCH = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(src('supabase/functions/portal/pull-match.ts'))));
 const portal = src('supabase/functions/portal/index.ts'), cut = (a, b) => portal.slice(portal.indexOf(a), portal.indexOf(b, portal.indexOf(a)));
@@ -17,6 +17,8 @@ const t0 = Date.now();
 
 // pure parts
 ok(rowsFp([{ name: 'A', presc: 30, claimed: 30, qty: 30 }]) === rowsFp([{ name: ' a ', presc: 30, claimed: 30, qty: 30 }]) && rowsFp([{ name: 'A', qty: 30 }]) !== rowsFp([{ name: 'A', qty: 20 }]), 'the fingerprint follows names and quantities');
+{ const B = [{ name: 'A TAB', qty: 1 }, { name: 'B TAB', qty: 3 }];
+  ok(typedWrong(B, [{ name: 'a tab', qty: 0 }, { name: 'B TAB', qty: 3 }], [0, 3]) === '' && /"A TAB" shows 1 instead of 0/.test(typedWrong(B, B, [0, 3])) && /changed/.test(typedWrong(B, [B[1], B[0]], [3, 1])) && /changed/.test(typedWrong(B, null, [0, 3])) && /changed/.test(typedWrong(B, [B[0]], [1])), 'typed quantities: right only when every box shows what was asked'); }
 ok(approvedSince([{ date: '19/12/2026' }, { date: '20/11/2026' }], '2026-12-01').length === 1, 'approved since the period start (dd/mm/yyyy dates)');
 {
   const row = (when, code, ss, st = 'approved/ Submitted') => ['Chronic', 'P', 'I', 'X1-ITEM', '3', '3', st, 'Approved', 'D', when, ss, '', '<a>View</a>',
@@ -69,11 +71,17 @@ const say = (qty) => (row) => { row.status = 'approved'; row.qty = qty; };
 await Promise.all([
   world(async ({ M, run }) => {   // 1. the dry run and the agent's "no"
     let S = await run({ dry: true, items: [AML], others: [{ ...MET }] });
-    ok(S.r.status === 'skipped' && /dry run – ✗ pressed/.test(S.r.error) && M.approved.length === 0 && M.cancelled === 1, 'dry run: ✗ pressed, nothing approved in i-CARE', S.r);
+    ok(S.r.status === 'skipped' && /quantities typed and checked \(30, 0\), ✗ pressed, nothing approved/.test(S.r.error) && M.approved.length === 0 && M.cancelled === 1 && S.gates === 0, 'dry run: 30 and 0 typed on the screen and read back, ✗ pressed, nothing approved in i-CARE', S.r);
     ok(S.row.rows.length === 2 && S.row.rows[0].m === 'agreed' && S.row.rows[0].want === 30 && S.row.rows[1].m === 'other' && S.row.rows[1].want === 0, 'ONLY the agreed item is planned: AMLODIPINE × 30, METFORMIN (not agreed) × 0', S.row.rows);
     ok(S.row.rows[0].name === 'AMLODIPINE 5MG 30 TAB' && S.row.rows[1].presc === 60 && S.row.rows[1].unit === 'Tab' && S.row.rows[0].claimed === 120 && S.row.rows[1].max === 60 && S.row.rows[0].code === 'C1', 'the medicines rows are read (name, code, prescribed + unit, amount, most allowed)');
     ok(M.next && M.next.m === '55123456' && M.next.p === 'P123' && M.next.r === '96', 'Enter Claim: the card, the pharmacy picked by its code (one match), Reasons IN Patient- Prior Approval');
-    ok(['1 enter claim', '2 already prepared', '3 posted prescription', '4 medicines'].every((s) => S.steps.includes(s)), 'a picture of every screen: ' + S.steps.join(' · '));
+    ok(['1 enter claim', '2 already prepared', '3 posted prescription', '4 medicines', '5 quantities typed', '6 dry run – ✗ pressed'].every((s) => S.steps.includes(s)), 'a picture of every screen: ' + S.steps.join(' · '));
+    M.refill = true;   // i-CARE puts its own number back
+    S = await run({ dry: true, items: [AML], others: [MET] });
+    ok(S.r.status === 'skipped' && /typing FAILED: "METFORMIN 500MG 50 TAB" shows 60 instead of 0/.test(S.r.error) && M.approved.length === 0, 'dry run: i-CARE puts its own quantity back → said plainly, nothing approved', S.r);
+    S = await run({ items: [AML], others: [MET] }, (row) => { row.status = 'approved'; row.qty = [30, 0]; });
+    ok(S.r.status === 'failed' && S.r.code === 'qty' && /stopped before ✓/.test(S.r.error) && M.approved.length === 0, 'real pull: the screen does not show the agreed quantities → stopped before ✓, nothing approved', S.r);
+    M.refill = false; M.cancelled = 1;
     S = await run({}, (row) => { row.status = 'cancel'; });
     ok(S.r.status === 'cancelled' && M.approved.length === 0 && M.cancelled === 2, 'the agent cancelled → ✗, nothing approved');
     S = await run({}, (row) => { row.status = 'approved'; row.qty = [30, 60]; row.fp = 'r2-old'; });
