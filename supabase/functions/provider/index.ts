@@ -227,14 +227,15 @@ async function approvalsFor(rows: any[]) {
 export function pullView(r: any) {
   if (!r || r.dry) return null;
   if (['queued', 'preparing', 'waiting', 'approved'].includes(r.status)) return { state: 'planned', at: r.due_at, day: r.plan_day || null, late: r.status === 'queued' && Array.isArray(r.hist) && r.hist.length > 0 };
+  if ((r.status === 'done' && !r.alert) || (r.status === 'skipped' && r.code === 'here')) return { state: 'done', no: r.ssnbr || '' };   // (22c) withdrawn; its PDF may be missing
   if (r.status === 'failed') return { state: 'late' };
   if (r.status === 'skipped' && r.code === 'elsewhere') return { state: 'stop' };
   return null;
 }
 async function pullsFor(ids: number[]) {
   const out = new Map<number, any>(); if (!ids.length) return out;
-  const { data } = await db.from('icare_pull').select('id,case_id,status,code,dry,due_at,plan_day,hist').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
-  for (const r of (data || []) as any[]) out.set(r.case_id, pullView(r));   // the last one counts
+  const { data } = await db.from('icare_pull').select('id,case_id,status,code,alert,ssnbr,dry,due_at,plan_day,hist').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
+  for (const r of (data || []) as any[]) if ((out.get(r.case_id) || {}).state !== 'done') out.set(r.case_id, pullView(r));   // the last one counts; an approval that is out stays
   return out;
 }
 export function view(c: any, p: any, appr: string[] = [], pull: any = null) {
@@ -442,7 +443,7 @@ Deno.serve(async (req) => {
     if (a === 'step') {
       // "dispensed" only with the approval: the upload below, or (21a) the approval Sarwa Life pulled in i-CARE is already on the case
       if (String(b.to || '') === 'dispensed') { const [c0] = await myCases(p, [+b.case_id]); if (!c0) return json({ error: 'الحالة غير موجودة' }, 404);
-        if (!c0.approval_path && ((await pullsFor([c0.id])).get(c0.id) || {}).state !== 'planned') return json({ error: 'ارفع الموافقة أولاً' }, 400); }   // (22a) or our own withdrawal is planned: the approval comes by itself
+        if (!c0.approval_path && !['planned', 'done'].includes(((await pullsFor([c0.id])).get(c0.id) || {}).state)) return json({ error: 'ارفع الموافقة أولاً' }, 400); }   // (22a) or our own withdrawal is planned: the approval comes by itself
       const c = await step(p, s, +b.case_id, String(b.to || ''), b.missing, b.fail_reason);
       const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : c && c.stage === 'dispensed' ? await memberMsg(p, c, 'dispensed') : undefined;
       return json({ ok: true, case: view(c, p, [], (await pullsFor([c.id])).get(c.id) || null), ...(member ? { member } : {}) });

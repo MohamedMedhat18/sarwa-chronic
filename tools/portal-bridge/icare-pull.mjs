@@ -57,15 +57,26 @@ export function pulledRows(aaData, code, since) {
 }
 const localStamp = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':');
 // the EOB PDF the way i-CARE's own "Print" does it: openEOB.cfm (with the SSNBR) gives a report number → the reports server PDF
+// (22c) what came back instead of a PDF, in plain words (pure; tested). Seen live 21 Dec 2026: GlobeMed's own firewall answers "Web Page
+// Blocked!" (500) to the report window AND to i-CARE's Print. That is their security control: it is reported, never worked around.
+export function eobWhy(status, body) {
+  if (body.slice(0, 4).toString() === '%PDF') return '';
+  return /web page blocked|has been blocked/i.test(body.toString('latin1')) ? 'blocked' : 'the reports server answered ' + status + ' without a PDF';
+}
+const eobNote = (ssnbr, why) => 'approved in i-CARE (SSNBR ' + ssnbr + ') – the approval is right, only the PDF is missing: ' + (why === 'blocked' ? 'GlobeMed’s firewall blocked the PDF page (Web Page Blocked) – ask GlobeMed to allow it' : why || 'no PDF window opened');
 async function eobByPrint(page, p, ssnbr) {
   const url = await page.evaluate(async ({ p, ssnbr }) => {
     const u = '/common/openEOB.cfm?&dbname=' + p.db + '&user_code=' + p.user + '&comp_country=' + p.country + '&lang=' + p.lang + '&SSNBR=' + ssnbr + '&npcod=' + p.npcod + '&discount=' + p.discount + '&network=' + p.network + '&authenticate=' + p.key + '&mcn=&numSeq=' + (Math.floor(Math.random() * 90000) + 10000);
     const d = await (await fetch(u, { credentials: 'same-origin' })).json();
     return p.network + '?cmdkey=' + p.key + '&report=eob.rdf&paramform=no&desformat=pdf&destype=cache&P_AR=0&P_REP_SEQ=' + d;
   }, { p, ssnbr });
-  const b = await (await page.context().request.get(url, { timeout: 60000 })).body();
-  return b.slice(0, 4).toString() === '%PDF' ? b.toString('base64') : '';
+  return eobGet(page, url);
 }
+async function eobGet(page, url) {
+  const r = await page.context().request.get(url, { timeout: 60000 }), b = await r.body(), why = eobWhy(r.status(), b);
+  return { pdf: why ? '' : b.toString('base64'), why };
+}
+const noEob = () => ({ pdf: '', why: 'the PDF page did not answer' });
 
 // the page's layout for the team (labels, buttons, fields – no values)
 async function layout(fr) {
@@ -147,9 +158,9 @@ export async function runPull(page, job, h) {
     if (have.length && !chk.left) {   // nothing left to pull
       await shot('0 already approved');
       const mine0 = chk.here ? pulledRows(sn.rows, job.code, job.since).filter((x) => have.some((v) => v.here && v.ssnbr === x.ssnbr)) : [];
-      const eob0 = mine0.length && !job.dry ? await eobByPrint(page, mine0[0].print, mine0[0].ssnbr).catch(() => '') : '';
+      const eob0 = mine0.length && !job.dry ? await eobByPrint(page, mine0[0].print, mine0[0].ssnbr).catch(noEob) : { pdf: '', why: '' };
       await leave();
-      return mine0.length ? result('skipped', { code: 'here', ssnbr: [...new Set(mine0.map((x) => x.ssnbr))].join(' '), eob: eob0, error: 'the approval was already on this pharmacy' })
+      return mine0.length ? result('skipped', { code: 'here', ssnbr: [...new Set(mine0.map((x) => x.ssnbr))].join(' '), eob: eob0.pdf, error: 'the approval was already on this pharmacy' + (eob0.why ? ' – ' + eobNote(mine0[0].ssnbr, eob0.why) : '') })
         : result('skipped', { code: 'elsewhere', error: 'i-CARE already has these items approved' + (have[0].prov ? ' at ' + have[0].prov : '') + (have[0].date ? ' on ' + have[0].date : '') });
     }
 
@@ -276,9 +287,9 @@ export async function runPull(page, job, h) {
     }
     // the EOB window i-CARE opens by itself (the reports server PDF)
     const pp = ans5 === 'saved' ? await popup : null;
-    let eob = '';
+    let eob = { pdf: '', why: '' };
     if (pp) {
-      try { const b = await (await page.context().request.get(pp.url(), { timeout: 60000 })).body(); if (b.slice(0, 4).toString() === '%PDF') eob = b.toString('base64'); } catch { }
+      eob = await eobGet(page, pp.url()).catch(noEob);
       await pp.close().catch(() => { });
     }
     await shot(ans5 === 'saved' ? '6 approved' : ans5 === 'rule' ? '6 i-CARE refused' : '6 no answer');
@@ -295,12 +306,12 @@ export async function runPull(page, job, h) {
     let wrong = [];
     if (!mine.length) { const sn3 = await readSnapshot(page, job.member, m[2]).catch(() => null); if (sn3 && Array.isArray(sn3.rows)) wrong = pulledRows(sn3.rows, '', pressAt); }
     const ssnbr = [...new Set(mine.map((x) => x.ssnbr))].join(' ');
-    if (mine.length && !eob) eob = await eobByPrint(page, mine[0].print, mine[0].ssnbr).catch(() => '');
+    if (mine.length && !eob.pdf && eob.why !== 'blocked') eob = await eobByPrint(page, mine[0].print, mine[0].ssnbr).catch(noEob);
     await leave();
     if (wrong.length) return result('done', { code: 'wrong_pharmacy', qty, ssnbr: wrong[0].ssnbr, error: 'the approval went to provider ' + wrong[0].print.npcod + ' instead of ' + job.code });
     if (!mine.length && ans5 === 'rule') return result('failed', { code: 'refused', error: '✓ was pressed, i-CARE refused it (' + J5.msg.slice(0, 120) + ') and the Snapshot shows no new approval – nothing approved' });
     if (!mine.length) return result('done', { code: 'unconfirmed', qty, error: '✓ was pressed but the Snapshot shows no new approval for this pharmacy – check i-CARE by hand (never pulled again by itself)' });
-    return result('done', { qty, ssnbr, eob, error: eob ? '' : 'approved in i-CARE (SSNBR ' + ssnbr + ') – the EOB PDF was not saved, use Print in the Snapshot' });
+    return result('done', { qty, ssnbr, eob: eob.pdf, error: eob.pdf ? '' : eobNote(ssnbr, eob.why) });
   } catch (e) {
     const msg = String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 200);
     page.off('dialog', onDialog);

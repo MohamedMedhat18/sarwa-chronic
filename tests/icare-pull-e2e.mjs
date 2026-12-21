@@ -105,7 +105,12 @@ await Promise.all([
     M.eobWindowFails = false; M.next = null;
     S = await run({ items: [AML], others: [MET] });
     ok(S.r.status === 'skipped' && S.r.code === 'here' && S.r.ssnbr === '141035001' && /^JVBERi/.test(S.r.eob || '') && M.next === null && M.approved.length === 1, 'asked twice (a duplicate trigger): the approval is found on our pharmacy, attached, never a second one', S.r);
+    M.eobBlocked = true;   // (22c) GlobeMed's firewall, as on the first real withdrawal
+    S = await run({ items: [AML], others: [MET] });
+    ok(S.r.status === 'skipped' && S.r.code === 'here' && !S.r.eob && /firewall blocked the PDF page/.test(S.r.error) && M.approved.length === 1, 'already approved + the PDF blocked → the reason is said, never a second approval', S.r);
     S = await run({}, say([0, 60]));
+    ok(S.r.status === 'done' && S.r.ssnbr && !S.r.eob && /the approval is right, only the PDF is missing: GlobeMed’s firewall blocked/.test(S.r.error) && S.r.error.length <= 300, 'the PDF blocked after ✓ → done with its number and the real reason', S.r);
+    M.eobBlocked = false;
     ok(S.row.rows[0].m !== 'agreed' && S.row.rows[0].want === 0 && S.row.rows[1].want === 60 && S.r.status === 'done' && M.approved.length === 2 && M.approved[1] === '0,60' && S.r.have.length === 1, 'one of two approved already → only the other one is withdrawn', S.r);
   }),
   world(async ({ M, run }) => {   // 4. dispensed by the member elsewhere; the wrong pharmacy; no approval seen

@@ -122,6 +122,7 @@ const L = {
     approvalUp: 'الموافقة مرفوعة', deliveredMsg: 'تم – وصلت رسالة للعضو بالتوصيل والتقييم',
     notices: 'الإشعارات', noNotices: 'لا توجد إشعارات.', newN: 'جديد', openCase: 'فتح الطلب',
     pullPlan: 'الموافقة هتتسحب تلقائياً', pullPlanD: 'ثروة لايف بتسحب الموافقة. جهّز الطلب واصرفه ووصّله عادي في معاده – الموافقة هتظهر هنا لوحدها، ومش محتاج ترفعها.',
+    pullDone: 'الموافقة اتسحبت', pullDoneD: 'ثروة لايف سحبت الموافقة على صيدليتك في i-CARE. اصرف الطلب عادي، ومش لازم ترفع ملف.',
     pullLate: 'الموافقة لسه ما اتسحبتش', pullLateD: 'فريق ثروة لايف بيتابعها. كمّل التجهيز، ولو سحبت الموافقة بنفسك ارفعها هنا.', pullStop: 'وقّف الطلب', pullStopD: 'العميل صرف نفس الأصناف من مكان تاني. ما تصرفش الطلب لحد ما فريق ثروة لايف يكلمك.' },
   en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
     badPhone: 'The username here is the pharmacy mobile number only (01xxxxxxxxx).', user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
@@ -150,6 +151,7 @@ const L = {
     approvalUp: 'Approval uploaded', deliveredMsg: 'Done – the member got the delivered message and the rating',
     notices: 'Notices', noNotices: 'No notices.', newN: 'new', openCase: 'Open the order',
     pullPlan: 'The approval comes by itself', pullPlanD: 'Sarwa Life withdraws the approval. Prepare, dispense and deliver as usual – the approval appears here by itself, nothing to upload.',
+    pullDone: 'The approval is withdrawn', pullDoneD: 'Sarwa Life withdrew it on your pharmacy in i-CARE. Dispense as usual; no file is needed.',
     pullLate: 'The approval is not withdrawn yet', pullLateD: 'The Sarwa Life team is on it. Go on preparing; if you withdrew it yourself, upload it here.', pullStop: 'Stop this order', pullStopD: 'The member already dispensed the same items elsewhere. Do not dispense until the Sarwa Life team contacts you.' } };
 // the server answers in Arabic; the same messages in English
 const SRV_EN = { 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
@@ -361,8 +363,9 @@ function draw() {
 }
 const stLabel = c => { const s = ST[c.stage] || [c.stage, c.stage, '']; return [en() ? s[1] : s[0], s[2]]; };
 // (22a) the approval that Sarwa Life withdraws: planned → the pharmacy just goes on; late / stop → the team is on it
-const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'planned' ? el('span', { class: 'pill info' }, '🧾 ' + t('pullPlan') + (c.pull.day ? ' · ' + dm(c.pull.day) : '')) : el('span', { class: 'pill ' + (c.pull.state === 'stop' ? 'bad' : 'warn') }, t(c.pull.state === 'stop' ? 'pullStop' : 'pullLate'));
-const pullBox = c => c.approval || !c.pull ? null : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])));
+const pullNo = c => c.pull.no ? ' · ' + c.pull.no : '';
+const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'done' ? el('span', { class: 'pill ok' }, '🧾 ' + t('pullDone') + pullNo(c)) : c.pull.state === 'planned' ? el('span', { class: 'pill info' }, '🧾 ' + t('pullPlan') + (c.pull.day ? ' · ' + dm(c.pull.day) : '')) : el('span', { class: 'pill ' + (c.pull.state === 'stop' ? 'bad' : 'warn') }, t(c.pull.state === 'stop' ? 'pullStop' : 'pullLate'));
+const pullBox = c => c.approval || !c.pull ? null : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', done: 'pullDone', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'done' ? pullNo(c) : '') + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', done: 'pullDoneD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])));
 const itemTxt = i => i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '');
 function card(c, selectable) {
   const [label, tone] = stLabel(c);
@@ -381,7 +384,9 @@ function details(c) {
   const [label, tone] = stLabel(c);
   const kv = (k, v) => v ? el('div', { class: 'kv' }, el('span', {}, k), el('span', {}, v)) : null;
   // ready: with our withdrawal planned (or already attached) "dispensed" needs no upload; when we said "stop" there is no button
-  const next = c.stage === 'ready' && (c.approval || (c.pull && c.pull.state === 'planned')) ? [['dispensed', 'تم الصرف', 'Dispensed', 'pri']] : c.stage === 'ready' && c.pull && c.pull.state === 'stop' ? [] : NEXT[c.stage] || [];
+  const next = c.stage === 'ready' && (c.approval || (c.pull && c.pull.state === 'planned')) ? [['dispensed', 'تم الصرف', 'Dispensed', 'pri']]
+    : c.stage === 'ready' && c.pull && c.pull.state === 'done' ? [['dispensed', 'تم الصرف', 'Dispensed', 'pri'], ['upload', '📎 رفع الموافقة وتم الصرف', '📎 Upload the approval & dispensed']]   // withdrawn without its PDF: the file is optional
+    : c.stage === 'ready' && c.pull && c.pull.state === 'stop' ? [] : NEXT[c.stage] || [];
   const moves = next.filter(m => S.delivers || !DELIVERY.includes(m[0]));
   const fr = FAIL.find(f => String(c.fail_reason || '').startsWith(f[0]));
   dialog(c.full_name || c.name || '—',

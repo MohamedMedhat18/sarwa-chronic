@@ -9239,6 +9239,8 @@ const dlvToldText = (r, v) => r.told ? ' · told on WhatsApp' : DLV_AGPH.has(v) 
 const dlvCairo = v => v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }) : '';   // the Cairo day (yyyy-mm-dd)
 const DLV_ENDED = ['delivered', 'rated', 'closed', 'cancelled', 'not_needed'];
 // what the withdrawal needs now: planned | running | retry | check | manual | done | stopped
+// (22c) a real withdrawal that is out and confirmed (its number is known), with or without its PDF
+const dlvPullOut = r => !r.dry && ((r.status === 'done' && !r.alert) || (r.status === 'skipped' && r.code === 'here'));
 function dlvPullState(r, now = Date.now()) {
   if (r.status === 'waiting') return 'check';
   if (['preparing', 'approved', 'cancel'].includes(r.status)) return 'running';
@@ -9257,9 +9259,9 @@ function dlvDash(cases, pulls, msgs, notices, now = Date.now()) {
   for (const r of pulls || []) if (!r.dry && ids.has(r.case_id)) { if (!by.has(r.case_id)) by.set(r.case_id, []); by.get(r.case_id).push(r); }
   const rows = cases.map(c => {
     const P = by.get(c.id) || [], open = P.find(r => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(r.status)), first = s => dlvFirst(c, s), del = first('delivered');
-    const later = (open && open.status === 'queued' && Date.parse(open.due_at) > now && !(open.hist || []).length) || (c.dispense_date && c.dispense_date > today && !c.approval_path);
+    const later = (open && open.status === 'queued' && Date.parse(open.due_at) > now && !(open.hist || []).length) || (c.dispense_date && c.dispense_date > today && !c.approval_path && !P.some(dlvPullOut));
     return { c, seg: later ? 'scheduled' : DLV_SEG[c.mtype] ? c.mtype : 'none', open: !DLV_ENDED.includes(c.stage), over: !DLV_ENDED.includes(c.stage) && !!c.slot_date && c.slot_date < today,
-      offered: !!(first('offered') || c.decision || first('agreed')), agreed: c.decision === 'agreed' || !!first('agreed'), pharm: !!(c.pharmacy_id || first('at_provider')), appr: !!c.approval_path, ready: !!first('ready'), out: !!(first('out_for_delivery') || first('dispensed') || del), deliv: !!del,
+      offered: !!(first('offered') || c.decision || first('agreed')), agreed: c.decision === 'agreed' || !!first('agreed'), pharm: !!(c.pharmacy_id || first('at_provider')), appr: !!c.approval_path || P.some(dlvPullOut), ready: !!first('ready'), out: !!(first('out_for_delivery') || first('dispensed') || del), deliv: !!del,
       ontime: del && c.slot_date ? dlvCairo(del) <= c.slot_date : null, prepH: dlvHours(first('received') || first('at_provider'), first('ready')), delH: dlvHours(first('at_provider'), del), respH: dlvHours(first('agreed'), first('details_confirmed') || first('at_provider')) };
   });
   const n = f => rows.filter(f).length, real = [...by.values()].flat();
@@ -10760,7 +10762,8 @@ function dlvPullBox(c, reopen) {
     const P = data || [], r = P[0], cfg = DB.settings.icarePull || {};
     const live = P.some(x => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(x.status)), openQ = P.find(x => x.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed'].includes(x.alert));
     const part = P.some(x => !x.dry && (x.missing || []).length);   // some agreed items are still without an approval
-    const can = cfg.on === true && (!c.approval_path || part) && c.decision === 'agreed' && !['cancelled', 'not_needed'].includes(c.stage) && !live && !(openQ && openQ.alert !== 'items_changed');
+    const has = c.approval_path || P.some(dlvPullOut);   // (22c) withdrawn and confirmed counts, also when i-CARE gave no PDF
+    const can = cfg.on === true && (!has || part) && c.decision === 'agreed' && !['cancelled', 'not_needed'].includes(c.stage) && !live && !(openQ && openQ.alert !== 'items_changed');
     const ask = can ? el('button', { class: 'btn sm primary', type: 'button', style: 'justify-self:start;margin-top:6px', onclick: async e => {
       const chosen = (c.chosen || []).length ? c.items.filter((_, k) => c.chosen.includes(k)) : c.items;
       if (!confirm('Only what the member agreed to:\n' + chosen.map(i => '• ' + i.medicine).join('\n') + '\n\n' + (cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
@@ -10812,7 +10815,7 @@ function dlvPullBox(c, reopen) {
         r.status === 'queued' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const { error: e2 } = await SB.rpc('icare_pull_cancel', { p_id: r.id }); if (e2) return toast(e2.message); draw(); } }, 'Cancel') : null),
       r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, r.error) : null,
       qBox, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
-    if (['done', 'cancelled', 'failed', 'skipped'].includes(r.status) && timer) { clearInterval(timer); timer = null; if (r.status === 'done' && reopen) DLV.at = 0; }
+    if (r.status === 'done' && reopen) DLV.at = 0;   // (22c) it keeps looking while the window is open: the next pull's ✓ has 10 minutes only
   };
   draw(); timer = setInterval(draw, 5000);
   return box;
@@ -13141,7 +13144,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22a';
+const APP_VERSION = '2026-12-22c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

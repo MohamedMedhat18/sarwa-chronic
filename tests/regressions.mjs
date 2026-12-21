@@ -2636,7 +2636,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const B = (hex, n = 300) => { const a = new Uint8Array(n); hex.match(/../g).forEach((x, i) => { a[i] = parseInt(x, 16); }); return a; };
   ok(V.approvalFile('application/pdf', B('25504446')).ext === 'pdf' && V.approvalFile('image/jpeg', B('ffd8ff')).ext === 'jpg' && V.approvalFile('image/png', B('89504e47')).ext === 'png'
     && V.approvalFile('application/pdf', B('ffd8ff')).error && V.approvalFile('text/html', B('3c68746d')).error && V.approvalFile('application/pdf', B('25504446', 50)).error && V.approvalFile('application/pdf', B('25504446', 6 * 1024 * 1024 + 1)).error, 'the approval: a real PDF or picture (checked by its first bytes), 6 MB at most');
-  ok(!V.BULK_TO.includes('dispensed') && /if \(String\(b\.to \|\| ''\) === 'dispensed'\) \{ const \[c0\] = await myCases\(p, \[\+b\.case_id\]\); if \(!c0\)[\s\S]{0,140}!c0\.approval_path && \(\(await pullsFor[^\n]*!== 'planned'\) return json\(\{ error: 'ارفع الموافقة أولاً' \}/.test(pv) && /if \(c\.stage !== 'ready'\)/.test(pv), 'dispensed only one case at a time, from “ready”, with its uploaded approval');
+  ok(!V.BULK_TO.includes('dispensed') && /if \(String\(b\.to \|\| ''\) === 'dispensed'\) \{ const \[c0\] = await myCases\(p, \[\+b\.case_id\]\); if \(!c0\)[\s\S]{0,140}!c0\.approval_path && !\['planned', 'done'\]\.includes\(\(\(await pullsFor[^\n]*\.state\)\) return json\(\{ error: 'ارفع الموافقة أولاً' \}/.test(pv) && /if \(c\.stage !== 'ready'\)/.test(pv), 'dispensed only one case at a time, from “ready”, with its uploaded approval');
   ok(/storage\.from\('chronic'\)\.upload\(path, bytes, \{ contentType: String\(b\.mime\), upsert: false \}\)/.test(pv) && /adminLog\('approval uploaded'/.test(pv) && /adminLog\('member WhatsApp: ' \+ kind/.test(pv), 'the upload is kept (never overwritten) and logged; every member message (or why not) is logged');
   ok(/const member = c && c\.stage === 'delivered' \? await memberMsg\(p, c, 'delivered'\)/.test(pv) && /if \(!error && kind === 'delivered'\)/.test(pv), '“delivered” on the portal tells the member, then the rating poll (once – the ref is unique)');
   const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261222090000_delivery_approval_upload.sql'), 'utf8');
@@ -2952,10 +2952,10 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/icare_pull_gate/.test(pull) && pull.indexOf("call('icare_pull_gate'") < pull.indexOf('src*="butt1"') && /if \(job\.dry\)/.test(pull), '22a (PC): the last question is asked before ✓; a dry run never gets there');
   // --- the pharmacy portal ---
   const V = load(stripTypeScriptTypes(pv).replace(/^export /gm, ''), ['pullView']);
-  ok(V.pullView({ status: 'queued', due_at: 'x', plan_day: '2026-12-25' }).state === 'planned' && V.pullView({ status: 'failed' }).state === 'late' && V.pullView({ status: 'skipped', code: 'elsewhere' }).state === 'stop' && V.pullView({ status: 'queued', dry: true }) === null && V.pullView({ status: 'done' }) === null, '22a (portal): planned / late / stop; a dry run is never shown to a pharmacy');
+  ok(V.pullView({ status: 'queued', due_at: 'x', plan_day: '2026-12-25' }).state === 'planned' && V.pullView({ status: 'failed' }).state === 'late' && V.pullView({ status: 'skipped', code: 'elsewhere' }).state === 'stop' && V.pullView({ status: 'queued', dry: true }) === null && V.pullView({ status: 'done', ssnbr: '9' }).no === '9' && V.pullView({ status: 'done', alert: 'unconfirmed' }) === null && V.pullView({ status: 'skipped', code: 'here' }).state === 'done' && V.pullView({ status: 'done', dry: true }) === null, '22a/22c (portal): planned / withdrawn (confirmed only) / late / stop; a dry run is never shown to a pharmacy');
   ok(/eq\('audience', 'pharmacy'\)\.eq\('pharmacy_id', p\.id\)/.test(pv) && /notices_seen/.test(ph) && !/icare_pull|dlv_notice/.test(ph), '22a (portal): a pharmacy reads and marks only its own notices, through the server');
   // --- the dashboards ---
-  const D = load(app, ['dlvCairo', 'DLV_ENDED', 'dlvPullState', 'DLV_SEG', 'DLV_ST', 'dlvFirst', 'dlvHours', 'dlvAvg', 'DLV_WA_WHO', 'dlvDash'], 'const DLV_PH = new Map([[1, { name: "P1" }]]), DLV = { events: new Map() };\n');
+  const D = load(app, ['dlvCairo', 'DLV_ENDED', 'dlvPullOut', 'dlvPullState', 'DLV_SEG', 'DLV_ST', 'dlvFirst', 'dlvHours', 'dlvAvg', 'DLV_WA_WHO', 'dlvDash'], 'const DLV_PH = new Map([[1, { name: "P1" }]]), DLV = { events: new Map() };\n');
   const now = Date.parse('2026-12-21T10:00:00Z'), ps = (r) => D.dlvPullState({ hist: [], due_at: '2026-12-24T22:01:00Z', ...r }, now);
   ok(ps({ status: 'queued' }) === 'planned' && ps({ status: 'queued', due_at: '2026-12-21T08:00:00Z' }) === 'manual' && ps({ status: 'queued', hist: [{ code: 'icare_down' }] }) === 'retry' && ps({ status: 'waiting' }) === 'check' && ps({ status: 'done' }) === 'done' && ps({ status: 'done', alert: 'wrong_pharmacy' }) === 'manual' && ps({ status: 'done', alert: 'reversed' }) === 'stopped' && ps({ status: 'failed' }) === 'manual' && ps({ status: 'skipped', code: 'elsewhere' }) === 'manual' && ps({ status: 'skipped', code: 'here' }) === 'done', '22a: the state of a withdrawal on the dashboard');
   const c = (id, x) => ({ id, stage: 'agreed', decision: 'agreed', member: 'x', items: [], chosen: [], ...x });
@@ -2982,6 +2982,25 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(at('const wrongQty = await typeQty(page, R, qty)') < at('if (wrongQty) { await cross()') && at('if (wrongQty) { await cross()') < at('src*="butt1"'), '22b (PC): the real pull reads the typed quantities back before ✓');
   const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231140000_batch_count.sql'), 'utf8').replace(/\r\n/g, '\n');
   ok(/where id = b for update;[\s\S]*c\.removed_at is null and c\.stage <> 'cancelled'/.test(m) && /after update on public\.dlv_case/.test(m) && /after delete on public\.dlv_case/.test(m) && /revoke all on function public\.dlv_case_batch_count\(\) from public, anon, authenticated/.test(m), '22b: a pharmacy day = its cases that are not removed and not cancelled, counted under a lock');
+}
+
+{ // 22c (21 Dec 2026): found on the first real withdrawal – the ✓ button that needed a reopen, the approval without its PDF
+  const el = (tag, a, ...c) => ({ tag, a, c, isConnected: true, replaceChildren(...n) { this.c = n; } }), txt = (x) => x == null ? '' : typeof x !== 'object' ? String(x) : Array.isArray(x) ? x.map(txt).join(' ') : txt(x.c);
+  let rows = [{ id: 1, dry: true, status: 'skipped', created_at: '2026-12-21T10:00:00Z', due_at: '2026-12-21T10:00:00Z', steps: [], error: 'dry run' }], tick = null;
+  const q = { select: () => q, eq: () => q, order: () => q, limit: async () => ({ data: JSON.parse(JSON.stringify(rows)) }) };
+  globalThis.__t22c = { el, SB: { from: () => q }, DB: { settings: { icarePull: { on: true, dry: false } } }, DLV: {}, setInterval: (fn) => { tick = fn; return 7; }, clearInterval: () => { tick = null; }, fmtDate: (x) => x, toast: () => {}, DLV_PULL_WHY: {} };
+  const X = load(app, ['PULL_ST', 'dlvPullPill', 'dlvPullOut', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c;\n');
+  const wait = () => new Promise((r) => setTimeout(r, 5)), kase = { id: 149, decision: 'agreed', stage: 'at_provider', items: [], chosen: [0] }, box = X.dlvPullBox(kase, true); await wait();
+  const w = { id: 2, dry: false, status: 'waiting', waiting_at: new Date().toISOString(), created_at: 'x', due_at: 'x', steps: [], rows: [{ name: 'MED', m: 'agreed', want: 3, qty: 3, presc: 3, max: 3 }] };
+  ok(typeof tick === 'function', '22c: a finished pull does not stop the case window from looking'); rows.unshift(w); if (tick) await tick(); await wait();
+  ok(/✓ Approve in i-CARE/.test(txt(box)), '22c: the next pull shows its ✓ button in the open window, no reopen');
+  rows[0] = { ...w, status: 'done', ssnbr: '900', got: [{ medicine: 'MED', qty: 3 }], error: 'only the PDF is missing' }; if (tick) await tick(); await wait();
+  ok(/900/.test(txt(box)) && /only the PDF is missing/.test(txt(box)) && !/Pull the approval in i-CARE/.test(txt(box)), '22c: withdrawn without a PDF: number and reason shown, never offered again');
+  box.isConnected = false; if (tick) await tick(); ok(tick === null, '22c: a closed window stops looking'); delete globalThis.__t22c;
+  const P = load(fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8').replace(/^export /gm, ''), ['eobWhy']);
+  ok(P.eobWhy(200, Buffer.from('%PDF-1.4')) === '' && P.eobWhy(500, Buffer.from('<h1>Web Page Blocked!</h1>')) === 'blocked' && /answered 200 without a PDF/.test(P.eobWhy(200, Buffer.from('busy'))), '22c (PC): PDF / blocked by the firewall / something else');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231150000_approval_without_pdf.sql'), 'utf8'), pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  ok(/pharmacy_id = pv\.id and \(\(status = 'done' and alert is null\)/.test(m) && /not dry/.test(m) && /to service_role/.test(m) && /\['planned', 'done'\]\.includes/.test(pv), '22c: "dispensed" is open with a confirmed withdrawal on THIS pharmacy, never with a dry run or an open question');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
