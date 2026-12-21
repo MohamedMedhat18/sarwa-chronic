@@ -3737,7 +3737,8 @@ Deno.serve(async (req) => {
     if (body.action === 'psp_import') { const r: any = await pspImport(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'dlv_offer') { const r: any = await dlvOffer(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'cloud_fetch') { const r: any = await cloudFetch(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
-    if (typeof body.action === 'string' && body.action.startsWith('wa_')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
+    // (21l) dlv_purge lives in the same handler (it reached "Unknown action" before)
+    if (typeof body.action === 'string' && (body.action.startsWith('wa_') || body.action === 'dlv_purge')) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
     if (body.action === 'otp_status') return json(await otpStatus());
     if (body.action === 'otp_submit') return json(await otpSubmit(who, body));

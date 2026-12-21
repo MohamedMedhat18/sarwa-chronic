@@ -2845,4 +2845,15 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const dlvRmOk = \(\) => roleOf\(\) === 'admin';/.test(app) && /remEl = dlvRmOk\(\) && remN/.test(app) && /function dlvPurgeDialog\(c\)/.test(app) && /k\.value\.trim\(\) !== 'DELETE'/.test(app) && /const APP_VERSION = '2026-12-21[k-z]'/.test(app), '21k (app): admins see Remove, Restore and Delete forever (typed DELETE)');
 }
 
+{ // 21l (21 Dec 2026): every portal action the app calls must reach a handler (Delete forever answered "Unknown action")
+  const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const cond = srv.match(/if \((typeof body\.action === 'string' && [^{]*)\) \{ const r: any = await waAction\(/)[1];
+  const toWa = new Function('body', 'return ' + cond), i0 = srv.indexOf('async function waAction('), wa = srv.slice(i0, srv.indexOf('\n}\n', i0));
+  const inWa = [...wa.matchAll(/\n    case '([a-z_]+)': /g)].map(m => m[1]);
+  ok(inWa.includes('dlv_purge') && inWa.every(a => toWa({ action: a })), '21l: every action inside waAction is routed to it: ' + inWa.filter(a => !toWa({ action: a })).join());
+  const rest = srv.slice(0, i0) + srv.slice(i0 + wa.length), called = [...new Set([...app.matchAll(/portalCall\(\{ action: '([a-z_]+)'/g)].map(m => m[1]))];
+  const lost = called.filter(a => !(toWa({ action: a }) && inWa.includes(a)) && !rest.includes("'" + a + "'"));
+  ok(called.length > 10 && !lost.length, '21l: every action the app calls has a handler: ' + lost.join());
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
