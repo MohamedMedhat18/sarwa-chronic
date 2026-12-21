@@ -7,7 +7,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 
 export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {}) {
   const S = new Map();   // sid -> { state: 'otp' | 'in', seen, code, codeAt, err }
-  const st = { logins: 0, otpSent: 0, otpOk: 0, otpBad: 0, homeHits: 0, searches: [], code: '', dropped: 0, approved: [], cancelled: 0, snapshot: [], eobAsked: [] };
+  const st = { logins: 0, otpSent: 0, otpOk: 0, otpBad: 0, homeHits: 0, searches: [], code: '', dropped: 0, approved: [], cancelled: 0, snapshot: [], eobAsked: [], meds: [['AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 120, 'AML5'], ['METFORMIN 500MG 50 TAB', '2 Tabs per day', 60, 'Tab', 90, 'MET5']], snapCode: 'P123', noSnap: false };   // (22a) meds / snapCode / noSnap: set by the pull test
   const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
   const loginPage = () => page('i-CARE', '<h3>i-CARE Login</h3><form method="post" action="/login"><input type="text" name="u"> <input type="password" name="p"> <button type="submit">Login</button></form>');
   const otpPage = (err) => page('OTP Verification', '<h3>OTP Verification</h3><p>Secure your account now</p>' + (err ? '<p style="color:red">' + err + '</p>' : '')
@@ -49,11 +49,11 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
     + '<a onclick="if(/^\\d*$/.test(document.getElementById(\'invoice_number\').value)) {ColdFusion.navigate(\'../chronic/med_check0.cfm\',\'WorkArea\');} else {alert(\'Invoice number must be numeric.\')}"><img src="../images/submit.gif"></a></form>';
   const medRow = (i, name, signa, presc, unit, amt) => '<tr><td>' + name + '</td><td>' + signa + '</td><td>' + presc + ' (' + unit + ')</td><td><input type="text" id="txtapprovedAmt_' + i + '" name="txtapprovedAmt" value="' + amt + '"></td><td><input type="text" name="txtQtyDispensed" value="' + presc + '"></td><td><input type="hidden" name="txtCode" value="C' + i + '"></td><td><input type="hidden" name="txtqtycl" value="' + presc + '"></td></tr>';
   const meds = () => '<form id="CFForm_1"><table id="tblChronic"><tr><th>Medicine</th><th>Signa</th><th>Prescribed Qty</th><th>Total Claimed</th><th>Dispensed Qty</th></tr>'
-    + medRow(1, 'AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 120) + medRow(2, 'METFORMIN 500MG 50 TAB', '2 Tabs per day', 60, 'Tab', 90) + '</table>'
+    + st.meds.map((m, k) => medRow(k + 1, ...m.slice(0, 5))).join('') + '</table>'
     + '<input type="image" src="../images/butt1.gif" onclick="return checkdispensedQty();"> <a href="#" onclick="ColdFusion.navigate(\'Welcome.cfm\',\'WorkArea\');return(false);"><img src="../images/X-icon.gif"></a></form>';
   // a Snapshot row as i-CARE lists it after a ✓ (live shape, 20 Dec): … 9 date · 10 SSNBR · 13 Print
-  const snapRow = (ss, code, base) => { const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
-    return ["Chronic <input type='hidden' value='Medication' id='subcateg_desc' name='subcateg_desc'>", 'Wasfy Pharmacy', 'I10-Hypertension', 'AML5-AMLODIPINE 5MG 30 TAB(Tab)', '30', '30', 'approved/ Submitted', 'Approved', 'Default Doctor',
+  const snapRow = (ss, code, base, med, qty) => { const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
+    return ["Chronic <input type='hidden' value='Medication' id='subcateg_desc' name='subcateg_desc'>", 'Wasfy Pharmacy', 'I10-Hypertension', med[5] + '-' + med[0] + '(' + med[3] + ')', String(med[2]), String(qty), 'approved/ Submitted', 'Approved', 'Default Doctor',
       d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '.0', ss, '', '<a>View</a>',
       "<a href='javascript:void(0);' onclick='printReceiptOnFinish1(" + [base + '/reports/rwservlet', 'k', 'U', ss, '020', '1', code, 'icare2', 'U', '2', '111'].map((x) => '"' + x + '"').join(',') + ");'>Print</a>"]; };
   const search = () => '<input id="Contnbr"> <input id="txtReference"> <input id="IndNbr"> <button id="btnPatientInfo" onclick="var v = document.getElementById(\'IndNbr\').value; fetch(\'/__ctl/searched?m=\' + encodeURIComponent(v)); document.getElementById(\'WorkArea\').innerHTML = /^77/.test(v) ? \'<b>Adherent not eligible : </b><span>Specified adherent is restricted to user</span>\' : /^5[56]/.test(v) ? \'<a href=&quot;AdministrativeInfo.cfm?indnbr=\' + v + \'&amp;contnbr=900&quot;>Administrative Info</a>\' : \'No record found\';">Search</button>';   // 55… = a member with a posted prescription (tests)   // a card starting 77 = another insurer (like i-CARE)
@@ -97,7 +97,7 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
     if (u.pathname === '/Administration/ProviderSearch.cfm') return send(res, 200, provSearch());
     if (u.pathname === '/Chronic/index.cfm') return send(res, 200, posted());
     if (u.pathname === '/chronic/med_check0.cfm') return send(res, 200, meds());
-    if (u.pathname === '/chronic/get_basket.cfm') { st.approved.push(u.searchParams.get('q')); st.snapshot.push(snapRow(String(141035000 + st.approved.length), 'P123', 'http://' + req.headers.host)); return send(res, 200, 'saved'); }
+    if (u.pathname === '/chronic/get_basket.cfm') { st.approved.push(u.searchParams.get('q')); if (!st.noSnap) st.approved.at(-1).split(',').forEach((q, k) => { if (+q > 0) st.snapshot.push(snapRow(String(141035000 + st.approved.length), st.snapCode, 'http://' + req.headers.host, st.meds[k], +q)); }); return send(res, 200, 'saved'); }
     if (u.pathname === '/Welcome.cfm') { st.cancelled++; return send(res, 200, 'Welcome'); }
     if (u.pathname === '/common/openEOB.cfm') { st.eobAsked.push(u.searchParams.get('SSNBR') || ''); return send(res, 200, st.eobAsked.length * 1000 + (u.searchParams.get('SSNBR') ? 1 : 0) + '', { 'content-type': 'application/json' }); }
     if (u.pathname === '/reports/rwservlet') { const bySsnbr = /1$/.test(u.searchParams.get('P_REP_SEQ') || ''); if (st.eobWindowFails && !bySsnbr) return send(res, 200, 'report busy'); return send(res, 200, '%PDF-1.4\n% mock EOB\n' + 'x'.repeat(300) + '\n%%EOF', { 'content-type': 'application/pdf' }); }

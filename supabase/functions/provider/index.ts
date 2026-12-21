@@ -127,7 +127,7 @@ export function slotAr(c: any) {   // "يوم السبت 22/12 من 09:00–13:0
 export function dispensedText(c: any, pharmacy: string, delivers: boolean, contact = HELP_LINE) {   // pure; tested; contact = the case's agent (21c)
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || ''; const n = chosenItems(c).length;
   return [`أهلاً${first ? ' ' + first : ''} 🌿`, `علاجك الشهري (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) اتصرف من ${pharmacy || 'الصيدلية'} ✅`,
-    delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', 'مرفق صورة الموافقة.', '', contact || HELP_LINE, CO_AR].join('\n');
+    delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', ...(c.approval_path ? ['مرفق صورة الموافقة.'] : []), '', contact || HELP_LINE, CO_AR].join('\n');
 }
 export function deliveredText(c: any, pharmacy: string, contact = HELP_LINE) {   // pure; tested; contact = the case's agent (21c)
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
@@ -223,7 +223,21 @@ async function approvalsFor(rows: any[]) {
   }
   return out;
 }
-export function view(c: any, p: any, appr: string[] = []) {
+// (22a) the approval Sarwa Life withdraws itself: what the pharmacy may know about it (pure; tested). null = the pharmacy uploads it as before
+export function pullView(r: any) {
+  if (!r || r.dry) return null;
+  if (['queued', 'preparing', 'waiting', 'approved'].includes(r.status)) return { state: 'planned', at: r.due_at, day: r.plan_day || null, late: r.status === 'queued' && Array.isArray(r.hist) && r.hist.length > 0 };
+  if (r.status === 'failed') return { state: 'late' };
+  if (r.status === 'skipped' && r.code === 'elsewhere') return { state: 'stop' };
+  return null;
+}
+async function pullsFor(ids: number[]) {
+  const out = new Map<number, any>(); if (!ids.length) return out;
+  const { data } = await db.from('icare_pull').select('id,case_id,status,code,dry,due_at,plan_day,hist').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
+  for (const r of (data || []) as any[]) out.set(r.case_id, pullView(r));   // the last one counts
+  return out;
+}
+export function view(c: any, p: any, appr: string[] = [], pull: any = null) {
   const addr = p.delivers && ADDRESS_FROM.includes(c.stage);
   const v: Record<string, unknown> = {
     id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
@@ -232,7 +246,7 @@ export function view(c: any, p: any, appr: string[] = []) {
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
     area: c.area || '',
     // (19 Dec 2026) the i-CARE approval this pharmacy uploaded (yes / when – the file itself is not sent back)
-    approval: !!c.approval_path, approval_at: c.approval_at || null,
+    approval: !!c.approval_path, approval_at: c.approval_at || null, pull,
   };
   if (addr) Object.assign(v, { full_phone: c.mobile || '', address: c.address || '', map_link: c.map_link || '', area: c.area || '', receiver: c.receiver || '', receiver_phone: c.receiver_phone || '' });
   return v;
@@ -416,14 +430,22 @@ Deno.serve(async (req) => {
     if (a === 'me') return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, phone: maskPhone(s.phone) });
     if (a === 'cases') {
       const rows = await myCases(p); const appr = await approvalsFor(rows);
-      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [])) });
+      const pulls = await pullsFor(rows.filter((c) => !['closed', 'cancelled'].includes(c.stage)).map((c) => c.id)), mine = new Set(rows.map((c) => c.id));
+      const { data: nt } = await db.from('dlv_notice').select('id,at,case_id,level,title,body,seen_at').eq('audience', 'pharmacy').eq('pharmacy_id', p.id).gte('at', new Date(Date.now() - 14 * 864e5).toISOString()).order('id', { ascending: false }).limit(40);
+      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)), notices: ((nt || []) as any[]).filter((n) => mine.has(n.case_id)) });
+    }
+    if (a === 'notices_seen') {
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map((x: unknown) => +x).filter(Boolean).slice(0, 100);
+      if (ids.length) await db.from('dlv_notice').update({ seen_at: nowIso(), seen_by: p.name }).in('id', ids).eq('audience', 'pharmacy').eq('pharmacy_id', p.id).is('seen_at', null);
+      return json({ ok: true });
     }
     if (a === 'step') {
       // "dispensed" only with the approval: the upload below, or (21a) the approval Sarwa Life pulled in i-CARE is already on the case
-      if (String(b.to || '') === 'dispensed') { const [c0] = await myCases(p, [+b.case_id]); if (!c0 || !c0.approval_path) return json({ error: 'ارفع الموافقة أولاً' }, 400); }
+      if (String(b.to || '') === 'dispensed') { const [c0] = await myCases(p, [+b.case_id]); if (!c0) return json({ error: 'الحالة غير موجودة' }, 404);
+        if (!c0.approval_path && ((await pullsFor([c0.id])).get(c0.id) || {}).state !== 'planned') return json({ error: 'ارفع الموافقة أولاً' }, 400); }   // (22a) or our own withdrawal is planned: the approval comes by itself
       const c = await step(p, s, +b.case_id, String(b.to || ''), b.missing, b.fail_reason);
       const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : c && c.stage === 'dispensed' ? await memberMsg(p, c, 'dispensed') : undefined;
-      return json({ ok: true, case: view(c, p), ...(member ? { member } : {}) });
+      return json({ ok: true, case: view(c, p, [], (await pullsFor([c.id])).get(c.id) || null), ...(member ? { member } : {}) });
     }
     if (a === 'upload_approval') {   // (19 Dec 2026) the i-CARE approval → the case is dispensed → the member gets a WhatsApp with it
       const id = +b.case_id; const [c] = await myCases(p, [id]); if (!c) return json({ error: 'الحالة غير موجودة' }, 404);

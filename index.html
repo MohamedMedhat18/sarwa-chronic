@@ -383,9 +383,9 @@ dialog::backdrop{background:rgba(10,15,20,.5)}
 iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:8px;background:#fff}
 @media (max-width:640px){#availBtn .t{display:none}.top h1{display:none}.sync span.t{display:none}.app{grid-template-columns:52px minmax(0,1fr)}.rail a{width:40px;height:40px}}
 /* ---- PSP register (6 Dec 2026): dashboard, KPI cards, charts, tracking ---- */
-.pspx{--viz-1:#257de0;--viz-2:#f47230;--o1:#0f4a96;--o2:#1b64be;--o3:#257de0;--o4:#338ced;--o5:#6aabf1;--o6:#84b9f3;--grid:#e6eaf0}
-@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .pspx{--viz-1:#338ced;--viz-2:#e76624;--o1:#9dc8f7;--o2:#84b9f3;--o3:#6aabf1;--o4:#519ced;--o5:#338ced;--o6:#2370cd;--grid:#2a3440}}
-:root[data-theme="dark"] .pspx{--viz-1:#338ced;--viz-2:#e76624;--o1:#9dc8f7;--o2:#84b9f3;--o3:#6aabf1;--o4:#519ced;--o5:#338ced;--o6:#2370cd;--grid:#2a3440}
+.pspx{--viz-1:#257de0;--viz-2:#f47230;--viz-3:#00b894;--o1:#0f4a96;--o2:#1b64be;--o3:#257de0;--o4:#338ced;--o5:#6aabf1;--o6:#84b9f3;--grid:#e6eaf0}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .pspx{--viz-1:#338ced;--viz-2:#e76624;--viz-3:#00a888;--o1:#9dc8f7;--o2:#84b9f3;--o3:#6aabf1;--o4:#519ced;--o5:#338ced;--o6:#2370cd;--grid:#2a3440}}
+:root[data-theme="dark"] .pspx{--viz-1:#338ced;--viz-2:#e76624;--viz-3:#00a888;--o1:#9dc8f7;--o2:#84b9f3;--o3:#6aabf1;--o4:#519ced;--o5:#338ced;--o6:#2370cd;--grid:#2a3440}
 .pspx-hero{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-end;padding:18px 20px;margin:-4px -4px 14px;border-radius:14px;background:linear-gradient(120deg,var(--accent-soft),var(--surface) 70%);border:1px solid var(--border)}
 .pspx-hero h2{margin:2px 0 6px;font-size:24px;letter-spacing:-.01em}
 .pspx-hero p{margin:0;max-width:760px;color:var(--muted);font-size:13px;line-height:1.5}
@@ -427,6 +427,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-card.wide{grid-column:1/-1}
 .pspx-ch{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .pspx-ch h4{margin:0;font-size:14px}
+.pspx-grid + .pspx-tw,.pspx-kpis + .pspx-tw,.pspx-seg + .pspx-tw{margin-top:12px}
 .pspx-svg{width:100%;height:auto;display:block;overflow:visible}
 .pspx-svg .pspx-gl{stroke:var(--grid);stroke-width:1}
 .pspx-svg .pspx-gl.base{stroke:var(--muted);stroke-opacity:.45}
@@ -434,9 +435,9 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-hit{fill:transparent}
 .pspx-col:hover .pspx-hit,.pspx-col:focus .pspx-hit{fill:var(--surface-2)}
 .pspx-col:focus{outline:none}
-.pspx-bar.s1{fill:var(--viz-1)} .pspx-bar.s2{fill:var(--viz-2)}
+.pspx-bar.s1{fill:var(--viz-1)} .pspx-bar.s2{fill:var(--viz-2)} .pspx-bar.s3{fill:var(--viz-3)}
 .pspx-key{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px}
-.pspx-key.s1{background:var(--viz-1)} .pspx-key.s2{background:var(--viz-2)}
+.pspx-key.s1{background:var(--viz-1)} .pspx-key.s2{background:var(--viz-2)} .pspx-key.s3{background:var(--viz-3)}
 .pspx-legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:4px} .pspx-legend .pspx-key{margin-right:5px}
 .pspx-table summary{font-size:11.5px;color:var(--muted);cursor:pointer;margin-top:6px}
 .pspx-hbars{display:grid;gap:7px}
@@ -491,6 +492,8 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .dlc-med{font-size:12.5px;max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5}.dlc-q{color:var(--muted)}
 .dlc-ph{font-weight:600;font-size:12.5px;white-space:nowrap}.dlc-ph.pref{color:var(--accent)}
 .dlc-day{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.dlc-agent{font-weight:600;white-space:nowrap}
+#bellBtn{position:relative}#bellN{position:absolute;top:-6px;inset-inline-end:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:var(--surface);font-size:11px;line-height:18px;font-weight:700;text-align:center}#bellN[hidden]{display:none}
+.noti{padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-inline-start:4px solid var(--border);border-radius:8px}.noti.new{background:var(--surface-2)}.noti.ok{border-inline-start-color:var(--ok)}.noti.warn{border-inline-start-color:var(--warn)}.noti.bad{border-inline-start-color:var(--bad)}.noti.info{border-inline-start-color:var(--info)}
 .dlc-tag{display:inline-block;margin-top:4px;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--surface-2);color:var(--text);white-space:nowrap}
 .dlc-tag.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--text)}.dlc-tag.muted{color:var(--muted)}
 .dlc-tag.urg{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad);font-weight:700}
@@ -643,6 +646,7 @@ tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visi
       <button class="btn" id="newMailBtn" type="button" title="New email (shortcut: C) – starts a new ticket">✉ New email</button>
       <button class="btn" id="newSmoBtn" type="button" title="Open an SMO case from WhatsApp, a phone call, a Portal request or a client">🩺 New SMO case</button>
       <button class="btn primary" id="newBtn" type="button">+ New ticket</button>
+      <button class="btn" id="bellBtn" type="button" hidden title="Notices of your delivery cases" aria-label="Notices">🔔<span id="bellN" hidden></span></button>
       <div class="sync" id="sync" title="Sync status"><span class="dot"></span><span class="t" id="syncT">Not connected</span></div>
       <a class="sync" id="psync" href="#/admin/portal" hidden title="Portal link: last report from the portal bridge, replies waiting, portal requests without a ticket"><span class="dot"></span><span class="t" id="psyncT">Portal</span></a>
       <div class="me" id="meBtn" role="button" tabindex="0"><span class="av sm" id="meAv">?</span><span id="meName">Set your name</span></div>
@@ -9230,10 +9234,171 @@ async function dlvMemberAssign(members, agent, quiet) {   // quiet: the agent is
 const dlvTeamOpts = cur => (TEAM || []).filter(p => p.active && p.name).map(p => opt(p.name, p.name + (DLV_AGPH.has(p.name) ? ' 📲' : ''), cur || ''));
 const dlvToldText = (r, v) => r.told ? ' · told on WhatsApp' : DLV_AGPH.has(v) ? '' : ' · no WhatsApp number for ' + v + ' (Admin › Pharmacy portal)';
 
+/* ---- (22a, 21 Dec 2026) the cycle dashboards: one filter row, six views, all from the cases of the month, their history, the approval
+   withdrawals (icare_pull), the WhatsApp queue and the notices. Pure counting (dlvDash) – tested; the views only draw it. */
+const dlvCairo = v => v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' }) : '';   // the Cairo day (yyyy-mm-dd)
+const DLV_ENDED = ['delivered', 'rated', 'closed', 'cancelled', 'not_needed'];
+// what the withdrawal needs now: planned | running | retry | check | manual | done | stopped
+function dlvPullState(r, now = Date.now()) {
+  if (r.status === 'waiting') return 'check';
+  if (['preparing', 'approved', 'cancel'].includes(r.status)) return 'running';
+  if (r.status === 'queued') return (r.hist || []).length ? 'retry' : Date.parse(r.due_at) < now - 30 * 60000 ? 'manual' : 'planned';
+  if (r.status === 'done') return ['unconfirmed', 'wrong_pharmacy', 'items_changed'].includes(r.alert) ? 'manual' : r.alert === 'reversed' ? 'stopped' : 'done';
+  if (r.status === 'failed' || (r.status === 'skipped' && r.code === 'elsewhere')) return 'manual';
+  return r.status === 'skipped' && r.code === 'here' ? 'done' : 'stopped';
+}
+const DLV_PULL_LBL = { planned: ['Planned', 'p-muted'], running: ['Running now', 'p-due'], retry: ['Trying again', 'p-due'], check: ['Waiting for the agent’s ✓', 'p-over'], manual: ['Needs a person', 'p-over'], done: ['Withdrawn', 'p-ok'], stopped: ['Stopped / not needed', 'p-muted'] };
+const DLV_PULL_WHY = { not_posted: 'Not on i-CARE yet', icare_down: 'i-CARE did not answer', pc_lost: 'The Chronic PC stopped', no_answer: 'No ✓ from the agent in time', changed: 'The case or the screen changed', no_member: 'Card not found', no_code: 'Pharmacy code not found', not_eligible: 'Member not eligible',
+  icare_said: 'i-CARE gave a message', icare_layout: 'i-CARE screen changed', unsaved: '✓ not saved (signed out)', refused: 'i-CARE refused ✓', elsewhere: 'Dispensed elsewhere', unconfirmed: 'Approval not seen after ✓', wrong_pharmacy: 'Wrong pharmacy', items_changed: 'Items changed after ✓', agent: 'Cancelled by the agent', not_agreed: 'A row the member did not agree to', qty: 'Quantity refused', not_in_icare: 'Not in i-CARE (checked)', case_closed: 'The case was stopped', taken_back: 'The case came back', no_items: 'Nothing left to withdraw' };
+const DLV_SEG = { posted: 'Posted – not dispensed', partial: 'Partly dispensed', dispensed: 'Already dispensed', scheduled: 'Scheduled for a later day', none: 'Not classified' };
+const DLV_NOW = [['contact', 'To contact'], ['agreed', 'Agreed – details needed'], ['provider', 'With the pharmacy'], ['problem', 'Problems'], ['way', 'On the way'], ['done', 'Delivered'], ['notneeded', 'Not needed'], ['closed', 'Closed / cancelled']];
+function dlvDash(cases, pulls, msgs, notices, now = Date.now()) {
+  const today = dlvCairo(now), pct = (a, b) => b ? Math.round(a / b * 100) : null, by = new Map(), ids = new Set(cases.map(c => c.id));
+  for (const r of pulls || []) if (!r.dry && ids.has(r.case_id)) { if (!by.has(r.case_id)) by.set(r.case_id, []); by.get(r.case_id).push(r); }
+  const rows = cases.map(c => {
+    const P = by.get(c.id) || [], open = P.find(r => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(r.status)), first = s => dlvFirst(c, s), del = first('delivered');
+    const later = (open && open.status === 'queued' && Date.parse(open.due_at) > now && !(open.hist || []).length) || (c.dispense_date && c.dispense_date > today && !c.approval_path);
+    return { c, seg: later ? 'scheduled' : DLV_SEG[c.mtype] ? c.mtype : 'none', open: !DLV_ENDED.includes(c.stage), over: !DLV_ENDED.includes(c.stage) && !!c.slot_date && c.slot_date < today,
+      offered: !!(first('offered') || c.decision || first('agreed')), agreed: c.decision === 'agreed' || !!first('agreed'), pharm: !!(c.pharmacy_id || first('at_provider')), appr: !!c.approval_path, ready: !!first('ready'), out: !!(first('out_for_delivery') || first('dispensed') || del), deliv: !!del,
+      ontime: del && c.slot_date ? dlvCairo(del) <= c.slot_date : null, prepH: dlvHours(first('received') || first('at_provider'), first('ready')), delH: dlvHours(first('at_provider'), del), respH: dlvHours(first('agreed'), first('details_confirmed') || first('at_provider')) };
+  });
+  const n = f => rows.filter(f).length, real = [...by.values()].flat();
+  const steps = [['Offered', 'offered'], ['Agreed', 'agreed'], ['Pharmacy selected', 'pharm'], ['Approval withdrawn', 'appr'], ['Prepared', 'ready'], ['Out for delivery', 'out'], ['Delivered', 'deliv']].map(([label, key]) => ({ label, key, value: n(x => x[key]) }));
+  const finished = real.filter(r => r.status === 'done' || r.status === 'failed'), good = finished.filter(r => dlvPullState(r, now) === 'done').concat(real.filter(r => r.status === 'skipped' && r.code === 'here')), main = good.filter(r => !r.rest);
+  // on time = withdrawn on the day it was planned for (or the day it was asked, when no later day was set)
+  const planned = r => { const asked = dlvCairo(r.created_at); return r.plan_day && r.plan_day > asked ? r.plan_day : asked; }, onDay = main.filter(r => dlvCairo(r.done_at) <= planned(r)).length;
+  const why = new Map(); for (const r of real) for (const k of [...(r.hist || []).map(h => h.code), ...(r.status === 'failed' || r.code === 'elsewhere' ? [r.code] : []), r.alert]) if (k && k !== 'reversed') why.set(k, (why.get(k) || 0) + 1);
+  const group = (key, name) => { const m = new Map(); for (const x of rows) { const k = key(x); if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
+    return [...m].map(([k, L]) => { const d = L.filter(x => x.ontime != null), c = f => L.filter(f).length;
+      return { key: k, name: name(k), rows: L, cases: L.length, open: c(x => x.open), over: c(x => x.over), offered: c(x => x.offered), agreed: c(x => x.agreed), deliv: c(x => x.deliv), noAppr: c(x => x.pharm && !x.appr && x.c.stage !== 'cancelled'), problems: c(x => (DLV_ST[x.c.stage] || [])[2] === 'problem'), missing: c(x => dlvFirst(x.c, 'item_missing')),
+        prepH: dlvAvg(L.map(x => x.prepH)), delH: dlvAvg(L.map(x => x.delH)), respH: dlvAvg(L.map(x => x.respH)), sla: pct(d.filter(x => x.ontime).length, d.length), rating: dlvAvg(L.map(x => +x.c.rating || null)) }; }).sort((a, b) => b.cases - a.cases); };
+  const caseOf = m => +(String(m.ref || '').match(/^dlv:(\d+)/) || [])[1] || 0, D = rows.filter(x => x.ontime != null), nOff = n(x => x.offered);
+  const log = [...(msgs || []).filter(m => ids.has(caseOf(m))).map(m => ({ at: m.sent_at || m.created_at, ch: 'WhatsApp', to: DLV_WA_WHO[m.kind] || m.kind, what: String(m.purpose || '').replace(/^dlv_/, '').replace(/_/g, ' '), st: m.status === 'sent' ? 'sent' : ['queued', 'sending'].includes(m.status) ? 'waiting' : 'failed', why: m.error || '', case: caseOf(m) })),
+    ...(notices || []).filter(x => ids.has(x.case_id)).map(x => ({ at: x.at, ch: x.audience === 'pharmacy' ? 'Portal' : 'In the app', to: x.audience === 'pharmacy' ? 'pharmacy' : x.agent || 'the team', what: x.title, st: x.seen_at ? 'read' : 'sent', why: '', case: x.case_id }))].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const chan = ['WhatsApp', 'Portal', 'In the app'].map(ch => { const L = log.filter(x => x.ch === ch), k = s => L.filter(x => x.st === s).length; return { ch, all: L.length, sent: k('sent') + k('read'), read: k('read'), waiting: k('waiting'), failed: k('failed') }; });
+  const segs = group(x => x.seg, k => DLV_SEG[k]);
+  return { rows, steps, real, state: k => real.filter(r => dlvPullState(r, now) === k), why: [...why].sort((a, b) => b[1] - a[1]), log, chan, today,
+    byPh: group(x => x.c.pharmacy_id || null, k => (DLV_PH.get(k) || {}).name || '#' + k), byAg: group(x => x.c.agent || '', k => k || 'Unassigned'), bySeg: Object.keys(DLV_SEG).map(k => segs.find(g => g.key === k) || { key: k, name: DLV_SEG[k], rows: [], cases: 0, offered: 0, agreed: 0, deliv: 0, open: 0 }),
+    kpi: { onTimePull: pct(onDay, main.length), pulls: main.length, fail: pct(finished.filter(r => dlvPullState(r, now) !== 'done').length, finished.length), failN: finished.filter(r => dlvPullState(r, now) !== 'done').length, finN: finished.length,
+      sla: pct(D.filter(x => x.ontime).length, D.length), slaN: D.length, conv: pct(n(x => x.deliv), nOff), convA: pct(n(x => x.agreed), nOff), urgent: n(x => x.open && x.c.urgent), over: n(x => x.over), open: n(x => x.open), deliv: n(x => x.deliv) } };
+}
+const DLV_DASH = { month: '', at: 0, pulls: [], msgs: [], notices: [], busy: null };
+async function dlvDashLoad(month, cases) {
+  const pulls = [], notices = [], msgs = [];
+  for (const part of dlvChunks(cases.map(c => c.id), 200)) {
+    const [a, b] = await Promise.all([SB.from('icare_pull').select('id,case_id,created_at,pharmacy_id,plan_day,due_at,status,mode,dry,code,alert,rest,hist,done_at,error,ssnbr,got,missing').in('case_id', part).order('id').limit(1000),
+      SB.from('dlv_notice').select('id,at,audience,agent,case_id,kind,level,title,seen_at').in('case_id', part).order('id', { ascending: false }).limit(1000)]);
+    if (a.error || b.error) throw new Error((a.error || b.error).message); pulls.push(...a.data); notices.push(...b.data);
+  }
+  if (cases.length) {
+    const from = cases.reduce((m, c) => String(c.created_at) < m ? String(c.created_at) : m, String(cases[0].created_at));
+    for (let k = 0; k < 10; k++) { const { data, error } = await SB.from('wa_outbox').select('id,created_at,sent_at,kind,purpose,ref,status,error').like('ref', 'dlv:%').gte('created_at', from).order('id', { ascending: false }).range(k * 1000, k * 1000 + 999); if (error) throw new Error(error.message); msgs.push(...data); if (data.length < 1000) break; }
+  }
+  Object.assign(DLV_DASH, { month, at: Date.now(), pulls, msgs, notices });
+}
+const DASH_VIEWS = [['ops', 'Operations'], ['pulls', 'Approvals'], ['pharm', 'Pharmacies'], ['agents', 'Agents'], ['seg', 'Clients'], ['log', 'Notifications']];
+// st: the view and the filters, kept while the page is open
+function dlvDashTab(all, month, st, draw) {
+  if (DLV_DASH.month !== month || Date.now() - DLV_DASH.at > 60000) {
+    if (!DLV_DASH.busy) DLV_DASH.busy = dlvDashLoad(month, all).then(() => { st.err = ''; }, e => { st.err = e.message; Object.assign(DLV_DASH, { month, at: Date.now(), pulls: [], msgs: [], notices: [] }); }).finally(() => { DLV_DASH.busy = null; draw(); });
+    if (DLV_DASH.month !== month) return el('p', { class: 'muted' }, 'Loading…');
+  }
+  const segOf = new Map(dlvDash(all, DLV_DASH.pulls, [], []).rows.map(x => [x.c.id, x.seg])), grp = c => (DLV_ST[c.stage] || [])[2];
+  const L = all.filter(c => (!st.ph || String(c.pharmacy_id || '') === st.ph) && (!st.ag || (c.agent || '-') === st.ag) && (!st.seg || segOf.get(c.id) === st.seg) && (!st.stage || grp(c) === st.stage));
+  const D = dlvDash(L, DLV_DASH.pulls, DLV_DASH.msgs, DLV_DASH.notices), K = D.kpi, p = v => v == null ? '—' : v + '%', num = (v, bad) => el('td', { class: 'num' }, v == null ? '—' : bad && v ? el('b', { style: 'color:var(--bad)' }, v) : v);
+  const sel = (k, label, opts) => el('select', { 'aria-label': label, onchange: e => { st[k] = e.target.value; draw(); } }, opt('', label, st[k] || ''), opts.map(([v, l]) => opt(v, l, st[k] || '')));
+  const uniq = (f, n) => [...new Map(all.map(c => [f(c), n(c)])).entries()].filter(x => x[0]).sort((a, b) => a[1].localeCompare(b[1]));
+  const bar = el('div', { class: 'pspx-tbar' }, sel('ph', 'All pharmacies', uniq(c => String(c.pharmacy_id || ''), c => (DLV_PH.get(c.pharmacy_id) || {}).name || '#' + c.pharmacy_id)), sel('ag', 'All agents', uniq(c => c.agent || '-', c => c.agent || 'Unassigned')), sel('seg', 'All client segments', Object.entries(DLV_SEG)), sel('stage', 'Any status', DLV_NOW),
+    st.ph || st.ag || st.seg || st.stage ? el('button', { class: 'btn sm', type: 'button', onclick: () => { st.ph = st.ag = st.seg = st.stage = ''; draw(); } }, 'Clear filters') : null, el('span', { class: 'small muted' }, L.length + ' of ' + all.length + ' case(s) · ' + dmyMonth(month)));
+  const views = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Dashboard' }, DASH_VIEWS.map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(st.view === k), class: st.view === k ? 'on' : '', onclick: () => { st.view = k; draw(); } }, l)));
+  const to = v => () => { st.view = v; draw(); };
+  const list = (title, rows) => openDialog(title + ' (' + rows.length + ')', [dlvTable(rows.map(x => x.c), 'No cases.')], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(1100px, calc(100vw - 24px))');
+  const openCase = id => { const c = DLV.cases.find(x => x.id === id); if (c) dlvCaseDialog(c); };
+  const row = (go, ...tds) => el('tr', { class: 'clickable', tabindex: '0', role: 'button', onclick: go, onkeydown: e => { if (e.key === 'Enter') go(); } }, ...tds);
+  const kpis = el('div', { class: 'pspx-kpis', style: 'grid-template-columns:repeat(auto-fit,minmax(168px,1fr))' },
+    pspxKpi('On-time withdrawal', p(K.onTimePull), K.pulls + ' withdrawn · on the planned day', K.onTimePull != null && K.onTimePull < 90 ? 'warn' : '', '🧾', to('pulls')),
+    pspxKpi('Withdrawal failures', p(K.fail), K.failN + ' of ' + K.finN + ' finished', K.failN ? 'bad' : '', '⛔', to('pulls')),
+    pspxKpi('Delivery on time', p(K.sla), K.slaN + ' delivered with a day', K.sla != null && K.sla < 90 ? 'warn' : '', '🚚', to('pharm')),
+    pspxKpi('Offered → delivered', p(K.conv), 'agreed: ' + p(K.convA), '', '📈', to('seg')),
+    pspxKpi('Top urgent, open', K.urgent, 'of ' + K.open + ' open', K.urgent ? 'bad' : 'good', '🔴', () => list('Top urgent, open', D.rows.filter(x => x.open && x.c.urgent))),
+    pspxKpi('Past the delivery day', K.over, 'not delivered yet', K.over ? 'bad' : 'good', '⏰', () => list('Past the delivery day', D.rows.filter(x => x.over))));
+  let out;
+  if (st.view === 'pulls') {
+    const days = []; for (let k = -7; k <= 7; k++) { const d = dlvCairo(Date.now() + k * 864e5); days.push({ label: d.slice(8) + '/' + d.slice(5, 7), tip: dmy(d), values: [D.real.filter(r => dlvPullState(r) === 'done' && dlvCairo(r.done_at) === d).length, D.real.filter(r => r.status === 'failed' && dlvCairo(r.done_at) === d).length, D.real.filter(r => r.status === 'queued' && dlvCairo(r.due_at) === d).length] }); }
+    const ORD = ['manual', 'check', 'running', 'retry', 'planned', 'done', 'stopped'], T = D.real.slice().sort((a, b) => ORD.indexOf(dlvPullState(a)) - ORD.indexOf(dlvPullState(b)) || String(a.due_at).localeCompare(String(b.due_at))), cfg = DB.settings.icarePull || {};
+    out = [cfg.on !== true || cfg.dry !== false ? el('div', { class: 'pspx-pbox warn' }, cfg.on !== true ? 'The approval withdrawal is switched off (Admin › Pharmacy portal): nothing is planned or withdrawn.' : 'Dry run is on: the PC goes to the medicines screen and approves nothing.') : null,
+      el('div', { class: 'pspx-kpis' }, [['planned', '📅', 'at 00:01 on their day'], ['running', '⚙', ''], ['check', '🧾', 'open the case'], ['retry', '🔁', 'by itself'], ['manual', '✋', 'open the case'], ['done', '✅', '']].map(([k, ico, sub]) => { const v = D.state(k).length; return pspxKpi(DLV_PULL_LBL[k][0], v, sub, v && ['manual', 'check'].includes(k) ? 'bad' : v && k === 'retry' ? 'warn' : '', ico); })),
+      el('div', { class: 'pspx-grid' }, pspxCard('Withdrawals per day', '7 days back, 7 days ahead', pspxColumns(days, [{ name: 'Withdrawn', cls: 's1' }, { name: 'Failed', cls: 's2' }, { name: 'Planned', cls: 's3' }])),
+        pspxCard('Why a try did not work', 'every try, also the ones that worked later', pspxBars(D.why.map(([k, v]) => ({ label: DLV_PULL_WHY[k] || k, value: v }))))),
+      pspT(['Case', 'Pharmacy', 'State', 'When', ['Tries', 'num'], 'Withdrawn', 'Reason'], T.slice(0, 200).map(r => { const c = DLV.cases.find(x => x.id === r.case_id) || {}, s = dlvPullState(r);
+        return row(() => openCase(r.case_id), el('td', { dir: 'auto' }, (c.member_name || c.member || '') + ' #' + r.case_id), el('td', { dir: 'auto' }, (DLV_PH.get(r.pharmacy_id) || {}).name || ''), el('td', {}, el('span', { class: 'pill ' + DLV_PULL_LBL[s][1] }, DLV_PULL_LBL[s][0])),
+          el('td', {}, fmtDate(r.done_at || r.due_at)), num((r.hist || []).length + (r.status === 'queued' ? 0 : 1)), el('td', { class: 'small', dir: 'auto' }, (r.alert === 'unconfirmed' ? [] : r.got || []).map(x => x.medicine).join(' + ') || '—'), el('td', { class: 'small', dir: 'auto' }, r.alert ? DLV_PULL_WHY[r.alert] || r.alert : r.error || '')); }), 'No withdrawal was asked for these cases.')];
+  } else if (st.view === 'pharm') {
+    out = [el('div', { class: 'pspx-grid' }, pspxCard('Cases per pharmacy', '', pspxBars(D.byPh.map(g => ({ label: g.name, value: g.cases, sub: g.open + ' open', onClick: () => list(g.name, g.rows) })))),
+        pspxCard('Delivered on or before the agreed day', '% of delivered', pspxBars(D.byPh.filter(g => g.sla != null).map(g => ({ label: g.name, value: g.sla })), v => v + '%'))),
+      pspT(['Pharmacy', ['Cases', 'num'], ['Open', 'num'], ['Past the day', 'num'], ['No approval yet', 'num'], ['To prepare', 'num'], ['To deliver', 'num'], ['On time', 'num'], ['Item missing', 'num'], ['Rating', 'num']], D.byPh.map(g => row(() => list(g.name, g.rows), el('td', { dir: 'auto' }, el('b', {}, g.name)), num(g.cases), num(g.open), num(g.over, true), num(g.noAppr), num(dlvH(g.prepH)), num(dlvH(g.delH)), num(p(g.sla)), num(g.missing, true), num(g.rating == null ? null : g.rating.toFixed(1) + ' ★'))), 'No case was sent to a pharmacy yet.')];
+  } else if (st.view === 'agents') {
+    const ids = new Set(L.map(c => c.id)), unread = a => DLV_DASH.notices.filter(x => x.audience === 'team' && !x.seen_at && (x.agent || '') === a && ['bad', 'warn'].includes(x.level) && ids.has(x.case_id)).length;
+    out = [el('div', { class: 'pspx-grid' }, pspxCard('Open cases per agent', '', pspxBars(D.byAg.map(g => ({ label: g.name, value: g.open, sub: g.cases + ' in all', onClick: () => list(g.name, g.rows) })))),
+        pspxCard('Time from “agreed” to the next step', 'hours, average', pspxBars(D.byAg.filter(g => g.respH != null).map(g => ({ label: g.name, value: Math.round(g.respH * 10) / 10 })), v => v + ' h'))),
+      pspT(['Agent', ['Cases', 'num'], ['Open', 'num'], ['Past the day', 'num'], ['Problems', 'num'], ['Red / yellow notices not read', 'num'], ['Agreed → next step', 'num'], ['Delivered', 'num'], ['Rating', 'num']], D.byAg.map(g => row(() => list(g.name, g.rows), el('td', {}, el('b', {}, g.name)), num(g.cases), num(g.open), num(g.over, true), num(g.problems, true), num(unread(g.key), true), num(dlvH(g.respH)), num(g.deliv), num(g.rating == null ? null : g.rating.toFixed(1) + ' ★'))), 'No cases yet.')];
+  } else if (st.view === 'seg') {
+    const short = { posted: 'Posted', partial: 'Partly', dispensed: 'Dispensed', scheduled: 'Scheduled', none: 'Not classified' };
+    out = [el('div', { class: 'pspx-grid' }, pspxCard('Offered, agreed and delivered', 'cases per client segment', pspxColumns(D.bySeg.filter(g => g.cases).map(g => ({ label: short[g.key], tip: g.name, values: [g.offered, g.agreed, g.deliv], onClick: () => list(g.name, g.rows) })), [{ name: 'Offered', cls: 's1' }, { name: 'Agreed', cls: 's2' }, { name: 'Delivered', cls: 's3' }])),
+        pspxCard('Delivered of the offered', '% per client segment', pspxBars(D.bySeg.filter(g => g.offered).map(g => ({ label: g.name, value: Math.round(g.deliv / g.offered * 100), sub: g.deliv + ' of ' + g.offered, onClick: () => list(g.name, g.rows) })), v => v + '%'))),
+      pspT(['Segment', ['Cases', 'num'], ['Offered', 'num'], ['Agreed', 'num'], ['Delivered', 'num'], ['Open', 'num'], ['Agreed %', 'num'], ['Delivered %', 'num']], D.bySeg.map(g => row(() => list(g.name, g.rows), el('td', {}, el('b', {}, g.name)), num(g.cases), num(g.offered), num(g.agreed), num(g.deliv), num(g.open), num(g.offered ? Math.round(g.agreed / g.offered * 100) + '%' : null), num(g.offered ? Math.round(g.deliv / g.offered * 100) + '%' : null))))];
+  } else if (st.view === 'log') {
+    const G = D.log.filter(x => (!st.ch || x.ch === st.ch) && (!st.ms || x.st === st.ms));
+    out = [pspT(['Channel', ['All', 'num'], ['Sent', 'num'], ['Read', 'num'], ['Waiting', 'num'], ['Failed', 'num']], D.chan.map(x => el('tr', {}, el('td', {}, el('b', {}, x.ch)), num(x.all), num(x.sent), num(x.ch === 'WhatsApp' ? null : x.read), num(x.waiting), num(x.failed, true)))),
+      el('p', { class: 'small muted' }, 'WhatsApp “sent” = the team phone sent it; whether it was read is not known here. Portal and in the app: “read” = opened.'),
+      el('div', { class: 'pspx-tbar' }, sel('ch', 'All channels', [['WhatsApp', 'WhatsApp'], ['Portal', 'Portal'], ['In the app', 'In the app']]), sel('ms', 'Any result', [['sent', 'Sent'], ['read', 'Read'], ['waiting', 'Waiting'], ['failed', 'Failed']]), el('span', { class: 'small muted' }, G.length + ' message(s)' + (G.length > 200 ? ', newest 200 shown' : ''))),
+      pspT(['Time', 'Channel', 'To', 'About', 'Case', 'Result'], G.slice(0, 200).map(x => row(() => openCase(x.case), el('td', {}, fmtDate(x.at)), el('td', {}, x.ch), el('td', { dir: 'auto' }, x.to), el('td', { dir: 'auto' }, x.what), el('td', {}, '#' + x.case), el('td', {}, el('span', { class: 'pill ' + { failed: 'p-over', waiting: 'p-due', read: 'p-ok', sent: 'p-ok' }[x.st] }, x.st), x.why ? el('div', { class: 'small muted', dir: 'auto' }, x.why.slice(0, 120)) : null))), 'No messages for these cases yet.')];
+  } else {
+    out = el('div', { class: 'pspx-grid' }, pspxCard('How far the cases got', 'every case that reached the step', pspxBars(D.steps.map((s, k) => ({ label: s.label, value: s.value, sub: k && D.steps[0].value ? Math.round(s.value / D.steps[0].value * 100) + '% of offered' : '', onClick: () => list(s.label, D.rows.filter(x => x[s.key])) })))),
+      pspxCard('Where they stand now', 'one status per case', pspxBars(DLV_NOW.map(([k, l]) => { const R = D.rows.filter(x => grp(x.c) === k); return { label: l, value: R.length, onClick: () => list(l, R) }; }))),
+      pspxCard('Needs attention first', 'past their day, urgent or a problem', dlvTable(D.rows.filter(x => x.open && (x.over || x.c.urgent || grp(x.c) === 'problem')).sort((a, b) => b.over - a.over).slice(0, 25).map(x => x.c), 'Nothing late, urgent or with a problem.'), true));
+  }
+  return [st.err ? el('div', { class: 'pspx-pbox bad' }, 'Some figures could not be read: ' + st.err) : null, bar, kpis, views, ...[out].flat()];
+}
+/* ---- (22a) 🔔 the notices of my cases (made by the database), also as a toast and a desktop notification ---- */
+const NOTI = { rows: [], seen: null, all: false };
+const notiMine = n => !n.agent || n.agent === me();
+async function notiPoll() {
+  if (!SB || !ME || !DB) return;
+  const { data, error } = await SB.from('dlv_notice').select('*').eq('audience', 'team').order('id', { ascending: false }).limit(150); const b = $('#bellBtn');
+  if (error) { b.hidden = true; return; }
+  NOTI.rows = data || []; const fresh = NOTI.rows.filter(n => notiMine(n) && !n.seen_at), badge = $('#bellN');
+  b.hidden = false; badge.hidden = !fresh.length; badge.textContent = fresh.length > 99 ? '99+' : fresh.length; b.setAttribute('aria-label', 'Notices' + (fresh.length ? ' – ' + fresh.length + ' new' : ''));
+  if (NOTI.seen === null) { NOTI.seen = new Set(NOTI.rows.map(n => n.id)); return; }
+  for (const n of fresh) {
+    if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.level === 'info') continue;
+    toast(n.title + (n.case_id ? ' (#' + n.case_id + ')' : ''));
+    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(n.title, { body: (n.case_id ? 'Case #' + n.case_id + ' · ' : '') + (n.body || ''), tag: 'dlv' + n.id }); x.onclick = () => { window.focus(); if (n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; }; } } catch { }
+  }
+}
+function notiDialog() {
+  const mgr = isMgr(), L = NOTI.rows.filter(n => (NOTI.all && mgr) || notiMine(n)), mine = L.filter(n => notiMine(n) && !n.seen_at).map(n => n.id);
+  const read = async ids => { if (!ids.length) return; const { error } = await SB.rpc('dlv_notice_seen', { p_ids: ids }); if (error) return toast(error.message); await notiPoll(); };
+  openDialog('🔔 Notices', [
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px' }, mgr ? el('label', { style: 'display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0' }, el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: NOTI.all, onchange: e => { NOTI.all = e.target.checked; notiDialog(); } }), 'All agents') : null,
+      mine.length ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { await read(mine); notiDialog(); } }, 'Mark ' + mine.length + ' as read') : null,
+      'Notification' in window && Notification.permission === 'default' ? el('button', { class: 'btn sm', type: 'button', onclick: () => Notification.requestPermission().then(() => notiDialog()) }, 'Show them on the desktop too') : null),
+    L.length ? el('div', { style: 'max-height:60vh;overflow:auto' }, L.slice(0, 100).map(n => el('div', { class: 'noti ' + n.level + (n.seen_at ? '' : ' new'), dir: 'auto' }, el('div', { class: 'row', style: 'gap:8px;align-items:baseline' }, el('b', { style: 'flex:1' }, n.title), el('span', { class: 'small muted' }, fmtDate(n.at))), n.body ? el('div', { class: 'small' }, n.body) : null,
+      el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(notiMine(n) && !n.seen_at ? [n.id] : []); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, el('span', { class: 'muted' }, n.agent || 'the team'))))) : el('p', { class: 'muted' }, 'No notices yet.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(680px, calc(100vw - 24px))');
+}
+// (22a) the day the approval may be withdrawn from; the database moves the waiting withdrawal and logs it
+function dlvDispenseCtl(c, act) {
+  if (c.decision !== 'agreed' || ['cancelled', 'not_needed'].includes(c.stage)) return null;
+  const day = c.dispense_date || (c.mtype === 'dispensed' ? c.cycle_start : '') || '', done = !!c.approval_path, inp = el('input', { type: 'date', value: day, disabled: done, 'aria-label': 'Dispense date' });
+  return el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px' }, el('b', {}, 'Dispense date'), inp,
+    done ? null : el('button', { class: 'btn sm', type: 'button', onclick: () => { if (inp.value && inp.value < pspToday()) return toast('The dispense date is in the past'); act({ dispense_date: inp.value || null }, inp.value ? 'Saved – the approval is withdrawn at 00:01 on ' + dmy(inp.value) : 'Saved'); } }, 'Save'),
+    el('span', { class: 'small muted' }, done ? 'the approval is already on the case' : !day ? 'empty = the approval is withdrawn as soon as the case goes to the pharmacy' : day > pspToday() ? 'the pharmacy prepares and delivers as usual; the approval is withdrawn at 00:01 that day' : 'the approval may be withdrawn now'));
+}
 function dlvView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
-  const tabs = [['all', 'All chronic'], ['board', 'Cases'], ['calls', 'To contact'], ['agents', 'Agents'], ['pharmdays', 'Pharmacy days'], ['providers', 'Providers'], ['reasons', 'Not needed']];
-  const agSt = { agent: null };
+  const tabs = [['all', 'All chronic'], ['dash', 'Dashboard'], ['board', 'Cases'], ['calls', 'To contact'], ['agents', 'Agents'], ['pharmdays', 'Pharmacy days'], ['providers', 'Providers'], ['reasons', 'Not needed']];
+  const agSt = { agent: null }, dsSt = { view: 'ops', ph: '', ag: '', seg: '', stage: '' };
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : r.params.get('case') ? 'board' : 'all'; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
   let q = '', group = r.params.get('g') || 'all', prov = '', mine = false, chr = null, opened = 0; const picked = new Set();   // ticked cases (bulk: agent, pharmacy, send)
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), reqBox = el('div');
@@ -9249,6 +9414,7 @@ function dlvView(r) {
     const tabSeg = () => el('nav', { class: 'pspx-tabs dlh-tabs', role: 'tablist', 'aria-label': 'Chronic delivery' }, tabs.map(([k, l]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } },
       l, tabN[k] ? el('span', { class: 'n' }, tabN[k].toLocaleString('en-US')) : null)));
     if (tab === 'all') { if (!chr) chr = chrView(() => month, () => load()); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
+    if (tab === 'dash') { body.replaceChildren(tabSeg(), ...[dlvDashTab(DLV.cases, month, dsSt, () => { if (tab === 'dash') draw(); })].flat().filter(Boolean)); return; }
     const all = DLV.cases; const L = all.filter(c => match(c) && (!prov || pspProvKey(c.provider) === prov) && (!mine || c.agent === me()));
     const n = k => all.filter(GROUPS[k][1]).length; const rated = all.filter(c => c.rating); const avg = dlvAvg(rated.map(c => +c.rating));
     const agreedN = all.filter(c => c.decision === 'agreed').length, decided = all.filter(c => c.decision).length;
@@ -9302,6 +9468,7 @@ function dlvView(r) {
   }
   async function load() {
     body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
+    DLV_DASH.at = 0;
     try { await dlvLoad(month, true); draw();
       const oc = +r.params.get('case'); if (oc && opened < 2) { const c = DLV.cases.find(x => x.id === oc); opened++;   // the link in an agent's WhatsApp
         if (c) { opened = 2; dlvCaseDialog(c); } else SB.from('dlv_case').select('cycle').eq('id', oc).maybeSingle().then(({ data }) => { if (data && data.cycle.slice(0, 7) !== month) { month = data.cycle.slice(0, 7); mIn.value = month; load(); } }); }
@@ -10572,57 +10739,79 @@ function dlvIcareSummary(d, readAt) {   // pure (tested)
   return { lim, pharm, expiry: exp, readAt: readAt || '', old, snapshot: Array.isArray(d.meds), exhausted: lim.some(x => x.level === 'exhausted'), effective: CL.effective };
 }
 // (20 Dec 2026, 21a) the member type (from the GlobeMed lines) and Top urgent
-const DLV_MTYPE = { posted: ['Posted – not dispensed', 'All of this month is posted in i-CARE and nothing dispensed yet'], partial: ['Partly dispensed', 'Some items dispensed this month, the rest still posted – send only what is left'], dispensed: ['Dispensed this month', 'Dispenses on the same day each month – the approval is pulled at 00:00 on that day'] };
+const DLV_MTYPE = { posted: ['Posted – not dispensed', 'All of this month is posted in i-CARE and nothing dispensed yet'], partial: ['Partly dispensed', 'Some items dispensed this month, the rest still posted – send only what is left'], dispensed: ['Dispensed this month', 'Dispenses on the same day each month – the approval is pulled at 00:01 on that day'] };
 function dlvTypeTags(c) {
   return [c.urgent ? el('span', { class: 'dlc-tag urg', title: 'A posted member who agreed – first in every list' }, '🔴 Top urgent') : null,
     DLV_MTYPE[c.mtype] ? el('span', { class: 'dlc-tag mt-' + c.mtype, title: DLV_MTYPE[c.mtype][1] }, DLV_MTYPE[c.mtype][0]) : null].filter(Boolean);
 }
 // (21a) the i-CARE approval pull on the case: ask for it, watch every screen, and – on the medicines screen – the agent's ✓
-const PULL_ST = { queued: ['p-muted', 'Waiting for the Chronic PC'], preparing: ['p-due', 'The PC is filling i-CARE…'], waiting: ['p-bad', 'Waiting for YOUR check'], approved: ['p-due', '✓ given – the PC is pressing ✓'],
-  cancel: ['p-due', 'Cancelling (✗)…'], done: ['p-ok', 'Approval pulled'], cancelled: ['p-muted', 'Cancelled – nothing approved'], failed: ['p-bad', 'Failed – nothing approved'], skipped: ['p-muted', 'Not pulled'] };
+const PULL_ST = { queued: ['p-muted', 'Waiting for its time / the Chronic PC'], preparing: ['p-due', 'The PC is filling i-CARE…'], waiting: ['p-bad', 'Waiting for YOUR check'], approved: ['p-due', '✓ given – the PC is pressing ✓'],
+  cancel: ['p-due', 'Cancelling (✗)…'], done: ['p-ok', 'Approval withdrawn'], cancelled: ['p-muted', 'Cancelled – nothing approved'], failed: ['p-bad', 'Failed – nothing approved'], skipped: ['p-muted', 'Not pulled'] };
+const dlvPullPill = r => r.status === 'done' && r.alert === 'unconfirmed' ? ['p-bad', 'Not sure – check i-CARE'] : r.status === 'done' && r.alert === 'wrong_pharmacy' ? ['p-bad', 'On the wrong pharmacy'] : r.status === 'done' && r.alert === 'items_changed' ? ['p-bad', 'Items changed – check'] : r.status === 'done' && r.alert === 'reversed' ? ['p-muted', 'Cancelled in i-CARE'] : PULL_ST[r.status] || ['p-muted', r.status];
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
-  let timer = null;
+  let timer = null, last = '';
   const pic = async (path) => { const { data, error } = await SB.storage.from('chronic').createSignedUrl(path, 300); if (error || !data) return toast('Could not open: ' + (error ? error.message : 'no file')); window.open(data.signedUrl, '_blank', 'noopener'); };
   const draw = async () => {
     if (!box.isConnected && timer) { clearInterval(timer); return; }
     const { data, error } = await SB.from('icare_pull').select('*').eq('case_id', c.id).order('id', { ascending: false }).limit(5);
-    if (error) return box.replaceChildren(el('b', {}, 'i-CARE approval'), el('span', { class: 'small', style: 'color:var(--bad)' }, ' – ' + error.message));
+    if (error) { last = ''; return box.replaceChildren(el('b', {}, 'i-CARE approval'), el('span', { class: 'small', style: 'color:var(--bad)' }, ' – ' + error.message)); }
+    const now = JSON.stringify([data, DB.settings.icarePull]); if (now === last) return; last = now;   // nothing new: keep what the agent typed
     const P = data || [], r = P[0], cfg = DB.settings.icarePull || {};
-    const can = cfg.on === true && !c.approval_path && ['agreed', 'details_confirmed', 'at_provider', 'received', 'preparing', 'item_missing', 'ready'].includes(c.stage)
-      && (!r || ['cancelled', 'failed', 'skipped'].includes(r.status) || (r.status === 'done' && r.dry));
-    const ask = can ? el('button', { class: 'btn sm primary', type: 'button', onclick: async e => {
-      if (!confirm((cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
+    const live = P.some(x => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(x.status)), openQ = P.find(x => x.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed'].includes(x.alert));
+    const part = P.some(x => !x.dry && (x.missing || []).length);   // some agreed items are still without an approval
+    const can = cfg.on === true && (!c.approval_path || part) && c.decision === 'agreed' && !['cancelled', 'not_needed'].includes(c.stage) && !live && !(openQ && openQ.alert !== 'items_changed');
+    const ask = can ? el('button', { class: 'btn sm primary', type: 'button', style: 'justify-self:start;margin-top:6px', onclick: async e => {
+      const chosen = (c.chosen || []).length ? c.items.filter((_, k) => c.chosen.includes(k)) : c.items;
+      if (!confirm('Only what the member agreed to:\n' + chosen.map(i => '• ' + i.medicine).join('\n') + '\n\n' + (cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
       e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_request', { p_case: c.id }); if (e2) { e.target.disabled = false; return toast('Not asked: ' + e2.message); } toast('Asked – the Chronic PC takes it next'); draw(); } },
       '🧾 ' + (cfg.dry !== false ? 'Dry run in i-CARE' : 'Pull the approval in i-CARE')) : null;
     const head = [el('b', {}, 'i-CARE approval'), cfg.on !== true ? el('span', { class: 'small muted' }, ' – the pull is switched off (Admin › Pharmacy portal)') : null];
-    if (!r) return box.replaceChildren(...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not pulled yet.'), ask);
-    const st = PULL_ST[r.status] || ['p-muted', r.status];
+    if (!r) return box.replaceChildren(...[...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not withdrawn yet.'), ask].filter(Boolean));
+    const st = dlvPullPill(r);
     const steps = (r.steps || []).filter(s => s.pic).map(s => el('a', { href: '#', onclick: e => { e.preventDefault(); pic(s.pic); } }, '🖼 ' + s.step));
     let check = null;
     if (r.status === 'waiting' && Array.isArray(r.rows)) {
-      const qs = r.rows.map(x => el('input', { type: 'number', min: 0, max: x.max || x.presc || undefined, step: 1, value: x.qty, 'aria-label': 'Quantity of ' + x.name }));
+      const other = x => x.m === 'other';   // not agreed: locked at 0 (the database refuses it too)
+      const qs = r.rows.map(x => el('input', { type: 'number', min: 0, max: x.max || x.presc || undefined, step: 1, value: x.m ? x.want || 0 : x.qty, disabled: other(x), 'aria-label': 'Quantity of ' + x.name }));
       const left = Math.max(0, 10 - Math.floor((Date.now() - Date.parse(r.waiting_at)) / 60000));
       check = el('div', { class: 'slabox', style: 'margin-top:6px' },
-        el('div', { class: 'small' }, el('b', {}, 'Check the medicines screen in i-CARE'), ' (the pictures above) – set 0 for an item the member does not want this month or the pharmacy does not have (most = the prescribed quantity). About ' + left + ' min left, then the PC presses ✗.'),
-        el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Signa', 'Prescribed', 'Amount (EGP)', 'Dispensed qty'].map(h => el('th', {}, h)))),
-          el('tbody', {}, ...r.rows.map((x, k) => el('tr', {}, el('td', { dir: 'auto' }, x.name), el('td', { class: 'small' }, x.signa || ''), el('td', { class: 'num' }, x.presc + (x.unit ? ' (' + x.unit + ')' : '')), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k]))))),
+        el('div', { class: 'small' }, el('b', {}, 'Check the medicines screen in i-CARE'), ' (the pictures above). Only the agreed items are filled; “not agreed” stays at 0. A row marked “check” is 0 until you are sure it is an agreed item. About ' + left + ' min left, then the PC presses ✗.'),
+        el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Agreed?', 'Signa', 'Prescribed', 'Amount (EGP)', 'Dispensed qty'].map(h => el('th', {}, h)))),
+          el('tbody', {}, ...r.rows.map((x, k) => el('tr', { style: other(x) ? 'opacity:.65' : '' }, el('td', { dir: 'auto' }, x.name), el('td', {}, x.m ? el('span', { class: 'pill ' + { agreed: 'p-ok', other: 'p-muted', check: 'p-over' }[x.m], title: x.why || '' }, { agreed: '✓ agreed', other: 'not agreed', check: 'check' }[x.m]) : '', x.m === 'check' && x.why ? el('div', { class: 'small muted' }, x.why) : null), el('td', { class: 'small' }, x.signa || ''), el('td', { class: 'num' }, x.presc + (x.unit ? ' (' + x.unit + ')' : '')), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k]))))),
         el('div', { class: 'row', style: 'gap:8px;margin-top:6px' },
           el('button', { class: 'btn sm primary', type: 'button', onclick: async e => {
             const q = qs.map(i => +i.value); const bad = q.findIndex((v, k) => !Number.isInteger(v) || v < 0 || v > (r.rows[k].max || r.rows[k].presc || 1e9));
             if (bad >= 0) return toast('Quantity of ' + r.rows[bad].name + ': a whole number from 0 to ' + (r.rows[bad].max || r.rows[bad].presc)); if (!q.some(v => v > 0)) return toast('At least one medicine above 0 (i-CARE refuses all 0)');
-            if (!confirm('Press ✓ in i-CARE for ' + c.member_name + '?\n\n' + r.rows.map((x, k) => '• ' + x.name + ' × ' + q[k]).join('\n') + '\n\nThis makes a REAL approval in i-CARE.')) return;
+            if (!confirm('Press ✓ in i-CARE for ' + c.member_name + '?\n\n' + r.rows.map((x, k) => [x, q[k]]).filter(x => x[1] > 0).map(([x, v]) => '• ' + x.name + ' × ' + v).join('\n') + '\n\nThis makes a REAL approval in i-CARE.')) return;
             e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: true, p_fp: r.fp, p_qty: q }); if (e2) { e.target.disabled = false; return toast(e2.message); } toast('✓ given – the PC presses ✓ once'); draw(); } }, '✓ Approve in i-CARE'),
           el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm('Cancel? The PC presses ✗ – nothing is approved.')) return; e.target.disabled = true;
             const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: false, p_fp: null, p_qty: null }); if (e2) { e.target.disabled = false; return toast(e2.message); } draw(); } }, '✗ Cancel')));
     }
-    const shown = r.dry && Array.isArray(r.rows) ? el('div', { class: 'small', style: 'margin-top:4px' }, 'Medicines screen seen (dry run): ' + r.rows.map(x => x.name + ' × ' + x.qty).join(' · ')) : null;
-    box.replaceChildren(...head,
+    const med = L => (L || []).map(x => x.medicine + (x.qty != null ? ' × ' + x.qty + (x.unit ? ' ' + x.unit : '') : '')).join(' + ');
+    // the open question on an approval and its answers
+    const answer = async (how, no, sure) => { if (!confirm(sure)) return; const { error: e2 } = await SB.rpc('icare_pull_resolve', { p_id: openQ.id, p_how: how, p_no: no || null }); if (e2) return toast(e2.message); toast('Saved'); draw(); };
+    const noIn = openQ && openQ.alert === 'unconfirmed' ? el('input', { type: 'text', inputmode: 'numeric', placeholder: 'Approval no. (SSNBR)', style: 'width:180px', 'aria-label': 'Approval number' }) : null;
+    const qBox = !openQ ? null : el('div', { class: 'pspx-pbox bad', style: 'margin:6px 0 0' },
+      el('b', {}, { unconfirmed: '✓ was pressed, but no approval was seen in i-CARE', wrong_pharmacy: 'The approval is on another pharmacy' + (openQ.ssnbr ? ' (No. ' + openQ.ssnbr + ')' : ''), items_changed: 'The member’s items changed after the approval: ' + med(openQ.got) }[openQ.alert]),
+      el('div', { class: 'small' }, { unconfirmed: 'Open the Snapshot in i-CARE and answer. Nobody was told, and it is not tried again until then.', wrong_pharmacy: 'Cancel it in i-CARE first, then press the button: it is asked again on the case’s pharmacy.', items_changed: 'If the approval is still right, confirm it. If not, cancel it in i-CARE, then withdraw again.' }[openQ.alert]),
+      el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:6px' }, noIn,
+        openQ.alert !== 'wrong_pharmacy' ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => answer('confirmed', noIn && noIn.value, 'The approval is in i-CARE and right? The member, the pharmacy and the agent are told.') }, 'It is there and right') : null,
+        openQ.alert === 'unconfirmed' ? el('button', { class: 'btn sm', type: 'button', onclick: () => answer('not_in_icare', '', 'Are you sure i-CARE has no approval for it? It can be asked again after this.') }, 'Not in i-CARE')
+          : el('button', { class: 'btn sm', type: 'button', onclick: () => answer('reversed', '', 'Did you already cancel the approval in i-CARE? It is asked again after this – a second approval if the first is still there.') }, 'Cancelled in i-CARE – withdraw again')));
+    // what came out: withdrawn / still missing, the earlier tries, a dry run's messages
+    const extra = [r.status === 'queued' && (r.items || []).length ? el('div', { class: 'small' }, 'Will withdraw only: ' + med(r.items.map(i => ({ ...i, unit: i.qty_type })))) : null,
+      (r.got || []).length ? el('div', { class: 'small' }, (r.dry ? 'Would withdraw: ' : r.alert === 'unconfirmed' ? 'Asked, not confirmed: ' : r.alert === 'reversed' ? 'Was withdrawn, then cancelled: ' : '✓ Withdrawn: ') + med(r.got)) : null,
+      (r.missing || []).length ? el('div', { class: 'small', style: 'color:var(--warn)' }, 'Agreed but not withdrawn: ' + r.missing.map(x => x.medicine + (x.why ? ' (' + x.why + ')' : '')).join(' + ')) : null,
+      (r.hist || []).length ? el('details', { class: 'small' }, el('summary', {}, r.hist.length + ' earlier tr' + (r.hist.length > 1 ? 'ies' : 'y')), r.hist.map(h => el('div', {}, fmtDate(h.at) + ' – ' + (DLV_PULL_WHY[h.code] || h.code || '') + (h.error ? ': ' + h.error : '')))) : null,
+      r.preview ? el('details', { class: 'small' }, el('summary', {}, 'Messages that would go out'), [['Member' + (r.preview.member_to && r.preview.member_to !== 'yes' ? ' (' + r.preview.member_to + ')' : ''), r.preview.member], ['Pharmacy group', r.preview.group], ['Agent', r.preview.agent]].map(([k, v]) => el('div', { style: 'margin-top:6px' }, el('b', {}, k), el('div', { class: 'muted', dir: 'auto', style: 'white-space:pre-wrap' }, v || '—')))) : null].filter(Boolean);
+    const shown = r.dry && Array.isArray(r.rows) ? el('div', { class: 'small', style: 'margin-top:4px' }, 'Medicines screen seen (dry run): ' + r.rows.map(x => x.name + ' × ' + (x.m ? x.want : x.qty) + (x.m === 'other' ? ' (not agreed)' : x.m === 'check' ? ' (check)' : '')).join(' · ')) : null;
+    box.replaceChildren(...[...head,
       el('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px' }, el('span', { class: 'pill ' + st[0] }, st[1]), r.dry ? el('span', { class: 'dlc-tag' }, 'dry run') : null, r.mode === 'auto' ? el('span', { class: 'dlc-tag' }, 'automatic') : null,
         el('span', { class: 'small muted' }, 'asked by ' + (r.requested_by || '?') + ' ' + fmtDate(r.created_at) + (Date.parse(r.due_at) > Date.now() + 60000 ? ' · runs at ' + fmtDate(r.due_at) : '') + (r.decided_by ? ' · ' + r.decided_by : '') + (r.ssnbr ? ' · No. ' + r.ssnbr : '')),
         r.status === 'queued' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const { error: e2 } = await SB.rpc('icare_pull_cancel', { p_id: r.id }); if (e2) return toast(e2.message); draw(); } }, 'Cancel') : null),
       r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, r.error) : null,
-      steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask);
+      qBox, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
     if (['done', 'cancelled', 'failed', 'skipped'].includes(r.status) && timer) { clearInterval(timer); timer = null; if (r.status === 'done' && reopen) DLV.at = 0; }
   };
   draw(); timer = setInterval(draw, 5000);
@@ -10633,16 +10822,18 @@ function dlvPullAdmin(save) {
   const cfg = DB.settings.icarePull || {}, isAdm = ME && ME.role === 'admin';
   const on = el('input', { type: 'checkbox', checked: cfg.on === true, disabled: !isAdm }), dry = el('input', { type: 'checkbox', checked: cfg.dry !== false, disabled: !isAdm });
   const auto = el('input', { type: 'checkbox', checked: cfg.auto === true, disabled: !isAdm }), cap = el('input', { type: 'number', min: 1, max: 500, value: cfg.cap || 150, disabled: !isAdm, style: 'width:90px' });
+  const tell = el('input', { type: 'checkbox', checked: cfg.tellMember !== false, disabled: !isAdm });
   const pilot = el('span', { class: 'small muted' }, 'pilot: …');
   SB.rpc('icare_pull_pilot_done').then(({ data }) => { pilot.textContent = 'pilot: ' + (+data || 0) + ' of 20 pulls approved by an agent' + ((+data || 0) >= 20 ? ' – automatic may be turned on' : ' – automatic stays off until 20'); });
   return [el('h3', { style: 'margin-top:18px' }, 'i-CARE approval pull (pilot)'),
-    el('p', { class: 'small' }, 'From a case, the Chronic PC fills i-CARE Enter Claim (pharmacy by its i-CARE code, the card, Next, Yes, Submit), sends a picture of every screen and stops on the medicines screen. The agent checks and presses ✓ in Sarwa Chronic; only then the PC presses ✓ – once. Before anything it reads the Snapshot: an approval of this period = nothing pulled.'),
+    el('p', { class: 'small' }, 'From a case, the Chronic PC fills i-CARE Enter Claim (pharmacy by its i-CARE code, the card, Next, Yes, Submit), sends a picture of every screen and stops on the medicines screen. The agent checks and presses ✓ in Sarwa Chronic; only then the PC presses ✓ – once. Before anything it reads the Snapshot, item by item: what is approved already is never asked again. Only the items the member agreed to are withdrawn. With a later dispense date it waits for 00:01 of that day; i-CARE down or not posted yet = it is tried again, then the agent is told.'),
     el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Approval pull on'), ' (off = a kill switch: nothing new starts)'),
     el('label', { class: 'row', style: 'gap:6px' }, dry, 'Dry run only – the PC goes to the medicines screen and presses ✗ (nothing approved). Keep on until a dry run looked right.'),
     el('label', { class: 'row', style: 'gap:6px' }, auto, 'Automatic ✓ (no agent check) – used only after 20 pulls approved by agents. ', pilot),
+    el('label', { class: 'row', style: 'gap:6px' }, tell, 'Tell the member on WhatsApp when the approval is withdrawn (09:00–22:00; the same test-numbers rule as the offers)'),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' pulls a day'),
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
-      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
+      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, tellMember: tell.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
       if (v.on && !v.dry && !confirm('The pull will make REAL approvals in i-CARE after an agent’s ✓. Save?')) return;
       if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot). Save?')) return;
       await save('icarePull', v); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
@@ -10749,7 +10940,7 @@ function dlvCaseDialog(c) {
   openDialog((c.member_name || c.member) + ' · ' + dmyMonth(c.cycle.slice(0, 7)), [
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, dlvPill(c), el('span', { class: 'small muted' }, 'since ' + fmtDate(c.stage_at)),
       dlvAgentCtl(c, act)),
-    dlvPharmCtl(c, act, reopen),
+    dlvPharmCtl(c, act, reopen), dlvDispenseCtl(c, act),
     el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider), pspKv('Portal pharmacy', c.pharmacy_id ? (DLV_PH.get(c.pharmacy_id) || { name: '#' + c.pharmacy_id }).name : ''), pspKv('Came back from the pharmacy', c.back_reason),
       pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
       // (19 Dec 2026) the i-CARE approval the pharmacy uploaded (= dispensed; the member got it on WhatsApp)
@@ -12950,7 +13141,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-21n';
+const APP_VERSION = '2026-12-22a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
@@ -12982,6 +13173,7 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('focus', () => poll());
 setInterval(() => poll(), 30000);
+$('#bellBtn').addEventListener('click', notiDialog); setInterval(() => notiPoll().catch(() => { }), 45000); setTimeout(() => notiPoll().catch(() => { }), 8000);
 (async () => {
   await IDB.open();
   if (!SB) return showSetup();

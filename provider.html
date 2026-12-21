@@ -119,7 +119,10 @@ const L = {
     hours: ' ساعة', pct: '٪', of5: ' / ٥', sameNumbers: 'نفس الأرقام يراها فريق ثروة لايف.', noConn: 'لا يوجد اتصال – حاول مرة أخرى', err: 'حدث خطأ – حاول مرة أخرى', signAgain: 'سجل الدخول مرة أخرى',
     upTitle: 'رفع الموافقة وتم الصرف', upHint: 'بعد سحب الموافقة من i-CARE ارفعها هنا (PDF أو صورة واضحة). بمجرد الرفع تتحول الحالة إلى "تم الصرف" وتصل للعضو رسالة واتساب من ثروة لايف بأن علاجه اتصرف وفي الطريق، ومعها صورة الموافقة.',
     upPick: 'اختر ملف الموافقة', upSend: 'رفع وتأكيد الصرف', upNeed: 'اختر ملف الموافقة أولاً', upBusy: 'جار الرفع…', upDone: 'تم الرفع – الحالة الآن "تم الصرف"', upMsg: 'تم الرفع – وصلت رسالة للعضو بأن علاجه في الطريق',
-    approvalUp: 'الموافقة مرفوعة', deliveredMsg: 'تم – وصلت رسالة للعضو بالتوصيل والتقييم' },
+    approvalUp: 'الموافقة مرفوعة', deliveredMsg: 'تم – وصلت رسالة للعضو بالتوصيل والتقييم',
+    notices: 'الإشعارات', noNotices: 'لا توجد إشعارات.', newN: 'جديد', openCase: 'فتح الطلب',
+    pullPlan: 'الموافقة هتتسحب تلقائياً', pullPlanD: 'ثروة لايف بتسحب الموافقة. جهّز الطلب واصرفه ووصّله عادي في معاده – الموافقة هتظهر هنا لوحدها، ومش محتاج ترفعها.',
+    pullLate: 'الموافقة لسه ما اتسحبتش', pullLateD: 'فريق ثروة لايف بيتابعها. كمّل التجهيز، ولو سحبت الموافقة بنفسك ارفعها هنا.', pullStop: 'وقّف الطلب', pullStopD: 'العميل صرف نفس الأصناف من مكان تاني. ما تصرفش الطلب لحد ما فريق ثروة لايف يكلمك.' },
   en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
     badPhone: 'The username here is the pharmacy mobile number only (01xxxxxxxxx).', user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
     needPhone: 'Type the mobile number first, then press "First sign-in or forgot password".', needBoth: 'Type the mobile number and the password',
@@ -144,7 +147,10 @@ const L = {
     hours: ' h', pct: '%', of5: ' / 5', sameNumbers: 'The Sarwa Life team sees the same figures.', noConn: 'No connection – try again', err: 'Something went wrong – try again', signAgain: 'Sign in again',
     upTitle: 'Upload the approval & dispensed', upHint: 'After pulling the approval in i-CARE, upload it here (a PDF or a clear photo). The upload marks the case dispensed and the member gets a WhatsApp from Sarwa Life: the medicine is dispensed and on its way, with the approval attached.',
     upPick: 'Choose the approval file', upSend: 'Upload & confirm dispensed', upNeed: 'Choose the approval file first', upBusy: 'Uploading…', upDone: 'Uploaded – the case is now “Dispensed”', upMsg: 'Uploaded – the member got a WhatsApp that the medicine is on its way',
-    approvalUp: 'Approval uploaded', deliveredMsg: 'Done – the member got the delivered message and the rating' } };
+    approvalUp: 'Approval uploaded', deliveredMsg: 'Done – the member got the delivered message and the rating',
+    notices: 'Notices', noNotices: 'No notices.', newN: 'new', openCase: 'Open the order',
+    pullPlan: 'The approval comes by itself', pullPlanD: 'Sarwa Life withdraws the approval. Prepare, dispense and deliver as usual – the approval appears here by itself, nothing to upload.',
+    pullLate: 'The approval is not withdrawn yet', pullLateD: 'The Sarwa Life team is on it. Go on preparing; if you withdrew it yourself, upload it here.', pullStop: 'Stop this order', pullStopD: 'The member already dispensed the same items elsewhere. Do not dispense until the Sarwa Life team contacts you.' } };
 // the server answers in Arabic; the same messages in English
 const SRV_EN = { 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
   'طلبات كثيرة – حاول بعد قليل': 'Too many requests – try again shortly', 'رقم الموبايل أو كلمة السر غير صحيح': 'The mobile number or the password is wrong', 'محاولات كثيرة – حاول بعد قليل': 'Too many attempts – try again shortly',
@@ -178,7 +184,7 @@ const TABS = [['new', 't_new', c => c.stage === 'at_provider', 'received', 'b_re
   ['way', 't_way', c => ['dispensed', 'out_for_delivery', 'delivery_failed'].includes(c.stage), null, null, true],
   ['done', 't_done', c => CLOSED.includes(c.stage) || (c.stage === 'dispensed' && !S.delivers)],
   ['areas', 't_areas', null], ['stats', 't_stats', null]];
-const S = { token: '', name: '', delivers: true, lang: 'ar', cases: [], tab: 'new', sel: new Set(), busy: false, timer: null, q: '', area: '' };
+const S = { token: '', name: '', delivers: true, lang: 'ar', cases: [], notices: [], tab: 'new', sel: new Set(), busy: false, timer: null, q: '', area: '' };
 try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); S.token = o.token || ''; S.name = o.name || ''; S.delivers = o.delivers !== false; S.lang = o.lang === 'en' ? 'en' : 'ar'; } catch { }
 const t = k => (L[S.lang] && L[S.lang][k]) || L.ar[k] || k;
 const en = () => S.lang === 'en';
@@ -207,10 +213,20 @@ function applyLang() {
   document.title = t('portal') + ' – ' + t('company'); $('#tTitle').textContent = t('portal'); $('#tSub').textContent = t('company') + ' · ' + t('sub');
   const langSw = el('div', { class: 'lang', role: 'group', 'aria-label': 'Language' }, el('button', { type: 'button', class: S.lang === 'ar' ? 'on' : '', onclick: () => setLang('ar') }, 'عربي'),
     el('button', { type: 'button', class: S.lang === 'en' ? 'on' : '', onclick: () => setLang('en') }, 'English'));
+  const newN = S.notices.filter(n => !n.seen_at).length;
   $('#tActs').replaceChildren(langSw, ...(S.token && !$('#app').dataset.form ? [
+    el('button', { type: 'button', class: 'sm', title: t('notices'), 'aria-label': t('notices') + (newN ? ' – ' + newN + ' ' + t('newN') : ''), onclick: noticesDlg }, '🔔', newN ? el('span', { class: 'pill bad', style: 'margin-inline-start:4px' }, newN) : null),
     el('button', { type: 'button', class: 'sm', title: t('refresh'), 'aria-label': t('refresh'), onclick: () => load() }, '↻'),
     el('button', { type: 'button', class: 'sm', onclick: () => changePw(false, '') }, t('password')),
     el('button', { type: 'button', class: 'sm', onclick: signOut }, t('logout'))] : []));
+}
+// (22a) what happened to the approvals of this pharmacy's orders (written by the database; the text is Arabic)
+function noticesDlg() {
+  const N = S.notices, fresh = N.filter(n => !n.seen_at).map(n => n.id);
+  dialog('🔔 ' + t('notices'), N.length ? N.map(n => { const c = S.cases.find(x => x.id === n.case_id);
+    return el('div', { class: 'box ' + (n.level === 'bad' ? 'bad' : n.level === 'warn' ? 'warn' : ''), dir: 'rtl' }, el('div', { class: 'row' }, el('b', { class: 'sp' }, n.title), n.seen_at ? null : el('span', { class: 'pill info' }, t('newN'))), n.body ? el('div', { dir: 'auto' }, n.body) : null,
+      el('div', { class: 'row' }, el('span', { class: 'muted sp' }, new Date(n.at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' })), c ? el('button', { type: 'button', class: 'sm', onclick: () => details(c) }, t('openCase')) : null)); }) : el('p', { class: 'muted' }, t('noNotices')));
+  if (fresh.length) call('notices_seen', { ids: fresh }).then(() => { for (const n of S.notices) if (fresh.includes(n.id)) n.seen_at = new Date().toISOString(); applyLang(); }, () => { });
 }
 async function signOut() { try { await call('logout'); } catch { } S.token = ''; save(); login(); }
 
@@ -239,7 +255,7 @@ function pwRow(inp) {   // the password field with a show / hide button
   inp.style.flex = '1'; return el('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, b);
 }
 function login() {
-  clearInterval(S.timer); S.cases = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
+  clearInterval(S.timer); S.cases = []; S.notices = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
   const phone = el('input', { type: 'tel', inputmode: 'tel', ...NOFILL, placeholder: '01xxxxxxxxx', class: 'ltr', name: 'pharmacy-mobile' });
   const pw = pwInput(t('pw'), 'pharmacy-code');
   const msg = el('p', { class: 'muted', role: 'alert' });
@@ -290,7 +306,7 @@ function changePw(forced, current) {
 }
 
 async function load(quiet) {
-  try { const r = await call('cases'); S.cases = r.cases || []; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); draw(); }
+  try { const r = await call('cases'); S.cases = r.cases || []; S.notices = r.notices || []; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); draw(); }
   catch (e) { if (!quiet) toast(e.message); }
 }
 function home() {
@@ -344,6 +360,9 @@ function draw() {
   window.scrollTo(0, sc); if (focus) { const s = $('input[type=search]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
 }
 const stLabel = c => { const s = ST[c.stage] || [c.stage, c.stage, '']; return [en() ? s[1] : s[0], s[2]]; };
+// (22a) the approval that Sarwa Life withdraws: planned → the pharmacy just goes on; late / stop → the team is on it
+const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'planned' ? el('span', { class: 'pill info' }, '🧾 ' + t('pullPlan') + (c.pull.day ? ' · ' + dm(c.pull.day) : '')) : el('span', { class: 'pill ' + (c.pull.state === 'stop' ? 'bad' : 'warn') }, t(c.pull.state === 'stop' ? 'pullStop' : 'pullLate'));
+const pullBox = c => c.approval || !c.pull ? null : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])));
 const itemTxt = i => i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '');
 function card(c, selectable) {
   const [label, tone] = stLabel(c);
@@ -354,18 +373,21 @@ function card(c, selectable) {
     el('div', { class: 'row' }, c.area ? el('span', { class: 'chip' }, '📍 ' + areaName(c.area)) : null,
       el('span', { class: 'chip' }, '🕒 ' + (dm(c.slot_date) || '—') + (c.slot_window ? ' · ' + c.slot_window : '')), isLate(c) ? el('span', { class: 'pill bad' }, t('late')) : null,
       c.approvals.length ? el('span', { class: 'chip' }, t('approval') + ' ' + c.approvals.join(', ')) : null,
-      c.approval ? el('span', { class: 'pill ok' }, '📎 ' + t('approvalUp')) : null));
+      c.approval ? el('span', { class: 'pill ok' }, '📎 ' + t('approvalUp')) : pullPill(c)));
 }
 function closeDlg() { const d = $('#dlg'); if (d.open) d.close(); }
 function dialog(title, ...kids) { const d = $('#dlg'); d.dir = en() ? 'ltr' : 'rtl'; d.replaceChildren(el('div', { class: 'dh' }, el('b', { class: 'sp' }, title), el('button', { type: 'button', class: 'ghost', 'aria-label': t('close'), onclick: closeDlg }, '×')), el('div', { class: 'db' }, kids)); if (!d.open) d.showModal(); }
 function details(c) {
   const [label, tone] = stLabel(c);
   const kv = (k, v) => v ? el('div', { class: 'kv' }, el('span', {}, k), el('span', {}, v)) : null;
-  const moves = (NEXT[c.stage] || []).filter(m => S.delivers || !DELIVERY.includes(m[0]));
+  // ready: with our withdrawal planned (or already attached) "dispensed" needs no upload; when we said "stop" there is no button
+  const next = c.stage === 'ready' && (c.approval || (c.pull && c.pull.state === 'planned')) ? [['dispensed', 'تم الصرف', 'Dispensed', 'pri']] : c.stage === 'ready' && c.pull && c.pull.state === 'stop' ? [] : NEXT[c.stage] || [];
+  const moves = next.filter(m => S.delivers || !DELIVERY.includes(m[0]));
   const fr = FAIL.find(f => String(c.fail_reason || '').startsWith(f[0]));
   dialog(c.full_name || c.name || '—',
     el('div', { class: 'print-head' }, el('b', {}, S.name || ''), ' · ' + new Date().toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' })),
     el('div', { class: 'row' }, el('span', { class: 'pill ' + tone }, label), el('span', { class: 'muted' }, t('since') + ' ' + new Date(c.stage_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }))),
+    pullBox(c),
     kv(t('fullName'), c.full_name), kv(t('cardNo'), c.card ? el('b', { class: 'ltr' }, c.card) : ''), kv(t('reqNo'), '#' + c.id),
     el('h2', { style: 'margin:12px 0 4px' }, t('items')), el('ul', { style: 'margin:0 0 8px;padding-inline-start:18px' }, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
     kv(t('approval'), c.approvals.join(', ')), kv('📎', c.approval ? t('approvalUp') + (c.approval_at ? ' · ' + new Date(c.approval_at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '') : ''), kv(t('day'), c.slot_date ? dayName(c.slot_date) : ''), kv(t('window'), c.slot_window), kv(t('place'), c.destination ? t(c.destination) : ''), kv(t('area'), areaName(c.area)),

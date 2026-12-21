@@ -11,6 +11,7 @@
 // Callers: signed-in team members (tick / push / retry / status), admins (settings, sync now), and a scheduler or test
 // script with the portal token (x-portal-token; only its SHA-256 is stored).
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { pullMatch, pullHave } from './pull-match.ts';
 
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 const db = createClient(SB_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -564,6 +565,7 @@ async function healthHtml(now: number) {
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await dlvPullHealth(now).catch((e) => '<p>Approval withdrawals: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvOfferHealth(now).catch((e) => '<p>Member offers: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvBatchHealth(now).catch((e) => '<p>Pharmacy batches: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await appSpeedHealth(now).catch((e) => '<p>App speed: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -1062,6 +1064,8 @@ async function dlvOfferCfg() {
 // answer, the link still works). A reminder that could not be sent counts as given, so the case still reaches "No reply".
 const DLV_PACE_DEF = { dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true };
 const DLV_MEMBER_PURPOSES = ['dlv_offer', 'dlv_remind'];
+// (22a) a withdrawal ends at 00:05: the member hears it between 9:00 and 22:00 Cairo; the pharmacy and the agent at once (pure; tested)
+export const dlvQuiet = (now: number, off: number) => { const h = new Date(now + off).getUTCHours(); return h < 9 || h >= 22; };
 // the pacing settings with their limits (pure; tested)
 export function dlvPaceCfg(cfg: any) {
   const n = (v: unknown, d: number, lo: number, hi: number) => { const x = Math.round(Number(v)); return v === null || v === '' || !Number.isFinite(x) ? d : Math.max(lo, Math.min(hi, x)); };
@@ -1375,43 +1379,22 @@ async function pullCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'icarePull').order('seq', { ascending: false }).limit(1);
   return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; dry?: boolean; auto?: boolean; cap?: number };
 }
-export const PULL_WAIT_MIN = 10, PULL_PILOT = 20;
-export const PULL_MEMBER_MSG = false;   // 21c: no "approval pulled" message to the member
-// the member's line when the approval is ready on the pharmacy (pure; tested)
-export function pullMemberText(c: any, pharmacy: string) {
-  const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
-  return [`أهلاً${first ? ' ' + first : ''} 🌿`, `تم تجهيز موافقة علاجك الشهري على ${pharmacy || 'الصيدلية'} ✅`,
-    'الصيدلية بتجهّز طلبك دلوقتي، وهنبلغك أول ما يكون جاهز ويتحرك لك 🚚', '',
-    `للاستفسار: واتساب فريق الأدوية المزمنة ${DLV_HELP_WA} أو ${DLV_HELP_MAIL}`, '', 'صحتك ورعايتك تهمّنا 💙', `فريق رعاية الأمراض المزمنة – ${CO_AR_SRV}`].join('\n');
-}
+// (22a) every rule lives in the database (20261231130000): what may start now, the retries, the last check before ✓, the end and who is told.
 async function pullNext(body: any) {
-  const cfg = await pullCfg(); if (cfg.on !== true) return { ok: true, off: true, job: null };
-  const now = Date.now(), iso = (t: number) => new Date(t).toISOString();
-  // no answer from the PC for 20 min → failed; the agent did not answer in 10 min → the PC presses ✗
-  await db.from('icare_pull').update({ status: 'failed', error: 'the Chronic PC did not finish (20 min)', done_at: nowIso() }).in('status', ['preparing', 'cancel']).lt('taken_at', iso(now - 20 * 60000));
-  // after the agent's ✓ the PC may have pressed ✓ in i-CARE: never "failed" (a new pull could approve twice) – "done", to check by hand
-  await db.from('icare_pull').update({ status: 'done', error: 'the Chronic PC stopped after the agent’s ✓ – check i-CARE (Snapshot) and attach the EOB by hand', done_at: nowIso() }).eq('status', 'approved').lt('taken_at', iso(now - 30 * 60000));
-  await db.from('icare_pull').update({ status: 'cancel', decided_by: 'timeout (' + PULL_WAIT_MIN + ' min)', decided_at: nowIso() }).eq('status', 'waiting').lt('waiting_at', iso(now - PULL_WAIT_MIN * 60000));
-  const day0 = iso(now - (now + cairoOffsetMs(now)) % DAY);
-  const { count } = await db.from('icare_pull').select('id', { count: 'exact', head: true }).eq('status', 'done').gte('done_at', day0);
-  if ((count || 0) >= Math.max(1, Math.min(500, +(cfg.cap || 150)))) return { ok: true, capped: true, job: null };
-  const { data } = await db.from('icare_pull').select('*').eq('status', 'queued').lte('due_at', iso(now)).order('due_at').limit(1);
-  const r: any = (data || [])[0]; if (!r) return { ok: true, job: null };
-  const { data: c } = await db.from('dlv_case').select('id,member,cycle,cycle_start,approval_path,stage').eq('id', r.case_id).maybeSingle();
-  if (!c || (c as any).approval_path || ['closed', 'cancelled', 'not_needed'].includes((c as any).stage)) {
-    await db.from('icare_pull').update({ status: 'skipped', error: !c ? 'no case' : (c as any).approval_path ? 'the case already has its approval' : 'the case is ' + (c as any).stage, done_at: nowIso() }).eq('id', r.id);
-    return { ok: true, job: null };
-  }
-  const { data: pd } = await db.rpc('icare_pull_pilot_done');
-  const mode = !r.dry && cfg.auto === true && (+(pd as any) || 0) >= PULL_PILOT ? 'auto' : 'assisted';
-  const { data: u } = await db.from('icare_pull').update({ status: 'preparing', taken_at: nowIso(), tries: (r.tries || 0) + 1, pc: str(body.pc, 40), mode }).eq('id', r.id).eq('status', 'queued').select('id').maybeSingle();
-  if (!u) return { ok: true, job: null };
-  // the Snapshot check on the PC: an approval of this period (since its first day) on any pharmacy = pull nothing
-  const since = (c as any).cycle_start || (c as any).cycle;
-  return { ok: true, job: { id: r.id, member: r.member, code: r.icare_code, items: r.items, mtype: r.mtype, dry: !!r.dry, auto: mode === 'auto', since, waitMin: PULL_WAIT_MIN } };
+  const { data, error } = await db.rpc('icare_pull_take', { p_pc: str(body.pc, 40), p_v: Math.floor(+body.v || 0) });
+  return error ? { error: error.message } : data;
+}
+const pullItems = (x: any) => (Array.isArray(x) ? x : []) as any[];
+// the Snapshot before a pull: which of the agreed items are approved already (elsewhere = stop, here = attach it, some = pull the rest)
+async function pullCheck(body: any) {
+  const { data: r } = await db.from('icare_pull').select('id,status,items').eq('id', +body.id).maybeSingle();
+  if (!r || (r as any).status !== 'preparing') return { error: 'not running' };
+  const all = pullItems((r as any).items), have = pullHave(all, pullItems(body.meds).slice(0, 200), pullItems(body.here).slice(0, 200));
+  const full = have.filter((h) => !h.part), left = all.filter((i) => !full.some((h) => h.n === i.n));
+  return { ok: true, have: full, part: have.filter((h) => h.part), left: left.length, here: full.length > 0 && full.some((h) => h.here) };
 }
 async function pullStep(body: any) {
-  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,status,steps,dry,mode').eq('id', id).maybeSingle();
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,status,steps,dry,mode,items,others').eq('id', id).maybeSingle();
   if (!r || !['preparing', 'approved', 'cancel'].includes((r as any).status)) return { error: 'not running' };
   const steps = Array.isArray((r as any).steps) ? (r as any).steps : []; if (steps.length >= 12) return { error: 'too many steps' };
   let pic = '';
@@ -1422,85 +1405,67 @@ async function pullStep(body: any) {
   }
   steps.push({ step: str(body.step, 40), at: nowIso(), pic, page: (() => { try { const s = JSON.stringify(body.page ?? null); return s.length <= 20000 ? JSON.parse(s) : { cut: true, text: s.slice(0, 20000) }; } catch { return null; } })() });
   const upd: Record<string, unknown> = { steps };
-  if (Array.isArray(body.rows)) {   // the medicines screen: the agent checks these rows (or the PC goes on, in auto)
-    upd.rows = body.rows.slice(0, 40).map((x: any) => ({ name: str(x.name, 120), presc: +x.presc || 0, claimed: +x.claimed || 0, qty: +x.qty || 0 }));
-    upd.fp = str(body.fp, 80);
-    if ((r as any).status === 'preparing' && !(r as any).dry && (r as any).mode !== 'auto') { upd.status = 'waiting'; upd.waiting_at = nowIso(); }
+  let plan: any = null;
+  if (Array.isArray(body.rows)) {   // the medicines screen: each row is agreed / other / check (22a); the agent checks, or the PC goes on by the plan (auto)
+    const done = pullItems(body.have).map((h: any) => +h.n), its = pullItems((r as any).items);
+    plan = pullMatch(its.filter((i) => !done.includes(+i.n)), [...pullItems((r as any).others), ...its.filter((i) => done.includes(+i.n))],
+      body.rows.slice(0, 40).map((x: any) => ({ name: str(x.name, 120), code: str(x.code, 20), signa: str(x.signa, 60), presc: +x.presc || 0, unit: str(x.unit, 20), claimed: +x.claimed || 0, qty: +x.qty || 0, max: +x.max || 0 })));
+    const part = pullItems(body.part).map((h: any) => +h.n);   // approved before with a smaller quantity: a person looks
+    for (const x of plan.rows) if (x.m === 'agreed' && part.includes(x.n)) { x.m = 'check'; x.want = 0; x.why = 'part of it was approved before'; }
+    plan.want = plan.rows.map((x: any) => x.want); plan.check = plan.rows.some((x: any) => x.m === 'check'); plan.none = !plan.rows.some((x: any) => x.want > 0 || x.m === 'check');
+    upd.rows = plan.rows; upd.fp = str(body.fp, 80);
+    const st = (r as any).status, auto = (r as any).mode === 'auto' && !plan.check;
+    if ((r as any).mode === 'auto' && plan.check) upd.mode = 'assisted';   // never automatic on a row nobody is sure about
+    if (st === 'preparing' && !(r as any).dry && !auto && !plan.none) { upd.status = 'waiting'; upd.waiting_at = nowIso(); }
+    plan = { want: plan.want, check: plan.check, none: plan.none, auto };
   }
   const { error } = await db.from('icare_pull').update(upd).eq('id', id); if (error) return { error: error.message };
-  return { ok: true, pic: !!pic };
+  return { ok: true, pic: !!pic, ...(plan ? { plan } : {}) };
 }
 async function pullPoll(body: any) {
   const { data: r } = await db.from('icare_pull').select('status,qty,fp,decided_by').eq('id', +body.id).maybeSingle();
   return r ? { ok: true, status: (r as any).status, qty: (r as any).qty, fp: (r as any).fp, by: (r as any).decided_by } : { error: 'no pull' };
 }
-// ---- (21g, 20 Dec 2026) the pharmacy's WhatsApp group: "new cases" (queued by the database at each send) and the pulled approval PDF ----
-export function dlvGroupApprovalText(c: any, pharmacy: string, ssnbr: string | null) {
-  const first = String(c?.member_name || '').trim().split(/\s+/)[0] || 'عميل';
-  const ch: number[] = Array.isArray(c?.chosen) ? c.chosen.map(Number) : [];
-  const its = (Array.isArray(c?.items) ? c.items : []).filter((_: any, k: number) => !ch.length || ch.includes(k))
-    .map((i: any) => String(i.medicine || '') + (i.qty != null && i.qty !== '' ? ' × ' + i.qty + (i.qty_type ? ' ' + i.qty_type : '') : '')).filter(Boolean);
-  return '✅ موافقة i-CARE جاهزة – ' + pharmacy + '\n' + 'العميل: ' + first + ' (طلب #' + c.id + ')' + (ssnbr ? '\nرقم الموافقة: ' + ssnbr : '') +
-    (its.length ? '\nالأصناف: ' + its.join(' + ') : '') + '\n\nالموافقة مرفقة هنا وعلى البوابة – مش محتاج ترفعها. اصرف وسجّل "اتصرف" على البوابة:\nhttps://mohamedmedhat18.github.io/sarwa-chronic/provider.html';
+// the last question before ✓ (also where an automatic pull gets its ✓)
+async function pullGate(body: any) {
+  const { data, error } = await db.rpc('icare_pull_gate', { p_id: +body.id, p_fp: str(body.fp, 80), p_qty: Array.isArray(body.qty) ? body.qty.slice(0, 40).map((v: any) => +v || 0) : null });
+  return error ? { error: error.message } : data;
 }
-async function dlvGroupApproval(c: any, pharmacyId: number, path: string, ssnbr: string | null) {
-  const { data: pv } = await db.from('dlv_provider').select('name,active,wa_group,wa_group_name').eq('id', pharmacyId).maybeSingle();
-  if (!pv || !(pv as any).active || !(pv as any).wa_group) return;
-  await db.from('wa_outbox').insert({ kind: 'pgroup', purpose: 'dlv_group_approval', ref: 'dlv:' + c.id + ':group:approval', chat_id: (pv as any).wa_group, chat_name: (pv as any).wa_group_name || (pv as any).name,
-    text: dlvGroupApprovalText(c, (pv as any).name, ssnbr), media_path: path, media_name: 'approval-' + c.id + '.pdf', created_by_name: 'i-CARE pull', auto: true });
-}
+// ---- (21g, 20 Dec 2026) the pharmacy's WhatsApp group: "new cases" and the pulled approval – both queued by the database ----
 // before sending: the group is still this pharmacy's (any active pharmacy for a send message; the case's pharmacy for an approval) and the case is not removed
 async function dlvGroupCheck(r: any): Promise<string> {
   const { data: pv } = await db.from('dlv_provider').select('id').eq('wa_group', String(r.chat_id)).eq('active', true).limit(1);
   if (!pv || !pv.length) return 'the group is no longer linked to an active pharmacy';
   const m = /^dlv:(\d+):group:/.exec(String(r.ref || ''));
   if (m) { const { data: c } = await db.from('dlv_case').select('pharmacy_id,removed_at,stage').eq('id', +m[1]).maybeSingle();
-    if (!c || (c as any).removed_at || ['cancelled', 'closed', 'not_needed'].includes((c as any).stage)) return 'the case was removed / cancelled';
+    if (!c || (c as any).removed_at || ['cancelled', 'not_needed', ...(r.purpose === 'dlv_group_approval' ? [] : ['closed'])].includes((c as any).stage)) return 'the case was removed / cancelled';
     if (!(pv as any[]).some((x) => x.id === (c as any).pharmacy_id)) return 'the case is no longer at this pharmacy'; }
   return '';
 }
 async function pullResult(body: any) {
-  const id = +body.id; const st = String(body.status || '');
-  if (!['done', 'failed', 'skipped', 'cancelled'].includes(st)) return { error: 'bad status' };
-  const { data: r } = await db.from('icare_pull').select('*').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
-  const p: any = r; if (['done', 'failed', 'skipped', 'cancelled'].includes(p.status)) return { ok: true, already: p.status };
-  if (st === 'done' && (p.dry || !(p.status === 'approved' || p.mode === 'auto'))) return { error: 'a ✓ without the agent’s ✓ – refused' };
-  const upd: Record<string, unknown> = { status: st, done_at: nowIso(), error: body.error ? str(body.error, 300) : null };
-  let member = '';
-  if (st === 'done') {
-    upd.ssnbr = str(body.ssnbr, 40) || null;
-    if (typeof body.eob === 'string' && body.eob.length > 100 && body.eob.length < 9_000_000) {
-      const bytes = Uint8Array.from(atob(body.eob), (ch) => ch.charCodeAt(0));
-      if (bytes[0] === 0x25 && bytes[1] === 0x50) {   // %PDF
-        const path = `dlv-approval/${p.case_id}/${Date.now()}-icare.pdf`;
-        const { error } = await db.storage.from(BUCKET).upload(path, bytes, { contentType: 'application/pdf', upsert: false });
-        if (!error) {
-          upd.eob_path = path;
-          const { data: att } = await db.from('dlv_case').update({ approval_path: path, approval_at: nowIso(), approval_by: 'i-CARE pull' + (p.decided_by ? ' (✓ ' + p.decided_by + ')' : ' (automatic)') + (upd.ssnbr ? ' · No. ' + upd.ssnbr : '') }).eq('id', p.case_id).is('approval_path', null).select('id,member_name,items,chosen');
-          // (21g) the pharmacy's WhatsApp group gets the approval PDF right after the pull (only when it was attached now and the pharmacy has a group)
-          if (att && att.length) await dlvGroupApproval(att[0], p.pharmacy_id, path, upd.ssnbr as string | null).catch((e) => log({ direction: 'out', action: 'dlv_group', ok: false, error: str(errMsg(e), 200), detail: { case: p.case_id } }));
-        }
-      }
-    }
-    // (21c, the user's choice) the member is NOT told "approval pulled" – they hear at "sent to the pharmacy" and "ready"; the agent still gets it
-    member = 'not sent to the member (21c)';
-    if (PULL_MEMBER_MSG) {
-    // the member: "the approval is on pharmacy X, your order is being prepared" (same switches as the pharmacy's member messages)
-    const { data: c } = await db.from('dlv_case').select('id,member_name,mobile').eq('id', p.case_id).maybeSingle();
-    const { data: pv } = await db.from('dlv_provider').select('name').eq('id', p.pharmacy_id).maybeSingle();
-    const wa = await waCfg(), oc = await dlvOfferCfg(), to = waLocal(String((c as any)?.mobile || ''));
-    member = wa.on !== true ? 'WhatsApp sending is off' : (wa as any).memberOn !== true ? 'member messages are off' : !/^01[0125]\d{8}$/.test(to) ? 'no valid mobile'
-      : oc.testOnly !== false && !(wa.testNumbers || []).includes(to) ? 'not a WhatsApp test number (member offers are “test numbers only”)' : '';
-    if (!member) {
-      const { error } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_pulled', ref: 'dlv:' + p.case_id + ':pulled', chat_id: '20' + to.slice(1) + '@c.us', chat_name: 'member …' + to.slice(-3),
-        text: pullMemberText(c, (pv as any)?.name || ''), created_by_name: 'i-CARE pull', auto: true });
-      member = !error ? 'queued' : /duplicate key/.test(error.message) ? 'already sent' : 'not queued: ' + error.message.slice(0, 100);
-    }
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,dry').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
+  const p: any = r; let path: string | null = null;
+  if (!['done', 'failed', 'skipped', 'cancelled', 'queued'].includes(p.status) && !p.dry && typeof body.eob === 'string' && body.eob.length > 100 && body.eob.length < 9_000_000) {
+    const bytes = Uint8Array.from(atob(body.eob), (ch) => ch.charCodeAt(0));
+    if (bytes[0] === 0x25 && bytes[1] === 0x50) {   // %PDF
+      const to = `dlv-approval/${p.case_id}/${Date.now()}-icare.pdf`;
+      const { error } = await db.storage.from(BUCKET).upload(to, bytes, { contentType: 'application/pdf', upsert: false }); if (!error) path = to;
     }
   }
-  const { error } = await db.from('icare_pull').update(upd).eq('id', id).not('status', 'in', '(done,failed,skipped,cancelled)'); if (error) return { error: error.message };
-  await log({ direction: 'system', action: 'icare_pull', ok: st !== 'failed', actor: 'i-CARE pull', detail: { id, case: p.case_id, status: st, dry: p.dry, mode: p.mode, member, error: upd.error } });
-  return { ok: true, member };
+  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: str(body.code, 30) || null, p_error: str(body.error, 300) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
+    p_qty: Array.isArray(body.qty) ? body.qty.slice(0, 40).map((v: any) => +v || 0) : null, p_have: Array.isArray(body.have) ? body.have.slice(0, 40) : null });
+  if (error) return { error: error.message };
+  await log({ direction: 'system', action: 'icare_pull', ok: (data as any)?.status !== 'failed' && !(data as any)?.error, actor: 'i-CARE pull', detail: { id, case: p.case_id, asked: str(body.status, 20), dry: p.dry, ...(data as any), got: undefined, missing: undefined } });
+  return data;
+}
+async function dlvPullHealth(now: number) {   // (22a) the daily report's line
+  const cfg = await pullCfg(), since = new Date(now - DAY).toISOString();
+  const { data, error } = await db.from('icare_pull').select('status,code,alert,dry,due_at,done_at,missing').or('done_at.gte.' + since + ',status.in.(queued,preparing,waiting,approved,cancel)').limit(3000); if (error) throw new Error(error.message);
+  const L = ((data || []) as any[]).filter((x) => !x.dry), dn = L.filter((x) => x.done_at), open = L.filter((x) => !x.done_at);
+  const late = open.filter((x) => x.status === 'queued' && Date.parse(x.due_at) < now - 30 * 60000).length, bad = dn.filter((x) => x.status === 'failed' || ['unconfirmed', 'wrong_pharmacy'].includes(x.alert)).length;
+  const { count: un } = await db.from('dlv_notice').select('id', { count: 'exact', head: true }).eq('audience', 'team').eq('level', 'bad').is('seen_at', null);
+  return `<p>Approval withdrawals (i-CARE): <b>${cfg.on !== true ? 'off' : cfg.dry !== false ? 'dry run' : cfg.auto === true ? 'on, automatic after the pilot' : 'on, the agent checks'}</b> · in 24 h: ${dn.filter((x) => x.status === 'done' && !x.alert).length} withdrawn`
+    + `${bad ? ` · <b>${bad} need a person</b>` : ''} · ${open.length} planned / running${late ? ` · <b>${late} late</b>` : ''} · ${un || 0} red notice(s) not read</p>`;
 }
 async function dlvOfferHealth(now: number) {
   const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
@@ -2091,7 +2056,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
       const WCOLS = 'id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
       // A-3: every other message first; member offers / reminders only at the safe pace (reminders before new offers)
-      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + DLV_MEMBER_PURPOSES.join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
+      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...(dlvQuiet(Date.now(), cairoOffsetMs(Date.now())) ? ['dlv_pulled'] : [])].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
       // the PC asks every 5 s: while the pace says "not now" the offer queries are skipped (5 min; between two offers: the pause)
       if (!(data || []).length) {
         const now = Date.now(), pace = await getState('dlv_pace'), hold = Date.parse(pace.holdUntil || '') || 0;
@@ -3794,6 +3759,8 @@ Deno.serve(async (req) => {
         case 'icare_pull_step': return json(await pullStep(body));
         case 'icare_pull_poll': return json(await pullPoll(body));
         case 'icare_pull_result': return json(await pullResult(body));
+        case 'icare_pull_check': return json(await pullCheck(body));
+        case 'icare_pull_gate': return json(await pullGate(body));
       }
       return json({ error: 'Unknown i-CARE action' }, 400);
     }

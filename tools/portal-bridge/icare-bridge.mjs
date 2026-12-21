@@ -450,13 +450,16 @@ async function main() {
       }
       // (20 Dec 2026, 21a) the approval pull first – only when Admin › i-CARE reader › Approval pull is on (off = nothing here)
       try {
-        const pj = await call('icare_pull_next');
+        const pj = await call('icare_pull_next', { v: 22 });
         if (pj.job) {
           log('pull', pj.job.id, pj.job.dry ? 'dry run' : pj.job.auto ? 'automatic' : 'assisted');
           const r = await withTimeout(runPull(page, pj.job, { call, search, readSnapshot, snapshotRows: (rows) => snapshotMeds(parseSnapshotRows(rows)), ICARE, alive: () => { beat = Date.now(); }, log }), 30 * 60000)
             .catch((e) => ({ error: safe(e.message || e) }));
           log('pull', pj.job.id, 'finished', r && r.error ? safe(r.error) : (r && r.member) || '');
-          markOk(); await saveSession(); await sleep(GAP_MS); continue;
+          // i-CARE did not answer: ask for a sign-in / a fresh page now, so the next try (5 min) finds it ready
+          if (r && (r.error || r.code === 'icare_down')) { SESS.okAt = Math.min(SESS.okAt, Date.now() - KEEP_MS - 1000); await keepAlive(page).catch((e) => log('after the pull:', safe(e.message || e))); }
+          else { markOk(); await saveSession(); }
+          await sleep(GAP_MS); continue;
         }
       } catch (e) { log('pull queue not reachable:', safe(e.message)); }
       let jobs = [];
