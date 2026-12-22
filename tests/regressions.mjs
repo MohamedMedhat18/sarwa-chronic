@@ -3117,7 +3117,24 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/revoke all on function public\.member_mobile_sync\(text, text\) from public, anon, authenticated/.test(mig) && /22k catch-up/.test(mig) && /d\.mobile is null/.test(mig), '22k: the sync is server-only; the catch-up covers late reads and open cases without a number');
   ok(/function chrFixErr\(\)/.test(app) && /bad\('Write why the number changes \(required/.test(app) && /return bad\('Not a valid Egyptian mobile/.test(app) && !/return toast\('Write why the number changes'\)/.test(app), '22k: the mobile box shows a missing reason or a wrong number in the box, not in a toast');
   ok((app.match(/const \{ err, bad \} = chrFixErr\(\);/g) || []).length === 3 && (app.match(/bad\('Not saved: ' \+ x\.message\)/g) || []).length === 3 && /inp, why, err,/.test(app) && /inp, dl, why, err,/.test(app), '22k: name, area and mobile boxes all show why a save failed');
-  ok(/APP_VERSION = '2026-12-22k'/.test(app), '22k: version');
+  ok(/APP_VERSION = '2026-12-22[k-z]'/.test(app), '22k: version');
+}
+
+{ // 22l (22 Dec 2026): the portal answered a job before the agent's "queued" event was written (CHR-001479, 2 s) – the answer is kept and applied, never lost
+  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'pickAgent', 'portalApplyStatus', 'portalFollowMerge', 'portalWhy', 'portalFinalConflict']);
+  const mkS = () => ({ tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0,
+    settings: { general: { mailbox: 'chronic@sarwa.life' }, presence: { on: false }, agentGroups: {}, agents: [] } });
+  let k = 0; const ev = (type, t, d, ts, by = 'Agent A') => ({ id: 'p' + (++k), ts, by, type, t, d });
+  const run = (first) => { const S = mkS();
+    F.applyEv(S, ev('ticket.create', null, { no: 'CHR-9', subject: 'Chronic Attach #1', status: 'Open', source: 'portal', requester: { email: '' } }, '2026-12-02T11:00:00.000Z'));
+    const q = ev('portal.queued', 'CHR-9', { jobId: 'pd_x', decision: 'Approved', text: 'ok' }, '2026-12-02T11:57:47.744Z');
+    const s = ev('portal.status', 'CHR-9', { jobId: 'pd_x', status: 'sent', statusName: 'Approved', statusCode: 5, delivered: { channel: 'whatsapp', to: '2010' } }, '2026-12-02T11:57:45.780Z', 'Portal sync');
+    for (const e of first === 'status' ? [s, q] : [q, s]) F.applyEv(S, e);
+    const t = S.tickets.get('CHR-9'), m = t.msgs.find(x => x.jobId === 'pd_x'); return { t, m, S }; };
+  const a = run('status'), b = run('queued');
+  ok(a.m.state === 'sent' && a.t.portalSync.state === 'sent' && a.m.delivered && a.m.delivered.channel === 'whatsapp' && !a.S.portalEarly.size, '22l: the answer first, then "queued" → the reply shows sent (CHR-001479), nothing left waiting');
+  ok(b.m.state === 'sent' && b.t.portalSync.state === 'sent', '22l: the usual order still gives sent');
+  ok(/APP_VERSION = '2026-12-22l'/.test(app), '22l: version');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

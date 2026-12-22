@@ -1551,12 +1551,17 @@ function applyEv(S, e) {
       t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '' });
       t.portalSync = { jobId: d.jobId, state: 'queued', decision: d.decision, at: e.ts, by: e.by, error: '' }; t.updated = e.ts;
       t.timeline.push({ ts: e.ts, by: e.by, text: (d.decision === 'Message' ? 'Message' : 'Decision ' + d.decision) + ' sent to the portal – waiting for the portal to confirm' });
+      // (22l) the portal answered this job before the agent's “queued” event was written (CHR-001479: confirmed 2 s earlier): apply that answer now
+      const early = S.portalEarly && S.portalEarly.get(d.jobId);
+      if (early) { S.portalEarly.delete(d.jobId); portalApplyStatus(t.msgs[t.msgs.length - 1], t, early); }
       clearCR(t); break;
     }
     case 'portal.status': {   // the portal sync's answer: sent | retrying | conflict | error | dead | requeued | cancelled
       if (!t) return; const m = t.msgs.find(x => x.kind === 'out' && x.portal && x.jobId === d.jobId);
       const st = d.status === 'requeued' ? 'queued' : d.status;
-      if (m) { m.state = st; m.error = d.error || ''; m.timeout = !!d.timeout; m.note = d.note || ''; if (st === 'queued' && d.status === 'requeued') m.waitFrom = e.ts; if (d.status === 'sent') { m.sentAt = d.sentAt || e.ts; m.delivered = d.delivered || null; } }
+      // (22l) no message for this job yet: the answer came first – keep the latest one for the “queued” event (never lost)
+      if (!m && d.jobId && d.status !== 'requeued') (S.portalEarly || (S.portalEarly = new Map())).set(d.jobId, { st, d, ts: e.ts });
+      if (m) portalApplyStatus(m, null, { st, d, ts: e.ts });
       if (d.status === 'sent') { const at = d.sentAt || e.ts; if (!t.firstResponseAt) t.firstResponseAt = at; if (!t.lastOut || at > t.lastOut) t.lastOut = at; }
       if (t.portalSync && t.portalSync.jobId === d.jobId) t.portalSync = { ...t.portalSync, state: st, error: d.error || '', at: e.ts, attempt: d.attempt || t.portalSync.attempt || 0, nextTry: d.nextTry || '' };
       if (d.status === 'sent' && d.statusName) t.portal = { ...(t.portal || {}), statusCode: d.statusCode, statusName: d.statusName };
@@ -1565,6 +1570,11 @@ function applyEv(S, e) {
       t.timeline.push({ ts: e.ts, by: e.by, text: txt }); t.updated = e.ts; break;
     }
   }
+}
+// (22l) a portal answer on the out message (and on the ticket's portal state when t is given: the answer came before the “queued” event)
+function portalApplyStatus(m, t, { st, d, ts }) {
+  if (m) { m.state = st; m.error = d.error || ''; m.timeout = !!d.timeout; m.note = d.note || ''; if (st === 'queued' && d.status === 'requeued') m.waitFrom = ts; if (d.status === 'sent') { m.sentAt = d.sentAt || ts; m.delivered = d.delivered || null; } }
+  if (t && t.portalSync && t.portalSync.jobId === d.jobId) t.portalSync = { ...t.portalSync, state: st, error: d.error || '', attempt: d.attempt || t.portalSync.attempt || 0, nextTry: d.nextTry || '' };
 }
 function fold() {
   const t0 = performance.now(); STORE.pend.length = 0;   // everything is in this rebuild
@@ -13244,7 +13254,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22k';
+const APP_VERSION = '2026-12-22l';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
