@@ -3095,7 +3095,17 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/not exists \(select 1 from member_name_fix f where f\.member = c\.member\)/.test(ic) && /not public\.member_name_ok\(c\.member_name\) or c\.name_src = 'icare'/.test(ic) && /never blocks the i-CARE read/.test(ic), '22h: an i-CARE read never overwrites a correction or a real GlobeMed name');
   ok(/if auth\.uid\(\) is null or not public\.is_member\(\)/.test(fx) && /insert into member_fix_log/.test(fx) && /'name'/.test(fx) && /update dlv_case set member_name = now_name/.test(fx) && /stage not in \('closed', 'cancelled', 'delivered', 'rated', 'not_needed'\)/.test(fx) && /member_fix_name\(text, text, text\) from public, anon;/.test(m), '22h: only the team, always logged, the open case follows');
   ok(/field in \('area', 'mobile', 'name'\)/.test(m) && /f->>'name', ''\) <> 'missing' or not public\.member_name_ok/.test(mt) && /'name_fix'/.test(cd) && /'area_fix'/.test(cd) && /'fixes'/.test(cd) && /'cycle', ''\) = '' or/.test(mt), '22h: the list filter and the card are the 21j versions plus the name');
-  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && /APP_VERSION = '2026-12-22h'/.test(app), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
+  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && /APP_VERSION = '2026-12-22[h-z]'/.test(app), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
+}
+
+{ // 22i (22 Dec 2026): a member who already has a case this month shows as "Offer on its case", not as a red "Excluded"
+  const els = []; const el = (t, a, ...k) => { const o = { t, a: a || {}, k: k.flat().filter((x) => x != null && x !== false), text: () => [o.a.title || '', ...o.k.map((x) => (typeof x === 'object' ? x.text() : String(x)))].join(' ') }; els.push(o); return o; };
+  const W = new Function('el', 'DLV_OUT', 'DLV_PERSON', 'DLV_ST', 'return (' + grab(app, 'dlvExistWhy').replace(/^function dlvExistWhy/, 'function') + ')')(el, { has_case: 'Already has a case this month', aml: 'Annual limit (AML) used up' }, {}, { prepared: ['To contact'] });
+  const r = { e: { out: ['has_case', 'aml'], person: [], warn: ['Contract ends 05/01/2027, during the cycle'], items: [{ ends_soon: true }] } };
+  const t = W(r, { id: 160, stage: 'prepared' }).filter(Boolean).map((x) => x.text()).join(' | ');
+  ok(/Case #160 \(To contact\) – the offer goes on this case/.test(t) && !/Already has a case this month/.test(t) && /⚠ Annual limit/.test(t) && /Contract ends/.test(t) && /1 item\(s\): the approval ends/.test(t), '22i: the case, then the other findings as notes – never "Already has a case" as a refusal');
+  ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /dlvExistOfferable\(res\.exist\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
+  ok(/APP_VERSION = '2026-12-22i'/.test(app), '22i: version');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

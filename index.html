@@ -10242,12 +10242,16 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
   function draw() {
     if (!res) { out.replaceChildren(el('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Nothing is sent and nothing is created until you confirm. Limits come from each member’s latest i-CARE read; members never read can be read tonight.')); foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: check }, busy ? 'Checking…' : '🔎 Check')); return; }
     if (res.tooMany) { out.replaceChildren(el('div', { class: 'pspx-pbox warn' }, res.tooMany.toLocaleString() + ' members match – more than ' + DLV_RUN_MAX.toLocaleString() + ' in one cycle run. Narrow the selection (a contract, a policy holder).')); foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', onclick: check }, '🔎 Check again')); return; }
-    const go = lst('go'), xo = lst('out'), pe = lst('person'); const L = { go, out: xo, person: pe }[tab];
+    // (22i) a member who already has a case this month that can still get the offer is not "excluded": the offer goes on that case
+    const exM = new Map(dlvExistOfferable(res.exist).map(c => [c.member, c])), ex = res.R.filter(r => exM.has(r.member));
+    const go = lst('go'), xo = lst('out').filter(r => !exM.has(r.member)), pe = lst('person').filter(r => !exM.has(r.member)); if (tab === 'exist' && !ex.length) tab = 'go';
+    const L = { go, out: xo, person: pe, exist: ex }[tab];
     const needRead = res.R.filter(r => (r.e.person.includes('no_read') || r.e.person.includes('stale')) && !r.m.waiting && !r.e.out.length);
     const why2 = new Map(); for (const r of [...xo, ...pe]) for (const k of [...r.e.out, ...r.e.person]) why2.set(k, (why2.get(k) || 0) + 1);
     out.replaceChildren(...[   // (replaceChildren would write a skipped part as the word "null")
       el('div', { class: 'pspx-pbox info', style: 'margin:8px 0' }, 'GlobeMed file of ' + dmyMonth(res.E) + ' · delivery month ' + dmyMonth(res.C) + ' · ' + res.R.length + ' member(s) selected.' + (res.C !== res.E ? ' The newest file is for ' + dmyMonth(res.E) + ': every item still valid in the member’s cycle counts as due.' : '') + ' Each member’s cycle starts on the contract’s Starting Day (day 15 → 15th to 14th of the next month).', el('div', {}, chrFreshLine())),
       el('div', { class: 'pspx-kpis' }, pspxKpi('Will be contacted', go.length, go.reduce((s, r) => s + r.e.items.length, 0) + ' item(s)', go.length ? 'good' : '', '✅', () => { tab = 'go'; draw(); }),
+        ex.length ? pspxKpi('Offer on its case', ex.length, 'already has a case – no new case', 'good', '📲', () => { tab = 'exist'; draw(); }) : null,
         pspxKpi('Excluded', xo.length, 'never contacted', xo.length ? 'bad' : '', '✖', () => { tab = 'out'; draw(); }), pspxKpi('Needs a person', pe.length, needRead.length ? needRead.length + ' to read in i-CARE' : 'check before contact', pe.length ? 'warn' : '', '☎', () => { tab = 'person'; draw(); })),
       (() => { const cur = pspToday().slice(0, 7), n = xo.filter(r => r.e.out.includes('nothing_due')).length;
         return res.C !== cur && n ? el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 6px' }, el('b', {}, n + ' member(s) have nothing due in ' + dmyMonth(res.C) + '. '), 'Today is ' + dmy(pspToday()) + ': their ' + dmyMonth(cur) + ' cycle may still be open (members who dispense later this month, or have not dispensed yet). ',
@@ -10255,10 +10259,10 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
       (res.exist || []).length ? (X => el('div', { class: 'pspx-pbox info', style: 'margin:0 0 6px' }, el('b', {}, res.exist.length + ' member(s) already have a case in ' + dmyMonth(res.C) + '. '),
         X.length ? X.length + ' of them get the offer on their existing case (no new case)' : 'None of them can get an offer now', X.length < res.exist.length ? ' · ' + (res.exist.length - X.length) + ' are past the offer (' + [...new Set(res.exist.filter(c => !X.includes(c)).map(c => (DLV_ST[c.stage] || [c.stage])[0]))].join(', ') + ')' : '', '.'))(dlvExistOfferable(res.exist)) : null,
       why2.size ? el('div', { class: 'small', style: 'margin:4px 0 6px' }, [...why2.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => el('span', { class: 'chip', style: 'margin:0 6px 4px 0' }, (DLV_OUT[k] || DLV_PERSON[k]) + ' · ' + n))) : null,
-      el('div', { class: 'pspx-seg', role: 'tablist' }, [['go', 'Will be contacted', go], ['out', 'Excluded', xo], ['person', 'Needs a person', pe]].map(([k, l, a]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l, el('span', { class: 'pspx-n' }, a.length)))),
-      el('div', { class: 'dlvc-t', style: 'max-height:46vh;overflow:auto' }, pspT(['Member', 'Medicines this month', 'Limits (balance)', tab === 'go' ? 'Notes' : 'Why'], L.slice(0, 300).map(r => el('tr', { class: r.e.bucket === 'out' ? 'alarm' : '' },
+      el('div', { class: 'pspx-seg', role: 'tablist' }, [['go', 'Will be contacted', go], ...(ex.length ? [['exist', 'Offer on its case', ex]] : []), ['out', 'Excluded', xo], ['person', 'Needs a person', pe]].map(([k, l, a]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l, el('span', { class: 'pspx-n' }, a.length)))),
+      el('div', { class: 'dlvc-t', style: 'max-height:46vh;overflow:auto' }, pspT(['Member', 'Medicines this month', 'Limits (balance)', tab === 'go' ? 'Notes' : 'Why'], L.slice(0, 300).map(r => el('tr', { class: r.e.bucket === 'out' && !exM.has(r.member) ? 'alarm' : '' },
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.m.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.m.member), el('div', { class: 'pspx-sub pspx-clamp' }, [r.m.holder, r.m.contract].filter(Boolean).join(' · ')), r.m.span ? el('div', { class: 'pspx-sub', title: 'Starting Day ' + r.m.span.day + ' – ' + r.m.day.src }, '🗓 Cycle ' + dmy(r.m.span.start) + ' – ' + dmy(r.m.span.end)) : null, el('div', { class: 'pspx-sub' }, r.m.mobile ? '📱 ' + r.m.mobile.slice(0, 4) + '•••' + r.m.mobile.slice(-3) + ' (' + r.m.mobileSrc + ')' : '📱 —')),
-        el('td', {}, chips(r)), el('td', {}, lim(r)), el('td', {}, why(r), r.e.bucket === 'person' && r.e.items.length ? el('label', { class: 'row', style: 'gap:6px;margin-top:6px;font-weight:600' },
+        el('td', {}, chips(r)), el('td', {}, lim(r)), el('td', {}, exM.has(r.member) ? dlvExistWhy(r, exM.get(r.member)) : why(r), r.e.bucket === 'person' && !exM.has(r.member) && r.e.items.length ? el('label', { class: 'row', style: 'gap:6px;margin-top:6px;font-weight:600' },
           el('input', { type: 'checkbox', checked: ok2.has(r.member), onchange: e => { e.target.checked ? ok2.add(r.member) : ok2.delete(r.member); draw(); } }), 'Checked – include in the cycle') : null))), 'Nobody in this list.')),
       L.length > 300 ? el('p', { class: 'small muted' }, 'The first 300 of ' + L.length + ' are shown – Excel has all of them.') : null].filter(Boolean));
     foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn', type: 'button', onclick: () => { res = null; draw(); } }, '← Change the selection'),
@@ -10316,6 +10320,13 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
 }
 // the existing cases (members already in the cycle) that can still get the offer (pure; tested)
 const dlvExistOfferable = list => (list || []).filter(c => DLV_OFFER_STAGES.includes(c.stage));
+// (22i) the reason column for a member whose own case gets the offer: the case, then anything else the check found (as notes, not as a refusal)
+function dlvExistWhy(r, c) {
+  return [el('div', { class: 'pspx-flag', style: 'margin:0;background:var(--ok-bg,#e8f5ee);color:var(--ok,#1f7a4d)' }, '📲 Case #' + c.id + ' (' + (DLV_ST[c.stage] || [c.stage])[0] + ') – the offer goes on this case'),
+    ...r.e.out.filter(k => k !== 'has_case').map(k => el('div', { class: 'pspx-flag warn' }, '⚠ ' + DLV_OUT[k])), ...r.e.person.map(k => el('div', { class: 'pspx-sub' }, '☎ ' + DLV_PERSON[k])),
+    ...r.e.warn.filter(w => !/: approval ends /.test(w)).map(w => el('div', { class: 'pspx-sub' }, '⚠ ' + w)),
+    r.e.items.some(i => i.ends_soon) ? el('div', { class: 'pspx-sub' }, '⚠ ' + r.e.items.filter(i => i.ends_soon).length + ' item(s): the approval ends during the cycle') : null];
+}
 function dlvCheckRows(R) {
   return R.map(r => ({ 'List': { go: 'Will be contacted', out: 'Excluded', person: 'Needs a person' }[r.e.bucket], 'Card': r.member, 'Member': r.m.name || '', 'Policy holder': r.m.holder || '', 'Contract': r.m.contract || '',
     'Mobile from': r.m.mobileSrc || '', 'Items this month': r.e.items.map(i => i.medicine + (i.state === 'partial' ? ' (partially dispensed)' : '')).join(' | '),
@@ -13222,7 +13233,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22h';
+const APP_VERSION = '2026-12-22i';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
