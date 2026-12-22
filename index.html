@@ -10817,8 +10817,12 @@ function dlvPullBox(c, reopen) {
       if (!confirm('Only what the member agreed to:\n' + chosen.map(i => '• ' + i.medicine).join('\n') + '\n\n' + (cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
       e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_request', { p_case: c.id }); if (e2) { e.target.disabled = false; return toast('Not asked: ' + e2.message); } toast('Asked – the Chronic PC takes it next'); draw(); } },
       '🧾 ' + (cfg.dry !== false ? 'Dry run in i-CARE' : 'Pull the approval in i-CARE')) : null;
-    const head = [el('b', {}, 'i-CARE approval'), cfg.on !== true ? el('span', { class: 'small muted' }, ' – the pull is switched off (Admin › Pharmacy portal)') : null];
-    if (!r) return box.replaceChildren(...[...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not withdrawn yet.'), ask].filter(Boolean));
+    const head = [el('b', {}, 'i-CARE approval'), cfg.on !== true ? el('span', { class: 'small muted' }, ' – the pull is switched off (Admin › Pharmacy portal)') : null,
+      // (22g) say plainly what the next withdrawal will do
+      cfg.on !== true ? null : cfg.dry !== false ? el('div', { class: 'small', style: 'color:var(--warn,#a15c00);margin:2px 0' }, '🧪 Dry run is ON for everyone (Admin › Pharmacy portal): the PC fills i-CARE, then presses ✗ – nothing is approved.')
+        : !cfg.auto ? el('div', { class: 'small muted', style: 'margin:2px 0' }, '👤 Pilot (first 20): the PC fills i-CARE, then the case’s agent presses ✓ here.') : null];
+    const why = cfg.on !== true || c.approval_path ? '' : c.decision !== 'agreed' ? ' It starts by itself when the member agrees and the pharmacy is chosen.' : !(c.pharmacy_id || c.pref_pharmacy) ? ' It starts by itself when you choose the pharmacy.' : '';
+    if (!r) return box.replaceChildren(...[...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not withdrawn yet.' + why), ask].filter(Boolean));
     const st = dlvPullPill(r), noPdf = P.filter(x => dlvPullOut(x) && x.ssnbr && !x.eob_path && (!c.approval_path || P.some(y => y.eob_path)));
     const steps = (r.steps || []).filter(s => s.pic).map(s => el('a', { href: '#', onclick: e => { e.preventDefault(); pic(s.pic); } }, '🖼 ' + s.step));
     let check = null;
@@ -13199,7 +13203,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22f';
+const APP_VERSION = '2026-12-22g';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

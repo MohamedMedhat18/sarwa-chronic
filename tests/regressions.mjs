@@ -3068,4 +3068,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/sandbox: 'allow-same-origin allow-modals'/.test(app) && /notice: ntc\.checked/.test(app), '22f: the notice opens without scripts; an Admin switch turns it off');
 }
 
+{ // 22g (22 Dec 2026): the withdrawal starts when the pharmacy is chosen; the test card never reaches a real agent
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231190000_pull_on_choice.sql'), 'utf8').replace(/\r\n/g, '\n');
+  const fn = (n) => { const a = m.indexOf('function public.' + n + '('); return a < 0 ? '' : m.slice(a, m.indexOf('end $$;', a)); };
+  const by = fn('icare_pull_request_by'), btn = fn('icare_pull_request'), auto = fn('icare_pull_auto'), ch = fn('dlv_case_pull_on_choice'), sw = fn('events_pull_switch'), tc = fn('wa_outbox_test_card');
+  ok(by && !/is_member|auth\.uid/.test(by) && /Choose the pharmacy first/.test(by) && /A pull is already open/.test(by) && /icare_pull_request_by\(bigint, text\) from public, anon, authenticated;/.test(m), '22g: the system ask has every check of the button and cannot be called from outside');
+  ok(/if not public\.is_member\(\)/.test(btn) && /return icare_pull_request_by\(p_case, me\)/.test(btn), '22g: the button still needs a team member');
+  ok(/'queued', 'preparing', 'waiting', 'approved', 'cancel'\)\) then return false/.test(auto) && /icare_pull_left\(c, is_dry\)\) = 0 then return false/.test(auto) && /dlv_notify\('team', c\.id, null, 'pull_not_asked', 'bad'/.test(auto) && /not asked by itself/.test(auto) && /icare_pull_auto\(bigint, text, text\) from public, anon, authenticated;/.test(m), '22g: no second ask; a refusal goes on the case and to the agent');
+  ok(/is_dry and exists \(select 1 from icare_pull where case_id = c\.id and dry/.test(auto), '22g: a dry run once per pharmacy, not at every step');
+  ok(/new\.pharmacy_id is not null or new\.pref_pharmacy is null or not dlv_pull_alive\(new\)/.test(ch) && /exception when others/.test(ch) && /after update of pref_pharmacy, decision, stage on public\.dlv_case/.test(m), '22g: choosing the pharmacy of an agreed case asks; a failure never blocks the case');
+  ok(/if icare_pull_auto\(cid, 'sent to the pharmacy', who\) then pulls := pulls \+ 1; end if;/.test(m) && !/perform icare_pull_request\(cid\)/.test(m) && /Too late for/.test(m), '22g: Send to pharmacy keeps its checks and does not ask twice');
+  ok(/it was real already/.test(sw) && /limit 50/.test(sw) && /d\.pharmacy_id is null and d\.pref_pharmacy is not null/.test(sw) && /stage in \('agreed', 'details_confirmed'\)/.test(sw) && /not p\.dry and p\.status in \('queued', 'preparing', 'waiting', 'approved', 'cancel', 'done'\)/.test(sw) && /never blocks saving/.test(sw), '22g: switching to real asks the waiting cases once, at most 50');
+  ok(/dlv_test_card\(c\.member\)/.test(tc) && /new\.purpose is distinct from 'dlv_agent'/.test(tc) && /if d is null then return null/.test(tc) && /array\['53911657'\]/.test(m), '22g: an agent message of the test card goes to the test number, else not at all');
+  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && /APP_VERSION = '2026-12-22g'/.test(app), '22g: the case says what the next withdrawal will do');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
