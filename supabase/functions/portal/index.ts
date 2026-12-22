@@ -1064,6 +1064,10 @@ async function dlvOfferCfg() {
 // answer, the link still works). A reminder that could not be sent counts as given, so the case still reaches "No reply".
 const DLV_PACE_DEF = { dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true };
 const DLV_MEMBER_PURPOSES = ['dlv_offer', 'dlv_remind'];
+// (22o) the team's own notices: they wait when the hour is nearly full, so passwords and members' messages always get through
+const WA_LOW_PURPOSES = ['dlv_agent'];
+export const waReserve = (perHour: number) => Math.max(3, Math.ceil((+perHour || 20) * 0.25));   // the part of the hour kept for urgent messages (pure; tested)
+export const waLowOk = (sentH: number, perHour: number) => (sentH || 0) < (+perHour || 20) - waReserve(perHour);
 // (22a) a withdrawal ends at 00:05: the member hears it between 9:00 and 22:00 Cairo; the pharmacy and the agent at once (pure; tested)
 export const dlvQuiet = (now: number, off: number) => { const h = new Date(now + off).getUTCHours(); return h < 9 || h >= 22; };
 // the pacing settings with their limits (pure; tested)
@@ -1538,10 +1542,11 @@ async function dlvOfferHealth(now: number) {
     + await (async () => { const { data: u } = await db.from('wa_outbox').select('purpose,status').in('purpose', ['dlv_dispensed', 'dlv_delivered']).gte('created_at', since);
         const U = (u || []) as any[], n = (p: string, s: string[]) => U.filter((x) => x.purpose === p && s.includes(x.status)).length, bad = U.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
         return `<p>Member delivery updates in 24 h (pharmacy portal): ${n('dlv_dispensed', ['sent'])} “dispensed + approval” · ${n('dlv_delivered', ['sent'])} “delivered” sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
-    + await (async () => { const { data: g } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_agent').gte('created_at', since);   // (20 Dec 2026)
+    + await (async () => { const { data: g } = await db.from('wa_outbox').select('status,error').eq('purpose', 'dlv_agent').gte('created_at', since);   // (20 Dec 2026)
         const G = (g || []) as any[], { count: phN } = await db.from('dlv_agent_phone').select('profile_id', { count: 'exact', head: true }).eq('on_wa', true), sw = (await dlvAgentCfg()).on !== false;
-        const bad = G.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
-        return `<p>Agents’ WhatsApp (case updates): <b>${sw ? 'on' : 'off'}</b> · ${phN || 0} agent number(s) · in 24 h: ${G.filter((x) => x.status === 'sent').length} sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
+        const joined = G.filter((x) => x.status === 'cancelled' && /^joined into message #/.test(String(x.error || ''))).length;   // (22o) one message per agent
+        const bad = G.filter((x) => ['failed', 'cancelled'].includes(x.status)).length - joined;
+        return `<p>Agents’ WhatsApp (case updates): <b>${sw ? 'on' : 'off'}</b> · ${phN || 0} agent number(s) · in 24 h: ${G.filter((x) => x.status === 'sent').length} sent${joined ? ` · ${joined} joined into one message` : ''}${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
     + await (async () => { const fresh = new Date(now - 30 * DAY).toISOString();   // (20 Dec 2026) i-CARE reads of every chronic member
         const { count: rd } = await db.from('member_icare').select('member', { count: 'exact', head: true }).gte('read_at', fresh);
         const { count: wt } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').in('status', ['queued', 'taken']);
@@ -2119,7 +2124,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
       const WCOLS = 'id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
       // A-3: every other message first; member offers / reminders only at the safe pace (reminders before new offers)
-      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...(dlvQuiet(Date.now(), cairoOffsetMs(Date.now())) ? ['dlv_pulled'] : [])].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
+      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...WA_LOW_PURPOSES, ...(dlvQuiet(Date.now(), cairoOffsetMs(Date.now())) ? ['dlv_pulled'] : [])].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
+      // (22o) the agents' notices: after 2 minutes (later ones join the same message), and only while the hour has room beyond the reserve
+      if (!(data || []).length && waLowOk(sentH || 0, cfg.perHour)) {
+        const { data: lo } = await db.from('wa_outbox').select(WCOLS).or(open).in('purpose', WA_LOW_PURPOSES).lt('created_at', new Date(Date.now() - 2 * 60000).toISOString()).order('id').limit(1);
+        if ((lo || []).length) data = lo;
+      }
       // the PC asks every 5 s: while the pace says "not now" the offer queries are skipped (5 min; between two offers: the pause)
       if (!(data || []).length) {
         const now = Date.now(), pace = await getState('dlv_pace'), hold = Date.parse(pace.holdUntil || '') || 0;

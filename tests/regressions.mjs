@@ -3170,7 +3170,19 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8'), br = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
   ok(/if \(extra\.rows\) \{ await flush\(\); return send\(x\); \}/.test(pull) && /catch \(e\) \{ late\.push\(x\);/.test(pull) && /return pressed \? result\('done', \{ code: 'unconfirmed'/.test(pull) && /result\('failed', \{ code: \/not reachable\|fetch failed\|timeout\|aborted\/i\.test\(msg\) \? 'net' : 'icare_down'/.test(pull), '22n: only the medicines screen must reach the server; other pictures are kept for later; "net" only before ✓');
   ok(/async function call\(action, body = \{\}, opts = \{\}\)/.test(br) && /const W = Array\.isArray\(opts\.waits\)/.test(br), '22n: the PC can wait longer between tries');
-  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && /APP_VERSION = '2026-12-22n'/.test(app), '22n: the case says what happened and that nothing was approved');
+  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && /APP_VERSION = '2026-12-22[n-z]'/.test(app), '22n: the case says what happened and that nothing was approved');
+}
+
+{ const { stripTypeScriptTypes } = await import('node:module'); // 22o (22 Dec 2026): a full hour never refuses a password; agents' notices wait and join
+  const ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), pv = fs.readFileSync(path.join(root, 'supabase/functions/provider/index.ts'), 'utf8');
+  const W = load(stripTypeScriptTypes(['waReserve', 'waLowOk'].map((n) => ps.slice(ps.indexOf('export const ' + n), ps.indexOf('\n', ps.indexOf('export const ' + n)))).join('\n')).replace(/^export /gm, ''), ['waReserve', 'waLowOk']);
+  ok(W.waReserve(20) === 5 && W.waReserve(8) === 3 && W.waReserve(60) === 15 && W.waLowOk(14, 20) && !W.waLowOk(15, 20) && !W.waLowOk(31, 20), '22o: 20 an hour → the agents’ notices stop at 15, the last 5 are kept for passwords and members');
+  ok(/'purpose\.not\.in\.\(' \+ \[\.\.\.DLV_MEMBER_PURPOSES, \.\.\.WA_LOW_PURPOSES,/.test(ps) && /if \(!\(data \|\| \[\]\)\.length && waLowOk\(sentH \|\| 0, cfg\.perHour\)\)/.test(ps) && /\.in\('purpose', WA_LOW_PURPOSES\)\.lt\('created_at', new Date\(Date\.now\(\) - 2 \* 60000\)/.test(ps), '22o: urgent messages first; agent notices after 2 min and only below the reserve');
+  ok(!/fail\('WhatsApp hourly limit reached/.test(pv) && !/fail\('WhatsApp daily limit reached/.test(pv) && /const full = await cnt\(1\) >= wa\.perHour \? 'hour'/.test(pv) && /state: wa\.state, full \}/.test(pv), '22o: a password is queued even when the hour is full (never refused)');
+  ok(/r\.full \? 'Queued first in line/.test(app) && /APP_VERSION = '2026-12-22o'/.test(app), '22o: the screen says the password waits its turn');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231230000_wa_agent_digest.sql'), 'utf8');
+  ok(/new\.purpose is distinct from 'dlv_agent' or coalesce\(new\.send_now, false\) or new\.media_path is not null/.test(mig) && /interval '15 minutes'/.test(mig) && /new\.status := 'cancelled'; new\.error := 'joined into message #'/.test(mig) && /create trigger wa_outbox_zz_agent_digest before insert/.test(mig) && /exception when others then/.test(mig) && /if new\.ref is not null and exists \(select 1 from wa_outbox w where w\.ref = new\.ref\) then return new; end if;/.test(mig), '22o: an agent notice joins the waiting one (no file, not "send now", 15 min); its ref is kept; never blocks a notice');
+  ok(/const joined = G\.filter\(\(x\) => x\.status === 'cancelled' && \/\^joined into message #\//.test(ps), '22o: the daily report does not count joined notices as "not sent"');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

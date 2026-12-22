@@ -104,13 +104,13 @@ async function queuePassword(p: any, phone: string, byName: string, byId: string
   const { data: open } = await db.from('wa_outbox').select('id,status').eq('kind', 'pharmacy').eq('chat_id', chatOf(phone)).in('status', ['queued', 'sending']).limit(1);
   if (open && open.length) return { id: (open[0] as any).id, already: true, linked: wa.linked, state: wa.state };
   const cnt = async (h: number) => (await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending', 'sent']).gte('created_at', new Date(Date.now() - h * 36e5).toISOString())).count || 0;
-  if (await cnt(1) >= wa.perHour) fail('WhatsApp hourly limit reached – try again later.', 429);
-  if (await cnt(24) >= wa.perDay) fail('WhatsApp daily limit reached.', 429);
+  // (22o) the hour or the day is full: the password is still queued – it is first in the line and goes as soon as there is room
+  const full = await cnt(1) >= wa.perHour ? 'hour' : await cnt(24) >= wa.perDay ? 'day' : '';
   const { data: row, error } = await db.from('wa_outbox').insert({ kind: 'pharmacy', purpose: 'portal_password', ref: 'pvpw:' + phone + ':' + Date.now(), chat_id: chatOf(phone), chat_name: 'pharmacy …' + phone.slice(-3) + ' (' + String(p.name).slice(0, 40) + ')',
     text: pwWhatsAppText(phone), created_by: byId, created_by_name: byName, auto }).select('id').single();
   if (error) fail(error.message);
   await adminLog('password queued for WhatsApp', p.id, { phone: maskPhone(phone), job: (row as any).id, auto }, byName, byId);
-  return { id: (row as any).id, already: false, linked: wa.linked, state: wa.state };
+  return { id: (row as any).id, already: false, linked: wa.linked, state: wa.state, full };
 }
 // ---- 19 Dec 2026: like the PSP – the approval is uploaded here, and the member hears "dispensed / on the way" and "delivered" ----
 export const HELP_LINE = 'للاستفسار: واتساب فريق الأدوية المزمنة 01011990539 أو Chronic@sarwa.life';

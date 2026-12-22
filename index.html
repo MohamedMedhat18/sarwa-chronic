@@ -11357,7 +11357,7 @@ function dlvpSendDialog(p, phone, hasAccount, wa, after) {
       if (!p.active) { if (!turnOn.checked) { e.target.disabled = false; return toast('Switch the pharmacy on first'); }
         const { error } = await SB.from('dlv_provider').update({ active: true }).eq('id', p.id); if (error) throw new Error(error.message); p.active = true; }
       const r = await dlvpCall({ action: 'team_password', provider_id: p.id, phone, via: 'whatsapp' });
-      closeDialog(); toast(r.already ? 'A password message to ' + phone + ' is already waiting to go' : r.linked ? 'Sending the password to ' + phone + ' by WhatsApp from the team number…' : 'Queued – the Chronic PC WhatsApp is ' + r.state + '; it goes when it is back');
+      closeDialog(); toast(r.already ? 'A password message to ' + phone + ' is already waiting to go' : r.full ? 'Queued first in line – the team number’s WhatsApp ' + (r.full === 'day' ? 'daily' : 'hourly') + ' limit is full now; the password goes to ' + phone + ' as soon as there is room (usually within minutes)' : r.linked ? 'Sending the password to ' + phone + ' by WhatsApp from the team number…' : 'Queued – the Chronic PC WhatsApp is ' + r.state + '; it goes when it is back');
       if (after) after();
     } catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); }
   };
@@ -13257,7 +13257,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22n';
+const APP_VERSION = '2026-12-22o';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
