@@ -3105,7 +3105,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const t = W(r, { id: 160, stage: 'prepared' }).filter(Boolean).map((x) => x.text()).join(' | ');
   ok(/Case #160 \(To contact\) – the offer goes on this case/.test(t) && !/Already has a case this month/.test(t) && /⚠ Annual limit/.test(t) && /Contract ends/.test(t) && /1 item\(s\): the approval ends/.test(t), '22i: the case, then the other findings as notes – never "Already has a case" as a refusal');
   ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /dlvExistOfferable\(res\.exist\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
-  ok(/APP_VERSION = '2026-12-22i'/.test(app), '22i: version');
+  ok(/APP_VERSION = '2026-12-22[i-z]'/.test(app), '22i: version');
+  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && /APP_VERSION = '2026-12-22j'/.test(app), '22j: nobody new → the check opens on "Offer on its case"');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

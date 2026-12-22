@@ -10277,7 +10277,8 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     try { const r = await dlvCycleLoad(C, by, txt.value.split(/[\n,;]+/)); res = { ...r, C, by, values: txt.value.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean), R: (r.members || []).map(m => ({ m, member: m.member, e: dlvEvalMember(m, C, r.E) })) }; tab = 'go';
       // (19 Dec 2026) members who already have a case this month: their own case gets the offer (never a second case)
       const hc = res.R.filter(x => x.e.out.includes('has_case')).map(x => x.member); res.exist = [];
-      if (hc.length) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', C + '-01').is('removed_at', null).in('member', hc.slice(0, DLV_RUN_MAX)).order('id'); if (error) throw new Error(error.message); res.exist = data || []; } }
+      if (hc.length) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', C + '-01').is('removed_at', null).in('member', hc.slice(0, DLV_RUN_MAX)).order('id'); if (error) throw new Error(error.message); res.exist = data || []; }
+      if (!lst('go').length && dlvExistOfferable(res.exist).length) tab = 'exist'; }   // (22j) nobody new: open on the members whose own case gets the offer
     catch (x) { toast(x.message); }
     busy = false; draw();
   }
@@ -13233,7 +13234,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22i';
+const APP_VERSION = '2026-12-22j';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
