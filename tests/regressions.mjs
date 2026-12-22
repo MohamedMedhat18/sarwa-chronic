@@ -3080,7 +3080,22 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if icare_pull_auto\(cid, 'sent to the pharmacy', who\) then pulls := pulls \+ 1; end if;/.test(m) && !/perform icare_pull_request\(cid\)/.test(m) && /Too late for/.test(m), '22g: Send to pharmacy keeps its checks and does not ask twice');
   ok(/it was real already/.test(sw) && /limit 50/.test(sw) && /d\.pharmacy_id is null and d\.pref_pharmacy is not null/.test(sw) && /stage in \('agreed', 'details_confirmed'\)/.test(sw) && /not p\.dry and p\.status in \('queued', 'preparing', 'waiting', 'approved', 'cancel', 'done'\)/.test(sw) && /never blocks saving/.test(sw), '22g: switching to real asks the waiting cases once, at most 50');
   ok(/dlv_test_card\(c\.member\)/.test(tc) && /new\.purpose is distinct from 'dlv_agent'/.test(tc) && /if d is null then return null/.test(tc) && /array\['53911657'\]/.test(m), '22g: an agent message of the test card goes to the test number, else not at all');
-  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && /APP_VERSION = '2026-12-22g'/.test(app), '22g: the case says what the next withdrawal will do');
+  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && /APP_VERSION = '2026-12-22[g-z]'/.test(app), '22g: the case says what the next withdrawal will do');
+}
+
+{ // 22h (22 Dec 2026): the team corrects a member's name; it is kept for good
+  const C = load(app, ['CHR_SEL', 'chrFilter', 'chrFilterLabel', 'chrNameOk']);
+  ok(!C.chrNameOk('.') && !C.chrNameOk('') && !C.chrNameOk(null) && !C.chrNameOk(' - ') && !C.chrNameOk('A.') && C.chrNameOk('Ali Hassan') && C.chrNameOk('محمد') && C.chrNameOk('  Mo '), '22h: "." / "-" / empty is not a name; Latin or Arabic names are');
+  ok(C.chrFilter({ name: 'missing', page: 1 }).name === 'missing' && C.chrFilterLabel({ name: 'missing' }) === 'name missing', '22h: the "Name missing" filter goes to the server and into the run label');
+  const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261231200000_member_name_fix.sql'), 'utf8').replace(/\r\n/g, '\n');
+  const fn = (n) => { const a = m.indexOf('function public.' + n + '('); return a < 0 ? '' : m.slice(a, m.indexOf('$$;', m.indexOf('$$', a) + 2)); };
+  const ok_ = fn('member_name_ok'), trg = fn('chronic_member_fix'), ic = fn('member_icare_name'), fx = fn('member_fix_name'), mt = fn('chronic_match'), cd = fn('chronic_member_card');
+  ok(/\[A-Za-z\\u0600-\\u06FF\]\{2\}/.test(ok_), '22h: the server uses the same name rule as the app');
+  ok(trg.indexOf('member_mobile_fix') > 0 && trg.indexOf('member_name_fix') > trg.indexOf('member_mobile_fix') && /new\.member_name := nf; new\.name_src := 'manual'/.test(trg) && /elsif not public\.member_name_ok\(new\.member_name\) then/.test(trg) && /before insert or update on public\.chronic_member/.test(m), '22h: every rebuild keeps the correction first, the i-CARE name only for a missing file name; the mobile correction still kept');
+  ok(/not exists \(select 1 from member_name_fix f where f\.member = c\.member\)/.test(ic) && /not public\.member_name_ok\(c\.member_name\) or c\.name_src = 'icare'/.test(ic) && /never blocks the i-CARE read/.test(ic), '22h: an i-CARE read never overwrites a correction or a real GlobeMed name');
+  ok(/if auth\.uid\(\) is null or not public\.is_member\(\)/.test(fx) && /insert into member_fix_log/.test(fx) && /'name'/.test(fx) && /update dlv_case set member_name = now_name/.test(fx) && /stage not in \('closed', 'cancelled', 'delivered', 'rated', 'not_needed'\)/.test(fx) && /member_fix_name\(text, text, text\) from public, anon;/.test(m), '22h: only the team, always logged, the open case follows');
+  ok(/field in \('area', 'mobile', 'name'\)/.test(m) && /f->>'name', ''\) <> 'missing' or not public\.member_name_ok/.test(mt) && /'name_fix'/.test(cd) && /'area_fix'/.test(cd) && /'fixes'/.test(cd) && /'cycle', ''\) = '' or/.test(mt), '22h: the list filter and the card are the 21j versions plus the name');
+  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && /APP_VERSION = '2026-12-22h'/.test(app), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

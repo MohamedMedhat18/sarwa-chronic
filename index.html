@@ -9508,6 +9508,7 @@ function dlvView(r) {
 const CHR_PAGE = 50, CHR_EXPORT_MAX = 5000;
 const CHR_SEL = {
   mobile: [['', 'Any mobile'], ['yes', 'Has a mobile'], ['no', 'No mobile']],
+  name: [['', 'Any name'], ['missing', 'Name missing']],
   items: [['', 'Any items'], ['ready', 'Items ready this month'], ['dispensed', 'All dispensed this month']],
   cycle: [['', 'In the cycle or not'], ['out', 'Not in this month’s cycle'], ['in', 'Already in the cycle']],
   optout: [['', 'Contact or not'], ['no', 'May be contacted'], ['yes', 'Asked not to be contacted']],
@@ -9521,6 +9522,20 @@ const CHR_AREAS = ['Maadi', 'Mokattam', 'New Cairo', 'Fifth Settlement', 'Nasr C
   'Sheikh Zayed', '6th of October', 'Hadayek El Ahram', 'Imbaba', 'Kalioub', 'Banha', 'Alexandria'];
 /* (21e) ✏️ correct a member's area or mobile in the member window – the whole team, every change logged (who, when, old → new, reason).
    The area wins over the one read from i-CARE; the mobile wins over i-CARE / PSP / the GlobeMed file and also goes to the member's open delivery case. */
+// (22h) a real name has two letters at least – the GlobeMed file gives "." for some members (pure; tested; the same rule as member_name_ok)
+function chrNameOk(n) { return /[A-Za-z\u0600-\u06FF]{2}/.test(String(n || '').trim()); }
+function chrFixName(box, m, back) {
+  const inp = el('input', { value: chrNameOk(m.member_name) ? m.member_name : '', placeholder: 'Full name as on the card / i-CARE', maxlength: 80, dir: 'auto', style: 'width:100%' });
+  const why = el('input', { placeholder: 'Why (optional) – e.g. the member said so on the call', maxlength: 300, style: 'width:100%' });
+  const save = async (e, clear) => { const v = clear ? '' : inp.value.replace(/\s+/g, ' ').trim(); if (!clear && (v.length < 3 || !chrNameOk(v))) return toast('Write the name (3 letters at least)');
+    e.target.disabled = true; try { const r = await chrRpc('member_fix_name', { p_member: m.member, p_name: v, p_reason: why.value.trim() });
+      toast((clear ? 'Back to the GlobeMed / i-CARE name' : 'Name saved') + (r && r.cases ? ' · also on ' + r.cases + ' open delivery case(s)' : '')); back(); } catch (x) { e.target.disabled = false; toast(x.message); } };
+  box.replaceChildren(el('h4', {}, 'Name – correct it'), el('div', { class: 'small muted' }, 'Saved with the card for good: it stays through every GlobeMed refresh and i-CARE read, and goes to the member’s open delivery case. Only another correction changes it (logged).'), inp, why,
+    el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: e => save(e) }, 'Save'),
+      el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { box.hidden = true; } }, 'Cancel'),
+      m.name_fixed ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove the correction and use the GlobeMed (or i-CARE) name again', onclick: e => save(e, true) }, '↩ Back to GlobeMed') : null));
+  inp.focus();
+}
 function chrFixArea(box, m, cur, back) {
   const id = 'chrAreaList' + m.member, inp = el('input', { list: id, value: cur || '', placeholder: 'e.g. Maadi', maxlength: 60, style: 'width:100%' });
   const why = el('input', { placeholder: 'Why (optional) – e.g. the member said so on the call', maxlength: 300, style: 'width:100%' });
@@ -9570,7 +9585,7 @@ function chrDefaultPick(tree) {
 }
 // the filter the server gets: empty values left out (pure; tested)
 function chrFilter(s) {
-  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'items', 'cycle', 'optout', 'ended', 'area']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
+  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'name', 'items', 'cycle', 'optout', 'ended', 'area']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
   // (18 Dec 2026) the day of the month the member dispenses, from – to (1–31)
   for (const k of ['dayFrom', 'dayTo']) { const v = String((s && s[k]) ?? '').trim(); if (/^\d{1,2}$/.test(v) && +v >= 1 && +v <= 31) f[k] = String(+v); }
   // (19 Dec 2026) the member's monthly risk net from (EGP, GlobeMed Total Price − Copayment) and VIP Staff Codes (several at once)
@@ -9586,7 +9601,7 @@ function chrFilterLabel(f, carrierName) {
   if (f.area) p.push('area ' + f.area);
   if (f.netMin) p.push('net ≥ ' + (+f.netMin).toLocaleString('en-US') + ' EGP / month');
   if (f.staff) { const L = f.staff.split(','); p.push('staff code ' + (L.length > 3 ? L.slice(0, 3).join(', ') + ' +' + (L.length - 3) : L.join(', '))); }
-  for (const k of ['mobile', 'items', 'cycle', 'optout', 'ended']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
+  for (const k of ['mobile', 'name', 'items', 'cycle', 'optout', 'ended']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
   return p.length ? p.join(' › ') : 'all members';
 }
 // (18 Dec 2026) the day(s) of the month the member dispenses, from the lines of the newest file (pure; tested)
@@ -9670,8 +9685,12 @@ function chrMemberCard(r, month, refresh) {
     const amt = chrAmount({ net: m.net, cost: m.monthly_cost }), meds = d.meds || [], L = chrMeds({ meds }), days = chrDays({ meds: meds.filter(x => String(x.d || '') >= m.export_month + '-01') });
     const pharm = (() => { const P = (d.icare && d.icare.d && Array.isArray(d.icare.d.meds)) ? d.icare.d.meds : []; return P.filter(x => x.prov).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0]; })();
     const sp = r.day ? dlvCycleSpan(month, r.day) : null, cases = d.cases || [];
-    const head = el('div', { class: 'mc-head' }, avatar(m.member_name || m.member),
-      el('div', { style: 'min-width:0;flex:1' }, el('div', { style: 'font-size:17px;font-weight:700', dir: 'auto' }, m.member_name || '—'),
+    // (22h) the name: a dot / nothing from GlobeMed shows "Name missing"; ✏️ corrects it for good (logged)
+    const nameOk = chrNameOk(m.member_name), nfix = d.name_fix, nameBox = el('div', { class: 'mc-box', hidden: true, style: 'margin:6px 0' });
+    const head = el('div', { class: 'mc-head' }, avatar(nameOk ? m.member_name : m.member),
+      el('div', { style: 'min-width:0;flex:1' }, el('div', { style: 'font-size:17px;font-weight:700', dir: 'auto' }, nameOk ? m.member_name : el('span', { class: 'pspx-flag warn', style: 'margin:0' }, '⚠ Name missing'),
+          el('button', { class: 'btn ghost sm', type: 'button', title: 'Correct the name (logged)', style: 'padding:0 6px;margin-inline-start:6px', onclick: () => { nameBox.hidden = false; m.name_fixed = !!nfix; chrFixName(nameBox, m, load); } }, '✏️ Edit')),
+        nfix ? el('div', { class: 'small muted' }, '✏️ corrected by ' + (nfix.by || 'the team') + ' · ' + fmtDate(nfix.at)) : m.name_src === 'icare' ? el('div', { class: 'small muted' }, 'Name from i-CARE (the GlobeMed file has none)') : null,
         el('div', { class: 'small muted' }, el('span', { class: 'pspx-mono' }, m.member), ' · ' + [m.relation, m.gender, m.age != null ? m.age + ' y' : ''].filter(Boolean).join(' · '))),
       m.staff ? el('span', { class: 'chip' }, '⭐ Staff ' + m.staff) : null,
       d.optout ? el('span', { class: 'pill p-over' }, '🚫 Do not contact') : null,
@@ -9694,11 +9713,11 @@ function chrMemberCard(r, month, refresh) {
     const caseL = cases.length ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, cases.slice(0, 12).map(c => el('button', { class: 'btn sm', type: 'button', title: 'Open the case', onclick: () => {
         const x = (DLV.cases || []).find(y => y.id === c.id); if (x) return dlvCaseDialog(x); closeDialog(); location.hash = '#/delivery?tab=board&month=' + String(c.cycle).slice(0, 7) + '&case=' + c.id; } },
       dmyMonth(String(c.cycle).slice(0, 7)) + ' · ', el('span', { class: 'pill ' + ((DLV_ST[c.stage] || [])[1] || 'p-muted') }, (DLV_ST[c.stage] || [c.stage])[0])))) : el('div', { class: 'small muted' }, 'No delivery case yet.');
-    body.replaceChildren(head, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines (GlobeMed, last three months)'), medT,
+    body.replaceChildren(head, nameBox, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines (GlobeMed, last three months)'), medT,
       el('h4', { style: 'margin:12px 0 0' }, '🩺 i-CARE'), dlvIcareBox({ member: m.member }),
       el('h4', { style: 'margin:12px 0 6px' }, '🚚 Delivery cases'), caseL,
       fixes.length ? el('details', { style: 'margin-top:12px' }, el('summary', { class: 'small' }, '✏️ Changes by the team (' + fixes.length + ')'),
-        pspT(['When', 'Who', 'What', 'Old', 'New', 'Why'], fixes.map(x => el('tr', {}, el('td', { class: 'small' }, fmtDate(x.at)), el('td', {}, x.by || ''), el('td', {}, x.field === 'mobile' ? 'Mobile' + (x.cases ? ' (+' + x.cases + ' case)' : '') : 'Area'),
+        pspT(['When', 'Who', 'What', 'Old', 'New', 'Why'], fixes.map(x => el('tr', {}, el('td', { class: 'small' }, fmtDate(x.at)), el('td', {}, x.by || ''), el('td', {}, x.field === 'mobile' ? 'Mobile' + (x.cases ? ' (+' + x.cases + ' case)' : '') : x.field === 'name' ? 'Name' + (x.cases ? ' (+' + x.cases + ' case)' : '') : 'Area'),
           el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.old || '—'), el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.new || '—'), el('td', { dir: 'auto' }, x.why || ''))), '')) : null,
       !d.optout ? el('div', { style: 'margin-top:12px' }, el('button', { class: 'btn ghost sm', type: 'button', onclick: () => chrOptoutDialog(r, refresh) }, '🚫 The member asked not to be contacted')) : null);
   }).catch(x => body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the member: ' + x.message)));
@@ -9723,7 +9742,7 @@ function chrFreshLine() {
   return box;
 }
 function chrView(getMonth, onCases) {
-  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', items: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', page: 0, mode: 'members' };
+  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', name: '', items: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', page: 0, mode: 'members' };
   let pharms = null;   // the pharmacy branches seen in i-CARE, for the Area box
   const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: false };
   let ticked = new Set(), res = null, seq = 0, timer = 0, owners = new Map();   // owners: member → agent, of the page shown
@@ -9813,7 +9832,7 @@ function chrView(getMonth, onCases) {
     listBox.replaceChildren(
       chrKpis(), chrSumBox(), pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract · period', 'Medicines (GlobeMed ' + (T.data && T.data.month ? dmyMonth(T.data.month) : 'file') + ')', 'Mobile', dmyMonth(getMonth()), ''], rows.map(r => el('tr', pspClick({ class: ticked.has(r.member) ? 'sel' : '', title: 'Open the member card' }, () => chrMemberCard(r, getMonth(), () => { load(); loadTree(); })),
         el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
-        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, r.name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · ')),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, chrNameOk(r.name) ? r.name : el('span', { class: 'pspx-flag warn', style: 'margin:0' }, '⚠ Name missing')), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · ')),
           r.staff ? el('div', { class: 'pspx-sub', title: 'GlobeMed Staff Code' }, '⭐ Staff ' + r.staff) : null),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-sub pspx-clamp', title: r.carrier || '' }, r.carrier || '—'), el('div', { class: 'pspx-clamp', title: r.holder || '' }, r.holder || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.contract || ''),
           r.day ? (sp => el('div', { class: 'chr-period', title: 'The contract’s Starting Day is ' + r.day + ': one dispense per period' }, '🗓 ' + dmy(sp.start) + ' – ' + dmy(sp.end)))(dlvCycleSpan(getMonth(), r.day)) : null,
@@ -9899,7 +9918,7 @@ function chrView(getMonth, onCases) {
       el('div', { class: 'chr-top' }, seg, el('div', { class: 'chr-search' }, q),
         (S.carrier || S.holder || S.contract) ? el('span', { class: 'chr-branch', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), el('button', { type: 'button', 'aria-label': 'Show all carriers', title: 'Show all carriers', onclick: () => pick('', '', '') }, '×')) : null),
       el('div', { class: 'chr-filters' },
-        F('Items', ['items'], sel('items')), F('Mobile', ['mobile'], sel('mobile')), F('This month’s cycle', ['cycle'], sel('cycle')), F('Contact', ['optout'], sel('optout')), F('Contracts', ['ended'], sel('ended')),
+        F('Items', ['items'], sel('items')), F('Mobile', ['mobile'], sel('mobile')), F('Name', ['name'], sel('name')), F('This month’s cycle', ['cycle'], sel('cycle')), F('Contact', ['optout'], sel('optout')), F('Contracts', ['ended'], sel('ended')),
         F('Dispense day', ['dayFrom', 'dayTo'], el('div', { class: 'chr-fr' }, dayIn('dayFrom'), el('span', { class: 'muted' }, '–'), dayIn('dayTo'),
           thisMonth ? el('button', { class: 'btn sm', type: 'button', title: 'Members who dispense from today (' + dmy(today) + ') to the month end', onclick: () => { S.dayFrom = String(+today.slice(8, 10)); S.dayTo = ''; S.page = 0; draw(); load(); } }, 'From today') : null)),
         F('Medicine', ['medicine'], inp('medicine', 'Any medicine')), F('Provider (GlobeMed file)', ['provider'], inp('provider', 'Any provider')),
@@ -13203,7 +13222,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22g';
+const APP_VERSION = '2026-12-22h';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
