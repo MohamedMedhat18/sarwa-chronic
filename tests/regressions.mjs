@@ -3106,7 +3106,18 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/Case #160 \(To contact\) – the offer goes on this case/.test(t) && !/Already has a case this month/.test(t) && /⚠ Annual limit/.test(t) && /Contract ends/.test(t) && /1 item\(s\): the approval ends/.test(t), '22i: the case, then the other findings as notes – never "Already has a case" as a refusal');
   ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /dlvExistOfferable\(res\.exist\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
   ok(/APP_VERSION = '2026-12-22[i-z]'/.test(app), '22i: version');
-  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && /APP_VERSION = '2026-12-22j'/.test(app), '22j: nobody new → the check opens on "Offer on its case"');
+  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && /APP_VERSION = '2026-12-22[j-z]'/.test(app), '22j: nobody new → the check opens on "Offer on its case"');
+}
+
+{ // 22k (22 Dec 2026): an i-CARE read updates the member's mobile at once (list, card, open cases); a correction that cannot be saved says why in its box
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231210000_icare_mobile_sync.sql'), 'utf8');
+  ok(/create trigger member_icare_mobile after insert or update of d, read_at on public\.member_icare/.test(mig) && /exception when others then[\s\S]*never blocks the i-CARE read/.test(mig), '22k: every i-CARE read runs the mobile sync, and an error never blocks the read');
+  ok(/coalesce\(public\.eg_mobile\(f\.mobile\), public\.eg_mobile\(i\.d->'admin'->>'mobile'\), pm, public\.eg_mobile\(k\.mobile\)\)/.test(mig) && /then 'manual' when .* then 'icare'[\s\S]*then 'psp' when .* then 'file'/.test(mig), '22k: the order is the team correction > i-CARE > PSP > file (a correction is never overwritten)');
+  ok(/update dlv_case set mobile = now_mob where member = p_member and removed_at is null and mobile is distinct from now_mob\s+and stage not in \('closed', 'cancelled', 'delivered', 'rated', 'not_needed'\)/.test(mig) && /set_config\('dlv\.actor'/.test(mig), '22k: only open cases get the number, logged as the i-CARE read');
+  ok(/revoke all on function public\.member_mobile_sync\(text, text\) from public, anon, authenticated/.test(mig) && /22k catch-up/.test(mig) && /d\.mobile is null/.test(mig), '22k: the sync is server-only; the catch-up covers late reads and open cases without a number');
+  ok(/function chrFixErr\(\)/.test(app) && /bad\('Write why the number changes \(required/.test(app) && /return bad\('Not a valid Egyptian mobile/.test(app) && !/return toast\('Write why the number changes'\)/.test(app), '22k: the mobile box shows a missing reason or a wrong number in the box, not in a toast');
+  ok((app.match(/const \{ err, bad \} = chrFixErr\(\);/g) || []).length === 3 && (app.match(/bad\('Not saved: ' \+ x\.message\)/g) || []).length === 3 && /inp, why, err,/.test(app) && /inp, dl, why, err,/.test(app), '22k: name, area and mobile boxes all show why a save failed');
+  ok(/APP_VERSION = '2026-12-22k'/.test(app), '22k: version');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

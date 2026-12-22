@@ -9524,40 +9524,50 @@ const CHR_AREAS = ['Maadi', 'Mokattam', 'New Cairo', 'Fifth Settlement', 'Nasr C
    The area wins over the one read from i-CARE; the mobile wins over i-CARE / PSP / the GlobeMed file and also goes to the member's open delivery case. */
 // (22h) a real name has two letters at least – the GlobeMed file gives "." for some members (pure; tested; the same rule as member_name_ok)
 function chrNameOk(n) { return /[A-Za-z\u0600-\u06FF]{2}/.test(String(n || '').trim()); }
+// (22k) the reason a correction is not saved, shown in the box itself under the fields; the field to fix gets a red border and the focus
+function chrFixErr() {
+  const err = el('div', { class: 'pspx-flag bad', role: 'alert', style: 'margin:6px 0 0;display:block' }); err.hidden = true;
+  const bad = (t, field) => { err.textContent = '✖ ' + t; err.hidden = false; if (field) { field.style.borderColor = 'var(--bad)'; field.setAttribute('aria-invalid', 'true'); field.focus();
+    field.addEventListener('input', () => { field.style.borderColor = ''; field.removeAttribute('aria-invalid'); err.hidden = true; }, { once: true }); } };
+  return { err, bad };
+}
 function chrFixName(box, m, back) {
+  const { err, bad } = chrFixErr();
   const inp = el('input', { value: chrNameOk(m.member_name) ? m.member_name : '', placeholder: 'Full name as on the card / i-CARE', maxlength: 80, dir: 'auto', style: 'width:100%' });
   const why = el('input', { placeholder: 'Why (optional) – e.g. the member said so on the call', maxlength: 300, style: 'width:100%' });
-  const save = async (e, clear) => { const v = clear ? '' : inp.value.replace(/\s+/g, ' ').trim(); if (!clear && (v.length < 3 || !chrNameOk(v))) return toast('Write the name (3 letters at least)');
+  const save = async (e, clear) => { const v = clear ? '' : inp.value.replace(/\s+/g, ' ').trim(); if (!clear && (v.length < 3 || !chrNameOk(v))) return bad('Write the name (3 letters at least)', inp);
     e.target.disabled = true; try { const r = await chrRpc('member_fix_name', { p_member: m.member, p_name: v, p_reason: why.value.trim() });
-      toast((clear ? 'Back to the GlobeMed / i-CARE name' : 'Name saved') + (r && r.cases ? ' · also on ' + r.cases + ' open delivery case(s)' : '')); back(); } catch (x) { e.target.disabled = false; toast(x.message); } };
-  box.replaceChildren(el('h4', {}, 'Name – correct it'), el('div', { class: 'small muted' }, 'Saved with the card for good: it stays through every GlobeMed refresh and i-CARE read, and goes to the member’s open delivery case. Only another correction changes it (logged).'), inp, why,
+      toast((clear ? 'Back to the GlobeMed / i-CARE name' : 'Name saved') + (r && r.cases ? ' · also on ' + r.cases + ' open delivery case(s)' : '')); back(); } catch (x) { e.target.disabled = false; bad('Not saved: ' + x.message); } };
+  box.replaceChildren(el('h4', {}, 'Name – correct it'), el('div', { class: 'small muted' }, 'Saved with the card for good: it stays through every GlobeMed refresh and i-CARE read, and goes to the member’s open delivery case. Only another correction changes it (logged).'), inp, why, err,
     el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: e => save(e) }, 'Save'),
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { box.hidden = true; } }, 'Cancel'),
       m.name_fixed ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove the correction and use the GlobeMed (or i-CARE) name again', onclick: e => save(e, true) }, '↩ Back to GlobeMed') : null));
   inp.focus();
 }
 function chrFixArea(box, m, cur, back) {
+  const { err, bad } = chrFixErr();
   const id = 'chrAreaList' + m.member, inp = el('input', { list: id, value: cur || '', placeholder: 'e.g. Maadi', maxlength: 60, style: 'width:100%' });
   const why = el('input', { placeholder: 'Why (optional) – e.g. the member said so on the call', maxlength: 300, style: 'width:100%' });
   const dl = el('datalist', { id }, CHR_AREAS.map(a => el('option', { value: a })));
   chrRpc('chronic_areas', {}).then(a => { const have = new Set(CHR_AREAS.map(x => x.toLowerCase())); for (const [x] of a || []) if (x && !have.has(String(x).toLowerCase())) { have.add(String(x).toLowerCase()); dl.append(el('option', { value: x })); } }).catch(() => {});
-  const save = async (e, clear) => { const v = clear ? '' : inp.value.trim(); if (!clear && v.length < 2) return toast('Pick or type the area');
-    e.target.disabled = true; try { const r = await chrRpc('member_fix_area', { p_member: m.member, p_area: v, p_reason: why.value.trim() }); toast(clear ? 'Back to the area from i-CARE' : 'Area saved: ' + (r && r.area || v)); back(); } catch (x) { e.target.disabled = false; toast(x.message); } };
-  box.replaceChildren(el('h4', {}, 'Where – correct the area'), el('div', { class: 'small muted' }, 'Pick from the list or type a new area (it joins the list for everyone).'), inp, dl, why,
+  const save = async (e, clear) => { const v = clear ? '' : inp.value.trim(); if (!clear && v.length < 2) return bad('Pick or type the area', inp);
+    e.target.disabled = true; try { const r = await chrRpc('member_fix_area', { p_member: m.member, p_area: v, p_reason: why.value.trim() }); toast(clear ? 'Back to the area from i-CARE' : 'Area saved: ' + (r && r.area || v)); back(); } catch (x) { e.target.disabled = false; bad('Not saved: ' + x.message); } };
+  box.replaceChildren(el('h4', {}, 'Where – correct the area'), el('div', { class: 'small muted' }, 'Pick from the list or type a new area (it joins the list for everyone).'), inp, dl, why, err,
     el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: e => save(e) }, 'Save'),
       el('button', { class: 'btn sm ghost', type: 'button', onclick: back }, 'Cancel'),
       m.area_fixed ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove the correction and use the area from i-CARE again', onclick: e => save(e, true) }, '↩ Back to i-CARE') : null));
   inp.focus();
 }
 function chrFixMobile(box, m, back) {
+  const { err, bad } = chrFixErr();
   const inp = el('input', { inputmode: 'tel', placeholder: '01xxxxxxxxx', maxlength: 16, style: 'width:100%' });
   const why = el('input', { placeholder: 'Why (required) – e.g. the member gave a new number on the call', maxlength: 300, style: 'width:100%' });
   const save = async (e, clear) => { const v = clear ? '' : phoneLocal(inp.value.trim());
-    if (!clear && !/^01[0125]\d{8}$/.test(v)) return toast('Not a valid Egyptian mobile (01xxxxxxxxx)');
-    if (why.value.trim().length < 3) return toast('Write why the number changes');
+    if (!clear && !/^01[0125]\d{8}$/.test(v)) return bad('Not a valid Egyptian mobile – 11 digits starting 010, 011, 012 or 015', inp);
+    if (why.value.trim().length < 3) return bad('Write why the number changes (required, 3 letters at least) – then press Save again', why);
     e.target.disabled = true; try { const r = await chrRpc('member_fix_mobile', { p_member: m.member, p_mobile: v, p_reason: why.value.trim() });
-      toast((clear ? 'Back to the i-CARE / file number' : 'Mobile saved: ' + (r && r.mobile || '')) + (r && r.cases ? ' · also on ' + r.cases + ' open delivery case(s)' : '')); back(); } catch (x) { e.target.disabled = false; toast(x.message); } };
-  box.replaceChildren(el('h4', {}, 'Contact – correct the mobile'), el('div', { class: 'small muted' }, 'The new number is used everywhere (📞 Show, new delivery cases, WhatsApp) and also goes to the member’s open delivery case. A message already sent is not sent again.'), inp, why,
+      toast((clear ? 'Back to the i-CARE / file number' : 'Mobile saved: ' + (r && r.mobile || '')) + (r && r.cases ? ' · also on ' + r.cases + ' open delivery case(s)' : '')); back(); } catch (x) { e.target.disabled = false; bad('Not saved: ' + x.message); } };
+  box.replaceChildren(el('h4', {}, 'Contact – correct the mobile'), el('div', { class: 'small muted' }, 'The new number is used everywhere (📞 Show, new delivery cases, WhatsApp) and also goes to the member’s open delivery case. A message already sent is not sent again.'), inp, why, err,
     el('div', { class: 'row', style: 'gap:6px;margin-top:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm primary', type: 'button', onclick: e => save(e) }, 'Save'),
       el('button', { class: 'btn sm ghost', type: 'button', onclick: back }, 'Cancel'),
       m.mobile_src === 'manual' ? el('button', { class: 'btn sm ghost', type: 'button', title: 'Remove the correction and use the i-CARE / PSP / file number again', onclick: e => save(e, true) }, '↩ Back to i-CARE / file') : null));
@@ -13234,7 +13244,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22j';
+const APP_VERSION = '2026-12-22k';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
