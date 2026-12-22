@@ -1972,7 +1972,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const ts = (src, names) => load(stripTypeScriptTypes(names.map((n) => grab(src, n)).join('\n')), names);
   const memSrc = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
-  const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'DEFAULT_AREAS', 'HELP', 'areasOf', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
+  const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'DEFAULT_AREAS', 'HELP', 'areasOf', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'nextSameDay', 'closedOf', 'cycleSpan', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
   const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_HELP_WA', 'DLV_HELP_MAIL', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
   const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvOfferSplit']);
@@ -2421,7 +2421,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   // the member page: delivery days inside the member's cycle
   const { stripTypeScriptTypes } = await import('node:module');
   const ms = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8').replace(/^export /gm, '');
-  const MM = load(stripTypeScriptTypes(['addDays', 'monthEnd', 'nextSameDay', 'offerDays'].map(n => grab(ms, n)).join('\n')), ['addDays', 'monthEnd', 'nextSameDay', 'offerDays']);
+  const MM = load(stripTypeScriptTypes(['addDays', 'monthEnd', 'nextSameDay', 'closedOf', 'cycleSpan', 'offerDays'].map(n => grab(ms, n)).join('\n')), ['addDays', 'monthEnd', 'nextSameDay', 'closedOf', 'cycleSpan', 'offerDays']);
   let D = MM.offerDays('2027-01-01', '2026-12-18', { leadDays: 2, closedDays: [] }, '2027-01-15');
   ok(D[0] === '2027-01-15' && D[D.length - 1] === '2027-02-14' && D.length === 31, 'member page: Starting Day 15 → days 15 Jan – 14 Feb');
   D = MM.offerDays('2027-01-01', '2026-12-18', { leadDays: 2, closedDays: [] });
@@ -2797,7 +2797,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const meds = new Set\(chosenItems\(c\)/.test(pv) && /const n = chosenItems\(c\)\.length;/.test(pv), '21h: "item missing" and the dispensed message count the chosen items only');
   const page = fs.readFileSync(path.join(root, 'provider.html'), 'utf8');
   ok(/onclick: \(\) => window\.print\(\)/.test(page) && /@media print\{body>\*:not\(#dlg\)\{display:none!important\}/.test(page) && /kv\(t\('cardNo'\)/.test(page), '21h: the pharmacy prints one order card (only the card on paper)');
-  const M = load(stripTypeScriptTypes(ms).replace(/^export /gm, ''), ['addDays', 'dayChoices', 'windowsFor']);
+  const M = load(stripTypeScriptTypes(ms).replace(/^export /gm, ''), ['addDays', 'closedOf', 'dayChoices', 'windowsFor']);
   const base = ['2026-12-24', '2026-12-26'];
   ok(M.dayChoices(base, '2026-12-21', 'posted', 10).join() === '2026-12-21,2026-12-22,2026-12-24,2026-12-26', '21h: the medicine waits on i-CARE: today and tomorrow are offered');
   ok(M.dayChoices(base, '2026-12-21', 'posted', 16).join() === '2026-12-22,2026-12-24,2026-12-26' && M.dayChoices(base, '2026-12-21', 'dispensed', 10).join() === base.join(), '21h: today only until 15:00; not for a member whose medicine was dispensed');
@@ -3134,7 +3134,33 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const a = run('status'), b = run('queued');
   ok(a.m.state === 'sent' && a.t.portalSync.state === 'sent' && a.m.delivered && a.m.delivered.channel === 'whatsapp' && !a.S.portalEarly.size, '22l: the answer first, then "queued" → the reply shows sent (CHR-001479), nothing left waiting');
   ok(b.m.state === 'sent' && b.t.portalSync.state === 'sent', '22l: the usual order still gives sent');
-  ok(/APP_VERSION = '2026-12-22l'/.test(app), '22l: version');
+  ok(/APP_VERSION = '2026-12-22[l-z]'/.test(app), '22l: version');
+}
+
+{ const { stripTypeScriptTypes } = await import('node:module'); // 22m (22 Dec 2026): the member's page never runs out of days; the dispense day (GlobeMed, else i-CARE) and the day after come first
+  const ms = fs.readFileSync(path.join(root, 'supabase/functions/member/index.ts'), 'utf8');
+  const M = load(stripTypeScriptTypes(ms).replace(/^export /gm, ''), ['addDays', 'nextSameDay', 'monthEnd', 'closedOf', 'cycleSpan', 'offerDays', 'dayChoices', 'dueDay', 'smartDays']);
+  const ALL = { leadDays: 2, closedDays: [0, 1, 2, 3, 4, 5, 6] };
+  ok(JSON.stringify(M.closedOf(ALL)) === '[5]' && JSON.stringify(M.closedOf({})) === '[5]' && JSON.stringify(M.closedOf({ closedDays: [5, 6] })) === '[5,6]' && JSON.stringify(M.closedOf({ closedDays: [] })) === '[]', '22m: all seven days closed falls back to Friday; a real list is kept');
+  // case 160 as it was: cycle from 6 Dec, GlobeMed dispense 23 Dec, offer at 19:06 on Tue 22 Dec, all days ticked closed
+  const sp = M.cycleSpan('2026-12-01', '2026-12-06');
+  ok(sp.start === '2026-12-06' && sp.end === '2027-01-05', '22m: the member’s own period');
+  const due = M.dueDay(['2026-11-23', '2026-12-23'], sp.start, sp.end);
+  const base = M.dayChoices(M.offerDays('2026-12-01', '2026-12-22', ALL, '2026-12-06'), '2026-12-22', 'posted', 19, ALL);
+  const D = M.smartDays(base, due, '2026-12-22', 19, ALL, sp.end);
+  ok(due === '2026-12-23' && base.length > 0 && D[0] === '2026-12-23' && D[1] === '2026-12-24' && !D.includes('2026-12-25') && !D.includes('2026-12-22'), '22m: case 160 – the dispense day 23 Dec and 24 Dec first, Friday out, today out after 15:00 (was: no days)');
+  ok(M.dueDay(['2026-11-23'], sp.start, sp.end) === '2026-12-23' && M.dueDay(['2026-10-31'], '2027-02-01', '2027-02-28') === '2027-02-28' && M.dueDay([], sp.start, sp.end) === '', '22m: a dispense date outside the period moves to the same day of the month (end of a short month); none = not known');
+  const E1 = M.smartDays([], '2026-12-25', '2026-12-22', 10, { closedDays: [5] }, sp.end);
+  ok(E1[0] === '2026-12-26' && E1[1] === '2026-12-27', '22m: a dispense day on Friday moves to Saturday, then the day after');
+  const E2 = M.smartDays([], '', '2027-01-05', 20, { closedDays: [5] }, '2027-01-05');
+  ok(E2.length === 3 && E2[0] === '2027-01-06', '22m: never empty – the next three open days when nothing is left');
+  const E3 = M.smartDays(['2026-12-28'], '2026-12-22', '2026-12-22', 11, { closedDays: [5] }, sp.end);
+  ok(E3[0] === '2026-12-22' && E3[1] === '2026-12-23', '22m: dispense day today before 15:00 → today and tomorrow');
+  ok(/due: days\.includes\(due\) \? due : ''/.test(ms) && /const due = await dueOf\(c, span\.start, span\.end\)/.test(ms) && /catch \(_e\) \{ return ''; \}   \/\/ never stops the page/.test(ms), '22m: the server sends the dispense day to the page and never fails on it');
+  const mh = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
+  ok(/V\.due && V\.days\.includes\(V\.due\) \? V\.due : ''/.test(mh) && /'ميعاد صرفك'/.test(mh), '22m: the page chooses the dispense day and marks it');
+  ok(/shut >= 7\) return toast\('“Closed days” are the days with NO delivery/.test(app) && /Closed days – no delivery on:/.test(app), '22m: Admin cannot save all seven days closed');
+  ok(/APP_VERSION = '2026-12-22m'/.test(app), '22m: version');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

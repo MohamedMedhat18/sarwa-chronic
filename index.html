@@ -10530,7 +10530,7 @@ function dlvOfferAdmin(save) {
       isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('free', S.free ? 'Stop saying “free” in the offer?' : 'Say delivery is free (مجاناً) in the offer? Only if Sarwa Life pays the delivery.') }, S.free ? 'Do not say free' : 'Say free') : null),
     el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, 'First possible day: today + ', lead, ' day(s)'),
       el('label', { class: 'row', style: 'gap:6px' }, 'Links work until the member’s cycle ends + ', linkD, ' day(s)')),
-    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:6px 0' }, el('span', {}, 'No delivery on:'), closed),
+    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin:6px 0' }, el('span', { title: 'Tick only the days with NO delivery (e.g. Friday). The member’s page offers every other day.' }, '🚫 Closed days – no delivery on:'), closed),
     el('h4', { style: 'margin:14px 0 4px' }, 'Safe pace (until the official WhatsApp platform)'),
     el('p', { class: 'small', style: 'margin:0 0 6px' }, 'Many identical messages from the team number in one day can get it blocked by WhatsApp – that would also stop pharmacy passwords and PSP messages. Offers and reminders therefore wait in the queue and go out ' + dlvPaceText(S) + '; every other WhatsApp message goes first.'),
     el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;margin:6px 0' }, el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' member messages a day'),
@@ -10539,6 +10539,9 @@ function dlvOfferAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'Reminders: ', el('b', {}, S.remind !== false ? 'on – no answer: reminder after 24 h and 48 h, then “No reply → call” at 72 h (Fridays not counted)' : 'off')),
       isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('remind', S.remind !== false ? 'Switch the reminders off? Waiting reminders are not sent; cases stay “Offered – waiting”.' : 'Switch the reminders on? Members without an answer get up to 2 short reminders (same link), then the case goes to “No reply → call”.') }, S.remind !== false ? 'Switch off' : 'Switch on') : null),
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: () => { const P = dlvPaceInput(cap.value, from.value, to.value, gMin.value, gMax.value); if (P.error) return toast(P.error);
+      // (22m) closed days are the days WITHOUT delivery: all seven would leave the member's page without a day (it happened on 22 Dec)
+      const shut = closed.map(l => l.querySelector('input')).filter(x => x.checked).length; if (shut >= 7) return toast('“Closed days” are the days with NO delivery – they cannot all be ticked. Untick the delivery days (usually only Friday stays ticked).');
+      if (shut >= 4 && !confirm(shut + ' of 7 days have no delivery. Members then have only ' + (7 - shut) + ' day(s) a week to choose. Save anyway?')) return;
       save('dlvOffer', { ...S, ...P, noFriday: noFri.checked, leadDays: Math.max(1, Math.min(10, +lead.value || 2)), linkDays: Math.max(1, Math.min(10, +linkD.value || 3)),
       closedDays: closed.map(l => l.querySelector('input')).filter(x => x.checked).map(x => +x.value), areas: dlvAreasInput(areas.value) }); } }, 'Save') : null,
     el('h4', { style: 'margin:14px 0 4px' }, 'Areas on the member’s page'),
@@ -13254,7 +13257,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22l';
+const APP_VERSION = '2026-12-22m';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

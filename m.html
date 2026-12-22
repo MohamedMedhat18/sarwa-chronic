@@ -52,6 +52,8 @@ button:disabled{opacity:.55;cursor:default}
 .days{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:thin;scroll-snap-type:x proximity}
 .days button{flex:0 0 auto;min-width:76px;padding:8px 6px;border-radius:14px;font-size:13px;line-height:1.35;scroll-snap-align:start}
 .days button b{display:block;font-size:20px}
+.days button .due{display:block;margin-top:3px;font-size:10.5px;font-weight:700;color:var(--pri);white-space:nowrap}
+.days button.on .due{color:inherit}   /* (22m) */
 label{display:block;font-size:14px;color:var(--muted);margin:14px 0 6px;font-weight:600}
 input,textarea,select{width:100%;font:inherit;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);color:var(--text)}
 select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:16px 50%,22px 50%;background-size:6px 6px;background-repeat:no-repeat;padding-inline-start:36px}
@@ -164,7 +166,7 @@ function done() {
 }
 function form(choice) {
   const a = V.answer || {}, areas = V.areas || [];
-  F = { choice: choice || '', items: new Set(a.choice === 'delivery' && (a.items || []).length ? a.items : V.items.map(i => i.k)), slot_date: V.days.includes(a.slot_date) ? a.slot_date : '',
+  F = { choice: choice || '', items: new Set(a.choice === 'delivery' && (a.items || []).length ? a.items : V.items.map(i => i.k)), slot_date: V.days.includes(a.slot_date) ? a.slot_date : V.due && V.days.includes(V.due) ? V.due : '',   /* (22m) the dispense day is chosen already */
     slot_window: V.windows.includes(a.slot_window) ? a.slot_window : '', destination: a.destination || '', reason: a.reason || '',
     areaPick: a.area ? (areas.includes(a.area) ? a.area : OTHER_AREA) : '', areaOther: a.area && !areas.includes(a.area) ? a.area : '' };
   draw();
@@ -187,7 +189,7 @@ function draw() {
     kids.push(el('div', { class: 'card' }, step('١', 'الأصناف', 'شيل العلامة من أي صنف مش محتاجه الشهر ده'), itemsList(false)));
     if (F.slot_date && F.slot_date === V.today && Array.isArray(V.todayWindows) && F.slot_window && !V.todayWindows.includes(F.slot_window)) F.slot_window = '';   // (21h) a passed window today
     kids.push(el('div', { class: 'card' }, step('٢', 'اليوم والمعاد'),
-      V.days.length ? pick('days', V.days.map(d => [d]), 'slot_date', x => { const l = dayLabel(x[0]); return [l.wd, el('b', {}, l.n), l.m]; }, x => dayText(x[0])) : el('div', { class: 'box warn' }, 'مفيش أيام متاحة الشهر ده – كلّمنا على واتساب.'),
+      V.days.length ? pick('days', V.days.map(d => [d]), 'slot_date', x => { const l = dayLabel(x[0]); return [l.wd, el('b', {}, l.n), l.m, x[0] === V.due ? el('span', { class: 'due' }, 'ميعاد صرفك') : null]; }, x => dayText(x[0]) + (x[0] === V.due ? ' – ميعاد صرفك' : '')) : el('div', { class: 'box warn' }, 'مفيش أيام متاحة الشهر ده – كلّمنا على واتساب.'),
       el('label', {}, 'المعاد'), pick('chips', (F.slot_date && F.slot_date === V.today && Array.isArray(V.todayWindows) ? V.todayWindows : V.windows).map(w => [w, w]), 'slot_window', x => el('span', { class: 'ltr' }, x[1]), x => 'من ' + x[1].replace('–', ' إلى '))));
     const areas = V.areas || [];
     const areaSel = el('select', { id: 'areaSel', onchange: e => { F.areaPick = e.target.value; draw(); } },
