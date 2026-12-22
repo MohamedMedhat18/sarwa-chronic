@@ -1228,7 +1228,7 @@ h2{font-size:15.5px;color:#1d5c4f;margin:0 0 6px} table{width:100%;border-collap
 <div><small>الصيدلية</small><b dir="auto">${dlvEsc(d.pharmacy || '—')}</b></div><div><small>رقم الطلب</small><b dir="ltr">#${dlvEsc(d.case)}</b></div><div><small>معاد التوصيل</small><b dir="ltr">${dlvEsc(d.slot || 'هنبلغك بيه')}</b></div></div>
 <h2>الأصناف الموافق عليها</h2><table${items.length > 6 ? ' class="many"' : ''}><thead><tr><th class="c" style="width:44px">#</th><th>الصنف</th><th class="c" style="width:130px">الجرعة</th><th class="c" style="width:120px">الكمية</th></tr></thead><tbody>${rows}</tbody></table>
 ${(d.missing || []).length ? `<div class="late"><b>لسه موافقته ما طلعتش:</b> <span dir="ltr">${(d.missing as unknown[]).map(dlvEsc).join(' · ')}</span><br>بنتابعها، وهنبلغك أول ما تطلع.</div>` : ''}
-<div class="next"><div class="box"><b>الخطوة الجاية</b><p>${next}</p></div><div class="box g"><b>مساهمتك في التكلفة</b><p>لو عليك نسبة تحمّل حسب وثيقتك، بتدفعها وقت الاستلام. اسأل الصيدلية عن قيمتها.</p></div></div>
+<div class="next"><div class="box"><b>الخطوة الجاية</b><p>${next}</p></div><div class="box g"><b>نسبة تحمّلك</b><p>لو عليك نسبة تحمّل حسب وثيقتك، بتدفعها وقت الاستلام. اسأل الصيدلية عن قيمتها.</p></div></div>
 <div class="foot"><p>الإشعار ده صادر من ${CO_AR_SRV} للعلم. الموافقة نفسها مسجّلة على نظام i-CARE بالرقم اللي فوق، وبتتصرف مرة واحدة من الصيدلية المذكورة.</p><div><span>${dlvEsc(d.contact || '')}</span><span>${CO_AR_SRV}</span></div></div>
 </div></body></html>`;
 }
