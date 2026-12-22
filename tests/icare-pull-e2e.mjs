@@ -55,7 +55,7 @@ async function world(fn) {
     const S = { row, steps: [], result: null, gates: 0 };
     const call = async (action, b = {}) => {
       if (action === 'icare_pull_check') return x.check ? x.check(b) : srv.pullCheck(b);
-      if (action === 'icare_pull_step') { S.steps.push(b.step); return srv.pullStep(b); }
+      if (action === 'icare_pull_step') { S.steps.push(b.step); if (x.step) await x.step(b); return srv.pullStep(b); }
       if (action === 'icare_pull_poll') { if (row.status === 'waiting' && agent) await agent(row); return srv.pullPoll(b); }
       if (action === 'icare_pull_gate') { S.gates++; if (x.gate) return x.gate(b); const bad = row.rows.some((r, k) => b.qty[k] > 0 && (r.m === 'other' || (row.mode === 'auto' && (r.m !== 'agreed' || b.qty[k] > r.want)))); return bad ? { ok: false, code: 'not_agreed', why: 'not agreed by the member' } : { ok: true }; }   // the database's rule, tested on its own (SQL)
       if (action === 'icare_pull_result') { if (S.result) throw new Error('two results'); S.result = b; return { ok: true }; }
@@ -155,6 +155,14 @@ await Promise.all([
     ok(S.r.status === 'failed' && S.r.code === 'icare_down' && M.approved.length === 0, 'the server cannot compare the Snapshot → stops before Enter Claim');
     S = await run({}, async (row) => { await fetch(url + '/__ctl/drop'); row.status = 'approved'; row.qty = [30, 60]; });
     ok(S.r.status === 'failed' && S.r.code === 'unsaved' && /signed out/.test(S.r.error) && /NOT saved/.test(S.r.error) && M.approved.length === 0, 'i-CARE signed out at ✓ → failed, NOT saved', S.r);
+  }),
+  world(async ({ M, run }) => {   // 8. (22n) Sarwa Chronic not reachable from the PC during a pull
+    // (22n) pull 124: Sarwa Chronic not reachable for a step picture after the agent's ✓
+    const down = () => { throw new Error('icare_pull_step: fetch failed (Sarwa Chronic not reachable)'); };
+    let S = await run({}, say([30, 0]), { step: (b) => { if (b.step === '5 quantities set') down(); } });
+    ok(S.r.status === 'done' && M.approved.length === 1 && M.approved[0] === '30,0' && S.gates === 1, '22n: a picture that cannot be sent never stops the pull – ✓ pressed once, as agreed', S.r);
+    S = await run({}, say([30, 0]), { step: (b) => { if (b.step === '4 medicines') down(); } });
+    ok(S.r.status === 'failed' && S.r.code === 'net' && /stopped before ✓ – nothing approved/.test(S.r.error) && M.approved.length === 1 && S.gates === 0, '22n: the medicines screen cannot reach Sarwa Chronic → "net", stopped before ✓, nothing approved (asked again by the server)', S.r);
   }),
 ]);
 await browser.close();

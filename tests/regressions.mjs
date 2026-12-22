@@ -3160,7 +3160,17 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const mh = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
   ok(/V\.due && V\.days\.includes\(V\.due\) \? V\.due : ''/.test(mh) && /'ميعاد صرفك'/.test(mh), '22m: the page chooses the dispense day and marks it');
   ok(/shut >= 7\) return toast\('“Closed days” are the days with NO delivery/.test(app) && /Closed days – no delivery on:/.test(app), '22m: Admin cannot save all seven days closed');
-  ok(/APP_VERSION = '2026-12-22m'/.test(app), '22m: version');
+  ok(/APP_VERSION = '2026-12-22[m-z]'/.test(app), '22m: version');
+}
+
+{ // 22n (22 Dec 2026): pull 124 – a step picture could not reach Sarwa Chronic after the agent's ✓, the PC stopped (nothing approved)
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231220000_pull_net_retry.sql'), 'utf8');
+  ok(/r\.status <> 'approved' or cd in \('changed', 'case_closed', 'taken_back', 'net'\)/.test(mig) && /when 'net' then array\[3, 10, 30\]/.test(mig), '22n: "net" (stopped before ✓) is asked again by itself after the agent’s ✓ too – 3, 10, 30 min, then a person');
+  ok(!/'unconfirmed'.*array\[/.test(mig) && /when 'pc_lost' then array\[5, 15\]/.test(mig), '22n: after ✓ ("unconfirmed") is still never tried again by itself');
+  const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8'), br = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
+  ok(/if \(extra\.rows\) \{ await flush\(\); return send\(x\); \}/.test(pull) && /catch \(e\) \{ late\.push\(x\);/.test(pull) && /return pressed \? result\('done', \{ code: 'unconfirmed'/.test(pull) && /result\('failed', \{ code: \/not reachable\|fetch failed\|timeout\|aborted\/i\.test\(msg\) \? 'net' : 'icare_down'/.test(pull), '22n: only the medicines screen must reach the server; other pictures are kept for later; "net" only before ✓');
+  ok(/async function call\(action, body = \{\}, opts = \{\}\)/.test(br) && /const W = Array\.isArray\(opts\.waits\)/.test(br), '22n: the PC can wait longer between tries');
+  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && /APP_VERSION = '2026-12-22n'/.test(app), '22n: the case says what happened and that nothing was approved');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

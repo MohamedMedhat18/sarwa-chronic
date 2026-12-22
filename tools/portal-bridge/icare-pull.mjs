@@ -135,15 +135,24 @@ async function typeQty(page, R, qty) {
 
 export async function runPull(page, job, h) {
   const { call, search, readSnapshot, snapshotRows, ICARE, alive, log } = h;
+  // (22n) a step's picture is proof, not a reason to stop: when Sarwa Chronic cannot be reached it is kept and sent with the next step.
+  // Only the medicines screen (rows: Sarwa Chronic answers which medicines were agreed) must get through – with longer waits.
+  const WAITS = [2000, 5000, 10000, 20000, 30000, 30000], late = [];
+  const send = (x) => call('icare_pull_step', x, { waits: WAITS });
+  const flush = async () => { while (late.length) { try { await send(late[0]); late.shift(); } catch { return; } } };
   const shot = async (step, extra = {}) => {
     alive();
     let pic = ''; try { pic = (await page.screenshot({ fullPage: true, type: 'png' })).toString('base64'); } catch { }
+    if (pic.length > 2_500_000) { try { pic = (await page.screenshot({ type: 'png' })).toString('base64'); } catch { pic = ''; } }   // a very long page: the visible part only
     let pg = null; for (const f of frames(page)) { const l = await layout(f); if (l && (l.buttons.length || l.fields.length)) { pg = l; if (f !== page.mainFrame()) break; } }
-    return call('icare_pull_step', { id: job.id, step, pic, page: pg, ...extra });
+    const x = { id: job.id, step, pic, page: pg, ...extra };
+    if (extra.rows) { await flush(); return send(x); }   // must arrive: an error stops the pull before ✓ (code net – asked again by itself)
+    await flush();
+    try { return await send(x); } catch (e) { late.push(x); log('pull', job.id, 'step picture kept for later:', String(e && e.message || e).slice(0, 80)); return {}; }
   };
   const leave = async () => { await page.goto(ICARE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => { }); };
   let have = [], part = [];
-  const result = (status, x = {}) => call('icare_pull_result', { id: job.id, status, have, ...x });
+  const result = async (status, x = {}) => { await flush(); return call('icare_pull_result', { id: job.id, status, have, ...x }, { waits: WAITS }); };
   let pressed = false, onDialog = () => { };
   try {
     // 0. the Snapshot: approved already in this period?
@@ -258,7 +267,7 @@ export async function runPull(page, job, h) {
       R = again;
     }
     // the last question: is it still this case, pharmacy, items – and did the member agree to every row above 0?
-    const gate = await call('icare_pull_gate', { id: job.id, fp, qty }).catch((e) => ({ ok: false, code: 'changed', why: 'Sarwa Chronic did not answer (' + String(e && e.message || e).slice(0, 60) + ')' }));
+    const gate = await call('icare_pull_gate', { id: job.id, fp, qty }, { waits: WAITS }).catch((e) => ({ ok: false, code: 'changed', why: 'Sarwa Chronic did not answer (' + String(e && e.message || e).slice(0, 60) + ')' }));
     if (!gate || gate.ok !== true) { await cross(); await shot('5 ✗ pressed'); page.off('dialog', onDialog); await leave(); return result(gate && gate.code === 'not_agreed' ? 'failed' : 'cancelled', { code: gate && gate.code || 'changed', error: 'stopped before ✓: ' + (gate && (gate.why || gate.error) || 'no answer') + ' – nothing approved' }); }
     // i-CARE's own rules (checkdispensedQty): whole numbers, 0 … prescribed, at least one above 0
     const bad = qty.findIndex((v, k) => !Number.isInteger(v) || v < 0 || v > (R.rows[k].max || R.rows[k].presc));
@@ -316,6 +325,8 @@ export async function runPull(page, job, h) {
     const msg = String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 200);
     page.off('dialog', onDialog);
     await shot('error').catch(() => { }); await leave();
-    return pressed ? result('done', { code: 'unconfirmed', error: '✓ was pressed, then: ' + msg + ' – check i-CARE and attach the EOB by hand' }) : result('failed', { code: 'icare_down', error: msg });
+    // (22n) before ✓ and Sarwa Chronic not reachable: nothing was approved in i-CARE – 'net' is asked again by itself (3, 10, 30 min)
+    return pressed ? result('done', { code: 'unconfirmed', error: '✓ was pressed, then: ' + msg + ' – check i-CARE and attach the EOB by hand' })
+      : result('failed', { code: /not reachable|fetch failed|timeout|aborted/i.test(msg) ? 'net' : 'icare_down', error: (/not reachable|fetch failed|timeout|aborted/i.test(msg) ? 'stopped before ✓ – nothing approved in i-CARE (Sarwa Chronic not reachable from the PC): ' : '') + msg });
   }
 }

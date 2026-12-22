@@ -9260,7 +9260,7 @@ function dlvPullState(r, now = Date.now()) {
   return r.status === 'skipped' && r.code === 'here' ? 'done' : 'stopped';
 }
 const DLV_PULL_LBL = { planned: ['Planned', 'p-muted'], running: ['Running now', 'p-due'], retry: ['Trying again', 'p-due'], check: ['Waiting for the agent’s ✓', 'p-over'], manual: ['Needs a person', 'p-over'], done: ['Withdrawn', 'p-ok'], stopped: ['Stopped / not needed', 'p-muted'] };
-const DLV_PULL_WHY = { not_posted: 'Not on i-CARE yet', icare_down: 'i-CARE did not answer', pc_lost: 'The Chronic PC stopped', no_answer: 'No ✓ from the agent in time', changed: 'The case or the screen changed', no_member: 'Card not found', no_code: 'Pharmacy code not found', not_eligible: 'Member not eligible',
+const DLV_PULL_WHY = { not_posted: 'Not on i-CARE yet', icare_down: 'i-CARE did not answer', net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself', pc_lost: 'The Chronic PC stopped', no_answer: 'No ✓ from the agent in time', changed: 'The case or the screen changed', no_member: 'Card not found', no_code: 'Pharmacy code not found', not_eligible: 'Member not eligible',
   icare_said: 'i-CARE gave a message', icare_layout: 'i-CARE screen changed', unsaved: '✓ not saved (signed out)', refused: 'i-CARE refused ✓', elsewhere: 'Dispensed elsewhere', unconfirmed: 'Approval not seen after ✓', wrong_pharmacy: 'Wrong pharmacy', items_changed: 'Items changed after ✓', agent: 'Cancelled by the agent', not_agreed: 'A row the member did not agree to', qty: 'Quantity refused', not_in_icare: 'Not in i-CARE (checked)', case_closed: 'The case was stopped', taken_back: 'The case came back', no_items: 'Nothing left to withdraw' };
 const DLV_SEG = { posted: 'Posted – not dispensed', partial: 'Partly dispensed', dispensed: 'Already dispensed', scheduled: 'Scheduled for a later day', none: 'Not classified' };
 const DLV_NOW = [['contact', 'To contact'], ['agreed', 'Agreed – details needed'], ['provider', 'With the pharmacy'], ['problem', 'Problems'], ['way', 'On the way'], ['done', 'Delivered'], ['notneeded', 'Not needed'], ['closed', 'Closed / cancelled']];
@@ -13257,7 +13257,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22m';
+const APP_VERSION = '2026-12-22n';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

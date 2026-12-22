@@ -40,12 +40,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const safe = (s) => norm(s).replace(/\d{6,}/g, '#').slice(0, 200);   // reasons only – never member numbers in logs / server errors
 
-async function call(action, body = {}) {
+// (22n) opts.waits: longer waits between tries (the i-CARE pull uses 2 s … 30 s, about 1½ minutes in all)
+async function call(action, body = {}, opts = {}) {
+  const W = Array.isArray(opts.waits) && opts.waits.length ? opts.waits : [2000, 5000, 10000];
   for (let i = 0; ; i++) {
     let r;
     try { r = await fetch(SB + '/functions/v1/portal', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ action, pc: PC, ...body }), signal: AbortSignal.timeout(60000) }); }
-    catch (e) { if (i < 3) { await sleep([2000, 5000, 10000][i]); continue; } throw new Error(`${action}: ${e.message || e} (Sarwa Chronic not reachable)`); }
-    if (r.status >= 500 && i < 3) { await sleep([2000, 5000, 10000][i]); continue; }
+    catch (e) { if (i < W.length) { await sleep(W[i]); continue; } throw new Error(`${action}: ${e.message || e} (Sarwa Chronic not reachable)`); }
+    if (r.status >= 500 && i < W.length) { await sleep(W[i]); continue; }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) throw new Error(`${action}: ${j.error || r.status}`);
     return j;
