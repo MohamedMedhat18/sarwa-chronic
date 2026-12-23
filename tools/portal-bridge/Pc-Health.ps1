@@ -1,5 +1,5 @@
 <#
-  22u (23 Dec 2026) – the Chronic PC's own health check, every 2 minutes (task ChronicPcHealth), separate from the bridges.
+  22u (23 Dec 2026) – the Chronic PC's own health check, every 2 minutes (task ChronicPcHealth, one hidden loop: -Loop), separate from the bridges.
   That afternoon Power BI Desktop refreshed a dashboard on this PC: memory ran out (1.5 GB of 47 GB commit left, 43,000 pages/s)
   and the four bridges (portal, i-CARE, WhatsApp, mail) froze for an hour – their own watchdogs froze with them.
     * memory: free RAM / commit, paging, and the programs using most of it (process names only, never window titles or files)
@@ -12,8 +12,18 @@
     .\Pc-Health.ps1 -SupabaseUrl https://<project>.supabase.co            # one check (the task runs it every 2 min)
     .\Pc-Health.ps1 -SupabaseUrl ... -DryRun                              # shows what it would do, ends nothing, sends nothing
 #>
-param([Parameter(Mandatory)] [string] $SupabaseUrl, [string] $TokenFile = '', [switch] $DryRun)
+param([Parameter(Mandatory)] [string] $SupabaseUrl, [string] $TokenFile = '', [switch] $DryRun, [switch] $Loop)
 $ErrorActionPreference = 'Stop'
+# -Loop (the task): ONE hidden process that runs the check every 2 minutes – no window opens every 2 minutes. Each check runs in
+# its own child PowerShell (same hidden console), so one failing check never ends the loop.
+if ($Loop) {
+  $ErrorActionPreference = 'Continue'
+  while ($true) {
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-SupabaseUrl', $SupabaseUrl); if ($TokenFile) { $a += @('-TokenFile', $TokenFile) }
+    & powershell.exe @a 2>&1 | Out-Null
+    Start-Sleep -Seconds 120
+  }
+}
 $dir = Join-Path $env:LOCALAPPDATA 'ChronicPortalBridge'
 $stateFile = Join-Path $dir 'pc-health.json'; $logFile = Join-Path $dir 'pc-health.log'
 function Write-Log($t) { $l = "$((Get-Date).ToUniversalTime().ToString('o')) $t"; if ($DryRun) { $l } else { $l | Out-File -FilePath $logFile -Append -Encoding utf8 } }
