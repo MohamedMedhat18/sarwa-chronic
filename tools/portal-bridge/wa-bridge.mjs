@@ -23,6 +23,8 @@ import { join, dirname } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { retryAttach, watchStart, readStuck, writeStuck, backoffSeconds, votesToSend } from './wa-start.mjs';
+import { execFile } from 'node:child_process';
+import { POWER_PS, parsePower, powerLow, powerBack, keepCopy, restoreCopy, readJson, writeJson, dropFile, keepDue, keepRestoreDue, pairNumber, pairActive, PAIR } from './wa-keep.mjs';
 
 const { Client, LocalAuth, MessageMedia, Poll } = pkg;
 const env = process.env;
@@ -60,11 +62,29 @@ async function call(action, body = {}) {
 if (!SB || !TOKEN) { log('SUPABASE_URL / PORTAL_TOKEN missing – start it with Start-WaBridge.ps1'); process.exit(10); }
 if (!CHROME) { log('Google Chrome not found on this PC'); process.exit(10); }
 
-const S = { state: 'starting', phone: '', name: '', detail: '', groups: [], qr: '', lastSend: 0, sending: false, groupsAt: 0 };
+const S = { state: 'starting', phone: '', name: '', detail: '', groups: [], qr: '', code: '', lastSend: 0, sending: false, groupsAt: 0, power: null, readyAt: 0, startedAt: Date.now() };
 async function report(extra = {}) {
-  try { const r = await call('wa_state', { state: S.state, phone: S.phone, name: S.name, detail: S.detail, groups: S.groups, groupsAt: S.groupsAt ? new Date(S.groupsAt).toISOString() : '', qr: S.state === 'qr' ? S.qr : '', ...extra }); S.on = r.on === true; }
+  try { const r = await call('wa_state', { state: S.state, phone: S.phone, name: S.name, detail: S.detail, groups: S.groups, groupsAt: S.groupsAt ? new Date(S.groupsAt).toISOString() : '', qr: S.state === 'qr' ? S.qr : '', code: S.state === 'qr' ? S.code : '', power: S.power, ...extra }); S.on = r.on === true;
+    if (r.pair) askedCode(r.pair); }
   catch (e) { log('state report failed:', safe(e.message)); }
 }
+
+// (22q) the saved link, its kept copy, and a link code asked by an admin – see wa-keep.mjs
+const SESSION = join(DATA, 'wa-session', 'session-team'), KEPT = join(DATA, 'wa-session', 'kept-team');
+const KEEP_FILE = join(DATA, 'wa-keep.json'), PAIR_FILE = join(DATA, 'wa-pair.json');
+const keep = readJson(KEEP_FILE);
+if (keep.restore) {   // the last start was logged out at once: the kept copy of the link comes back (once)
+  try { const o = restoreCopy(KEPT, SESSION); Object.assign(keep, { restore: false, tried: keep.at, restoredAt: new Date().toISOString() }); writeJson(KEEP_FILE, keep);
+    log(o ? `the kept copy of the link (from ${keep.at}) was put back – ${o.files} file(s); trying it once` : 'no kept copy of the link to put back'); S.restored = !!o; }
+  catch (e) { keep.restore = false; keep.tried = keep.at; writeJson(KEEP_FILE, keep); log('could not put the kept copy back:', safe(e.message)); }
+}
+const pair = readJson(PAIR_FILE); const PAIRING = pairActive(pair) ? pair.phone : '';
+if (!PAIRING && pair.phone) dropFile(PAIR_FILE);
+function askedCode(phone) {   // an admin asked for a link code: start again in code mode (only while no link is there)
+  const p = pairNumber(phone); if (!p || PAIRING || S.state === 'ready' || restarting) return;
+  writeJson(PAIR_FILE, { phone: p, until: Date.now() + PAIR.forMs }); stopAndStart('a link code was asked in Sarwa Chronic – starting again in code mode', 9);
+}
+const readPower = () => new Promise((res) => execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', POWER_PS], { timeout: 20000, windowsHide: true }, (e, out) => res(e ? null : parsePower(out))));
 
 // The library's default user agent says "Chrome 101" – WhatsApp Web (2026) logs such a browser out before the QR / right after
 // linking (seen 5 Dec 2026: "disconnected LOGOUT"). Tell the truth: the installed Chrome's own version.
@@ -74,17 +94,23 @@ const client = new Client({
   authStrategy: new LocalAuth({ clientId: 'team', dataPath: join(DATA, 'wa-session') }),
   userAgent: UA,
   puppeteer: { executablePath: CHROME, headless: HEADLESS, args: ['--no-first-run', '--no-default-browser-check', '--disable-gpu'] },
+  ...(PAIRING ? { pairWithPhoneNumber: { phoneNumber: PAIRING, showNotification: true, intervalMs: 180000 } } : {}),
+});
+client.on('code', async (code) => {   // (22q) the link code for the team phone (code mode, asked by an admin)
+  S.state = 'qr'; S.qr = ''; S.code = String(code || ''); S.detail = 'Type the code on the team phone: WhatsApp › Linked devices › Link a device › Link with phone number instead';
+  log('link code ready – shown in Sarwa Chronic › Admin › WhatsApp & SMS'); await report();
 });
 
 client.on('qr', async (qr) => {
-  S.state = 'qr'; S.qr = qr; S.detail = 'Scan the QR with the team phone: WhatsApp › Linked devices › Link a device';
+  S.state = 'qr'; S.qr = qr; S.code = ''; S.detail = 'Scan the QR with the team phone: WhatsApp › Linked devices › Link a device';
   log('QR code ready – scan it with the team phone (this window, or Sarwa Chronic › Admin › WhatsApp & SMS)'); await report();
 });
 client.on('authenticated', () => { S.detail = 'linked – loading chats'; log('linked'); });
 client.on('auth_failure', async (m) => { S.state = 'error'; S.detail = 'WhatsApp refused the saved link (' + safe(m) + ') – scan a new QR'; log(S.detail); await report(); });
 client.on('ready', async () => {
   const w = client.info && client.info.wid ? client.info.wid.user : ''; S.phone = /^20\d{10}$/.test(w) ? '0' + w.slice(2) : w; S.name = (client.info && client.info.pushname) || '';
-  S.state = 'ready'; S.qr = ''; S.detail = ''; log('ready as the team number ending ' + String(S.phone).slice(-3)); writeStuck(STUCK_FILE, 0);
+  S.state = 'ready'; S.qr = ''; S.code = ''; S.detail = S.restored ? 'the link came back from its kept copy – no new QR was needed' : ''; S.readyAt = Date.now(); log('ready as the team number ending ' + String(S.phone).slice(-3) + (S.restored ? ' (the kept copy of the link worked)' : '')); writeStuck(STUCK_FILE, 0);
+  if (PAIRING) dropFile(PAIR_FILE);
   await refreshGroups(); await report(); catchUpPolls();
 });
 // 7 Dec 2026: answers given while the link was down or starting were never recorded. After every start the votes on our recent,
@@ -105,7 +131,12 @@ async function catchUpPolls() {
     log(`poll answers read again after the start: ${polls} poll(s), ${fresh} answer(s) the register did not have`);
   } catch (e) { log('reading the poll answers again did not work:', safe((e && e.message) || e)); }
 }
-client.on('disconnected', async (reason) => { S.state = 'stopped'; S.detail = 'WhatsApp disconnected this device (' + safe(reason) + ')'; log(S.detail); await report(); process.exit(5); });
+client.on('disconnected', async (reason) => {
+  // (22q) logged out in the first minutes of a start (23 Dec 2026: after the PC woke up) – the kept copy of the link is tried once
+  const k = readJson(KEEP_FILE), again = keepRestoreDue(k, reason, Date.now() - S.startedAt);
+  if (again) writeJson(KEEP_FILE, { ...k, restore: true });
+  S.state = 'stopped'; S.detail = 'WhatsApp disconnected this device (' + safe(reason) + ')' + (again ? ' right after the start – the kept copy of the link (from ' + k.at + ') is tried once before a new QR' : ''); log(S.detail); await report(); process.exit(5);
+});
 
 // the list of groups the team number is in; true when it changed (a group added / left / renamed)
 async function refreshGroups() {
@@ -139,6 +170,22 @@ async function restart(where) {
   S.state = 'error'; S.detail = 'WhatsApp Web reloaded (' + where + ') – restarting the link'; log(S.detail); await report();
   await Promise.race([client.destroy().catch(() => { }), sleep(15000)]);
   process.exit(6);
+}
+// (22q) close the link cleanly and let Start-WaBridge.ps1 start it again (the saved link stays)
+async function stopAndStart(detail, code) {
+  if (restarting) return; restarting = true;
+  S.state = 'error'; S.detail = detail; log(detail); await report();
+  await Promise.race([client.destroy().catch(() => { }), sleep(15000)]);
+  process.exit(code);
+}
+// (22q) the PC on battery at 10 % or less: the link is closed cleanly (Chrome is not cut off by a sleep), and it starts again when
+// the charger is back or the battery is at 20 % – before the start (started false) nothing is opened until then
+async function lowPowerHold(started) {
+  if (S.low) return; S.low = true; restarting = true;
+  S.state = 'error'; S.detail = `the Chronic PC battery is at ${S.power.pct} % without the charger – WhatsApp was closed safely to keep the link; it starts again when the charger is in`; log(S.detail); await report();
+  if (started) await Promise.race([client.destroy().catch(() => { }), sleep(15000)]);
+  for (;;) { await sleep(60000); S.power = (await readPower()) || S.power; await report(); if (powerBack(S.power)) break; }
+  log('the charger is back (or the battery is at 20 %) – starting WhatsApp again'); if (started) process.exit(8); S.low = false; restarting = false; S.state = 'starting'; S.detail = '';
 }
 
 // provider replies: only messages naming a PSP code / approval number (directly or in the message they answer) leave this PC
@@ -248,6 +295,14 @@ async function loop() {
 // every minute: is WhatsApp Web's page still alive? (a dead page answers with an error, or not at all 3 times in a row)
 S.probeFails = 0;
 setInterval(async () => {
+  if (S.low) return;
+  S.power = (await readPower()) || S.power;
+  if (powerLow(S.power)) return lowPowerHold(true);
+  if (PAIRING && S.state !== 'ready' && !pairActive(readJson(PAIR_FILE))) { dropFile(PAIR_FILE); return stopAndStart('the link code was not used in 10 minutes – back to the QR', 9); }
+  if (S.state === 'ready' && !S.sending && keepDue(readJson(KEEP_FILE), S.readyAt)) {   // (22q) the kept copy of a working link
+    try { const o = keepCopy(SESSION, KEPT); writeJson(KEEP_FILE, { at: new Date().toISOString(), files: o.files, mb: Math.round(o.bytes / 1048576), skipped: o.skipped }); log(`kept a copy of the working link (${o.files} file(s), ${Math.round(o.bytes / 1048576)} MB)`); }
+    catch (e) { log('could not keep a copy of the link:', safe(e.message)); }
+  }
   if (S.state === 'ready' && !S.sending) {
     try { await Promise.race([client.getState(), sleep(30000).then(() => { throw new Error('no answer from WhatsApp Web'); })]); S.probeFails = 0; }
     catch (e) { const msg = (e && e.message) || ''; S.probeFails++; log('check:', safe(msg)); if (DEAD.test(msg) || S.probeFails >= 3) return restart('the minute check'); }
@@ -260,8 +315,10 @@ if (pauseS) {
   S.state = 'error'; S.detail = `WhatsApp Web did not finish starting ${failedStarts} times in a row – next try at ${cairo(Date.now() + pauseS * 1000)} (Cairo time)`; log(S.detail); await report();
   await sleep(pauseS * 1000); S.state = 'starting'; S.detail = '';
 }
+S.power = await readPower();
+if (powerLow(S.power)) await lowPowerHold(false);
 watchStart(client, { onStuck: stuckStart });
-log('starting WhatsApp (team number) with Chrome', HEADLESS ? '(hidden)' : '(window)');
+log('starting WhatsApp (team number) with Chrome', HEADLESS ? '(hidden)' : '(window)', PAIRING ? '– code mode (asked by an admin)' : '');
 await report();
 client.initialize().catch(async (e) => { S.state = 'error'; S.detail = 'could not start WhatsApp Web: ' + safe(e.message); log(S.detail); await report(); process.exit(5); });
 loop();

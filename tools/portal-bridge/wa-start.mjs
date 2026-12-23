@@ -53,6 +53,7 @@ export function watchStart(client, o = {}) {
   const arm = (ms, why) => { if (t) clear(t); t = null; if (!over && ms) t = set(() => { t = null; if (!over) { over = true; o.onStuck(why); } }, ms); };
   arm(firstMs, 'no QR and no sign-in');
   client.on('qr', () => arm(0));
+  client.on('code', () => arm(0));   // (22q) a link code waits for a person too
   client.on('authenticated', () => arm(readyMs, 'signed in, but not ready'));
   client.on('ready', () => { over = true; arm(0); });
   return { stop: () => { over = true; arm(0); } };

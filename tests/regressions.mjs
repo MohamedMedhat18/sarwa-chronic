@@ -1177,7 +1177,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/note\.length < 3/.test(ack) && /_portalAck: \{/.test(ack) && /emit\('note'/.test(ack), '"Leave as it is" needs a note and is kept in the ticket history');
   ok(!/queuePortal|portalCall|emit\(/.test(grab(app, 'portalPostSaved')) && /portalDecisionDialog\(t, t\.decision/.test(grab(app, 'portalPostSaved')), 'posting opens the decision for the agent to check – nothing is sent by itself');
   ok(/portalundone: \{ label: 'Portal – decision not on the portal'[^\n]*f: t => portalUnposted\(t\) \}/.test(app) && /ifN\('portalundone', 'Decision not on the portal'/.test(app), 'a list and a sidebar counter show every such ticket');
-  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length && !waDown && !held\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
+  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length && !waDown && !pcPower && !held\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
 }
 {
   // ---- 7 Dec 2026: the WhatsApp link signed in ("linked") and never got ready – 5 of 8 starts that day, silent for hours ----
@@ -1227,7 +1227,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const ss = wb.slice(wb.indexOf('async function stuckStart'), wb.indexOf('retryAttach(client'));
   ok(/if \(restarting\) return; restarting = true;/.test(ss) && /writeStuck\(STUCK_FILE, n\)/.test(ss) && /S\.state = 'error'; S\.detail = `WhatsApp Web did not finish starting/.test(ss) && /await report\(\);/.test(ss) && /process\.exit\(7\);/.test(ss), 'WhatsApp start: a start that does not finish is counted, shown in Sarwa Chronic and started afresh');
   ok(/log\('ready as the team number ending '[^\n]*writeStuck\(STUCK_FILE, 0\);/.test(wb) && /next try at \$\{cairo\(Date\.now\(\) \+ pauseS \* 1000\)\}/.test(wb), 'WhatsApp start: "ready" clears the count; a pause says when the next try is');
-  ok(/'wa-bridge\.mjs', 'wa-start\.mjs', 'Start-WaBridge\.ps1'/.test(inst), 'WhatsApp start: the installer copies the new file');
+  ok(/'wa-bridge\.mjs', 'wa-start\.mjs', 'wa-keep\.mjs', 'Start-WaBridge\.ps1'/.test(inst), 'WhatsApp start: the installer copies the new file');
   const ws = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-start.mjs'), 'utf8');
   ok(!/sendMessage|getChats|wa_next|wa_result|fetch\(/.test(ws), 'WhatsApp start: the start guard sends and reads nothing');
 }
@@ -1300,7 +1300,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const cw = grab(app, 'waCancelWaiting');
   ok(/filter\(x => x\.status === 'queued' && \(!purpose \|\| x\.purpose === purpose\)\)/.test(cw) && /action: 'wa_cancel', id: x\.id/.test(cw) && /case 'wa_cancel'/.test(srv) && /eq\('status', 'queued'\)/.test(srv.slice(srv.indexOf("case 'wa_cancel'"), srv.indexOf("case 'wa_cancel'") + 500)), 'cancelling touches only messages that have not started to go out (the server checks again)');
   const ow = grab(app, 'outboxWatch');
-  ok(/let waDown = ''; try \{ waDown = waDownNote\(await waStatus\(\)\); \} catch \{ \}/.test(ow) && /waDown \? el\('a', \{ href: '#\/psp'/.test(ow) && /&& !waDown && !held\.length\) \{ if \(box\) box\.remove\(\); return; \}/.test(ow), 'the banner on every page shows the WhatsApp outage (checked every 2 minutes; a failed check shows nothing)');
+  ok(/let waDown = '', pcPower = ''; try \{ const ws = await waStatus\(\); waDown = waDownNote\(ws\); pcPower = pcPowerNote\(ws\); \} catch \{ \}/.test(ow) && /waDown \? el\('a', \{ href: '#\/psp'/.test(ow) && /&& !waDown && !pcPower && !held\.length\) \{ if \(box\) box\.remove\(\); return; \}/.test(ow), 'the banner on every page shows the WhatsApp outage (checked every 2 minutes; a failed check shows nothing)');
   ok(/direct\.replaceChildren\(\.\.\.\[el\('div', \{ class: 'row'[^\n]*, downBox, waitBox, linkBox, state\]\.filter\(Boolean\)\);/.test(pd) && !/, downBox, waitBox, linkBox, state\);/.test(pd), 'an empty box of the WhatsApp window is left out, not written as the word "null"');
 }
 
@@ -3179,7 +3179,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(W.waReserve(20) === 5 && W.waReserve(8) === 3 && W.waReserve(60) === 15 && W.waLowOk(14, 20) && !W.waLowOk(15, 20) && !W.waLowOk(31, 20), '22o: 20 an hour → the agents’ notices stop at 15, the last 5 are kept for passwords and members');
   ok(/'purpose\.not\.in\.\(' \+ \[\.\.\.DLV_MEMBER_PURPOSES, \.\.\.WA_LOW_PURPOSES,/.test(ps) && /if \(!\(data \|\| \[\]\)\.length && waLowOk\(sentH \|\| 0, cfg\.perHour\)\)/.test(ps) && /\.in\('purpose', WA_LOW_PURPOSES\)\.lt\('created_at', new Date\(Date\.now\(\) - 2 \* 60000\)/.test(ps), '22o: urgent messages first; agent notices after 2 min and only below the reserve');
   ok(!/fail\('WhatsApp hourly limit reached/.test(pv) && !/fail\('WhatsApp daily limit reached/.test(pv) && /const full = await cnt\(1\) >= wa\.perHour \? 'hour'/.test(pv) && /state: wa\.state, full \}/.test(pv), '22o: a password is queued even when the hour is full (never refused)');
-  ok(/r\.full \? 'Queued first in line/.test(app) && /APP_VERSION = '2026-12-22o'/.test(app), '22o: the screen says the password waits its turn');
+  ok(/r\.full \? 'Queued first in line/.test(app) && /APP_VERSION = '2026-12-22[o-z]'/.test(app), '22o: the screen says the password waits its turn');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231230000_wa_agent_digest.sql'), 'utf8');
   ok(/new\.purpose is distinct from 'dlv_agent' or coalesce\(new\.send_now, false\) or new\.media_path is not null/.test(mig) && /interval '15 minutes'/.test(mig) && /new\.status := 'cancelled'; new\.error := 'joined into message #'/.test(mig) && /create trigger wa_outbox_zz_agent_digest before insert/.test(mig) && /exception when others then/.test(mig) && /if new\.ref is not null and exists \(select 1 from wa_outbox w where w\.ref = new\.ref\) then return new; end if;/.test(mig), '22o: an agent notice joins the waiting one (no file, not "send now", 15 min); its ref is kept; never blocks a notice');
   ok(/const joined = G\.filter\(\(x\) => x\.status === 'cancelled' && \/\^joined into message #\//.test(ps), '22o: the daily report does not count joined notices as "not sent"');
@@ -3191,6 +3191,47 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/select max\(l\.last_dist\) d from member_meds l/.test(mig) && /l\.med_code in \(select code from codes\)/.test(mig) && /when g\.d between w\.s and w\.e then g\.d/.test(mig), '22p: the newest GlobeMed date of the case’s own medicines, inside the member’s period (else the same day of the month)');
   ok(/if md = 'assisted' and not r\.dry and not icare_pull_open_hours\(now\(\)\) then/.test(mig) && /update icare_pull set due_at = icare_pull_next_open\(now\(\)\) where id = r\.id;/.test(mig) && /between 9 and 19/.test(mig), '22p: a pull the agent must ✓ starts 09:00–20:00 only; at night it waits for 09:00 (automatic and dry runs are not held)');
   ok(/grant execute on function public\.dlv_globemed_day\(public\.dlv_case\) to authenticated, service_role/.test(mig), '22p: the case triggers can use it for every team member');
+}
+
+{ const { stripTypeScriptTypes } = await import('node:module'); // 22q (23 Dec 2026): the battery ran out at 02:59, WhatsApp logged out on waking and the link was deleted
+  const K = await import(new URL('../tools/portal-bridge/wa-keep.mjs', import.meta.url));
+  ok(K.parsePower('AC=1;PCT=70\r\n').ac === true && K.parsePower('AC=0;PCT=45').pct === 45 && K.parsePower('AC=1;PCT=25500').pct === null && K.parsePower('junk') === null, '22q: the PC’s charger and battery are read (no battery → no %)');
+  ok(K.powerLow({ ac: false, pct: 10 }) && !K.powerLow({ ac: false, pct: 11 }) && !K.powerLow({ ac: true, pct: 3 }) && !K.powerLow(null) && K.powerBack({ ac: true, pct: 5 }) && K.powerBack({ ac: false, pct: 20 }) && !K.powerBack({ ac: false, pct: 15 }), '22q: at 10 % on battery the link closes safely; it starts again on the charger or at 20 %');
+  const t0 = Date.parse('2026-12-23T08:00:00Z');
+  ok(!K.keepDue({}, t0, t0 + 4 * 60000) && K.keepDue({}, t0, t0 + 5 * 60000) && !K.keepDue({ at: new Date(t0 + 6 * 60000).toISOString() }, t0, t0 + 3 * 3600000) && K.keepDue({ at: new Date(t0 + 6 * 60000).toISOString() }, t0, t0 + 7 * 3600000) && K.keepDue({ at: new Date(t0 - 60000).toISOString() }, t0, t0 + 5 * 60000) && !K.keepDue({}, 0, t0), '22q: a copy of a working link is kept 5 min after ready, then every 6 h (and again after a new link)');
+  ok(K.keepRestoreDue({ at: 'A' }, 'LOGOUT', 6000) && !K.keepRestoreDue({ at: 'A', tried: 'A' }, 'LOGOUT', 6000) && !K.keepRestoreDue({ at: 'A' }, 'LOGOUT', 10 * 60000) && !K.keepRestoreDue({}, 'LOGOUT', 6000) && !K.keepRestoreDue({ at: 'A' }, 'CONFLICT', 6000), '22q: a LOGOUT right after a start brings the kept copy back once; a logout while running or a second one asks for the QR');
+  ok(K.pairNumber('201008033327') === '201008033327' && K.pairNumber('01008033327') === '' && K.pairActive({ phone: '201008033327', until: Date.now() + 1000 }) && !K.pairActive({ phone: '201008033327', until: Date.now() - 1 }), '22q: code mode only for an Egyptian mobile and only for 10 minutes');
+  const os = await import('node:os'); const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-keep-')); const ses = path.join(tmp, 'session-team'), kept = path.join(tmp, 'kept-team');
+  fs.mkdirSync(path.join(ses, 'Default', 'IndexedDB'), { recursive: true }); fs.mkdirSync(path.join(ses, 'Default', 'Cache'), { recursive: true });
+  fs.writeFileSync(path.join(ses, 'Default', 'IndexedDB', 'keys.ldb'), 'k1'); fs.writeFileSync(path.join(ses, 'Default', 'Cache', 'big'), 'x'); fs.writeFileSync(path.join(ses, 'SingletonLock'), 'l');
+  const o = K.keepCopy(ses, kept);
+  ok(o.files === 1 && fs.existsSync(path.join(kept, 'Default', 'IndexedDB', 'keys.ldb')) && !fs.existsSync(path.join(kept, 'Default', 'Cache')) && !fs.existsSync(path.join(kept, 'SingletonLock')) && !fs.existsSync(kept + '.new'), '22q: the kept copy holds the link without Chrome’s caches and locks');
+  fs.rmSync(ses, { recursive: true, force: true }); fs.mkdirSync(ses); fs.writeFileSync(path.join(ses, 'fresh'), 'qr');   // what the library leaves after a LOGOUT
+  K.restoreCopy(kept, ses);
+  ok(fs.readFileSync(path.join(ses, 'Default', 'IndexedDB', 'keys.ldb'), 'utf8') === 'k1' && !fs.existsSync(path.join(ses, 'fresh')) && K.restoreCopy(path.join(tmp, 'none'), ses) === null, '22q: the kept copy comes back in place of the deleted link');
+  let thrown = false; fs.mkdirSync(path.join(tmp, 'empty')); try { K.keepCopy(path.join(tmp, 'empty'), kept); } catch { thrown = true; }
+  ok(thrown && fs.existsSync(path.join(kept, 'Default', 'IndexedDB', 'keys.ldb')), '22q: an empty copy never replaces a good one');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  ok(/if \(keep\.restore\) \{/.test(wb) && /const k = readJson\(KEEP_FILE\), again = keepRestoreDue\(k, reason, Date\.now\(\) - S\.startedAt\);/.test(wb) && /if \(again\) writeJson\(KEEP_FILE, \{ \.\.\.k, restore: true \}\);/.test(wb) && /keepDue\(readJson\(KEEP_FILE\), S\.readyAt\)/.test(wb), '22q: the sender keeps the copy and tries it once after a LOGOUT at the start');
+  ok(/if \(powerLow\(S\.power\)\) return lowPowerHold\(true\);/.test(wb) && /if \(powerLow\(S\.power\)\) await lowPowerHold\(false\);/.test(wb) && /power: S\.power/.test(wb), '22q: the sender reports the power every minute and closes safely on a low battery');
+  ok(/pairWithPhoneNumber: \{ phoneNumber: PAIRING/.test(wb) && /client\.on\('code'/.test(wb) && /if \(r\.pair\) askedCode\(r\.pair\);/.test(wb) && /S\.state === 'ready' \|\| restarting\) return;/.test(wb), '22q: a link code is asked only while there is no link');
+  const ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  const take = (n) => { const i = ps.indexOf('export ' + (/^waPower$|^waPowerAlertDue$/.test(n) ? 'function ' : 'const ') + n); const j = ps.indexOf('\nexport ', i + 10) > 0 && ps.indexOf('\nexport ', i + 10) < ps.indexOf('\nfunction waDownWhy', i) ? ps.indexOf('\nexport ', i + 10) : ps.indexOf('\nfunction waDownWhy', i); return ps.slice(i, j); };
+  const P = load(stripTypeScriptTypes(['waPower', 'waPowerNow', 'waPowerAlertDue', 'waPairPhone'].map(take).join('\n')).replace(/^export /gm, ''), ['waPower', 'waPowerNow', 'waPowerAlertDue', 'waPairPhone'], 'const WA_SILENT_MS = 3 * 60000;\n');
+  ok(P.waPower({ ac: false, pct: 44.6 }, 'T').pct === 45 && P.waPower({ ac: true, pct: null }, 'T').pct === null && P.waPower(null, 'T') === null && P.waPower({ pct: 300 }, 'T').ac === true, '22q: the server keeps the power the PC reports');
+  const now = Date.now(), fresh = { power: { ac: false, pct: 40, at: new Date(now - 60000).toISOString() } };
+  ok(P.waPowerNow(fresh, now).pct === 40 && P.waPowerNow({ power: { ...fresh.power, at: new Date(now - 10 * 60000).toISOString() } }, now) === null, '22q: only a fresh report counts as "on battery now"');
+  ok(P.waPowerAlertDue({ ac: false, pct: 60 }, {}) === 'battery' && P.waPowerAlertDue({ ac: false, pct: 60 }, { level: 'battery' }) === '' && P.waPowerAlertDue({ ac: false, pct: 25 }, { level: 'battery' }) === 'low' && P.waPowerAlertDue({ ac: false, pct: 9 }, { level: 'low' }) === '' && P.waPowerAlertDue({ ac: true, pct: 9 }, {}) === '', '22q: one email when unplugged, one more at 25 %, none on the charger');
+  ok(P.waPairPhone('01008033327') === '201008033327' && P.waPairPhone('+20 100 803 3327') === '201008033327' && P.waPairPhone('0221234567') === '', '22q: the link code is asked for an Egyptian mobile only');
+  ok(/case 'wa_pair': \{/.test(ps) && /if \(!isAdmin\(who\) \|\| who\.kind !== 'user'\) return \{ error: 'Admin only', status: 403 \};\n      const phone = waPairPhone/.test(ps.replace(/\r\n/g, '\n')) && /action: 'wa_pair', ok: true, actor, detail: \{ number: '…' \+ phone\.slice\(-3\) \}/.test(ps), '22q: only an admin asks for a link code; it is logged without the full number');
+  ok(/const showCode = isAdmin\(who\) && link\.state === 'qr'/.test(ps) && /return \{ ok: true, on: cfg\.on === true, \.\.\.\(pair \? \{ pair \} : \{\}\) \};/.test(ps) && /action: 'pc_power', ok: power!\.ac/.test(ps), '22q: the code is shown to admins only, the request reaches the PC once, unplugging is logged');
+  ok(/4d\) \(22q\) the Chronic PC on battery/.test(ps) && /if \(pw && pw\.ac && sent\.level\) await setState\('pc_power_alert', \{\}\);/.test(ps) && /Chronic PC power: /.test(ps), '22q: the battery email and the daily report line');
+  const V = new Function(['WA_SILENT_MS', 'waLinkView', 'waDownSince', 'waDownWhy'].map((n) => stripTypeScriptTypes(grab(ps, n))).join('\n') + '\nreturn { waDownWhy };')();
+  ok(/it was on battery \(12 %\), it probably went to sleep/.test(V.waDownWhy({ state: 'offline' }, { power: { ac: false, pct: 12 } })) && V.waDownWhy({ state: 'offline' }, { power: { ac: true } }) === 'the Chronic PC is not reporting – off, asleep or no network', '22q: an offline PC that was on battery is said plainly');
+  const A = load(app, ['pcPowerNote']);
+  ok(/^🔋 The Chronic PC is running on battery \(45 %\) – plug the charger in/.test(A.pcPowerNote({ link: { power: { ac: false, pct: 45 } } })) && A.pcPowerNote({ link: { power: { ac: true, pct: 45 } } }) === '' && A.pcPowerNote({ link: {} }) === '' && A.pcPowerNote(null) === '', '22q: everyone sees the battery warning');
+  ok(/pcPower \? el\('b', \{ style: 'color:var\(--bad\)' \}, pcPower\) : null,/.test(app) && /action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-22q'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

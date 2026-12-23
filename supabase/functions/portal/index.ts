@@ -1748,9 +1748,22 @@ function waDownSince(prev: any, st: string, now: number) {
   const at = prev && prev.at ? Date.parse(prev.at) : NaN;
   return prev && prev.state === 'ready' && !isNaN(at) && now - at > WA_SILENT_MS ? prev.at : new Date(now).toISOString();
 }
+// (22q, 23 Dec 2026) the Chronic PC's charger / battery as the WhatsApp link reports it every minute (that night the battery ran out
+// at 02:59 and WhatsApp logged the device out when it woke up): kept with the link, shown to everyone while on battery, emailed once
+export function waPower(p: any, at: string) {
+  if (!p || typeof p !== 'object') return null; const n = p.pct === null || p.pct === '' ? NaN : +p.pct;
+  return { ac: p.ac !== false, pct: Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null, at };
+}
+export const waPowerNow = (link: any, now: number) => { const p = link && link.power; return p && p.at && now - Date.parse(p.at) < WA_SILENT_MS ? p : null; };
+// '' | 'battery' (unplugged) | 'low' (25 % or less) – one email per level while the PC stays on battery
+export function waPowerAlertDue(p: any, sent: any) {
+  if (!p || p.ac) return ''; const lvl = p.pct != null && p.pct <= 25 ? 'low' : 'battery'; const had = (sent && sent.level) || '';
+  return had === 'low' || had === lvl ? '' : lvl;
+}
+export const waPairPhone = (s: unknown) => { const d = String(s ?? '').replace(/\D/g, ''); const l = d.startsWith('20') && d.length === 12 ? '0' + d.slice(2) : d; return /^01[0125]\d{8}$/.test(l) ? '2' + l : ''; };
 function waDownWhy(v: any, link: any) {
-  const d = String((link && link.detail) || '').trim();
-  return v.state === 'ready' ? '' : v.state === 'offline' ? 'the Chronic PC is not reporting – off, asleep or no network' : v.state === 'qr' ? 'waiting for the QR to be scanned with the team phone'
+  const d = String((link && link.detail) || '').trim(); const pw = link && link.power;
+  return v.state === 'ready' ? '' : v.state === 'offline' ? (pw && pw.ac === false ? 'the Chronic PC is not reporting – it was on battery' + (pw.pct != null ? ' (' + pw.pct + ' %)' : '') + ', it probably went to sleep or ran out – plug the charger in and wake it' : 'the Chronic PC is not reporting – off, asleep or no network') : v.state === 'qr' ? 'waiting for the QR to be scanned with the team phone'
     : v.state === 'starting' ? 'starting' + (d ? ' – ' + d : '') : v.state === 'stopped' ? 'unlinked' + (d ? ' – ' + d : '') : v.state === 'never' ? 'not linked yet' : d || 'a problem on the Chronic PC';
 }
 // an answer read again after a restart: already in the register (the same vote, or a newer answer – also one a person set)?
@@ -1944,8 +1957,10 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const link = await getState('wa_link'); const lv = waLinkView(link, Date.now());
       const mine = +body.issue_id ? ((await db.from('wa_outbox').select('id,purpose,status,created_at,created_by_name,sent_at,error,auto').eq('issue_id', +body.issue_id).order('id', { ascending: false }).limit(12)).data || []) : [];
       const qr = await getState('wa_qr'); const showQr = isAdmin(who) && link.state === 'qr' && qr.at && Date.now() - Date.parse(qr.at) < 90000;
+      const wc = await getState('wa_code'); const showCode = isAdmin(who) && link.state === 'qr' && wc.code && Date.now() - Date.parse(wc.at) < 200000; const pq = await getState('wa_pair_req');
       const { data: q } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,ticket,chat_name,status,created_at,created_by_name,sent_at,error,auto').order('id', { ascending: false }).limit(isAdmin(who) || isSupervisor(who) ? 60 : 20);
-      return { ok: true, link: { state: lv.state, since: lv.since, downMin: lv.downMin, why: waDownWhy(lv, link), phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null },
+      return { ok: true, link: { state: lv.state, since: lv.since, downMin: lv.downMin, why: waDownWhy(lv, link), phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null,
+          power: waPowerNow(link, Date.now()), lastPower: link.power || null, code: showCode ? wc.code : '', codeAt: showCode ? wc.at : null, pairAsked: isAdmin(who) && pq.at && Date.now() - Date.parse(pq.at) < 12 * 60000 ? pq.at : null },
         groups: (link.groups || []).map((g: any) => ({ id: g.id, name: g.name, allowed: allowedGroups.has(String(g.id)) })),
         config: { on: cfg.on === true, perHour: cfg.perHour, perDay: cfg.perDay, groupMap: cfg.groupMap || {}, testNumbers: isSupervisor(who) ? cfg.testNumbers || [] : [], setBy: cfg.setBy || '', setAt: cfg.setAt || '',
           followOn: cfg.followOn !== false, followHours: +cfg.followHours || 24, followMax: +cfg.followMax, memberOn: cfg.memberOn === true, memberTestOnly: cfg.memberTestOnly !== false, fromHour: +cfg.fromHour || 9, toHour: +cfg.toHour || 21,
@@ -2054,6 +2069,14 @@ async function waAction(who: any, body: any, isTok: boolean) {
       await log({ direction: 'out', action: 'wa_member', ok: r === 'queued', actor, detail: { issue: iss.id, kind, result: r } });
       return r === 'queued' ? { ok: true } : { error: r, status: 400 };
     }
+    case 'wa_pair': {   // (22q) link the team number with an 8-character code typed on the phone, instead of scanning the QR (admin)
+      if (!isAdmin(who) || who.kind !== 'user') return { error: 'Admin only', status: 403 };
+      const phone = waPairPhone(body.phone); if (!phone) return { error: 'The team number must be an Egyptian mobile: 01xxxxxxxxx (Admin › WhatsApp & SMS › Team sender number)', status: 400 };
+      const link = await getState('wa_link'); if (waLinkView(link, Date.now()).ready) return { error: 'The team number is connected – no code is needed', status: 400 };
+      await setState('wa_pair_req', { phone, at: nowIso(), by: who.name });
+      await log({ direction: 'system', action: 'wa_pair', ok: true, actor, detail: { number: '…' + phone.slice(-3) } });
+      return { ok: true, note: 'Asked – the Chronic PC starts the link again in code mode (about a minute); the code then shows here' };
+    }
     case 'wa_groups_refresh': {   // ↻ Refresh in PSP › Providers & groups: ask the Chronic PC to read its WhatsApp group list now (a group just added shows)
       const gq = await getState('wa_groups_req'); if (gq.at && !gq.servedAt && Date.now() - Date.parse(gq.at) < 60000) return { ok: true, asked: gq.at };
       const at = nowIso(); await setState('wa_groups_req', { at, by: actor });
@@ -2102,10 +2125,16 @@ async function waAction(who: any, body: any, isTok: boolean) {
       // a start or a problem does not unlink the number: its number stays known (a new QR or "unlinked" clears it)
       const keepNo = st === 'starting' || st === 'error'; const downSince = waDownSince(prev, st, Date.now());
       const wasDown = st === 'ready' && prev.state !== 'ready' ? prev.downSince || prev.at || null : null;
-      await setState('wa_link', { state: st, phone: str(body.phone, 20) || (keepNo ? prev.phone || '' : ''), name: str(body.name, 80) || (keepNo ? prev.name || '' : ''), detail: str(body.detail, 300), pc: str(body.pc, 60), at: nowIso(), downSince, groups: groups.length ? groups : prev.groups || [], groupsAt: /^\d{4}-\d\d-\d\dT/.test(String(body.groupsAt || '')) ? str(body.groupsAt, 30) : prev.groupsAt || null, readyAt: st === 'ready' ? (prev.state === 'ready' ? prev.readyAt : nowIso()) : prev.readyAt || null });
+      const power = waPower(body.power, nowIso()) || prev.power || null;
+      if (body.power && prev.power && (prev.power.ac !== false) !== power!.ac) await log({ direction: 'system', action: 'pc_power', ok: power!.ac, detail: { ac: power!.ac, pct: power!.pct } });
+      await setState('wa_link', { power, state: st, phone: str(body.phone, 20) || (keepNo ? prev.phone || '' : ''), name: str(body.name, 80) || (keepNo ? prev.name || '' : ''), detail: str(body.detail, 300), pc: str(body.pc, 60), at: nowIso(), downSince, groups: groups.length ? groups : prev.groups || [], groupsAt: /^\d{4}-\d\d-\d\dT/.test(String(body.groupsAt || '')) ? str(body.groupsAt, 30) : prev.groupsAt || null, readyAt: st === 'ready' ? (prev.state === 'ready' ? prev.readyAt : nowIso()) : prev.readyAt || null });
       if (st === 'qr' && body.qr) await setState('wa_qr', { qr: str(body.qr, 2000), at: nowIso() }); else if (st !== 'qr') await setState('wa_qr', {});
+      const code = /^[A-Z0-9-]{8,9}$/i.test(String(body.code || '')) ? String(body.code).toUpperCase() : '';
+      if (st === 'qr' && code) { const was = await getState('wa_code'); if (was.code !== code) await setState('wa_code', { code, at: nowIso() }); } else if (st !== 'qr' || body.qr) await setState('wa_code', {});
+      const pq = await getState('wa_pair_req'); let pair = '';
+      if (pq.at && !pq.servedAt && Date.now() - Date.parse(pq.at) < 10 * 60000 && st !== 'ready') { pair = pq.phone; await setState('wa_pair_req', { ...pq, servedAt: nowIso() }); }
       if (st !== prev.state) await log({ direction: 'system', action: 'wa_state', ok: st === 'ready', detail: { from: prev.state || '', to: st, detail: str(body.detail, 200), ...(wasDown ? { downMin: Math.max(0, Math.round((Date.now() - Date.parse(wasDown)) / 60000)) } : {}) } });
-      return { ok: true, on: cfg.on === true };
+      return { ok: true, on: cfg.on === true, ...(pair ? { pair } : {}) };
     }
     case 'wa_next': {
       const gq = await getState('wa_groups_req'); const refreshGroups = !!(gq.at && !gq.servedAt);
@@ -2270,7 +2299,10 @@ async function waHealthLine(now: number) {
   const outs = ((ups || []) as any[]).filter((r) => r.detail && r.detail.to === 'ready' && r.detail.downMin != null); const downMin = outs.reduce((a, r) => a + (+r.detail.downMin || 0), 0) + (lv.ready ? 0 : Math.min(lv.downMin, 1440));
   const { count: caught } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_catchup').gte('at', since);
   const { count: alerts } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_alert').eq('ok', false).not('detail', 'is', null).gte('at', since);
-  return `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded (${caught || 0} read again after a restart) · not connected ${outs.length + (lv.ready ? 0 : 1)} time(s), ${downMin} min in total${lv.ready ? '' : ' – <b>not connected now, since ' + cairo(new Date(lv.since || link.at)) + '</b>'} · ${alerts || 0} outage alert(s)</p>`
+  const { count: unplug } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'pc_power').eq('ok', false).gte('at', since);
+  const pwNow = waPowerNow(link, now);
+  const powerLine = `<p>Chronic PC power: ${pwNow ? (pwNow.ac ? 'on the charger' : '<b>on battery' + (pwNow.pct != null ? ' (' + pwNow.pct + ' %)' : '') + ' – plug it in</b>') + (pwNow.pct != null && pwNow.ac ? ' · battery ' + pwNow.pct + ' %' : '') : 'not reported now'} · unplugged ${unplug || 0} time(s) in 24 h</p>`;
+  return powerLine + `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded (${caught || 0} read again after a restart) · not connected ${outs.length + (lv.ready ? 0 : 1)} time(s), ${downMin} min in total${lv.ready ? '' : ' – <b>not connected now, since ' + cairo(new Date(lv.since || link.at)) + '</b>'} · ${alerts || 0} outage alert(s)</p>`
     + `<p>PSP WhatsApp tracking: follow-up ${cfg.followOn !== false && +cfg.followMax > 0 ? 'after ' + (+cfg.followHours || 24) + ' h, up to ' + cfg.followMax + ' (' + (+cfg.fromHour || 9) + ':00–' + (+cfg.toHour || 21) + ':00 Cairo)' : '<b>off</b>'} · Sarwa Life picture card ${cfg.logoOn !== false ? 'on' : '<b>off</b>'}${(cfg.memberOff || []).length ? ' · member messages off for ' + cfg.memberOff.length + ' provider(s)' : ''} · contact note ${String(cfg.footer ?? WA_FOOTER).trim() ? 'on' : '<b>off</b>'} · member messages ${cfg.memberOn === true ? (cfg.memberTestOnly !== false ? 'on – <b>test numbers only</b>' : '<b>on – every member</b>') : 'off'} · last 24 h: ${await cntP('followup')} follow-up(s), ${await cntP('member_%')} member message(s) · ${open || 0} approval(s) sent to a provider and not delivered yet (45 days)</p>`;
 }
 async function otpHealthLine(now: number) {
@@ -3304,6 +3336,17 @@ async function sweep(c: Cfg, force = false) {
       await internalMail(c, '', '[WhatsApp] the team number is not connected', `<p><b>The team WhatsApp is not connected since ${cairo(new Date(wv.since))} (Cairo time)</b> – ${why.replace(/</g, '&lt;')}.</p><p>${waiting} message(s) are waiting; they go out by themselves when it is back. Until then no approval reaches a provider group and no provider answer is read.</p><p>Check the Chronic PC${wlink.pc ? ' (' + String(wlink.pc).replace(/</g, '&lt;') + ')' : ''}: switched on and awake, network, task ChronicWhatsApp running. One email per outage.</p>`).catch(() => {});
     }
   } catch (e) { await log({ direction: 'system', action: 'wa_alert', ok: false, error: str(errMsg(e), 300) }).catch(() => {}); }
+  // 4d) (22q) the Chronic PC on battery: one email when it is unplugged and one more at 25 % (any hour – a laptop does not wait)
+  try {
+    const wlink = await getState('wa_link'); const pw = waPowerNow(wlink, now); const sent = await getState('pc_power_alert');
+    if (pw && pw.ac && sent.level) await setState('pc_power_alert', {});
+    const lvl = waPowerAlertDue(pw, sent);
+    if (lvl) {
+      await setState('pc_power_alert', { level: lvl, at: new Date(now).toISOString() });
+      await log({ direction: 'system', action: 'pc_power_alert', ok: false, error: 'on battery ' + (pw.pct ?? '?') + ' %', detail: { level: lvl, pct: pw.pct } });
+      await internalMail(c, '', `[Chronic PC] running on battery (${pw.pct ?? '?'} %) – plug the charger in`, `<p><b>The Chronic PC${wlink.pc ? ' (' + String(wlink.pc).replace(/</g, '&lt;') + ')' : ''} is running on its battery – ${pw.pct ?? '?'} % left.</b></p><p>Plug the charger in now. When the battery runs out the PC goes to sleep: the team WhatsApp, the i-CARE reader and the portal bridge stop, and WhatsApp may ask for a new QR (23 Dec 2026). At 10 % the WhatsApp link closes itself safely and starts again when the charger is back.</p><p>${lvl === 'low' ? 'Second and last email for this time on battery.' : 'One more email comes at 25 %.'}</p>`).catch(() => {});
+    }
+  } catch (e) { await log({ direction: 'system', action: 'pc_power_alert', ok: false, error: str(errMsg(e), 300) }).catch(() => {}); }
   // 6) one request = one ticket: certain duplicates among new tickets are merged (every 5 min)
   (out as any).merged = await dedupe(now).catch((e) => { console.warn('dedupe', errMsg(e)); return 0; });
   if (out.retaken || out.timedOut || out.resynced || out.bridgeAlert || (out as any).merged || (out as any).resumed || (out as any).cleared) await setState('sweep', { at: new Date().toISOString(), ...out });
