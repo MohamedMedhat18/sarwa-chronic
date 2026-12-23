@@ -3185,4 +3185,12 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const joined = G\.filter\(\(x\) => x\.status === 'cancelled' && \/\^joined into message #\//.test(ps), '22o: the daily report does not count joined notices as "not sent"');
 }
 
+{ // 22p (23 Dec 2026), case 160: a posted member's pull waits for the GlobeMed dispense day; a pull the agent checks runs 09:00–20:00 only
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231240000_pull_dispense_day_hours.sql'), 'utf8');
+  ok(/when 'posted' then dlv_globemed_day\(c\)/.test(mig) && /when 'partial' then dlv_globemed_day\(c\)/.test(mig) && /when 'dispensed' then c\.cycle_start/.test(mig) && /coalesce\(c\.dispense_date,/.test(mig), '22p: a posted / partial member is planned on the GlobeMed dispense day; a set dispense date still wins');
+  ok(/select max\(l\.last_dist\) d from member_meds l/.test(mig) && /l\.med_code in \(select code from codes\)/.test(mig) && /when g\.d between w\.s and w\.e then g\.d/.test(mig), '22p: the newest GlobeMed date of the case’s own medicines, inside the member’s period (else the same day of the month)');
+  ok(/if md = 'assisted' and not r\.dry and not icare_pull_open_hours\(now\(\)\) then/.test(mig) && /update icare_pull set due_at = icare_pull_next_open\(now\(\)\) where id = r\.id;/.test(mig) && /between 9 and 19/.test(mig), '22p: a pull the agent must ✓ starts 09:00–20:00 only; at night it waits for 09:00 (automatic and dry runs are not held)');
+  ok(/grant execute on function public\.dlv_globemed_day\(public\.dlv_case\) to authenticated, service_role/.test(mig), '22p: the case triggers can use it for every team member');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
