@@ -731,7 +731,10 @@ function icareMeds(x: unknown) {
 //   cancelled – an approval seen before (or made by our pull) in the last 45 days is no longer in i-CARE → GlobeMed's "dispensed" becomes "ready"
 //   approved  – i-CARE has an approval newer than a GlobeMed line that says "ready" → "dispensed"
 // A line i-CARE never showed stays as GlobeMed says. No Snapshot (null) = no evidence = nothing changes. (pure; tested)
-const LIVE_DAYS = 45, LIVE_NEAR = 3;
+// (22v, 23 Dec 2026 – the user's choice "Snapshot rule only") GlobeMed says dispensed on D, but the i-CARE Snapshot read now has
+// NO approval of that medicine around D: i-CARE has nothing for it (53911657: the 01/12 approvals were deleted before any read, the
+// card said "dispensed" while i-CARE's medicines screen still offered both). The line is ready again; LIVE_NONE marks it.
+const LIVE_DAYS = 45, LIVE_NEAR = 3, LIVE_NONE = 'not in i-CARE';
 const cairoDay = () => new Date(Date.now() + cairoOffsetMs(Date.now())).toISOString().slice(0, 10);
 function liveAddDays(d: string, n: number) { return new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
 function icareLiveDiff(gm: any[], seen: any[], now: any[] | null, have: any[], today: string) {
@@ -746,6 +749,7 @@ function icareLiveDiff(gm: any[], seen: any[], now: any[] | null, have: any[], t
       ...(prev && prev.live === 'cancelled' && prev.icare_date ? [{ code: g.code, date: prev.icare_date, prov: prev.prov, item: prev.item, why: prev.why }] : [])]
       .filter((x) => !inNow(g.code, x.date)).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
     if (gone && !ready && (!g.last || g.last <= liveAddDays(gone.date, LIVE_NEAR))) row = { live: 'cancelled', icare_date: gone.date, prov: gone.prov || '', item: gone.item || '', why: gone.why || 'read' };
+    else if (!ready && g.last && g.last >= minD && g.last <= today && !now.some((m) => m.code === g.code && m.date >= liveAddDays(g.last!, -LIVE_NEAR))) row = { live: 'cancelled', icare_date: g.last, prov: LIVE_NONE, item: '', why: 'snapshot' };
     else if (ready) { const nw = now.filter((m) => m.code === g.code && m.date >= minD && (!g.last || m.date > g.last)).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
       if (nw) row = { live: 'approved', icare_date: nw.date, prov: nw.prov || '', item: nw.item || '', why: 'read' }; }
     if (row) { if (!prev || prev.live !== row.live || prev.icare_date !== row.icare_date) up.push({ med_code: g.code, ...row }); }
@@ -782,7 +786,7 @@ async function icareLive(member: string, prevMeds: any[], nowMeds: any[] | null)
       const g = gm.find((x) => x.code === r.med_code); if (!g) continue;
       if (!(Array.isArray(c.items) ? c.items : []).some((i: any) => String(i.medicine || '').trim().toUpperCase() === g.desc.trim().toUpperCase())) continue;
       const { error } = await db.from('dlv_notice').insert({ audience: 'team', agent: c.agent || null, case_id: c.id, kind: 'icare_cancelled', level: 'warn',
-        title: 'Approval cancelled in i-CARE – case #' + c.id, body: g.desc + ': the approval of ' + r.icare_date.split('-').reverse().join('/') + ' is no longer in i-CARE (read ' + cairo(new Date()) + '). The medicine shows “ready” again – make a new approval before it is dispensed.',
+        title: (r.prov === LIVE_NONE ? 'No approval in i-CARE – case #' : 'Approval cancelled in i-CARE – case #') + c.id, body: g.desc + (r.prov === LIVE_NONE ? ': GlobeMed says dispensed ' + r.icare_date.split('-').reverse().join('/') + ', but i-CARE has no approval of it (read ' + cairo(new Date()) + ').' : ': the approval of ' + r.icare_date.split('-').reverse().join('/') + ' is no longer in i-CARE (read ' + cairo(new Date()) + ').') + ' The medicine shows “ready” again – make a new approval before it is dispensed.',
         once_key: 'icx:' + c.id + ':' + r.med_code + ':' + r.icare_date });
       if (!error) told++;
     }

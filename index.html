@@ -9650,6 +9650,8 @@ function chrMeds(r) {
 }
 // (22t) what i-CARE showed about a line, in words: the approval went (the line is ready again) or a new one came (pure; tested)
 function chrLiveNote(i) {
+  // (22v) GlobeMed's "dispensed" with no approval at all in the i-CARE Snapshot (prov = the server's LIVE_NONE)
+  if (i.live === 'cancelled' && i.live_prov === 'not in i-CARE') return '↺ GlobeMed says dispensed ' + (i.live_date ? dmy(i.live_date) : '?') + ' – no approval in i-CARE, ready again';
   if (i.live === 'cancelled') return '↺ approval of ' + (i.live_date ? dmy(i.live_date) : '?') + ' cancelled in i-CARE';
   if (i.live === 'approved') return '✓ approved in i-CARE ' + (i.live_date ? dmy(i.live_date) : '') + (i.live_prov ? ' · ' + i.live_prov : '');
   return '';
@@ -13371,7 +13373,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22u';
+const APP_VERSION = '2026-12-22v';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
