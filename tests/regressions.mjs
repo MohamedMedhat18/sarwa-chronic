@@ -1162,8 +1162,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(P.LETTER_RX.source.split('|').every((x) => de.includes(x)) && de.includes('Missing requirements') && de.includes('المتطلبات الناقصة'), 'the words checked are the ones the letter is written with');
   // where it is asked / shown
   const pa = grab(app, 'portalLetterAsk');
-  ok((app.match(/portalLetterAsk\(t, /g) || []).length === 3 && /!B\.inline\.length && portalLetterAsk\(t, htmlToPlain\(body\)/.test(app) && /chPortal && !B\.inline\.length && portalLetterAsk\(t, mPlain/.test(app), 'the reply box asks before a decision letter goes to the portal as a message (portal ticket, and email + portal ticket)');
-  ok(/portalBusy\(t\)/.test(pa) && /PORTAL_FINAL\.includes/.test(pa) && /confirm\(/.test(pa) && /portalDecisionDialog\(t, d, '', \{ text,/.test(pa), 'it is only asked when a decision can go, and the Decision dialog gets the letter as its text');
+  ok((app.match(/portalLetterAsk\(t, /g) || []).length === 4 && /!B\.inline\.length && portalLetterAsk\(t, htmlToPlain\(body\)/.test(app) && /chPortal && !B\.inline\.length && portalLetterAsk\(t, mPlain/.test(app), 'the reply box asks before a decision letter goes to the portal as a message (portal ticket, and email + portal ticket)');
+  ok(/portalBusy\(t\)/.test(grab(app, 'portalMsgNeed')) && /PORTAL_FINAL\.includes/.test(grab(app, 'portalMsgNeed')) && /const need = portalMsgNeed\(t, text\); if \(!need\) return false;/.test(pa) && /confirm\(/.test(pa) && /portalDecisionDialog\(t, d, '', \{ text,/.test(pa), 'it is only asked when a decision can go, and the Decision dialog gets the letter as its text');
   const pd = grab(app, 'portalDecisionDialog');
   ok(/if \(opts\.text\) \{ msg\.value = opts\.text; edited = true; \}/.test(pd) && /const files = \(opts\.files \|\| \[\]\)\.slice\(\)/.test(pd) && /opts\.mail \|\| mailTarget\(t\)/.test(pd) && /opts\.html && own === String\(opts\.text \|\| ''\)\.trim\(\) \? opts\.html/.test(pd), 'the Decision dialog takes the letter, its files, its recipients and its formatted email from the reply box');
   const dd = grab(app, 'decisionDialog');
@@ -1177,7 +1177,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/note\.length < 3/.test(ack) && /_portalAck: \{/.test(ack) && /emit\('note'/.test(ack), '"Leave as it is" needs a note and is kept in the ticket history');
   ok(!/queuePortal|portalCall|emit\(/.test(grab(app, 'portalPostSaved')) && /portalDecisionDialog\(t, t\.decision/.test(grab(app, 'portalPostSaved')), 'posting opens the decision for the agent to check – nothing is sent by itself');
   ok(/portalundone: \{ label: 'Portal – decision not on the portal'[^\n]*f: t => portalUnposted\(t\) \}/.test(app) && /ifN\('portalundone', 'Decision not on the portal'/.test(app), 'a list and a sidebar counter show every such ticket');
-  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length && !waDown && !pcPower && !held\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
+  ok(/const undone = viewTickets\('portalundone'\)/.test(app) && /!attMiss\.length && !undone\.length && !waDown && !held\.length\)/.test(app) && /view=portalundone&expect=' \+ undone\.length/.test(app), 'the banner on every page counts them (same rule as the list)');
 }
 {
   // ---- 7 Dec 2026: the WhatsApp link signed in ("linked") and never got ready – 5 of 8 starts that day, silent for hours ----
@@ -1300,7 +1300,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const cw = grab(app, 'waCancelWaiting');
   ok(/filter\(x => x\.status === 'queued' && \(!purpose \|\| x\.purpose === purpose\)\)/.test(cw) && /action: 'wa_cancel', id: x\.id/.test(cw) && /case 'wa_cancel'/.test(srv) && /eq\('status', 'queued'\)/.test(srv.slice(srv.indexOf("case 'wa_cancel'"), srv.indexOf("case 'wa_cancel'") + 500)), 'cancelling touches only messages that have not started to go out (the server checks again)');
   const ow = grab(app, 'outboxWatch');
-  ok(/let waDown = '', pcPower = ''; try \{ const ws = await waStatus\(\); waDown = waDownNote\(ws\); pcPower = pcPowerNote\(ws\); \} catch \{ \}/.test(ow) && /waDown \? el\('a', \{ href: '#\/psp'/.test(ow) && /&& !waDown && !pcPower && !held\.length\) \{ if \(box\) box\.remove\(\); return; \}/.test(ow), 'the banner on every page shows the WhatsApp outage (checked every 2 minutes; a failed check shows nothing)');
+  ok(/let waDown = ''; try \{ const ws = await waStatus\(\); waDown = waDownNote\(ws\); pcPowerChip\(ws\); \} catch \{ \}/.test(ow) && /waDown \? el\('a', \{ href: '#\/psp'/.test(ow) && /&& !waDown && !held\.length\) \{ if \(box\) box\.remove\(\); return; \}/.test(ow), 'the banner on every page shows the WhatsApp outage (checked every 2 minutes; a failed check shows nothing)');
   ok(/direct\.replaceChildren\(\.\.\.\[el\('div', \{ class: 'row'[^\n]*, downBox, waitBox, linkBox, state\]\.filter\(Boolean\)\);/.test(pd) && !/, downBox, waitBox, linkBox, state\);/.test(pd), 'an empty box of the WhatsApp window is left out, not written as the word "null"');
 }
 
@@ -3231,7 +3231,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/it was on battery \(12 %\), it probably went to sleep/.test(V.waDownWhy({ state: 'offline' }, { power: { ac: false, pct: 12 } })) && V.waDownWhy({ state: 'offline' }, { power: { ac: true } }) === 'the Chronic PC is not reporting – off, asleep or no network', '22q: an offline PC that was on battery is said plainly');
   const A = load(app, ['pcPowerNote']);
   ok(/^🔋 The Chronic PC is running on battery \(45 %\) – plug the charger in/.test(A.pcPowerNote({ link: { power: { ac: false, pct: 45 } } })) && A.pcPowerNote({ link: { power: { ac: true, pct: 45 } } }) === '' && A.pcPowerNote({ link: {} }) === '' && A.pcPowerNote(null) === '', '22q: everyone sees the battery warning');
-  ok(/pcPower \? el\('b', \{ style: 'color:var\(--bad\)' \}, pcPower\) : null,/.test(app) && /action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-22q'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
+  ok(/action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-22[q-z]'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
 }
 
 { // 22r (23 Dec 2026): the member's link shows a Sarwa Life address, not the developer's
@@ -3239,6 +3239,22 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const DLV_PAGE = 'https:\/\/sarwalifechronic-coder\.github\.io\/m\.html';/.test(ps) && /const DLV_LOGO = 'https:\/\/sarwalifechronic-coder\.github\.io\/brand\/sarwa-life-logo\.png';/.test(ps) && !/mohamedmedhat18\.github\.io\/sarwa-chronic\/m\.html/.test(ps), '22r: new offers carry the Sarwa Life address');
   const m = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
   ok(/const SUPA = \{ url: 'https:\/\/dqjkmhorcusaynbmjcxx\.supabase\.co'/.test(m) && /src="brand\/sarwa-life-logo\.png"/.test(m) && /href="icon-192\.png"/.test(m), '22r: the page needs only its server and the two pictures the copy brings');
+}
+
+{ // 22s (23 Dec 2026): CHR-003560 – decided "Approved", then portal request 39491 joined; a MESSAGE + Answered left it Pending there
+  const A = load(app, ['PORTAL_FINAL', 'PORTAL_DEC', 'isPortal', 'portalBusy', 'LETTER_RX', 'isDecisionLetter', 'portalMsgNeed', 'pcPowerNote', 'pcPowerChipView']);
+  const T = (o) => ({ no: 'CHR-000001', status: 'Open', decision: 'Approved', portal: { requestId: '1', statusCode: 3, statusName: 'Pending' }, ...o });
+  ok(A.portalMsgNeed(T({}), 'نحيط سيادتكم علماً بأن العلاج الشهري مسجل بالفعل') === 'decided', '22s: a message on a ticket that already holds its decision is asked before it goes (the CHR-003560 case)');
+  ok(A.portalMsgNeed(T({ decision: '' }), 'please send the lab result') === '' && A.portalMsgNeed(T({ decision: 'Missing documents' }), 'x') === '', '22s: a question to the member (no final decision) still goes as a message, nothing asked');
+  ok(A.portalMsgNeed(T({ portal: { requestId: '1', statusCode: 4 } }), 'x') === '' && A.portalMsgNeed(T({ mcc: { id: 1 } }), 'x') === '' && A.portalMsgNeed(T({ portalSync: { state: 'queued' } }), 'x') === '' && A.portalMsgNeed({ decision: 'Approved' }, 'x') === '', '22s: not asked when the request is already closed, a call-center case, a decision on its way, or no portal request');
+  ok(A.portalMsgNeed(T({ decision: '' }), 'after the medical review the decision is as follows: approved') === 'letter', '22s: the decision letter is still caught as before');
+  ok(/chPortal && after && isDone\(after\.status\) && isPortal\(t\) && !t\.mcc && !PORTAL_FINAL\.includes\(\+t\.portal\.statusCode \|\| 0\) && !portalLetterAsk\(t, mPlain/.test(app) && /would stay open on the portal – close it with the Decision buttons/.test(app), '22s: email + portal reply with “Answered” never leaves the request open on the portal (as the portal-only reply)');
+  ok(/setTimeout\(\(\) => \{ const u = DB\.tickets\.get\(t\.no\); if \(u && portalUnposted\(u\) && confirm\(/.test(app), '22s: setting a decided portal ticket Answered from the status chip offers to post the decision at once');
+  const S = { link: { power: { ac: false, pct: 46 } } };
+  ok(A.pcPowerChipView(S, false) === null && A.pcPowerChipView({ link: { power: { ac: true, pct: 46 } } }, true) === null && A.pcPowerChipView(null, true) === null, '22s: only admins see the battery, and only while on battery');
+  const v = A.pcPowerChipView(S, true), lo = A.pcPowerChipView({ link: { power: { ac: false, pct: 25 } } }, true);
+  ok(v.text === '🔋 PC 46 %' && !v.low && /only admins see this/.test(v.title) && lo.low, '22s: a small chip (red at 25 % or less) with the full text on hover');
+  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && /APP_VERSION = '2026-12-22s'/.test(app), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

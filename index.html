@@ -2705,7 +2705,8 @@ function ticketList(r) {
         if (field === 'status' && v !== t.status) {
           if (v === 'Pending') { e.target.value = t.status; return pendingDialog(DB.tickets.get(t.no) || t); }
           if (v === 'Closed') { e.target.value = t.status; return closeTicketDialog(DB.tickets.get(t.no) || t); }
-          if (v === 'Resolved') { const g = await replyGate(DB.tickets.get(t.no) || t, 'Setting it Answered'); if (!g) { e.target.value = t.status; return; } await emit('update', t.no, { status: v, ...noReplyFields(g) }); toast(`${t.no}: status → Answered`); return; }
+          if (v === 'Resolved') { const g = await replyGate(DB.tickets.get(t.no) || t, 'Setting it Answered'); if (!g) { e.target.value = t.status; return; } await emit('update', t.no, { status: v, ...noReplyFields(g) }); toast(`${t.no}: status → Answered`);
+            setTimeout(() => { const u = DB.tickets.get(t.no); if (u && portalUnposted(u) && confirm(u.no + ' has the decision “' + u.decision + '”, but portal request #' + u.portal.requestId + ' is still ' + (u.portal.statusName || 'open') + ' on the portal.\n\nPost the decision to the portal now? (You check it before it is sent.)')) portalPostSaved(u); }, 500); return; }   // 22s
         }
         await emit('update', t.no, { [field]: v }); toast(`${t.no}: ${field} → ${(field === 'status' ? stName(v) : v) || 'none'}`); } catch (x) { draw(); } } },
       labelNone != null ? opt('', labelNone, t[field] || '') : null, values.map(v => opt(v, field === 'status' ? stName(v) : v, t[field])));
@@ -4558,6 +4559,8 @@ function ticketView(r) {
         const mPlain = htmlToPlain(body); const mLang = isAr(mPlain) ? 'AR' : /[A-Za-z]{3}/.test(mPlain) ? 'EN' : t.lang;
         const mailHtml = `<div dir="${mLang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${body}<br><br>${fillPlaceholders(DB.settings.signature[mLang] || '', t)}</div>`;
         if (chMail) { const dup = recentSameReply(t, to, mailHtml); if (dup) { toast('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); sendBtn.disabled = false; return; } }   // checked before ANY channel goes
+        if (chPortal && after && isDone(after.status) && isPortal(t) && !t.mcc && !PORTAL_FINAL.includes(+t.portal.statusCode || 0) && !portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { toast('Request #' + t.portal.requestId + ' would stay open on the portal – close it with the Decision buttons (Approved / Partial / Rejected), or send without “Answered”.', 9000); sendBtn.disabled = false; return; }   // 22s
+        if (chPortal && after && isDone(after.status) && isPortal(t) && !t.mcc && !PORTAL_FINAL.includes(+t.portal.statusCode || 0)) { sendBtn.disabled = false; return; }   // the Decision dialog took over
         if (chPortal && !B.inline.length && portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { sendBtn.disabled = false; return; }   // the letter is the decision: the Decision dialog took over
         const sent = []; const replyId = replyIdNew();
         if (chPortal) {
@@ -6547,9 +6550,19 @@ function portalUnpostedBox(t) {
 }
 // A decision letter going to the portal as a MESSAGE leaves the request Pending there. Asked before it goes: true = the agent
 // sends it as the decision instead (the Decision dialog opens with the letter as its text, sent once); false = a message as before
+// (22s, 23 Dec 2026 – CHR-003560 / request 39491) the ticket was decided "Approved" before the portal request came and joined it;
+// the agent answered the request with a MESSAGE ("already registered, go to the pharmacy") and set it Answered: request #39491 stayed
+// Pending on the portal. Now a portal message is stopped before it goes when it is the decision letter OR the ticket already holds its
+// decision: '' = a message is right, 'letter' / 'decided' = ask first (pure; tested)
+function portalMsgNeed(t, text) {
+  if (!isPortal(t) || t.mcc || PORTAL_FINAL.includes(+t.portal.statusCode || 0) || portalBusy(t)) return '';
+  return isDecisionLetter(text) ? 'letter' : PORTAL_DEC.includes(t.decision) ? 'decided' : '';
+}
 function portalLetterAsk(t, text, o = {}) {
-  if (!isPortal(t) || t.mcc || PORTAL_FINAL.includes(+t.portal.statusCode || 0) || portalBusy(t) || !isDecisionLetter(text)) return false;
-  if (!confirm('This reply is the decision letter, but a reply goes to the portal as a MESSAGE: request #' + t.portal.requestId + ' stays ' + (t.portal.statusName || 'Pending') + ' on the portal.\n\nOK = send it as the DECISION (closes the request on the portal – you choose Approved / Partial / Rejected next; the letter goes once)\nCancel = send it as a message only')) return false;
+  const need = portalMsgNeed(t, text); if (!need) return false;
+  const head = need === 'letter' ? 'This reply is the decision letter, but a reply goes to the portal as a MESSAGE: request #' + t.portal.requestId + ' stays ' + (t.portal.statusName || 'Pending') + ' on the portal.'
+    : t.no + ' already has the decision “' + t.decision + '”' + (t.decisionBy ? ' (' + t.decisionBy + (t.decisionAt ? ', ' + fmtDate(t.decisionAt) : '') + ')' : '') + ', but portal request #' + t.portal.requestId + ' is still ' + (t.portal.statusName || 'Pending') + ' – a reply goes there as a MESSAGE and the request stays open on the portal.';
+  if (!confirm(head + '\n\nOK = send it as the DECISION (closes the request on the portal – you choose Approved / Partial / Rejected next; your text goes once)\nCancel = send it as a message only (the request stays open there)')) return false;
   const sug = suggestedDecision(t); const pick = PORTAL_DEC.includes(t.decision) ? t.decision : sug && PORTAL_DEC.includes(sug.d) ? sug.d : '';
   openDialog('Send the letter as the decision – ' + t.no + ' · portal #' + t.portal.requestId, [el('div', { style: 'display:grid;gap:8px' },
     el('div', {}, 'Which decision does this letter carry? The portal records it, sends the letter to ' + portalRecipient(t) + ' and closes the request there.'),
@@ -7876,15 +7889,14 @@ async function outboxWatch() {
   const missed = viewTickets('recipmiss');   // Reply All post-send check
   const attMiss = viewTickets('attmiss');   // attachment check (open tickets – as the view)
   const undone = viewTickets('portalundone');   // answered here with a decision, still open on the portal (7 Dec 2026)
-  let waDown = '', pcPower = ''; try { const ws = await waStatus(); waDown = waDownNote(ws); pcPower = pcPowerNote(ws); } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026); the PC on battery (22q)
+  let waDown = ''; try { const ws = await waStatus(); waDown = waDownNote(ws); pcPowerChip(ws); } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026); the PC on battery: admins' chip (22s)
   const held = mailHeld();   // emails the antivirus of the mail PC did not let out (8 Dec 2026)
   const noMbx = mailAccessLost();   // the mail PC cannot open the Chronic mailbox: shown at once, not after 5 minutes (13 Dec 2026)
   let box = document.getElementById('outboxAlert');
-  if (!noMbx && !stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !pcPower && !held.length) { if (box) box.remove(); return; }
+  if (!noMbx && !stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !held.length) { if (box) box.remove(); return; }
   if (!box) { box = el('div', { id: 'outboxAlert', class: 'banner', role: 'alert', style: 'margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap' }); const v = document.querySelector('.view'); if (v) v.before(box); }
   box.replaceChildren(
     noMbx ? el('span', { style: 'color:var(--bad)' }, '⛔ ', el('b', {}, 'No emails in or out: the mail PC has lost access to the Chronic mailbox'), ' – ' + mailReason() + (stuck.length ? ' (' + stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting: ' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')' : '')) : null,
-    pcPower ? el('b', { style: 'color:var(--bad)' }, pcPower) : null,
     waDown ? el('a', { href: '#/psp', style: 'font-weight:600' }, '⚠ ' + waDown) : null,
     held.length ? el('a', { href: '#', style: 'font-weight:600', onclick: e => { e.preventDefault(); heldDialog(); } }, '⚠ ' + held.length + ' email(s) held back by the antivirus of the mail PC – no ticket was made; open to see which') : null,
     stuck.length && !noMbx ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the mail PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
@@ -12128,6 +12140,18 @@ function pcPowerNote(S) {
   const p = S && S.link && S.link.power; if (!p || p.ac !== false) return '';
   return '🔋 The Chronic PC is running on battery' + (p.pct != null ? ' (' + p.pct + ' %)' : '') + ' – plug the charger in, otherwise WhatsApp, the i-CARE reader and the portal bridge stop when it runs out';
 }
+// (22s) the battery is the admins' business: a small chip beside the sync status (admins only, amber; red at 25 % or less) that
+// opens Admin › WhatsApp & SMS – not a line in everyone's banner. The emails at unplugging and at 25 % stay (pure part tested)
+function pcPowerChipView(S, admin) {
+  const p = S && S.link && S.link.power; if (!admin || !p || p.ac !== false) return null;
+  return { text: '🔋 PC ' + (p.pct != null ? p.pct + ' %' : 'on battery'), title: pcPowerNote(S) + ' (only admins see this)', low: p.pct != null && p.pct <= 25 };
+}
+function pcPowerChip(S) {
+  const v = pcPowerChipView(S, !!(ME && ME.role === 'admin')); let c = document.getElementById('pcPowerChip');
+  if (!v) { if (c) c.remove(); return; }
+  if (!c) { const at = document.getElementById('sync'); if (!at) return; c = el('a', { id: 'pcPowerChip', href: '#/admin/messaging' }); at.before(c); }
+  c.textContent = v.text; c.title = v.title; c.className = 'pill ' + (v.low ? 'p-over' : 'p-due'); c.style.cssText = 'text-decoration:none;font-size:12px;white-space:nowrap;align-self:center';
+}
 // messages of one approval still waiting in the queue are cancelled (only what has not started to go out; all of them, or one
 // kind – e.g. only the approval text); returns how many
 async function waCancelWaiting(rows, purpose) {
@@ -13275,7 +13299,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22q';
+const APP_VERSION = '2026-12-22s';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
