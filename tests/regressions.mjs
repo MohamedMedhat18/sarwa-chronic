@@ -1627,9 +1627,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!F.isAdmin(tok) && !F.isSupervisor(tok), 'the bridge token is no longer an Admin or Supervisor');
   ok(F.isAdmin(testTok) && F.isSupervisor(testTok), 'a token with the admin mark (TEST project scripts) still is');
   ok(F.isAdmin(admin) && F.isSupervisor(sup) && !F.isAdmin(sup) && !F.isSupervisor(agent), 'people keep their roles');
-  for (const a of ['bridge_jobs', 'bridge_job_result', 'bridge_ingest', 'bridge_mcc_known', 'icare_next', 'icare_otp_take', 'wa_next', 'wa_result', 'wa_vote', 'wa_inbound', 'wa_state'])
+  for (const a of ['bridge_jobs', 'bridge_job_result', 'bridge_ingest', 'bridge_mcc_known', 'icare_next', 'icare_otp_take', 'wa_next', 'wa_result', 'wa_vote', 'wa_inbound', 'wa_state', 'pc_health'])
     ok(F.tokenMay(a), 'the bridge token may still call ' + a);
-  for (const a of ['set_config', 'new_token', 'mail_mode', 'smo_report', 'report_send_now', 'smo_case_close', 'otp_submit', 'otp_config', 'wa_config', 'wa_join', 'wa_send', 'wa_direct', 'psp_import', 'retry', 'status', 'tick', ''])
+  for (const a of ['pc_health_config', 'set_config', 'new_token', 'mail_mode', 'smo_report', 'report_send_now', 'smo_case_close', 'otp_submit', 'otp_config', 'wa_config', 'wa_join', 'wa_send', 'wa_direct', 'psp_import', 'retry', 'status', 'tick', ''])
     ok(!F.tokenMay(a), 'the bridge token is refused for ' + (a || 'an empty action'));
   ok(/who\.kind === 'token' && !who\.admin && !tokenMay\(/.test(srv) && /action: 'token_refused'/.test(srv), 'a refused token call is stopped first and logged');
   ok(/return \{ kind: 'token', admin: s\.admin === true \}/.test(srv) && !/admin: true/.test(srv.slice(srv.indexOf("case 'new_token'"), srv.indexOf("case 'new_token'") + 600)), 'a new token never gets the admin mark');

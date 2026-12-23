@@ -3174,7 +3174,7 @@ const isSupervisor = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin ===
 // what the bridge programs on the PCs call with the token (bridge.mjs / portal-agent.js, icare-bridge.mjs, wa-bridge.mjs);
 // everything else (settings, reports, the app's sending, a new token) needs a signed-in person
 const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_test_add', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel']);
-const tokenMay = (a: string) => a.startsWith('bridge_') || a.startsWith('icare_') || (a.startsWith('wa_') && !WA_APP_ONLY.has(a));
+const tokenMay = (a: string) => a.startsWith('bridge_') || a.startsWith('icare_') || (a.startsWith('wa_') && !WA_APP_ONLY.has(a)) || a === 'pc_health';   // (22u) the PC health check
 
 async function statusOf(c: Cfg) {
   const cur = await getState('cursor');
