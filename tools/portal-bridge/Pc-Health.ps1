@@ -39,7 +39,12 @@ $friendly = @{ 'PBIDesktop' = 'Power BI Desktop'; 'msmdsrv' = 'Power BI Desktop'
   'EXCEL' = 'Excel'; 'chrome' = 'Google Chrome'; 'msedge' = 'Microsoft Edge'; 'msedgewebview2' = 'Edge WebView (Teams / Outlook)'; 'ms-teams' = 'Teams'; 'OUTLOOK' = 'Outlook'; 'node' = 'Sarwa Chronic bridges'; 'avp' = 'Kaspersky' }
 $top = Get-Process | Group-Object { $n = $_.ProcessName; if ($friendly.ContainsKey($n)) { $friendly[$n] } else { $n } } |
   ForEach-Object { [pscustomobject]@{ name = $_.Name; mb = [int](($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB) } } | Sort-Object mb -Descending | Select-Object -First 4
-$low = ($commitFree -lt $st.cfg.minFreeGb * 1024) -or ($ramFree -lt 400 -and $pages -gt 5000)
+# (23 Dec 18:35) RAM alone is NOT "out of memory": right after waking from sleep Windows reads pages back (233 MB RAM free,
+# 120,000 pages/s) while 11.8 GB were free – the banner blamed Chrome for a sleep. Low = the commit really runs out (Power BI that
+# afternoon: 1.5 GB), or RAM thrashing in 3 checks in a row (6 minutes) – never one reading.
+$prevRuns = 0; if (Test-Path $stateFile) { try { $prevRuns = [int](Get-Content $stateFile -Raw | ConvertFrom-Json).ramRuns } catch { } }
+$ramRuns = if ($ramFree -lt 400 -and $pages -gt 5000) { $prevRuns + 1 } else { 0 }; $st.ramRuns = $ramRuns
+$low = ($commitFree -lt $st.cfg.minFreeGb * 1024) -or ($ramRuns -ge 3)
 
 # ---- the bridges: frozen = no CPU at all for N minutes ----
 $now = Get-Date; $bridges = @(); $restarted = @()
