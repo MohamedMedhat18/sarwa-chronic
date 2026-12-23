@@ -1031,8 +1031,10 @@ async function pspHealthLine(now: number) {
 // "offered", and ONE WhatsApp message is queued: the Sarwa Life card with the text below, then the branded PDF (made on the Chronic PC
 // from dlvPdfHtml when it sends). Only while Admin › Delivery offers is on; to the WhatsApp test numbers only while "test numbers
 // only" is on (the default); never twice while one waits. "Link only" makes a new link for the agent to send by hand (nothing queued).
-const DLV_PAGE = 'https://mohamedmedhat18.github.io/sarwa-chronic/m.html';
-const DLV_LOGO = 'https://mohamedmedhat18.github.io/sarwa-chronic/brand/sarwa-life-logo.png';
+// (22r, 23 Dec 2026) the member sees a Sarwa Life address: the same page, copied every 30 min from this repo to the Sarwa Life
+// GitHub account (sarwaLifechronic-coder.github.io, workflow sync.yml there). Links sent before keep working on the old address.
+const DLV_PAGE = 'https://sarwalifechronic-coder.github.io/m.html';
+const DLV_LOGO = 'https://sarwalifechronic-coder.github.io/brand/sarwa-life-logo.png';
 // (19 Dec 2026) the contact line members see (the page, the PDF, the message): the chronic team's WhatsApp and the chronic mailbox.
 // Offers are still SENT from the team number (01008033327); only the number members are asked to contact changes.
 const DLV_HELP_WA = '01011990539';

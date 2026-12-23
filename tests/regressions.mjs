@@ -3234,4 +3234,11 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/pcPower \? el\('b', \{ style: 'color:var\(--bad\)' \}, pcPower\) : null,/.test(app) && /action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-22q'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
 }
 
+{ // 22r (23 Dec 2026): the member's link shows a Sarwa Life address, not the developer's
+  const ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
+  ok(/const DLV_PAGE = 'https:\/\/sarwalifechronic-coder\.github\.io\/m\.html';/.test(ps) && /const DLV_LOGO = 'https:\/\/sarwalifechronic-coder\.github\.io\/brand\/sarwa-life-logo\.png';/.test(ps) && !/mohamedmedhat18\.github\.io\/sarwa-chronic\/m\.html/.test(ps), '22r: new offers carry the Sarwa Life address');
+  const m = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
+  ok(/const SUPA = \{ url: 'https:\/\/dqjkmhorcusaynbmjcxx\.supabase\.co'/.test(m) && /src="brand\/sarwa-life-logo\.png"/.test(m) && /href="icon-192\.png"/.test(m), '22r: the page needs only its server and the two pictures the copy brings');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
