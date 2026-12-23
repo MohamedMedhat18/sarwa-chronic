@@ -6599,11 +6599,14 @@ async function portalJobAction(btn, action, id) {
 // problem, or a Pending portal request has no ticket. Replies waiting are counted (they go out by themselves when it is back).
 // the Outlook PC as its bridge loop reports it (27 Nov 2026): the waiting-replies banner says WHY and what to do
 var MAIL_HEALTH = null;
+// (22u) the Chronic PC's memory note (from waStatus): a mail PC that went silent because memory is full says so
+var PC_MEM_NOTE = '';
 // the mail PC reports that its Windows user can no longer open the Chronic mailbox (mail-web.mjs exit 5): no email comes in or goes out
 const mailAccessLost = () => !!MAIL_HEALTH && !MAIL_HEALTH.stale && /^mailbox_access/.test(String(MAIL_HEALTH.web || ''));
 function mailReason() {
   const m = MAIL_HEALTH, pc = (m && m.pc) || 'the Chronic PC';
   if (!m) return 'check that Outlook is open and connected on the Chronic PC';
+  if (m.stale && PC_MEM_NOTE) return 'the mail PC (' + pc + ') has not reported for ' + m.ageMin + ' min – ' + PC_MEM_NOTE;
   if (m.stale) return 'the mail PC (' + pc + ') has not reported for ' + m.ageMin + ' min – it may be off, asleep or signed out';
   // 8 Dec 2026: replies sent through the mail server itself – Outlook is not involved, so there is nothing to answer at the PC
   // 13 Dec 2026: the mail PC's Windows user lost its access to the Chronic mailbox (Full Access removed on the mail server, 22:22).
@@ -7890,7 +7893,7 @@ async function outboxWatch() {
   const missed = viewTickets('recipmiss');   // Reply All post-send check
   const attMiss = viewTickets('attmiss');   // attachment check (open tickets – as the view)
   const undone = viewTickets('portalundone');   // answered here with a decision, still open on the portal (7 Dec 2026)
-  let waDown = ''; try { const ws = await waStatus(); waDown = waDownNote(ws); pcPowerChip(ws); } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026); the PC on battery: admins' chip (22s)
+  let waDown = ''; try { const ws = await waStatus(); waDown = waDownNote(ws); pcPowerChip(ws); PC_MEM_NOTE = (ws.link && ws.link.mem && ws.link.mem.note) || ''; } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026); the PC on battery: admins' chip (22s)
   const held = mailHeld();   // emails the antivirus of the mail PC did not let out (8 Dec 2026)
   const noMbx = mailAccessLost();   // the mail PC cannot open the Chronic mailbox: shown at once, not after 5 minutes (13 Dec 2026)
   let box = document.getElementById('outboxAlert');
@@ -12190,9 +12193,29 @@ function pcPowerNote(S) {
 }
 // (22s) the battery is the admins' business: a small chip beside the sync status (admins only, amber; red at 25 % or less) that
 // opens Admin › WhatsApp & SMS – not a line in everyone's banner. The emails at unplugging and at 25 % stay (pure part tested)
+// (22u) memory first: the Chronic PC out of memory freezes every bridge (23 Dec: a Power BI refresh) – red chip, admins only
 function pcPowerChipView(S, admin) {
+  const mm = S && S.link && S.link.mem; if (admin && mm && mm.note) return { text: '🧠 PC memory full', title: '⚠ ' + mm.note + ' (only admins see this)', low: true };
   const p = S && S.link && S.link.power; if (!admin || !p || p.ac !== false) return null;
   return { text: '🔋 PC ' + (p.pct != null ? p.pct + ' %' : 'on battery'), title: pcPowerNote(S) + ' (only admins see this)', low: p.pct != null && p.pct <= 25 };
+}
+// (22u) Admin › WhatsApp & SMS: the Chronic PC's memory, what holds it, the frozen-bridge watchdog and its settings
+const gbOf = mb => mb == null ? '?' : (Math.round(+mb / 102.4) / 10) + ' GB';
+function pcMemLine(M) {
+  if (!M || !M.at) return 'The Chronic PC health check has not reported yet (task ChronicPcHealth)';
+  const top = (M.top || []).filter(t => t.name && t.mb >= 300).map(t => t.name + ' ' + gbOf(t.mb)).join(' · ');
+  return (M.note ? '⚠ ' + M.note : '🧠 Chronic PC memory OK') + ' – ' + gbOf(M.commitFreeMb) + ' free' + (top ? ' · biggest: ' + top : '') + ' · checked ' + fmtDate(M.at);
+}
+function pcMemBox(M, isAdm, redraw) {
+  const box = el('div', { class: 'small', style: 'display:grid;gap:6px' }, el('div', { style: M && M.note ? 'color:var(--bad);font-weight:600' : '' }, pcMemLine(M)));
+  if (M && M.lastRestart) box.append(el('div', { class: 'muted' }, '↻ Last frozen bridge restarted by the PC: ' + (M.lastRestart.bridges || []).join(', ') + ' – ' + fmtDate(M.lastRestart.at)));
+  const C = M && M.cfg; if (!isAdm || !C) return box;
+  const on = el('input', { type: 'checkbox', checked: C.watchdog !== false }), gb = el('input', { type: 'number', min: 1, max: 16, step: 0.5, value: C.minFreeGb, style: 'width:70px' }), mn = el('input', { type: 'number', min: 5, max: 60, value: C.frozenMin, style: 'width:70px' });
+  const save = el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true;
+    try { await portalCall({ action: 'pc_health_config', watchdog: on.checked, minFreeGb: +gb.value, frozenMin: +mn.value }); toast('Saved – the PC uses it from its next check (2 min)'); redraw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
+  box.append(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:4px' }, on, 'Restart a frozen bridge after'), mn, 'min without any work · "out of memory" below', gb, 'GB free', save),
+    el('div', { class: 'muted' }, 'A bridge is never restarted while memory is full (it would freeze again) – the banner names the program instead and the admins get one email.' + (C.setBy ? ' Last change by ' + C.setBy + ' – ' + fmtDate(C.setAt) : '')));
+  return box;
 }
 function pcPowerChip(S) {
   const v = pcPowerChipView(S, !!(ME && ME.role === 'admin')); let c = document.getElementById('pcPowerChip');
@@ -12228,6 +12251,7 @@ function waLinkBox() {
     const pw = L.power, pwLast = L.lastPower;
     const powerRow = pw ? el('div', { class: 'small', style: pw.ac === false ? 'color:var(--bad);font-weight:600' : '' }, pw.ac === false ? pcPowerNote(st) : '🔌 The Chronic PC is on the charger' + (pw.pct != null ? ' · battery ' + pw.pct + ' %' : ''))
       : pwLast && pwLast.ac === false ? el('div', { class: 'small', style: 'color:var(--bad)' }, '🔋 The last report of the Chronic PC was on battery' + (pwLast.pct != null ? ' (' + pwLast.pct + ' %)' : '') + ' – ' + fmtDate(pwLast.at)) : null;
+    const memRow = pcMemBox(L.mem, isAdm, () => { WA.at = 0; draw(); });
     const codeBtn = el('button', { class: 'btn sm', type: 'button', disabled: !isAdm, title: 'For when nobody can scan the QR on the Chronic PC screen: the team phone types an 8-character code instead', onclick: async e => { e.target.disabled = true;
       try { const r = await portalCall({ action: 'wa_pair', phone: (DB.settings.messaging || {}).sender || '' }); toast(r.note || 'Asked'); WA.at = 0; draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, '🔢 Link with a code instead of the QR');
     const codeRow = L.code ? el('div', { class: 'rule', style: 'display:grid;gap:6px' }, el('b', {}, 'Link code for the team phone'),
@@ -12260,7 +12284,7 @@ function waLinkBox() {
       el('div', { class: 'row', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, el('h3', { style: 'margin:0' }, '💬 WhatsApp – team number as a linked device (PSP provider groups)'), el('span', { class: 'pill ' + cls }, txt + (L.phone ? ' · ' + L.phone : '') + (L.name ? ' (' + L.name + ')' : ''))),
       el('div', { class: 'small muted' }, 'The Chronic PC keeps the team number linked like WhatsApp Web. When an agent presses “Send to the group”, the PSP approval (with its PDF) and a status poll go into the provider\'s group; the provider\'s choice (تم التواصل / تم التوصيل / لم نتمكن من الوصول …) is recorded in the register by itself. Automatic messages are only the follow-up below and the member messages below – both switched by an admin, every send is in the audit log.'),
       L.state !== 'ready' ? el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, el('b', {}, 'To link the team number: '), 'on the team phone (' + ((DB.settings.messaging || {}).sender || 'the team number') + ') open WhatsApp › Settings › Linked devices › Link a device, and scan the QR ' + (st.qr ? 'below' : 'shown on the Chronic PC (Start-WaBridge.ps1 -Visible) – it also appears here when the PC asks for it') + '. ', L.detail ? el('div', { class: 'small' }, L.detail) : null) : el('div', { class: 'small muted' }, 'Last report ' + (L.at ? fmtDate(L.at) : '—') + ' from ' + (L.pc || 'the Chronic PC') + ' · ' + (L.groups || 0) + ' group(s) on the number · ' + (st.sentHour || 0) + ' message(s) in the last hour'),
-      powerRow,
+      powerRow, memRow,
       st.qr ? el('div', { style: 'background:#fff;padding:12px;justify-self:start;border-radius:8px' }, qrBox) : null,
       codeRow,
       el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Sending on')), el('label', {}, 'Max per hour ', ph), el('label', {}, 'Max per day ', pd)),
@@ -13347,7 +13371,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22t';
+const APP_VERSION = '2026-12-22u';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

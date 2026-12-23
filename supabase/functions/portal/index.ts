@@ -1637,6 +1637,9 @@ async function dlvOfferHealth(now: number) {
     + await (async () => { const { data: u } = await db.from('wa_outbox').select('purpose,status').in('purpose', ['dlv_dispensed', 'dlv_delivered']).gte('created_at', since);
         const U = (u || []) as any[], n = (p: string, s: string[]) => U.filter((x) => x.purpose === p && s.includes(x.status)).length, bad = U.filter((x) => ['failed', 'cancelled'].includes(x.status)).length;
         return `<p>Member delivery updates in 24 h (pharmacy portal): ${n('dlv_dispensed', ['sent'])} “dispensed + approval” · ${n('dlv_delivered', ['sent'])} “delivered” sent${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
+    + await (async () => { const h = await getState('pc_health'); if (!h.at) return '';   // (22u) the Chronic PC's memory and the frozen-bridge restarts
+        const cf = pchCfgOf(await getState('pc_health_config')), d = h.day || {}, gb = (mb: any) => mb == null ? '?' : (Math.round(+mb / 102.4) / 10) + ' GB';
+        return `<p>Chronic PC health: watchdog <b>${cf.watchdog ? 'on' : 'off'}</b> · last check ${cairo(new Date(h.at))} · memory free now ${gb(h.commitFreeMb)}${d.date ? ` · today: lowest ${gb(d.minCommitMb)}, ${d.lowEpisodes || 0} time(s) out of memory${d.hog ? ' (' + String(d.hog).replace(/</g, '&lt;') + ')' : ''}, ${d.restarts || 0} frozen bridge(s) restarted` : ''}</p>`; })()
     + await (async () => { const { data: g } = await db.from('wa_outbox').select('status,error').eq('purpose', 'dlv_agent').gte('created_at', since);   // (20 Dec 2026)
         const G = (g || []) as any[], { count: phN } = await db.from('dlv_agent_phone').select('profile_id', { count: 'exact', head: true }).eq('on_wa', true), sw = (await dlvAgentCfg()).on !== false;
         const joined = G.filter((x) => x.status === 'cancelled' && /^joined into message #/.test(String(x.error || ''))).length;   // (22o) one message per agent
@@ -1858,8 +1861,35 @@ export function waPowerAlertDue(p: any, sent: any) {
   return had === 'low' || had === lvl ? '' : lvl;
 }
 export const waPairPhone = (s: unknown) => { const d = String(s ?? '').replace(/\D/g, ''); const l = d.startsWith('20') && d.length === 12 ? '0' + d.slice(2) : d; return /^01[0125]\d{8}$/.test(l) ? '2' + l : ''; };
-function waDownWhy(v: any, link: any) {
+// ---------- 22u (23 Dec 2026): the Chronic PC's memory (Pc-Health.ps1 every 2 min) ----------
+// That afternoon Power BI Desktop's refresh took all the memory; the four bridges froze for an hour and the banner said "probably went
+// to sleep". Now the real cause is named, the admins get one email, and a frozen bridge is restarted on the PC itself. (pure; tested)
+const PCH_DEF = { watchdog: true, minFreeGb: 3, frozenMin: 10 };
+function pchCfgOf(v: any) { return { watchdog: v.watchdog !== false, minFreeGb: Math.max(1, Math.min(16, +v.minFreeGb || PCH_DEF.minFreeGb)), frozenMin: Math.max(5, Math.min(60, Math.round(+v.frozenMin || PCH_DEF.frozenMin))), setBy: v.setBy || '', setAt: v.setAt || '' }; }
+function pchClean(b: any, at: string) {
+  const n = (x: unknown) => { const v = Math.round(+(x as number)); return Number.isFinite(v) && v >= 0 ? Math.min(v, 10_000_000) : null; };
+  const nm = (x: unknown) => String(x ?? '').replace(/[^\w ./()&+-]/g, '').slice(0, 40);
+  return { at, pc: nm(b.pc), ramFreeMb: n(b.ramFreeMb), ramTotalMb: n(b.ramTotalMb), commitFreeMb: n(b.commitFreeMb), pagesSec: n(b.pagesSec), low: b.low === true,
+    top: (Array.isArray(b.top) ? b.top : []).slice(0, 4).map((t: any) => ({ name: nm(t && t.name), mb: n(t && t.mb) })).filter((t: any) => t.name),
+    bridges: (Array.isArray(b.bridges) ? b.bridges : []).slice(0, 8).map((x: any) => ({ name: nm(x && x.name), frozenMin: n(x && x.frozenMin), restarted: !!(x && x.restarted) })).filter((x: any) => x.name),
+    restarted: (Array.isArray(b.restarted) ? b.restarted : []).slice(0, 8).map(nm).filter(Boolean) };
+}
+// the biggest program other than our own bridges, in words: "Power BI Desktop is using 4.3 GB"
+function pchHog(h: any) {
+  const t = ((h && h.top) || []).find((x: any) => x.name && x.name !== 'Sarwa Chronic bridges' && +x.mb >= 1024);
+  return t ? t.name + ' is using ' + (Math.round(t.mb / 102.4) / 10) + ' GB' : '';
+}
+// memory low now (reported in the last 10 min), or low during the last 30 min of a silent PC (it may be too slow to report)
+function pchLowNote(h: any, now: number) {
+  if (!h || !h.at) return '';
+  const fresh = now - Date.parse(h.at) <= 10 * 60000, recent = h.lowAt && now - Date.parse(h.lowAt) <= 30 * 60000;
+  if (!((fresh && h.low) || (!fresh && recent))) return '';
+  const hog = pchHog(h.low ? h : (h.lowTop ? { top: h.lowTop } : h));
+  return 'the Chronic PC is out of memory' + (hog ? ' – ' + hog : '') + ' – close it (the bridges stop while memory is full)';
+}
+function waDownWhy(v: any, link: any, pch: any) {
   const d = String((link && link.detail) || '').trim(); const pw = link && link.power;
+  const mem = v.state !== 'ready' && pch ? pchLowNote(pch, Date.now()) : ''; if (mem) return mem;
   return v.state === 'ready' ? '' : v.state === 'offline' ? (pw && pw.ac === false ? 'the Chronic PC is not reporting – it was on battery' + (pw.pct != null ? ' (' + pw.pct + ' %)' : '') + ', it probably went to sleep or ran out – plug the charger in and wake it' : 'the Chronic PC is not reporting – off, asleep or no network') : v.state === 'qr' ? 'waiting for the QR to be scanned with the team phone'
     : v.state === 'starting' ? 'starting' + (d ? ' – ' + d : '') : v.state === 'stopped' ? 'unlinked' + (d ? ' – ' + d : '') : v.state === 'never' ? 'not linked yet' : d || 'a problem on the Chronic PC';
 }
@@ -2056,8 +2086,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const qr = await getState('wa_qr'); const showQr = isAdmin(who) && link.state === 'qr' && qr.at && Date.now() - Date.parse(qr.at) < 90000;
       const wc = await getState('wa_code'); const showCode = isAdmin(who) && link.state === 'qr' && wc.code && Date.now() - Date.parse(wc.at) < 200000; const pq = await getState('wa_pair_req');
       const { data: q } = await db.from('wa_outbox').select('id,kind,purpose,issue_id,ticket,chat_name,status,created_at,created_by_name,sent_at,error,auto').order('id', { ascending: false }).limit(isAdmin(who) || isSupervisor(who) ? 60 : 20);
-      return { ok: true, link: { state: lv.state, since: lv.since, downMin: lv.downMin, why: waDownWhy(lv, link), phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null,
-          power: waPowerNow(link, Date.now()), lastPower: link.power || null, code: showCode ? wc.code : '', codeAt: showCode ? wc.at : null, pairAsked: isAdmin(who) && pq.at && Date.now() - Date.parse(pq.at) < 12 * 60000 ? pq.at : null },
+      return { ok: true, link: { state: lv.state, since: lv.since, downMin: lv.downMin, why: waDownWhy(lv, link, await getState('pc_health')), phone: link.phone || '', name: link.name || '', at: link.at || null, detail: link.detail || '', pc: link.pc || '', groups: (link.groups || []).length, groupsAt: link.groupsAt || null, groupsAsked: (await getState('wa_groups_req')).at || null,
+          power: waPowerNow(link, Date.now()), lastPower: link.power || null, mem: await (async () => { const h = await getState('pc_health'); return h.at ? { at: h.at, low: !!h.low && Date.now() - Date.parse(h.at) <= 10 * 60000, note: pchLowNote(h, Date.now()), ramFreeMb: h.ramFreeMb, ramTotalMb: h.ramTotalMb, commitFreeMb: h.commitFreeMb, top: h.top || [], bridges: h.bridges || [], lastRestart: h.lastRestart || null, cfg: isAdmin(who) ? pchCfgOf(await getState('pc_health_config')) : null } : null; })(), code: showCode ? wc.code : '', codeAt: showCode ? wc.at : null, pairAsked: isAdmin(who) && pq.at && Date.now() - Date.parse(pq.at) < 12 * 60000 ? pq.at : null },
         groups: (link.groups || []).map((g: any) => ({ id: g.id, name: g.name, allowed: allowedGroups.has(String(g.id)) })),
         config: { on: cfg.on === true, perHour: cfg.perHour, perDay: cfg.perDay, groupMap: cfg.groupMap || {}, testNumbers: isSupervisor(who) ? cfg.testNumbers || [] : [], setBy: cfg.setBy || '', setAt: cfg.setAt || '',
           followOn: cfg.followOn !== false, followHours: +cfg.followHours || 24, followMax: +cfg.followMax, memberOn: cfg.memberOn === true, memberTestOnly: cfg.memberTestOnly !== false, fromHour: +cfg.fromHour || 9, toHour: +cfg.toHour || 21,
@@ -2123,7 +2153,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
       if (await waSentLastHours(24) >= cfg.perDay) return { error: `Daily limit reached (${cfg.perDay} messages)`, status: 429 };
       const lv = waLinkView(await getState('wa_link'), Date.now());
-      if (!lv.ready && body.queue !== true) return { error: 'The team WhatsApp is not connected (' + waDownWhy(lv, await getState('wa_link')) + (lv.since ? ', since ' + cairo(new Date(lv.since)) : '') + ') – nothing was queued. Send it from the team phone, or choose "Queue it" to let it go out by itself when the link is back.', status: 409, down: true };
+      if (!lv.ready && body.queue !== true) return { error: 'The team WhatsApp is not connected (' + waDownWhy(lv, await getState('wa_link'), await getState('pc_health')) + (lv.since ? ', since ' + cairo(new Date(lv.since)) : '') + ') – nothing was queued. Send it from the team phone, or choose "Queue it" to let it go out by itself when the link is back.', status: 409, down: true };
       const by = { created_by: who.id, created_by_name: who.name };
       if (body.kind === 'test') {
         if (!isSupervisor(who)) return { error: 'Supervisor or Admin only', status: 403 };
@@ -2206,6 +2236,14 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
       return { ok: true, id, ready, from: link.phone || '', note: ready ? 'Sending from the team number ' + (link.phone || '') + '…' : 'Queued – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it is sent when it is back' };
     }
+    case 'pc_health_config': {   // (22u) Admin › WhatsApp & SMS › Chronic PC
+      if (!isAdmin(who)) return { error: 'Only an admin changes the Chronic PC check', status: 403 };
+      const prev = pchCfgOf(await getState('pc_health_config')); const v = { ...pchCfgOf(body), setBy: who.name, setAt: nowIso() };
+      await setState('pc_health_config', v);
+      const changed = (['watchdog', 'minFreeGb', 'frozenMin'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k]) + ' → ' + String((v as any)[k]));
+      await log({ direction: 'system', action: 'pc_health_config', ok: true, actor, detail: { changed } });
+      return { ok: true, cfg: v };
+    }
     case 'wa_cancel': {
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
       const { data } = await db.from('wa_outbox').update({ status: 'cancelled', error: 'cancelled by ' + who.name }).eq('id', +body.id || 0).eq('status', 'queued').select('id').maybeSingle();
@@ -2216,6 +2254,18 @@ async function waAction(who: any, body: any, isTok: boolean) {
   // ---------------- the Chronic PC (portal token only) ----------------
   if (!isTok) return { error: 'Bridge token required', status: 403 };
   switch (body.action) {
+    case 'pc_health': {   // (22u) Pc-Health.ps1 every 2 minutes
+      const prev = await getState('pc_health'); const h: any = pchClean(body, nowIso());
+      h.lowAt = h.low ? h.at : prev.lowAt || null; h.lowSince = h.low ? prev.lowSince && prev.low ? prev.lowSince : h.at : null; h.lowTop = h.low ? h.top : prev.lowTop || [];
+      h.lastRestart = h.restarted.length ? { at: h.at, bridges: h.restarted } : prev.lastRestart || null;
+      // the day's numbers for the daily report (Cairo day)
+      const day = new Date(Date.now() + cairoOffsetMs(Date.now())).toISOString().slice(0, 10); const pd = prev.day && prev.day.date === day ? prev.day : { date: day, minCommitMb: null, lowEpisodes: 0, restarts: 0 };
+      h.day = { date: day, minCommitMb: h.commitFreeMb == null ? pd.minCommitMb : pd.minCommitMb == null ? h.commitFreeMb : Math.min(pd.minCommitMb, h.commitFreeMb), lowEpisodes: pd.lowEpisodes + (h.low && !prev.low ? 1 : 0), restarts: pd.restarts + h.restarted.length, hog: h.low ? pchHog(h) || pd.hog || '' : pd.hog || '' };
+      await setState('pc_health', h);
+      if (h.low !== !!prev.low) await log({ direction: 'system', action: 'pc_memory', ok: !h.low, detail: { commitFreeMb: h.commitFreeMb, ramFreeMb: h.ramFreeMb, hog: pchHog(h) } });
+      if (h.restarted.length) await log({ direction: 'system', action: 'pc_bridge_restart', ok: false, error: 'frozen (no CPU) – restarted on the PC: ' + h.restarted.join(', '), detail: { bridges: h.restarted } });
+      return { ok: true, cfg: pchCfgOf(await getState('pc_health_config')) };
+    }
     case 'wa_state': {
       const groups = (Array.isArray(body.groups) ? body.groups : []).slice(0, 500).map((g: any) => ({ id: str(g.id, 80), name: str(g.name, 120) })).filter((g: any) => /@g\.us$/.test(g.id));
       const prev = await getState('wa_link'); const st = ['starting', 'qr', 'ready', 'error', 'stopped'].includes(body.state) ? body.state : 'error';
@@ -3428,7 +3478,7 @@ async function sweep(c: Cfg, force = false) {
     const hr = +new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false }).format(new Date(now)) % 24;
     if (waAlertDue(wv, wcfg, await getState('wa_alert'), hr)) {
       await setState('wa_alert', { since: wv.since, at: new Date(now).toISOString() });
-      const waiting = ((await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending'])).count) || 0; const why = waDownWhy(wv, wlink);
+      const waiting = ((await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending'])).count) || 0; const why = waDownWhy(wv, wlink, await getState('pc_health'));
       await log({ direction: 'system', action: 'wa_alert', ok: false, error: str(why, 300), detail: { since: wv.since, downMin: wv.downMin, waiting } });
       await internalMail(c, '', '[WhatsApp] the team number is not connected', `<p><b>The team WhatsApp is not connected since ${cairo(new Date(wv.since))} (Cairo time)</b> – ${why.replace(/</g, '&lt;')}.</p><p>${waiting} message(s) are waiting; they go out by themselves when it is back. Until then no approval reaches a provider group and no provider answer is read.</p><p>Check the Chronic PC${wlink.pc ? ' (' + String(wlink.pc).replace(/</g, '&lt;') + ')' : ''}: switched on and awake, network, task ChronicWhatsApp running. One email per outage.</p>`).catch(() => {});
     }
@@ -3444,6 +3494,16 @@ async function sweep(c: Cfg, force = false) {
       await internalMail(c, '', `[Chronic PC] running on battery (${pw.pct ?? '?'} %) – plug the charger in`, `<p><b>The Chronic PC${wlink.pc ? ' (' + String(wlink.pc).replace(/</g, '&lt;') + ')' : ''} is running on its battery – ${pw.pct ?? '?'} % left.</b></p><p>Plug the charger in now. When the battery runs out the PC goes to sleep: the team WhatsApp, the i-CARE reader and the portal bridge stop, and WhatsApp may ask for a new QR (23 Dec 2026). At 10 % the WhatsApp link closes itself safely and starts again when the charger is back.</p><p>${lvl === 'low' ? 'Second and last email for this time on battery.' : 'One more email comes at 25 %.'}</p>`).catch(() => {});
     }
   } catch (e) { await log({ direction: 'system', action: 'pc_power_alert', ok: false, error: str(errMsg(e), 300) }).catch(() => {}); }
+  // 4e) (22u) the Chronic PC out of memory for 4+ minutes: one email per episode, naming the program that holds it
+  try {
+    const h = await getState('pc_health'); const sent = await getState('pc_mem_alert');
+    if (h.lowSince && h.low && now - Date.parse(h.at) <= 10 * 60000 && now - Date.parse(h.lowSince) >= 4 * 60000 && sent.since !== h.lowSince) {
+      await setState('pc_mem_alert', { since: h.lowSince, at: new Date(now).toISOString() });
+      const hog = pchHog(h);
+      await log({ direction: 'system', action: 'pc_mem_alert', ok: false, error: 'out of memory' + (hog ? ' – ' + hog : ''), detail: { commitFreeMb: h.commitFreeMb } });
+      await internalMail(c, '', '[Chronic PC] out of memory' + (hog ? ' – ' + hog : '') + ' – close it', `<p><b>The Chronic PC${h.pc ? ' (' + String(h.pc).replace(/</g, '&lt;') + ')' : ''} is out of memory</b> – ${h.commitFreeMb ?? '?'} MB free${hog ? ', <b>' + hog.replace(/</g, '&lt;') + '</b>' : ''}.</p><p>While the memory is full the team WhatsApp, the i-CARE reader, the portal bridge and the mail bridge stop working (on 23 Dec a Power BI refresh froze them for an hour). Close that program on the Chronic PC – heavy reports belong on another PC. The bridges are restarted by themselves once memory is free again.</p>`);
+    }
+  } catch (e) { await log({ direction: 'system', action: 'pc_mem_alert', ok: false, error: str(errMsg(e), 300) }).catch(() => {}); }
   // 6) one request = one ticket: certain duplicates among new tickets are merged (every 5 min)
   (out as any).merged = await dedupe(now).catch((e) => { console.warn('dedupe', errMsg(e)); return 0; });
   if (out.retaken || out.timedOut || out.resynced || out.bridgeAlert || (out as any).merged || (out as any).resumed || (out as any).cleared) await setState('sweep', { at: new Date().toISOString(), ...out });
@@ -3930,7 +3990,7 @@ Deno.serve(async (req) => {
     if (body.action === 'dlv_offer') { const r: any = await dlvOffer(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'cloud_fetch') { const r: any = await cloudFetch(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // (21l) dlv_purge lives in the same handler (it reached "Unknown action" before)
-    if (typeof body.action === 'string' && (body.action.startsWith('wa_') || ['dlv_purge', 'dlv_notice'].includes(body.action))) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
+    if (typeof body.action === 'string' && (body.action.startsWith('wa_') || ['dlv_purge', 'dlv_notice', 'pc_health', 'pc_health_config'].includes(body.action))) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // ---- i-CARE verification code from the app (Supervisor / Admin); the code arrives encrypted for the reader only ----
     if (body.action === 'otp_status') return json(await otpStatus());
     if (body.action === 'otp_submit') return json(await otpSubmit(who, body));
