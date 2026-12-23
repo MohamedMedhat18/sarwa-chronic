@@ -726,6 +726,71 @@ function icareMeds(x: unknown) {
   return x.slice(0, 80).map((m: any) => ({ code: cleanStr(m && m.code, 16).toUpperCase().replace(/[^A-Z0-9]/g, ''), item: cleanStr(m && m.item, 160), svc: cleanStr(m && m.svc, 40), prov: cleanStr(m && m.prov, 80),
     qty: cleanNum(m && m.qty), date: /^\d{4}-\d{2}-\d{2}$/.test(String(m && m.date)) ? String(m.date) : '', disp: cleanStr(m && m.disp, 30) })).filter((m) => m.code && m.date);
 }
+// ---------- 22t (23 Dec 2026): the medicines' state LIVE from i-CARE ----------
+// After every read the Snapshot (70 days) is compared with the read before it and with our own pulls. Only PROOF changes a line:
+//   cancelled – an approval seen before (or made by our pull) in the last 45 days is no longer in i-CARE → GlobeMed's "dispensed" becomes "ready"
+//   approved  – i-CARE has an approval newer than a GlobeMed line that says "ready" → "dispensed"
+// A line i-CARE never showed stays as GlobeMed says. No Snapshot (null) = no evidence = nothing changes. (pure; tested)
+const LIVE_DAYS = 45, LIVE_NEAR = 3;
+const cairoDay = () => new Date(Date.now() + cairoOffsetMs(Date.now())).toISOString().slice(0, 10);
+function liveAddDays(d: string, n: number) { return new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+function icareLiveDiff(gm: any[], seen: any[], now: any[] | null, have: any[], today: string) {
+  if (!Array.isArray(now)) return { up: [] as any[], drop: [] as string[] };
+  const minD = liveAddDays(today, -LIVE_DAYS), near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= LIVE_NEAR * 86400000;
+  const inNow = (code: string, date: string) => now.some((m) => m.code === code && near(m.date, date));
+  const up: any[] = [], drop: string[] = [];
+  for (const g of gm) {
+    const prev = have.find((h) => h.med_code === g.code), ready = /^ready/i.test(String(g.status || ''));
+    let row: any = null;
+    const gone = [...seen.filter((x) => x.code === g.code && x.date >= minD && x.date <= today),
+      ...(prev && prev.live === 'cancelled' && prev.icare_date ? [{ code: g.code, date: prev.icare_date, prov: prev.prov, item: prev.item, why: prev.why }] : [])]
+      .filter((x) => !inNow(g.code, x.date)).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    if (gone && !ready && (!g.last || g.last <= liveAddDays(gone.date, LIVE_NEAR))) row = { live: 'cancelled', icare_date: gone.date, prov: gone.prov || '', item: gone.item || '', why: gone.why || 'read' };
+    else if (ready) { const nw = now.filter((m) => m.code === g.code && m.date >= minD && (!g.last || m.date > g.last)).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+      if (nw) row = { live: 'approved', icare_date: nw.date, prov: nw.prov || '', item: nw.item || '', why: 'read' }; }
+    if (row) { if (!prev || prev.live !== row.live || prev.icare_date !== row.icare_date) up.push({ med_code: g.code, ...row }); }
+    else if (prev) drop.push(g.code);
+  }
+  for (const h of have) if (!gm.some((g) => g.code === h.med_code) && !drop.includes(h.med_code)) drop.push(h.med_code);
+  return { up, drop };
+}
+async function icarePrevMeds(member: string) {
+  const { data } = await db.from('member_icare').select('d').eq('member', member).maybeSingle();
+  const m = (data as any)?.d?.meds; return Array.isArray(m) ? m : [];
+}
+async function icareLive(member: string, prevMeds: any[], nowMeds: any[] | null) {
+  if (!Array.isArray(nowMeds) || !(await liveCfg()).on) return;
+  const { data: gmRows } = await db.from('member_meds').select('med_code,med_desc,status,last_dist').eq('member', member).gte('last_dist', liveAddDays(cairoDay(), -LIVE_DAYS - 31));
+  const gm = ((gmRows || []) as any[]).map((r) => ({ code: String(r.med_code || '').toUpperCase(), desc: r.med_desc || '', status: r.status || '', last: r.last_dist || '' })).filter((g) => g.code);
+  if (!gm.length) return;
+  // what our own pulls approved (the case's medicines, by their GlobeMed name)
+  const { data: pulls } = await db.from('icare_pull').select('case_id,items,done_at,status,dry').eq('member', member).eq('status', 'done').eq('dry', false).gte('done_at', new Date(Date.now() - LIVE_DAYS * 86400000).toISOString());
+  const byDesc = new Map(gm.map((g) => [g.desc.trim().toUpperCase(), g.code]));
+  const seen = [...prevMeds.map((m: any) => ({ code: String(m.code || ''), date: String(m.date || ''), prov: m.prov || '', item: m.item || '', why: 'read' })),
+    ...((pulls || []) as any[]).flatMap((p) => (Array.isArray(p.items) ? p.items : []).map((i: any) => ({ code: byDesc.get(String(i.medicine || '').trim().toUpperCase()) || '', date: String(p.done_at || '').slice(0, 10), why: 'pull' })))].filter((x) => x.code && /^\d{4}-\d{2}-\d{2}$/.test(x.date));
+  const { data: have } = await db.from('member_med_live').select('med_code,live,icare_date,prov,item,why').eq('member', member);
+  const { up, drop } = icareLiveDiff(gm, seen, nowMeds, (have || []) as any[], cairoDay());
+  if (!up.length && !drop.length) return;
+  if (up.length) await db.from('member_med_live').upsert(up.map((r) => ({ member, ...r, at: nowIso() })), { onConflict: 'member,med_code' });
+  if (drop.length) await db.from('member_med_live').delete().eq('member', member).in('med_code', drop);
+  await db.rpc('member_live_apply', { p_member: member });
+  // a cancelled approval on an open delivery case: the case's agent is told (once per case, medicine and approval)
+  const gone = up.filter((r) => r.live === 'cancelled'); let told = 0;
+  if (gone.length) {
+    const { data: cs } = await db.from('dlv_case').select('id,agent,items,stage').eq('member', member).is('removed_at', null).not('stage', 'in', '(closed,cancelled,delivered,rated,not_needed)');
+    for (const c of (cs || []) as any[]) for (const r of gone) {
+      const g = gm.find((x) => x.code === r.med_code); if (!g) continue;
+      if (!(Array.isArray(c.items) ? c.items : []).some((i: any) => String(i.medicine || '').trim().toUpperCase() === g.desc.trim().toUpperCase())) continue;
+      const { error } = await db.from('dlv_notice').insert({ audience: 'team', agent: c.agent || null, case_id: c.id, kind: 'icare_cancelled', level: 'warn',
+        title: 'Approval cancelled in i-CARE – case #' + c.id, body: g.desc + ': the approval of ' + r.icare_date.split('-').reverse().join('/') + ' is no longer in i-CARE (read ' + cairo(new Date()) + '). The medicine shows “ready” again – make a new approval before it is dispensed.',
+        once_key: 'icx:' + c.id + ':' + r.med_code + ':' + r.icare_date });
+      if (!error) told++;
+    }
+  }
+  await log({ direction: 'system', action: 'icare_live', ok: true, detail: { cancelled: gone.length, approved: up.length - gone.length, back: drop.length, told } });
+}
+const LIVE_DEF = { on: true, caseHours: 3 };
+async function liveCfg() { const v = await getState('icare_live_config'); return { on: v.on !== false, caseHours: Math.max(1, Math.min(24, Math.round(+v.caseHours || LIVE_DEF.caseHours))), setBy: v.setBy || '', setAt: v.setAt || '' }; }
 async function icareResult(b: any) {
   const id = +b.id, ticket = cleanStr(b.ticket, 12), member = cleanStr(b.member, 12).replace(/\D/g, '');
   const { data: job } = await db.from('icare_queue').select('id,ticket,member,status').eq('id', id).maybeSingle();
@@ -738,7 +803,9 @@ async function icareResult(b: any) {
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
     const limits = (Array.isArray(b.limits) ? b.limits : []).slice(0, 60).map((l: any) => ({ level: cleanStr(l.level, 60), desc: cleanStr(l.desc, 160), curr: cleanStr(l.curr, 6), limit: cleanNum(l.limit), used: cleanNum(l.used), balance: cleanNum(l.balance), perTransaction: !!l.perTransaction, pool: cleanStr(l.pool, 40) }));
     const cv = b.cover || {};
+    const prevMeds = await icarePrevMeds(member);   // (22t) the read before, for the live state
     await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, meds: icareMeds(b.meds), fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso(), ticket: '' });
+    await icareLive(member, prevMeds, icareMeds(b.meds)).catch((e) => log({ direction: 'system', action: 'icare_live', ok: false, error: errMsg(e) }));
   } else if (status === 'done') {
     const a = b.admin || {}; const admin: Record<string, string> = {}; for (const k of ICARE_ADMIN_KEYS) admin[k] = cleanStr(a[k], 160);
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
@@ -751,7 +818,9 @@ async function icareResult(b: any) {
     const d = { admin, limits, cover, dependants: table(b.dependants, 15), exclusions: table(b.exclusions, 30), notes: cleanStr(b.notes, 600), verdict: 'read by the i-CARE reader', issues: [], via: 'bridge', fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso(), limitsNote: cleanStr(b.limitsNote, 200) };
     await insertEv('i-CARE reader', 'icare.check', ticket, d);
     // the member's latest read (for the monthly AML report – members with tickets and the night reads together)
+    const prevMeds = await icarePrevMeds(member);   // (22t)
     await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cover.effective, expiry: cover.expiry }, meds: icareMeds(b.meds), fetchedAt: d.fetchedAt }, read_at: nowIso(), ticket });
+    await icareLive(member, prevMeds, icareMeds(b.meds)).catch((e) => log({ direction: 'system', action: 'icare_live', ok: false, error: errMsg(e) }));
     // the member's name and mobile from i-CARE, like the manual check (a name set from i-CARE before is kept up to date)
     const { data: evs } = await db.from('events').select('type,d').eq('t', ticket).in('type', ['ticket.create', 'update']).order('seq', { ascending: true });
     let name = '', nameSrc = '', mobile = '';
@@ -792,6 +861,10 @@ async function icareAutoEnqueue() {
   const { count: waiting } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
   // (20 Dec 2026) every chronic member once a month: the queue is filled again while fewer than 300 reads wait
   const { count: chronicWait } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).eq('ticket', '');
+  // (22t) live reads: open delivery cases every N hours, members on / before their dispense day
+  let live: any = null; const lc = await liveCfg();
+  if (lc.on) { const { data: lv, error: le } = await db.rpc('icare_live_refill', { p_case_hours: lc.caseHours, p_limit: 300 }); if (le) await log({ direction: 'system', action: 'icare_live_refill', ok: false, error: le.message }); else live = lv; }
+  if (live && (live.cases || live.day)) await log({ direction: 'system', action: 'icare_live_refill', ok: true, detail: live });
   let refill = 0; if ((chronicWait || 0) < 300) { const { data: k, error: ke } = await db.rpc('dlv_icare_refill', { p_limit: 500 }); if (ke) await log({ direction: 'system', action: 'icare_refill', ok: false, error: ke.message }); else refill = +k || 0; }
   if (refill) await log({ direction: 'system', action: 'icare_refill', ok: true, detail: { queued: refill } });
   const prev = await getState('icare_auto'); const at = nowIso();
@@ -977,7 +1050,27 @@ async function otpStatus() {
   const s = await otpRead(); const h = await getState('icare_health'); const cfg = await otpCfg();
   const { count: queued } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).in('status', ['queued', 'taken']).neq('ticket', '');
   const { data: last } = await db.from('icare_queue').select('done_at').eq('status', 'done').order('done_at', { ascending: false }).limit(1);
-  return { ok: true, otp: otpPublic(s), reader: { state: h.state || '', detail: h.detail || '', at: h.at || '', lastOk: h.lastOk || '', session: h.session || null, ended: h.ended || null, problem: icareProblem(h, Date.now()) }, queued: queued || 0, lastRead: (last || [])[0]?.done_at || '', config: { notify: cfg.notify, waitMin: cfg.waitMin, maxTries: cfg.maxTries, keepAliveMin: cfg.keepAliveMin, setBy: cfg.setBy || '', setAt: cfg.setAt || '' }, history: ((await getState('icare_otp_log')).rows || []).slice(0, 15) };
+  return { ok: true, otp: otpPublic(s), reader: { state: h.state || '', detail: h.detail || '', at: h.at || '', lastOk: h.lastOk || '', session: h.session || null, ended: h.ended || null, problem: icareProblem(h, Date.now()) }, queued: queued || 0, lastRead: (last || [])[0]?.done_at || '', config: { notify: cfg.notify, waitMin: cfg.waitMin, maxTries: cfg.maxTries, keepAliveMin: cfg.keepAliveMin, setBy: cfg.setBy || '', setAt: cfg.setAt || '' }, live: { ...(await liveCfg()), ...(await liveStats()) }, history: ((await getState('icare_otp_log')).rows || []).slice(0, 15) };
+}
+// (22t) the live state's numbers (Admin › i-CARE reader and the daily report)
+async function liveStats() {
+  const since = new Date(Date.now() - 86400000).toISOString();
+  const n = async (q: any) => { const { count } = await q; return count || 0; };
+  return { cancelled: await n(db.from('member_med_live').select('member', { count: 'exact', head: true }).eq('live', 'cancelled')),
+    approved: await n(db.from('member_med_live').select('member', { count: 'exact', head: true }).eq('live', 'approved')),
+    cases24: await n(db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('requested_by', 'i-CARE live – open delivery case').gte('requested_at', since)),
+    day24: await n(db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('requested_by', 'i-CARE live – dispense day').gte('requested_at', since)),
+    card24: await n(db.from('icare_queue').select('id', { count: 'exact', head: true }).like('requested_by', 'Member card – %').gte('requested_at', since)),
+    told24: await n(db.from('dlv_notice').select('id', { count: 'exact', head: true }).eq('kind', 'icare_cancelled').gte('at', since)) };
+}
+async function liveConfigSet(who: Who, b: any) {
+  if (!isAdmin(who)) throw new Error('Only an admin can change the live i-CARE reads');
+  const prev = await liveCfg(); const by = who.kind === 'user' ? who.name : 'bridge token';
+  const v = { on: b.on !== false, caseHours: Math.max(1, Math.min(24, Math.round(+b.caseHours || 3))), setBy: by, setAt: nowIso() };
+  await setState('icare_live_config', v);
+  const changed = (['on', 'caseHours'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k]) + ' → ' + String((v as any)[k]));
+  await log({ direction: 'system', action: 'icare_live_config', ok: true, actor: by, detail: { changed } });
+  return { ok: true, live: v };
 }
 async function otpConfigSet(who: Who, b: any) {
   if (!isAdmin(who)) throw new Error('Only an admin can change the i-CARE code settings');
@@ -1554,7 +1647,9 @@ async function dlvOfferHealth(now: number) {
         const { count: wt } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').in('status', ['queued', 'taken']);
         const { count: d24 } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').in('status', ['done', 'notfound']).gte('done_at', since);
         const { count: e24 } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').eq('status', 'error').gte('done_at', since);
-        return `<p>i-CARE reads (all chronic members, read-only): <b>${rd || 0}</b> read in the last 30 days · ${wt || 0} waiting · in 24 h: ${d24 || 0} read${e24 ? ` · <b>${e24} failed</b>` : ''} · read in the day: <b>${(await otpCfg()).dayReads !== false ? 'on' : 'off'}</b></p>`; })()
+        return `<p>i-CARE reads (all chronic members, read-only): <b>${rd || 0}</b> read in the last 30 days · ${wt || 0} waiting · in 24 h: ${d24 || 0} read${e24 ? ` · <b>${e24} failed</b>` : ''} · read in the day: <b>${(await otpCfg()).dayReads !== false ? 'on' : 'off'}</b></p>`
+          + await (async () => { const L = await liveCfg(), st = await liveStats();   // (22t)
+            return `<p>i-CARE live state: <b>${L.on ? 'on' : 'off'}</b> · open cases read every ${L.caseHours} h · in 24 h: ${st.cases24} case read(s), ${st.day24} dispense-day read(s), ${st.card24} from the member card · now: ${st.cancelled ? `<b>${st.cancelled} approval(s) cancelled in i-CARE</b>` : '0 cancelled'}, ${st.approved} new in i-CARE${st.told24 ? ` · ${st.told24} agent notice(s)` : ''}</p>`; })(); })()
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
         const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).eq('status', 'queued');
         const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').eq('status', 'sent').gte('sent_at', since);
@@ -3841,6 +3936,7 @@ Deno.serve(async (req) => {
     if (body.action === 'otp_submit') return json(await otpSubmit(who, body));
     if (body.action === 'otp_renew') return json(await otpRenew(who));
     if (body.action === 'otp_config') return json(await otpConfigSet(who, body));
+    if (body.action === 'live_config') return json(await liveConfigSet(who, body));   // (22t)
     // ---- i-CARE reader (icare-bridge.mjs on the Chronic PC, read-only on i-CARE); portal token only ----
     if (typeof body.action === 'string' && body.action.startsWith('icare_')) {
       if (who.kind !== 'token') return json({ error: 'Bridge token required' }, 403);

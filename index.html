@@ -6385,6 +6385,7 @@ function icareAdmin() {
       el('p', { class: 'small muted', style: 'margin:0' }, 'Every chronic member is read once a month (read-only: limits, cover, and the Snapshot – what was approved lately and at which pharmacy). First the members whose case was agreed, then those with items ready this month, then the others.'),
       isAdm ? el('div', {}, el('button', { class: 'btn primary sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await portalCall({ action: 'otp_config', notify: notify.value, waitMin: +wait.value, maxTries: +tries.value, keepAliveMin: +keep.value, dayReads: dayRd.checked }); toast('Saved – in the audit log'); draw(await otpRefresh()); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save')) : el('p', { class: 'small muted' }, 'An admin changes these.'),
       el('p', { class: 'small muted', style: 'margin:0' }, c.setBy ? 'Last change by ' + c.setBy + ' ' + fmtDate(c.setAt) + '.' : 'Default settings (never changed).'),
+      liveBox(r.live || {}),
       el('h3', { style: 'margin:4px 0 0' }, 'Code requests (last ' + Math.min(H.length, 15) + ')'),
       H.length ? el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ...['Asked', 'Result', 'Took', 'Wrong', 'Why the session ended', 'Entered by'].map(h => el('th', {}, h)))),
         el('tbody', {}, ...H.map(x => el('tr', {}, el('td', {}, fmtDate(x.openedAt)), el('td', {}, x.status), el('td', {}, x.closedAt ? Math.max(0, Math.round((Date.parse(x.closedAt) - Date.parse(x.openedAt)) / 60000)) + ' min' : '—'), el('td', {}, String(x.tries || 0)), el('td', {}, OTP_WHY[x.reason] || x.reason || '—'), el('td', {}, x.by || (x.renewBy ? 'new code by ' + x.renewBy : '—')))))) : el('p', { class: 'small muted' }, 'None yet.'),
@@ -9642,8 +9643,23 @@ function chrDays(r) { return [...new Set((r.meds || []).map(x => +String(x.d || 
 // a member's medicines this month as short lines (pure; tested)
 function chrMeds(r) {
   return (r.meds || []).map(x => { const s = String(x.s || ''); const k = /totally/i.test(s) ? 'dispensed' : /partial/i.test(s) ? 'partial' : 'available';
-    return { medicine: x.m || '', state: k, qty: x.q ?? null, qty_type: x.t || '', cov_end: x.e || null, last_dist: x.d || null }; });
+    return { medicine: x.m || '', state: k, qty: x.q ?? null, qty_type: x.t || '', cov_end: x.e || null, last_dist: x.d || null, code: x.c || '', live: x.lv || '', live_date: x.ld || null, live_prov: x.lp || '' }; });
 }
+// (22t) what i-CARE showed about a line, in words: the approval went (the line is ready again) or a new one came (pure; tested)
+function chrLiveNote(i) {
+  if (i.live === 'cancelled') return '↺ approval of ' + (i.live_date ? dmy(i.live_date) : '?') + ' cancelled in i-CARE';
+  if (i.live === 'approved') return '✓ approved in i-CARE ' + (i.live_date ? dmy(i.live_date) : '') + (i.live_prov ? ' · ' + i.live_prov : '');
+  return '';
+}
+// (22t) a GlobeMed "dispensed" line the i-CARE Snapshot does not show (no change – GlobeMed stays; a hint for the team) (pure; tested)
+function chrLiveUnseen(i, icareMeds, readAt) {
+  if (i.live || i.state === 'available' || !i.code || !Array.isArray(icareMeds) || !readAt || !i.last_dist || String(readAt).slice(0, 10) <= i.last_dist) return false;
+  const from = Date.parse(i.last_dist) - 3 * 864e5;
+  return !icareMeds.some(m => String(m.code || '').toUpperCase() === i.code.toUpperCase() && Date.parse(m.date) >= from);
+}
+// (22t) read again when the card is opened and the last read is older than this (the reader takes ~10 s a member)
+const CHR_LIVE_STALE_MS = 6 * 3600000;
+function chrLiveStale(readAt, now) { return !readAt || (now || Date.now()) - Date.parse(readAt) > CHR_LIVE_STALE_MS; }
 // 18 Dec 2026: what the member can still get vs what GlobeMed shows dispensed already – the page never lists a dispensed item as
 // if it could be had again (pure; tested)
 function chrMedGroups(r) {
@@ -9740,13 +9756,31 @@ function chrMemberCard(r, month, refresh) {
       el('div', { class: 'mc-box' }, pen('Correct the area (logged)', e => chrFixArea(e.target.closest('.mc-box'), m, m.area, load)), el('h4', {}, 'Where'), m.area ? el('div', { class: 'mc-big', dir: 'auto' }, '📍 ' + m.area) : el('div', { class: 'small muted' }, 'Area not known yet (comes from the i-CARE Snapshot) – ✏️ Edit to set it'),
         d.area_fix ? el('div', { class: 'small muted' }, 'set by ' + (d.area_fix.by || 'the team') + ' · ' + fmtDate(d.area_fix.at)) : null,
         kv(['Pharmacy', pharm ? pharm.prov + (pharm.date ? ' · ' + dmy(String(pharm.date).slice(0, 10)) : '') : ''], ['GlobeMed provider', m.provider], ['Dispenses on day', days.join(', ')])));
-    const medT = pspT(['Medicine', 'State', ['Qty', 'num'], 'Last dispensed', 'Covered until', ['EGP / month', 'num']], L.map((i, k) => { const x = meds[k], st = DLV_ITEM[i.state] || ['', i.state, ''];
-      return el('tr', {}, el('td', { dir: 'auto' }, i.medicine), el('td', {}, el('span', { class: 'pspx-flag ' + st[2], style: 'margin:0' }, st[0] + ' ' + st[1])), el('td', { class: 'num' }, i.qty != null ? i.qty + ' ' + i.qty_type : ''),
+    const IM = d.icare && d.icare.d && Array.isArray(d.icare.d.meds) ? d.icare.d.meds : null, readAt = d.icare && d.icare.read_at;
+    const medT = pspT(['Medicine', 'State', 'i-CARE live', ['Qty', 'num'], 'Last dispensed', 'Covered until', ['EGP / month', 'num']], L.map((i, k) => { const x = meds[k], st = DLV_ITEM[i.state] || ['', i.state, ''];
+      const note = chrLiveNote(i), unseen = chrLiveUnseen(i, IM, readAt);
+      return el('tr', {}, el('td', { dir: 'auto' }, i.medicine), el('td', {}, el('span', { class: 'pspx-flag ' + st[2], style: 'margin:0' }, st[0] + ' ' + st[1])),
+        el('td', { class: 'small', dir: 'auto' }, note ? el('span', { class: 'pspx-flag ' + (i.live === 'cancelled' ? 'warn' : 'ok'), style: 'margin:0', title: 'GlobeMed file: ' + (x.g || '') + ' – i-CARE seen ' + (x.la ? fmtDate(x.la) : '') }, note)
+          : unseen ? el('span', { class: 'muted', title: 'GlobeMed says dispensed; the i-CARE Snapshot (70 days) has no approval of it – the state stays as GlobeMed says' }, '· not on the Snapshot') : IM ? el('span', { class: 'muted' }, '✓ matches') : el('span', { class: 'muted' }, '—')),
+        el('td', { class: 'num' }, i.qty != null ? i.qty + ' ' + i.qty_type : ''),
         el('td', {}, i.last_dist ? dmy(i.last_dist) : ''), el('td', {}, i.cov_end ? dmy(i.cov_end) : ''), el('td', { class: 'num' }, +x.mo > 0 && +x.p > 0 ? fmtEgp(Math.round(x.mo * x.p)) : '')); }), 'No medicine lines in the last three months.');
     const caseL = cases.length ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, cases.slice(0, 12).map(c => el('button', { class: 'btn sm', type: 'button', title: 'Open the case', onclick: () => {
         const x = (DLV.cases || []).find(y => y.id === c.id); if (x) return dlvCaseDialog(x); closeDialog(); location.hash = '#/delivery?tab=board&month=' + String(c.cycle).slice(0, 7) + '&case=' + c.id; } },
       dmyMonth(String(c.cycle).slice(0, 7)) + ' · ', el('span', { class: 'pill ' + ((DLV_ST[c.stage] || [])[1] || 'p-muted') }, (DLV_ST[c.stage] || [c.stage])[0])))) : el('div', { class: 'small muted' }, 'No delivery case yet.');
-    body.replaceChildren(head, nameBox, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines (GlobeMed, last three months)'), medT,
+    // (22t) live: the GlobeMed file + the newest i-CARE read; opened with a read older than 6 h → read again by itself (first in the line)
+    const liveLine = el('div', { class: 'row small', style: 'gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 6px' });
+    const drawLive = (state) => { const ask = el('button', { class: 'btn sm', type: 'button', disabled: state === 'wait', onclick: () => askLive(true) }, '🔄 Read i-CARE now');
+      liveLine.replaceChildren(el('span', { class: 'pill ' + (chrLiveStale(readAt) ? 'p-due' : 'p-ok') }, readAt ? '🩺 i-CARE read ' + fmtDate(readAt) : '🩺 i-CARE not read yet'),
+        state === 'wait' ? el('span', {}, '⏳ reading i-CARE now – the card updates by itself') : state === 'late' ? el('span', { class: 'muted' }, 'still waiting for the reader – the card updates when it is read') : null, ask); };
+    const askLive = async (manual) => {
+      if (d.wait && !manual) return watchLive();
+      const { data: a, error } = await SB.rpc('member_icare_ask', { p_member: m.member }); if (error) { if (manual) toast('Not asked: ' + error.message); return; }
+      if (manual) toast(a && a.waiting ? 'Already waiting for the reader' : 'i-CARE read asked – first in the line'); watchLive(); };
+    const watchLive = () => { drawLive('wait'); let n = 0; const tick = async () => { if (!body.isConnected) return; n++;
+      const { data: q } = await SB.from('member_icare').select('read_at').eq('member', m.member).maybeSingle();
+      if (q && q.read_at && q.read_at !== readAt) return load(); if (n >= 24) return drawLive('late'); setTimeout(tick, 10000); }; setTimeout(tick, 10000); };
+    drawLive(d.wait ? 'wait' : ''); if (d.wait) watchLive(); else if (chrLiveStale(readAt) && !body.dataset.asked) { body.dataset.asked = '1'; askLive(false); }
+    body.replaceChildren(head, nameBox, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines – GlobeMed file, live from i-CARE'), liveLine, medT,
       el('h4', { style: 'margin:12px 0 0' }, '🩺 i-CARE'), dlvIcareBox({ member: m.member }),
       el('h4', { style: 'margin:12px 0 6px' }, '🚚 Delivery cases'), caseL,
       fixes.length ? el('details', { style: 'margin-top:12px' }, el('summary', { class: 'small' }, '✏️ Changes by the team (' + fixes.length + ')'),
@@ -10966,6 +11000,20 @@ function dlvPullAdmin(save) {
       if (v.on && !v.dry && !confirm('The pull will make REAL approvals in i-CARE after an agent’s ✓. Save?')) return;
       if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot). Save?')) return;
       await save('icarePull', v); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
+}
+// (22t) Admin › i-CARE reader › Live state: on/off and how often an open delivery case is read again (audit log + daily report)
+function liveBox(L) {
+  const isAdm = ME && ME.role === 'admin';
+  const on = el('input', { type: 'checkbox', checked: L.on !== false, disabled: !isAdm }), hrs = el('input', { type: 'number', min: 1, max: 24, value: L.caseHours || 3, disabled: !isAdm, style: 'width:70px' });
+  return el('div', { class: 'slabox', style: 'display:grid;gap:4px;margin-top:6px' },
+    el('h3', { style: 'margin:0' }, '🩺 Live state from i-CARE'),
+    el('label', { class: 'row', style: 'gap:6px;align-items:center' }, on, 'On – after every read the medicines’ state follows i-CARE (only with proof: an approval that went, or a new one)'),
+    el('label', {}, 'Read the members with an open delivery case again every (1–24 h) ', hrs),
+    el('p', { class: 'small muted', style: 'margin:0' }, 'Also read: every member in the 24 h before their dispense day, and the member card when its read is older than 6 h (or 🔄 Read i-CARE now). The GlobeMed file is never changed.'),
+    el('div', { class: 'small' }, 'Now: ' + (L.cancelled || 0) + ' approval(s) cancelled in i-CARE · ' + (L.approved || 0) + ' new in i-CARE · in 24 h: ' + (L.cases24 || 0) + ' case read(s), ' + (L.day24 || 0) + ' dispense-day read(s), ' + (L.card24 || 0) + ' from the card' + (L.told24 ? ' · ' + L.told24 + ' agent notice(s)' : '')),
+    isAdm ? el('div', {}, el('button', { class: 'btn primary sm', type: 'button', onclick: async e => { e.target.disabled = true;
+      try { await portalCall({ action: 'live_config', on: on.checked, caseHours: +hrs.value }); toast('Saved – in the audit log'); } catch (x) { toast(x.message); } e.target.disabled = false; } }, 'Save')) : el('p', { class: 'small muted', style: 'margin:0' }, 'An admin changes these.'),
+    L.setBy ? el('p', { class: 'small muted', style: 'margin:0' }, 'Last change by ' + L.setBy + ' ' + fmtDate(L.setAt) + '.') : null);
 }
 function dlvIcareBox(c) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – loading…'));
@@ -13299,7 +13347,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22s';
+const APP_VERSION = '2026-12-22t';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

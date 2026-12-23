@@ -3254,7 +3254,46 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(A.pcPowerChipView(S, false) === null && A.pcPowerChipView({ link: { power: { ac: true, pct: 46 } } }, true) === null && A.pcPowerChipView(null, true) === null, '22s: only admins see the battery, and only while on battery');
   const v = A.pcPowerChipView(S, true), lo = A.pcPowerChipView({ link: { power: { ac: false, pct: 25 } } }, true);
   ok(v.text === '🔋 PC 46 %' && !v.low && /only admins see this/.test(v.title) && lo.low, '22s: a small chip (red at 25 % or less) with the full text on hover');
-  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && /APP_VERSION = '2026-12-22s'/.test(app), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
+  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && /APP_VERSION = '2026-12-22[s-z]'/.test(app), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
+}
+
+{ // 22t (23 Dec 2026): the medicines' state LIVE from i-CARE (53911657: approvals deleted in i-CARE, the card still said "dispensed")
+  const { stripTypeScriptTypes } = await import('node:module');
+  const js = stripTypeScriptTypes(srv.replace('constructor(public status: number, msg: string) { super(msg); }', 'constructor(status, msg) { super(msg); }')).replace(/^export /gm, '');
+  const L = load(js, ['LIVE_DAYS', 'liveAddDays', 'icareLiveDiff']);
+  const today = '2026-12-23', gm = [{ code: 'LIMIT92', status: 'Totally dispensed', last: '2026-12-01' }, { code: 'OMEGA89', status: 'Totally dispensed', last: '2026-12-01' }, { code: 'DAVAL3', status: 'Ready to be dispensed', last: '2026-09-01' }];
+  const before = [{ code: 'LIMIT92', date: '2026-12-22', prov: 'sss pharmacy', why: 'read' }, { code: 'LIMIT13', date: '2026-11-05', why: 'read' }];
+  const nowM = [{ code: 'LIMIT13', date: '2026-11-05' }];
+  const r = L.icareLiveDiff(gm, before, nowM, [], today);
+  ok(r.up.length === 1 && r.up[0].med_code === 'LIMIT92' && r.up[0].live === 'cancelled' && r.up[0].icare_date === '2026-12-22' && !r.drop.length, '22t: an approval seen before and gone from i-CARE → "cancelled" (the line is ready again) – the 53911657 case');
+  ok(!r.up.some((x) => x.med_code === 'OMEGA89'), '22t: a GlobeMed "dispensed" line i-CARE never showed stays as GlobeMed says (no guessing – ~5% are never on the Snapshot)');
+  ok(L.icareLiveDiff(gm, before, null, [], today).up.length === 0, '22t: no Snapshot read (an error) = no evidence = nothing changes');
+  ok(L.icareLiveDiff(gm, [{ code: 'LIMIT92', date: '2026-12-22', why: 'pull' }], [], [], today).up[0].why === 'pull', '22t: an approval our own pull made counts as seen (it went → cancelled)');
+  ok(L.icareLiveDiff(gm, [{ code: 'LIMIT92', date: '2026-10-20' }], [], [], today).up.length === 0, '22t: an approval older than 45 days is not taken as cancelled (the Snapshot reads 70 days)');
+  ok(L.icareLiveDiff([{ code: 'X1', status: 'Totally dispensed', last: '2026-12-18' }], [{ code: 'X1', date: '2026-11-22' }], [], [], today).up.length === 0, '22t: GlobeMed has a newer dispense than the approval that went → GlobeMed wins');
+  ok(L.icareLiveDiff(gm, [{ code: 'LIMIT92', date: '2026-12-22' }], [{ code: 'LIMIT92', date: '2026-12-21' }], [], today).up.length === 0, '22t: the same approval still there (date ±3 days) → nothing');
+  const keep = L.icareLiveDiff(gm, [], [], [{ med_code: 'LIMIT92', live: 'cancelled', icare_date: '2026-12-22' }], today);
+  ok(!keep.up.length && !keep.drop.length, '22t: a cancelled line stays cancelled on the next reads (not written again)');
+  const back = L.icareLiveDiff(gm, [], [{ code: 'LIMIT92', date: '2026-12-22' }], [{ med_code: 'LIMIT92', live: 'cancelled', icare_date: '2026-12-22' }], today);
+  ok(back.drop.includes('LIMIT92'), '22t: the approval is back in i-CARE → the live line is dropped (GlobeMed again)');
+  const nw = L.icareLiveDiff(gm, [], [{ code: 'DAVAL3', date: '2026-12-20', prov: 'sss pharmacy' }], [], today);
+  ok(nw.up.length === 1 && nw.up[0].live === 'approved' && nw.up[0].med_code === 'DAVAL3', '22t: a new approval in i-CARE on a "ready" line → "approved" (dispensed)');
+  ok(L.icareLiveDiff(gm, [], [], [{ med_code: 'GONE1', live: 'approved', icare_date: '2026-12-20' }], today).drop.includes('GONE1'), '22t: a live line whose medicine is no longer in the GlobeMed file is dropped');
+  const A2 = load(app, ['chrMeds', 'chrLiveNote', 'chrLiveUnseen', 'CHR_LIVE_STALE_MS', 'chrLiveStale'], 'const dmy = (d) => String(d).split("-").reverse().join("/");');
+  const Lm = A2.chrMeds({ meds: [{ m: 'LIMITLESS', s: 'Ready to be dispensed', g: 'Totally dispensed', c: 'LIMIT92', d: '2026-12-01', lv: 'cancelled', ld: '2026-12-22' }, { m: 'OMEGAL', s: 'Totally dispensed', c: 'OMEGA89', d: '2026-12-01' }] });
+  ok(Lm[0].state === 'available' && A2.chrLiveNote(Lm[0]) === '↺ approval of 22/12/2026 cancelled in i-CARE', '22t: the card shows the line ready again, with why');
+  ok(A2.chrLiveUnseen(Lm[1], [{ code: 'LIMIT13', date: '2026-11-05' }], '2026-12-23T11:20:30Z') && !A2.chrLiveUnseen(Lm[1], [{ code: 'OMEGA89', date: '2026-12-01' }], '2026-12-23T11:20:30Z') && !A2.chrLiveUnseen(Lm[0], [], '2026-12-23T11:20:30Z'), '22t: "not on the Snapshot" hint only for a GlobeMed-dispensed line i-CARE does not show');
+  ok(A2.chrLiveStale('2026-12-23T04:00:00Z', Date.parse('2026-12-23T11:00:00Z')) && !A2.chrLiveStale('2026-12-23T08:00:00Z', Date.parse('2026-12-23T11:00:00Z')) && A2.chrLiveStale(null), '22t: the card reads again by itself when the read is older than 6 h');
+  const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231250000_icare_live.sql'), 'utf8');
+  ok(/create table if not exists public\.member_med_live/.test(mig) && /revoke all on public\.member_med_live from public, anon, authenticated;\ngrant select on public\.member_med_live to authenticated;/.test(mig), '22t: the live lines are their own table, read-only for the team (GlobeMed data is never changed)');
+  ok(/'live', public\.member_live_apply_all\(\)/.test(mig) && /function public\.member_live_apply\(p_member text\)/.test(mig), '22t: the counts use the live state, also right after the nightly GlobeMed rebuild');
+  ok((mig.match(/public\.med_status_live\(l\.status, l\.last_dist, v\.live, v\.icare_date\)/g) || []).length === 3, '22t: the list, the card and the counts use the same rule');
+  ok(/'i-CARE live – open delivery case', 3/.test(mig) && /'i-CARE live – dispense day', 2/.test(mig) && /interval '20 hours'/.test(mig), '22t: live reads – open cases every N hours, members before their dispense day');
+  ok(/function public\.member_icare_ask\(p_member text\)/.test(mig) && /if not public\.is_member\(\) then raise exception/.test(mig) && /grant execute on function public\.member_icare_ask\(text\) to authenticated/.test(mig), '22t: "Read i-CARE now" for the whole team (logged by name)');
+  ok(/const prevMeds = await icarePrevMeds\(member\);   \/\/ \(22t\) the read before/.test(srv) && (srv.match(/await icareLive\(member, prevMeds, icareMeds\(b\.meds\)\)/g) || []).length === 2, '22t: both member reads compare with the read before');
+  ok(/kind: 'icare_cancelled', level: 'warn'/.test(srv) && /once_key: 'icx:' \+ c\.id/.test(srv), '22t: a cancelled approval on an open case tells its agent once');
+  ok(/if \(body\.action === 'live_config'\)/.test(srv) && /if \(!isAdmin\(who\)\) throw new Error\('Only an admin can change the live i-CARE reads'\)/.test(srv) && /action: 'icare_live_config', ok: true, actor: by/.test(srv) && /i-CARE live state: <b>/.test(srv), '22t: the setting has an Admin screen, an audit log and a line in the daily report');
+  ok(/'i-CARE live'/.test(app) && /SB\.rpc\('member_icare_ask'/.test(app) && /liveBox\(r\.live \|\| \{\}\)/.test(app) && /APP_VERSION = '2026-12-22t'/.test(app), '22t: the card has the live column and 🔄 Read i-CARE now; Admin › i-CARE reader has the live box');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
