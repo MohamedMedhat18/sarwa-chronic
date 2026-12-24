@@ -2097,8 +2097,8 @@ const wiProblem = (text: unknown) => WI_PROBLEM.test(String(text ?? ''));
 const WI_KIND: Record<string, string> = { chat: 'text', image: 'picture', ptt: 'voice note', audio: 'voice note', document: 'file', video: 'video', sticker: 'sticker', location: 'location', vcard: 'contact card', multi_vcard: 'contact card' };
 const wiKindOf = (t: unknown) => WI_KIND[String(t ?? '')] || 'message';
 // may a reply typed in this WhatsApp ticket go to the member now? – pure; tested
-const wiReplyOk = (c: any, member: unknown) => c.replyAll === true || (!!member && (c.testCards || []).includes(String(member)))
-  ? { ok: true, why: '' } : { ok: false, why: member ? 'WhatsApp replies from tickets go to the test card(s) only for now (Admin › WhatsApp & SMS › Member messages)' : 'replies to an unknown number stay off until replies are on for all members (Admin › WhatsApp & SMS › Member messages)' };
+const wiReplyOk = (c: any, member: unknown, phone: unknown = '', waTest: string[] = []) => c.replyAll === true || (!!member && (c.testCards || []).includes(String(member))) || (!!phone && (waTest || []).includes(String(phone)))
+  ? { ok: true, why: '' } : { ok: false, why: member ? 'WhatsApp replies from tickets go to the test card(s) and WhatsApp test numbers only for now – turn on "Replies to every member" in Admin › WhatsApp & SMS › Member messages' : 'replies to an unknown number stay off until replies are on for all members (Admin › WhatsApp & SMS › Member messages)' };
 const wiSubject = (name: unknown, member: unknown, phoneMasked: string) => 'WhatsApp – ' + (String(name || '').trim() || (member ? 'member ' + member : 'unknown number ' + phoneMasked)) + (member ? ' (' + member + ')' : '');
 const wiMask = (p: string) => p && p.length >= 7 ? p.slice(0, 3) + '•••••' + p.slice(-3) : '';
 async function wiMember(phone: string) {   // the member of a mobile: the newest delivery case first, then the team's fix, then the GlobeMed file
@@ -2469,11 +2469,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
       if (cfg.on !== true) return { error: 'WhatsApp sending is switched off (Admin › WhatsApp & SMS)', status: 400 };
       const ticket = str(body.ticket, 30).trim(), ref = str(body.ref, 80).trim(), text = str(body.text, 4000).trim();
-      if (!/^[A-Z]{2,8}-\d{1,9}$/.test(ticket) || !ref || !text) return { error: 'Ticket, reference and text are needed', status: 400 };
-      const { data: dup } = await db.from('wa_outbox').select('id').eq('ref', ref).maybeSingle(); if (dup) return { ok: true, id: dup.id, already: true };
+      if (!/^[A-Z]{2,8}-\d{1,9}$/.test(ticket) || (body.check !== true && (!ref || !text))) return { error: 'Ticket, reference and text are needed', status: 400 };
+      if (ref) { const { data: dup } = await db.from('wa_outbox').select('id').eq('ref', ref).maybeSingle(); if (dup) return { ok: true, id: dup.id, already: true }; }
       const { data: th } = await db.from('wa_thread').select('phone,member,ticket').eq('ticket', ticket).order('last_at', { ascending: false }).limit(1).maybeSingle();
       if (!th || !/^01[0125]\d{8}$/.test(String(th.phone))) return { error: 'This ticket has no member WhatsApp number to answer', status: 400 };
-      const wi = wiCfgOf(await getState('wa_in_config')); const okR = wiReplyOk(wi, th.member); if (!okR.ok) return { error: okR.why, status: 400 };
+      const wi = wiCfgOf(await getState('wa_in_config')); const okR = wiReplyOk(wi, th.member, th.phone, cfg.testNumbers || []); if (!okR.ok) return { error: okR.why, status: 400 };
+      if (body.check === true) return { ok: true, check: true };   // the reply box asks first: no ticket line for a reply that cannot go
       if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
       const id = await waPut({ kind: 'ticket', purpose: 'wa_reply', ticket, ref, chat_id: waChatOfPhone(String(th.phone)), chat_name: 'member …' + String(th.phone).slice(-3), text: waWithFooter(text, cfg.footer ?? WA_FOOTER), created_by: who.id, created_by_name: who.name });
       if (!id) return { ok: true, already: true };

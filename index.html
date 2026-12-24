@@ -8205,9 +8205,12 @@ function waReplyPanel(no, done) {
     opt('', '— template —', ''), (M.templates || []).map((x, i) => opt(String(i), x.title, '')));
   const how = el('div', { class: 'small muted' }, 'To ' + (t.memberName || 'the member') + (t.waPhone ? ' (' + t.waPhone + ')' : '') + ' – the chat this ticket came from, on the team WhatsApp');
   const send = el('button', { class: 'btn primary', type: 'button', style: 'background:#25d366;border-color:#25d366' }, 'Send on WhatsApp');
+  // (22y.3) ask the server first whether this member can be answered now – a refused reply never makes a "Failed" line
+  portalCall({ action: 'wa_thread_reply', ticket: no, check: true }).then(() => {}, x => { send.disabled = true; send.title = x.message; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, '⚠ ' + x.message)); });
   send.onclick = async () => {
     if (!txt.value.trim()) { txt.focus(); return; }
     send.disabled = true; send.textContent = 'Sending…'; let ev = null;
+    try { await portalCall({ action: 'wa_thread_reply', ticket: no, check: true }); } catch (x) { send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, '⚠ ' + x.message)); return; }
     try {
       ev = await emit('msg.sms', no, { channel: 'whatsapp', to: t.waPhone || 'member chat', toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', waReply: true });
       const r = await portalCall({ action: 'wa_thread_reply', ticket: no, text: txt.value, ref: ev.id });
@@ -13445,7 +13448,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22y';
+const APP_VERSION = '2026-12-22z';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

@@ -3348,7 +3348,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(mi.indexOf("from('wa_inbox').insert") > 0 && mi.indexOf("from('wa_inbox').insert") < mi.indexOf("rpc('portal_next_ticket')") && /duplicate\|unique/.test(mi) && /wiTeamPhone\(phone\)/.test(mi) && /key: 'wa:' \+ mid/.test(mi) && /finalTicket\(th\.ticket\)/.test(mi) && /group: m\.member \? 'Chronic review' : 'Supervisors'/.test(mi) && /priority: problem \? 'Urgent'/.test(mi) && /from\('dlv_case_wa'\)\.upsert/.test(mi) && /delete\(\)\.eq\('msg_id', mid\)\.is\('ticket', null\)/.test(mi) && !/waPut\(|from\('wa_outbox'\)\.(insert|update|upsert)/.test(mi),
     '22x: a member message is claimed by its id first (no double line), team numbers skipped, the thread ticket reused (merged → final), unknown → Supervisors, a problem → Urgent + the case marked; a failure frees the claim; nothing is sent');
   const tr = W.slice(W.indexOf("case 'wa_thread_reply'"), W.indexOf("case 'wa_in_config'"));
-  ok(/who\.kind !== 'user'/.test(tr) && /wiReplyOk\(wi, th\.member\)/.test(tr) && /eq\('ref', ref\)/.test(tr) && /purpose: 'wa_reply'/.test(tr) && /from\('wa_thread'\)/.test(tr) && !/body\.to\b/.test(tr),
+  ok(/who\.kind !== 'user'/.test(tr) && /wiReplyOk\(wi, th\.member, th\.phone,/.test(tr) && /eq\('ref', ref\)/.test(tr) && /purpose: 'wa_reply'/.test(tr) && /from\('wa_thread'\)/.test(tr) && !/body\.to\b/.test(tr),
     '22x: the reply from a ticket – signed-in agent only, the number from the server (never from the page), test card gate, one job per reference');
   const ic = W.slice(W.indexOf("case 'wa_in_config'"), W.indexOf("case 'wa_cancel'"));
   ok(/isAdmin\(who\)/.test(ic) && /action: 'wa_in_config'/.test(ic) && /changed/.test(ic) && /inbox: wiCfgOf/.test(S) && /Member WhatsApp → tickets/.test(grab(S, 'waHealthLine')), '22x: the setting is admin-only with an audit entry, shown in Admin and the daily health report');
@@ -3435,5 +3435,15 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const mi = grab(S, 'waAction');
   ok(/if \(\/\^01\[0125\]\\d\{8\}\$\/\.test\(phone\) && !body\.media && wiIsAck\(text\)\)/.test(mi) && /\.is\('created_by', null\)/.test(mi) && /if \(\(auto \|\| 0\) > 0 && !live\)/.test(mi) && mi.indexOf('wiIsAck(text)') < mi.indexOf("rpc('portal_next_ticket')"),
     '22y.2: only after one of OUR automatic messages (24 h, no person sent it), outside a live conversation, before any ticket number – and it is logged');
+}
+{ // 22y.3 (24 Dec 2026, live CHR-003745): the bot answered a WhatsApp test number but the agent's reply was refused
+  const S = srv.replace(/\r\n/g, '\n'), a = app.replace(/\r\n/g, '\n'); const { stripTypeScriptTypes } = await import('node:module');
+  const X = new Function(['WI_DEF', 'wiCfgOf', 'wiReplyOk', 'wiBotOk'].map((n) => stripTypeScriptTypes(grab(S, n))).join('\n') + '\nreturn { wiCfgOf, wiReplyOk, wiBotOk };')();
+  const c = X.wiCfgOf({}), T = ['01200000163'];
+  ok(X.wiReplyOk(c, '51037480', '01200000163', T).ok && X.wiBotOk(c, T, '51037480', '01200000163'), '22y.3: a WhatsApp test number can be answered by the agent as well as the bot');
+  ok(!X.wiReplyOk(c, '51037480', '01200000999', T).ok && !X.wiBotOk(c, T, '51037480', '01200000999') && X.wiReplyOk(c, '53911657', '', []).ok, '22y.3: other members stay closed for both, the test card stays open for both');
+  for (const [m, p] of [['53911657', ''], ['51037480', '01200000163'], ['51037480', '01200000999'], ['', '01200000163'], ['', '']]) ok(X.wiReplyOk(c, m, p, T).ok === X.wiBotOk(c, T, m, p), '22y.3: the bot and the agent follow the same rule – ' + (m || '-') + ' / ' + (p || '-'));
+  ok(/wiReplyOk\(wi, th\.member, th\.phone, cfg\.testNumbers \|\| \[\]\)/.test(S) && /if \(body\.check === true\) return \{ ok: true, check: true \};/.test(S) && S.indexOf('if (body.check === true)') < S.indexOf("purpose: 'wa_reply', ticket, ref"), '22y.3: the server answers a check before anything is queued');
+  const pn = grab(a, 'waReplyPanel'); ok(pn.indexOf("check: true })") < pn.indexOf("emit('msg.sms'") && /send\.disabled = true; send\.title = x\.message/.test(pn), '22y.3 (app): the reply box asks first – a refused reply shows the reason and never makes a "Failed" line');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
