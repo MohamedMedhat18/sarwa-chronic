@@ -3369,4 +3369,10 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/msg_id\s+text primary key/.test(mg) && /alter table public\.wa_inbox enable row level security/.test(mg) && /alter table public\.wa_thread enable row level security/.test(mg) && !/policy[^;]*on public\.wa_(inbox|thread)/.test(mg) && /create policy dlv_case_wa_read on public\.dlv_case_wa for select to authenticated/.test(mg) && !/mobile|phone/.test(mg.slice(mg.indexOf('create table if not exists public.dlv_case_wa'))),
     '22x (db): messages and numbers are server-only; the case marker has no number and is readable by the team');
 }
+{ // 22x.1 (24 Dec 2026, live test): WhatsApp hid the sender's number (…@lid); the reply box of a WhatsApp ticket
+  const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8'), S = srv.replace(/\r\n/g, '\n'), a = app.replace(/\r\n/g, '\n');
+  ok(/if \(!phone && \/@lid\$\/\.test\(String\(msg\.from\)\)\) \{ try \{ const \[x\] = await client\.getContactLidAndPhone\(\[msg\.from\]\); phone = wiPhone\('', x && x\.pn\);/.test(wb), '22x.1 (PC): a chat under WhatsApp\'s private id gets its real number from WhatsApp Web');
+  const mi = grab(S, 'waAction'); ok(/\.in\('phone', \[\.\.\.new Set\(\[key, lidKey\]\)\]\)/.test(mi) && /if \(!created && m\.member && th && !th\.member\) await insertEv\('Team WhatsApp', 'update', no, \{ member: m\.member/.test(mi), '22x.1: the same chat with and without its number stays one ticket, which becomes the member\'s once known');
+  ok(/if \(mode === 'reply' && t && t\.waThread\) \{ edHost\.replaceChildren\(el\('div', \{ class: 'editor', id: 'editor' \}, tabs, waReplyPanel\(no, null\)\)\); return; \}/.test(a) && /'💬 Reply on WhatsApp' : '↩ Reply'/.test(a), '22x.1 (app): a WhatsApp ticket\'s reply box sends on WhatsApp, never an email to "team WhatsApp"');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

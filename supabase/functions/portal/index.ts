@@ -2295,8 +2295,10 @@ async function waAction(who: any, body: any, isTok: boolean) {
         const problem = wiProblem(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
         const name = m.name || from;
         // the member's thread: the same ticket while it is younger than reuseDays (a merged ticket → the one it went into)
-        const key = okPhone ? phone : 'chat:' + str(body.chat_id, 80);
-        const { data: th } = await db.from('wa_thread').select('ticket,last_at').eq('phone', key).maybeSingle();
+        const key = okPhone ? phone : 'chat:' + str(body.chat_id, 80), lidKey = 'chat:' + str(body.chat_id, 80);
+        // the same chat seen first without its number (WhatsApp's private id) and now with it: one conversation, one ticket
+        const { data: ths } = await db.from('wa_thread').select('phone,ticket,last_at,member').in('phone', [...new Set([key, lidKey])]).order('last_at', { ascending: false }).limit(2);
+        const th = (ths || [])[0] as any;
         let no = th && Date.now() - Date.parse(th.last_at) < wi.reuseDays * DAY ? await finalTicket(th.ticket) : '', created = false;
         if (no) { const { data: ok } = await db.from('events').select('id').eq('type', 'ticket.create').eq('t', no).maybeSingle(); if (!ok) no = ''; }
         if (!no) {
@@ -2309,6 +2311,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
           });
         }
         await db.from('wa_thread').upsert({ phone: key, ticket: no, member: m.member || null, last_at: at });
+        if (!created && m.member && th && !th.member) await insertEv('Team WhatsApp', 'update', no, { member: m.member, memberName: m.name || '', group: 'Chronic review', subject: wiSubject(name, m.member, masked) }).catch(() => {});   // now known: the member's ticket
         const atts = body.media && body.media.data ? await saveInlineAtts(no, [{ id: 'wa_' + mid.replace(/[^\w]/g, '').slice(-24), file_name: str(body.media.name, 120) || kind, mime_type: str(body.media.mime, 80), size: 0, content_base64: String(body.media.data) } as any]).then((l) => l.map((a) => ({ ...a, via: 'whatsapp' }))).catch(() => []) : [];
         const shown = text || (body.media && !body.media.data ? '[' + kind + ' – ' + str(body.media.why || 'not downloaded', 80) + ' – open WhatsApp on the team phone to see it]' : '[' + kind + ']');
         await insertEv('Team WhatsApp', 'msg.in', no, { key: 'wa:' + mid, channel: 'whatsapp', wa: true, fromName: name || masked, fromEmail: '', to: 'team WhatsApp', cc: '', date: at, subject: wiSubject(name, m.member, masked), text: shown, atts, ...(problem ? { waProblem: true } : {}) });

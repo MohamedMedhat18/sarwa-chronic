@@ -4491,7 +4491,8 @@ function ticketView(r) {
     const t = DB.tickets.get(no);
     if (t && t.mergedInto && mode !== 'note') mode = 'note';   // 18 Dec 2026 (CHR-002309): a merged ticket sends nothing – work goes on in the ticket it was merged into
     const tab = (k, label) => el('button', { type: 'button', class: mode === k ? 'on' : '', onclick: () => { mode = k; drawEditor(); } }, label);
-    tabs.replaceChildren(...(t && t.mergedInto ? [tab('note', '🔒 Private note')] : [tab('reply', '↩ Reply'), tab('forward', '↪ Forward'), tab('note', '🔒 Private note')]));
+    tabs.replaceChildren(...(t && t.mergedInto ? [tab('note', '🔒 Private note')] : [tab('reply', t && t.waThread ? '💬 Reply on WhatsApp' : '↩ Reply'), tab('forward', '↪ Forward'), tab('note', '🔒 Private note')]));
+    if (mode === 'reply' && t && t.waThread) { edHost.replaceChildren(el('div', { class: 'editor', id: 'editor' }, tabs, waReplyPanel(no, null))); return; }   // (22x) the member wrote on WhatsApp: the answer goes there
     fillRecipients(false);
     if (mode === 'forward') { const list = fwdMsgs(); const keep = fwdSel.value; fwdSel.replaceChildren(...list.map(m => opt(m.id, `${fmtDate(m.at)} – ${m.fromName || m.fromEmail || m.sender || ''}${(m.atts || []).filter(a => !a.inline).length ? ' – 📎 ' + (m.atts || []).filter(a => !a.inline).length : ''}`, keep || (list[0] && list[0].id)))); }
     ce.dataset.ph = mode === 'reply' ? 'Write your reply… (signature and ticket number are added automatically)' : mode === 'forward' ? 'Add a message above the forwarded email (optional)…' : 'Write a private note for the team (not sent to the provider)…';
@@ -8195,6 +8196,9 @@ function directSendBox() {
 // (22x, 24 Dec 2026) a ticket the member opened on the team WhatsApp: the reply goes back to that chat – the number stays on the
 // server (the page never holds it); the agent presses Send, nothing goes by itself; test card(s) only until Admin turns it on for all
 function waThreadDialog(no) {
+  openDialog('Reply on WhatsApp – ' + no, el('div', { style: 'min-width:min(520px,90vw)' }, waReplyPanel(no, closeDialog)));
+}
+function waReplyPanel(no, done) {
   const t = DB.tickets.get(no); const M = DB.settings.messaging || DEFAULTS.messaging;
   const txt = el('textarea', { rows: 6, dir: 'auto', style: 'width:100%', placeholder: 'اكتب الرد للعميل…' });
   const tpl = el('select', { onchange: e => { const x = (M.templates || [])[+e.target.value]; if (x) txt.value = String(x.text || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (y, k) => ({ 'ticket.no': t.no, 'member.name': t.memberName || '', 'member.no': t.member || '', 'agent.name': me() })[k] ?? y); } },
@@ -8207,15 +8211,14 @@ function waThreadDialog(no) {
     try {
       ev = await emit('msg.sms', no, { channel: 'whatsapp', to: t.waPhone || 'member chat', toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', waReply: true });
       const r = await portalCall({ action: 'wa_thread_reply', ticket: no, text: txt.value, ref: ev.id });
-      toast('WhatsApp reply: ' + (r.note || 'queued')); closeDialog();
+      toast('WhatsApp reply: ' + (r.note || 'queued')); txt.value = ''; send.disabled = false; send.textContent = 'Send on WhatsApp'; if (done) done();
     } catch (x) {
       if (ev) { try { await emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }); } catch { } }
       send.disabled = false; send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
     }
   };
-  openDialog('Reply on WhatsApp – ' + no, el('div', { style: 'display:grid;gap:8px;min-width:min(520px,90vw)' }, how, tpl, txt,
-    el('div', { style: 'display:flex;gap:8px;justify-content:flex-end' }, el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), send)));
-  setTimeout(() => txt.focus(), 50);
+  return el('div', { style: 'display:grid;gap:8px;padding:10px 12px' }, how, tpl, txt,
+    el('div', { style: 'display:flex;gap:8px;justify-content:flex-end' }, done ? el('button', { class: 'btn', type: 'button', onclick: done }, 'Cancel') : null, send));
 }
 function msgDialog(no, channel, number) {
   const t = DB.tickets.get(no); if (channel === 'whatsapp' && t && t.waThread) return waThreadDialog(no); const M = DB.settings.messaging || DEFAULTS.messaging; const wa = channel === 'whatsapp';

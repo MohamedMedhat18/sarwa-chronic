@@ -119,6 +119,9 @@ client.on('ready', async () => {
 async function memberIn(msg, catchup = false) {
   if (!isMemberChat(msg.from) || msg.fromMe || msg.isStatus) return;
   let phone = '', from = ''; try { const c = await msg.getContact(); phone = wiPhone(c.number, msg.from); from = c.pushname || c.name || ''; } catch { phone = wiPhone('', msg.from); }
+  // 24 Dec 2026 (live test): WhatsApp now shows many chats under a private id (…@lid) without the number – WhatsApp Web's own
+  // lid → phone lookup gives the real number, so the member is found and can be answered
+  if (!phone && /@lid$/.test(String(msg.from))) { try { const [x] = await client.getContactLidAndPhone([msg.from]); phone = wiPhone('', x && x.pn); } catch { } }
   let media = null;
   if (msg.hasMedia) {
     const name = (msg._data && msg._data.filename) || '', size = +((msg._data && msg._data.size) || 0);
