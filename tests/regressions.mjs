@@ -3345,7 +3345,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     '22x: a reply from the ticket goes to the test card only until Admin turns replies on for every member');
   ok(X.wiMask('01069146905') === '010•••••905' && X.wiMask('') === '' && X.wiSubject('Omar', '53911657', 'x') === 'WhatsApp – Omar (53911657)' && X.wiSubject('', '', '010•••••905') === 'WhatsApp – unknown number 010•••••905', '22x: the ticket title and the masked number (the page never gets the full one)');
   const W = grab(S, 'waAction'); const mi = W.slice(W.indexOf("case 'wa_member_in'"), W.indexOf("case 'wa_thread_reply'"));
-  ok(mi.indexOf("from('wa_inbox').insert") > 0 && mi.indexOf("from('wa_inbox').insert") < mi.indexOf("rpc('portal_next_ticket')") && /duplicate\|unique/.test(mi) && /wiTeamPhone\(phone\)/.test(mi) && /key: 'wa:' \+ mid/.test(mi) && /finalTicket\(th\.ticket\)/.test(mi) && /group: m\.member \? 'Chronic review' : 'Supervisors'/.test(mi) && /priority: problem \? 'Urgent'/.test(mi) && /from\('dlv_case_wa'\)\.upsert/.test(mi) && /delete\(\)\.eq\('msg_id', mid\)\.is\('ticket', null\)/.test(mi) && !/wa_outbox|waPut/.test(mi),
+  ok(mi.indexOf("from('wa_inbox').insert") > 0 && mi.indexOf("from('wa_inbox').insert") < mi.indexOf("rpc('portal_next_ticket')") && /duplicate\|unique/.test(mi) && /wiTeamPhone\(phone\)/.test(mi) && /key: 'wa:' \+ mid/.test(mi) && /finalTicket\(th\.ticket\)/.test(mi) && /group: m\.member \? 'Chronic review' : 'Supervisors'/.test(mi) && /priority: problem \? 'Urgent'/.test(mi) && /from\('dlv_case_wa'\)\.upsert/.test(mi) && /delete\(\)\.eq\('msg_id', mid\)\.is\('ticket', null\)/.test(mi) && !/waPut\(|from\('wa_outbox'\)\.(insert|update|upsert)/.test(mi),
     '22x: a member message is claimed by its id first (no double line), team numbers skipped, the thread ticket reused (merged → final), unknown → Supervisors, a problem → Urgent + the case marked; a failure frees the claim; nothing is sent');
   const tr = W.slice(W.indexOf("case 'wa_thread_reply'"), W.indexOf("case 'wa_in_config'"));
   ok(/who\.kind !== 'user'/.test(tr) && /wiReplyOk\(wi, th\.member\)/.test(tr) && /eq\('ref', ref\)/.test(tr) && /purpose: 'wa_reply'/.test(tr) && /from\('wa_thread'\)/.test(tr) && !/body\.to\b/.test(tr),
@@ -3424,5 +3424,16 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if \(!WI_USER\.has\(String\(msg\.type \|\| 'chat'\)\)\) return Promise\.resolve\(\);/.test(wb) && /wiQueue\.get\(k\) \|\| Promise\.resolve\(\)\)\.then\(\(\) => memberIn1\(msg, catchup\)/.test(wb), '22y.1 (PC): notices are skipped and one chat\'s messages go one at a time (no two tickets at once)');
   ok(/const WI_AGENT_QUIET_H = 2;/.test(S) && /WI_AGENT_QUIET_H \* 3600000/.test(S), '22y.1: the bot is silent for 2 h after an agent\'s own reply');
   ok(/else if \(!created && m\.member\) \{[^\n]*\n[^\n]*includes\('wa_unknown'\)\) await wiLink/.test(S), '22y.1: a known member\'s ticket still marked unknown is tidied on the next message');
+}
+{ // 22y.2 (24 Dec 2026): our automatic messages never open tickets – a thank-you to one is logged only
+  const S = srv.replace(/\r\n/g, '\n'); const { stripTypeScriptTypes } = await import('node:module');
+  const X = new Function(['WI_PROBLEM', 'WI_ACK', 'wiIsAck'].map((n) => stripTypeScriptTypes(grab(S, n))).join('\n') + '\nreturn { wiIsAck };')();
+  const ack = ['شكرا', 'شكراً جزيلاً', 'شكرا جزيلا', 'تمام', 'تمام شكرا', 'تسلم', 'متشكرين', 'جزاك الله خيرا', 'ربنا يخليك', 'ok', 'Thank you', 'thanks!', '👍', '🙏🙏', '❤️', 'تمام 👍', 'الف شكر يا فندم'];
+  const real = ['الدوا ناقص علبة', 'شكرا بس العلاج موصلش', 'تمام امتى التوصيل؟', 'ok but missing one box', '1', 'شكرا 2', 'عايز اغير العنوان', 'تمام هبعت الروشتة بكرة الصبح ان شاء الله لحضرتك', '', 'شكرا على المتابعة بس لسه ما استلمتش الموافقة من الصيدلية'];
+  ok(ack.every(X.wiIsAck), '22y.2: a plain thank-you / ok / emoji is recognised: ' + ack.filter((x) => !X.wiIsAck(x)).join(' | '));
+  ok(real.every((x) => !X.wiIsAck(x)), '22y.2: a real message (a problem, a question, a number, a request) is never taken as a thank-you: ' + real.filter(X.wiIsAck).join(' | '));
+  const mi = grab(S, 'waAction');
+  ok(/if \(\/\^01\[0125\]\\d\{8\}\$\/\.test\(phone\) && !body\.media && wiIsAck\(text\)\)/.test(mi) && /\.is\('created_by', null\)/.test(mi) && /if \(\(auto \|\| 0\) > 0 && !live\)/.test(mi) && mi.indexOf('wiIsAck(text)') < mi.indexOf("rpc('portal_next_ticket')"),
+    '22y.2: only after one of OUR automatic messages (24 h, no person sent it), outside a live conversation, before any ticket number – and it is logged');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

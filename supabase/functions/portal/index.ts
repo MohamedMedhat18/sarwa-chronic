@@ -2144,6 +2144,18 @@ const WI_TXT = {
   itemOk: (no: string) => `شكراً لحضرتك ✅ تم تسجيل الملاحظة على التذكرة ${no} وجاري المتابعة مع الصيدلية، وسيتواصل معك المسؤول.`,
   approval: (no: string) => `تم تسجيل طلبك بخصوص الموافقة / التجديد على التذكرة ${no}، وسيتواصل معك المسؤول قريباً.`,
 };
+// (22y.2) a plain thank-you / ok / emoji answering one of OUR automatic messages (approval, offer, reminder…) is not a request:
+// logged, no ticket, no bot reply. Anything longer, a problem word, a question or a number is a real message. Pure; tested.
+const WI_ACK = /^(?:شكرا+|شكراً|متشكر(?:ين|ة)?|الف شكر|ألف شكر|تسلم(?:وا|ي)?|تمام|تم|اوك|أوك|اوكي|ماشي|حاضر|طيب|جزاك الله خير[اًا]?|جزاكم الله خير[اًا]?|ربنا يخليك(?:م)?|الله يخليك(?:م)?|مشكور(?:ين)?|thanks?|thank you|thx|ok(?:ay)?|done|noted)$/i;
+function wiIsAck(t: unknown) {
+  const x = String(t ?? '').replace(/[\u200f\u200e\u064B-\u0652]/g, '').replace(/[!.،,؛;\s]+/g, ' ').trim();
+  if (!x) return false;
+  if (/^[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u200d\ufe0f\s]+$/u.test(x)) return true;   // only emoji (👍 🙏 ❤️)
+  if (x.length > 40 || /\d|[?؟]/.test(x) || WI_PROBLEM.test(x)) return false;
+  const words = x.replace(/[\p{Extended_Pictographic}\ufe0f\u200d]/gu, ' ').split(/\s+/).filter(Boolean);
+  // every part is a thank-you word (e.g. "تمام شكرا", "شكرا جزيلا")
+  return words.length > 0 && words.length <= 5 && (WI_ACK.test(words.join(' ')) || words.every((w) => WI_ACK.test(w) || /^(?:جزيلا|جدا|ليك|لك|لكم|يا|فندم|حضرتك|الف|ألف|شكر|so|much|very)$/i.test(w)));
+}
 const WI_AGENT_QUIET_H = 2;   // (22y.1) the bot is silent this long after an agent's own reply
 const WI_USER_TYPES = ['chat', 'image', 'video', 'ptt', 'audio', 'document', 'sticker', 'location', 'vcard', 'multi_vcard'];
 const wiUserType = (t: unknown) => WI_USER_TYPES.includes(String(t || 'chat'));
@@ -2406,6 +2418,13 @@ async function waAction(who: any, body: any, isTok: boolean) {
       // claim the message first: the primary key stops a second delivery (catch-up after a restart, a retry) – no double ticket line
       const { error: ce } = await db.from('wa_inbox').insert({ msg_id: mid, at, phone: phone || null, kind, chars: text.length, media: body.media && body.media.name ? str(body.media.name, 120) : null });
       if (ce) { if (/duplicate|unique/i.test(ce.message)) { const { data: was } = await db.from('wa_inbox').select('ticket').eq('msg_id', mid).maybeSingle(); if (was && was.ticket) return { ok: true, already: true, ticket: was.ticket }; } else throw new Error(ce.message); }
+      // (22y.2) a thank-you to one of our automatic messages (last 24 h, no person sent it) stays out of the tickets
+      if (/^01[0125]\d{8}$/.test(phone) && !body.media && wiIsAck(text)) {
+        const { count: auto } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('chat_id', waChatOfPhone(phone)).is('created_by', null).in('status', ['sent', 'sending', 'queued']).gte('created_at', new Date(Date.now() - DAY).toISOString());
+        const { data: open } = await db.from('wa_thread').select('ticket,last_at').eq('phone', phone).maybeSingle();
+        const live = open && Date.now() - Date.parse(open.last_at) < wi.reuseDays * DAY;   // inside a conversation with the team it still goes on that ticket
+        if ((auto || 0) > 0 && !live) { await db.from('wa_inbox').update({ ticket: null, problem: false }).eq('msg_id', mid); await log({ direction: 'in', action: 'wa_member_in', ok: true, detail: { ignored: 'thank-you to an automatic message', kind } }); return { ok: true, ignored: 'a thank-you to an automatic message' }; }
+      }
       try {
         const okPhone = /^01[0125]\d{8}$/.test(phone); let m = okPhone ? await wiMember(phone) : { member: '', name: '', c: null as any };
         const verified = !!m.member;   // (22y) found by the mobile itself – only then the bot may tell the order status
