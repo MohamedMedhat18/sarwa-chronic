@@ -497,6 +497,9 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .dlc-tag{display:inline-block;margin-top:4px;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--surface-2);color:var(--text);white-space:nowrap}
 .dlc-tag.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--text)}.dlc-tag.muted{color:var(--muted)}
 .dlc-tag.urg{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad);font-weight:700}
+.dlc-tag.done{background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good);font-weight:600}
+.dlc-tag.wa{background:color-mix(in srgb,#25d366 16%,transparent);color:#127a3c;font-weight:600;text-decoration:none}
+a.dlc-tag.urg{text-decoration:none}
 .dlc-tag.mt-posted{background:color-mix(in srgb,var(--bad) 9%,transparent)}.dlc-tag.mt-partial{background:color-mix(in srgb,var(--warn) 14%,transparent)}.dlc-tag.mt-dispensed{background:color-mix(in srgb,var(--ok) 12%,transparent)}
 .pull-steps{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pull-steps a{font-size:12px;padding:2px 8px;border-radius:9px;background:var(--surface-2);text-decoration:none;color:var(--text)}
 .pull-rows input{width:70px}.pull-rows td,.pull-rows th{padding:4px 8px}
@@ -1386,6 +1389,7 @@ function applyEv(S, e) {
         historical: !!d.historical,   // handled in Outlook before it reached the helpdesk (Outlook "Done" folder): closed, no SLA
         // portal request (Chronic Attach): request no., channel, policy holder, Starting Day, items – replies go back through the portal
         portal: d.portal || null, mcc: d.mcc || null, mobile: d.mobile || '', portalSync: null, qAssign: d.qAssign || null,
+        ...(d.waThread ? { waThread: true, waPhone: d.waPhone || '', dlvCase: d.dlvCase || null } : {}),   // (22x) the member wrote to the team WhatsApp: replies go back there
         // member card no.: who set it, from where (history of every change; a manual change is never replaced automatically)
         memberAuto: true, memberWhy: d.memberWhy || '', memberConfirm: null, memberHist: d.member ? [{ ts: e.ts, by: e.by, from: '', to: d.member, auto: true, why: d.memberWhy || 'set when the ticket was created' }] : []
       });
@@ -3052,8 +3056,11 @@ function msgCard(m, t, fromNo) {
       el('div', { class: 'small muted', dir: 'auto', title: [m.to ? 'To: ' + m.to : '', m.cc ? 'Cc: ' + m.cc : ''].filter(Boolean).join('\n') }, (m.to ? 'To: ' + rcptShort(m.to) + ' · ' : '') + (m.cc ? 'Cc: ' + rcptShort(m.cc) + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
       el('div', { class: 'small muted', dir: 'auto' }, m.subject))),
     (olFix(m), origOn(m) ? origFrame(m, t) : el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox)),
-    (() => { const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); const pics = vis.filter(a => isPic(a) && (a.inline || m.portal || m.mcc)), files = vis.filter(a => !pics.includes(a));
-      return [pics.length && !origOn(m) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
+    (() => {     const vis = (m.atts || []).filter(a => a.path && !picHidden(a)); const pics = vis.filter(a => isPic(a) && (a.inline || m.portal || m.mcc || m.wa)), files = vis.filter(a => !pics.includes(a));
+      return [m.wa ? el('div', { style: 'padding:0 14px 10px 54px;display:flex;gap:8px;align-items:center;flex-wrap:wrap' },   // (22x) from the member's WhatsApp
+          el('span', { class: 'pill', style: 'background:color-mix(in srgb,#25d366 16%,transparent);color:#127a3c' }, '💬 WhatsApp'), m.waProblem ? el('span', { class: 'pill p-bad' }, '⚠ problem word') : null,
+          el('button', { class: 'btn sm', type: 'button', style: 'color:#128c4a;border-color:#9fdcb8', onclick: () => waThreadDialog(t.no) }, '↩ Reply on WhatsApp')) : null,
+        pics.length && !origOn(m) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
         pics.length && origOn(m) && (m.portal || m.mcc) ? el('div', { class: 'inpics', style: 'padding:0 14px 8px 54px;display:flex;flex-wrap:wrap;gap:8px' }, pics.map(inPic)) : null,
         files.length ? el('div', { class: 'atts' }, files.map(attChip)) : null]; })(),
     cloudBox(m, t),
@@ -8185,8 +8192,33 @@ function directSendBox() {
   notifyStatus(true).then(draw).catch(x => box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad)' }, 'Could not load the sending accounts: ' + x.message)));
   return box;
 }
+// (22x, 24 Dec 2026) a ticket the member opened on the team WhatsApp: the reply goes back to that chat – the number stays on the
+// server (the page never holds it); the agent presses Send, nothing goes by itself; test card(s) only until Admin turns it on for all
+function waThreadDialog(no) {
+  const t = DB.tickets.get(no); const M = DB.settings.messaging || DEFAULTS.messaging;
+  const txt = el('textarea', { rows: 6, dir: 'auto', style: 'width:100%', placeholder: 'اكتب الرد للعميل…' });
+  const tpl = el('select', { onchange: e => { const x = (M.templates || [])[+e.target.value]; if (x) txt.value = String(x.text || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (y, k) => ({ 'ticket.no': t.no, 'member.name': t.memberName || '', 'member.no': t.member || '', 'agent.name': me() })[k] ?? y); } },
+    opt('', '— template —', ''), (M.templates || []).map((x, i) => opt(String(i), x.title, '')));
+  const how = el('div', { class: 'small muted' }, 'To ' + (t.memberName || 'the member') + (t.waPhone ? ' (' + t.waPhone + ')' : '') + ' – the chat this ticket came from, on the team WhatsApp');
+  const send = el('button', { class: 'btn primary', type: 'button', style: 'background:#25d366;border-color:#25d366' }, 'Send on WhatsApp');
+  send.onclick = async () => {
+    if (!txt.value.trim()) { txt.focus(); return; }
+    send.disabled = true; send.textContent = 'Sending…'; let ev = null;
+    try {
+      ev = await emit('msg.sms', no, { channel: 'whatsapp', to: t.waPhone || 'member chat', toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', waReply: true });
+      const r = await portalCall({ action: 'wa_thread_reply', ticket: no, text: txt.value, ref: ev.id });
+      toast('WhatsApp reply: ' + (r.note || 'queued')); closeDialog();
+    } catch (x) {
+      if (ev) { try { await emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }); } catch { } }
+      send.disabled = false; send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
+    }
+  };
+  openDialog('Reply on WhatsApp – ' + no, el('div', { style: 'display:grid;gap:8px;min-width:min(520px,90vw)' }, how, tpl, txt,
+    el('div', { style: 'display:flex;gap:8px;justify-content:flex-end' }, el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), send)));
+  setTimeout(() => txt.focus(), 50);
+}
 function msgDialog(no, channel, number) {
-  const t = DB.tickets.get(no); const M = DB.settings.messaging || DEFAULTS.messaging; const wa = channel === 'whatsapp';
+  const t = DB.tickets.get(no); if (channel === 'whatsapp' && t && t.waThread) return waThreadDialog(no); const M = DB.settings.messaging || DEFAULTS.messaging; const wa = channel === 'whatsapp';
   const to = el('input', { type: 'tel', value: phoneLocal(number || t.mobile || (t.icare && t.icare.admin && t.icare.admin.mobile) || ''), placeholder: '01xxxxxxxxx', style: 'width:100%' });
   const fillT = s => String(s || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (x, k) => ({ 'ticket.no': t.no, 'member.name': t.memberName || '', 'member.no': t.member || '', 'agent.name': me() })[k] ?? x);
   const txt = el('textarea', { rows: 6, dir: 'auto', style: 'width:100%' }, fillT((M.templates || [])[0] && M.templates[0].text));
@@ -9198,6 +9230,18 @@ function dlvScore(cases) {
   return [...by.values()].map(s => ({ ...s, sentN: s.cases.filter(c => dlvFirst(c, 'at_provider')).length, recvH: dlvAvg(s.recv), prepH: dlvAvg(s.prep), deliverH: dlvAvg(s.deliver),
     onTimePct: s.onTime + s.late ? Math.round(s.onTime / (s.onTime + s.late) * 100) : null, rating: dlvAvg(s.ratings) })).sort((a, b) => b.cases.length - a.cases.length);
 }
+// (22x, 24 Dec 2026) "💬 the member wrote on WhatsApp" – the ticket the team number made of it (no mobile in this table)
+async function dlvLoadWa(ids) {
+  DLV.wa = new Map();
+  for (let i = 0; i < ids.length; i += 200) { const { data } = await SB.from('dlv_case_wa').select('*').in('case_id', ids.slice(i, i + 200)); for (const r of data || []) DLV.wa.set(r.case_id, r); }
+}
+// (22x) delivered (or rated) this month: the case's red flags of the month are over
+const dlvDone = c => ['delivered', 'rated'].includes(c.stage) || !!dlvFirst(c, 'delivered');
+function dlvWaTag(c) {
+  const w = DLV.wa && DLV.wa.get(c.id); if (!w) return null;
+  return el('a', { class: 'dlc-tag ' + (w.problem ? 'urg' : 'wa'), href: '#/t/' + w.ticket, title: 'The member wrote ' + w.n + ' WhatsApp message(s) to the team number – last ' + fmtDate(w.last_in_at) + ' – open ticket ' + w.ticket + ' to answer', onclick: e => e.stopPropagation() },
+    '💬 Member wrote' + (w.problem ? ' – problem' : '') + ' · ' + w.ticket);
+}
 async function dlvLoadEvents(ids) {
   for (let i = 0; i < ids.length; i += 100) {
     const part = ids.slice(i, i + 100); const got = [];
@@ -9211,7 +9255,7 @@ async function dlvLoad(month, force) {
   DLV.loading = (async () => {
     const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', month + '-01').order('id').range(from, from + 999); if (error) throw new Error('dlv_case: ' + error.message); out.push(...data); if (data.length < 1000) break; }
     out.sort((a, b) => (b.urgent === true) - (a.urgent === true));   // (21a) Top urgent first, then as before
-    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); DLV.cases = out.filter(c => !c.removed_at); DLV.removed = out.filter(c => c.removed_at);   // (21c) removed cases leave every list
+    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); await dlvLoadWa(out.map(c => c.id)); DLV.cases = out.filter(c => !c.removed_at); DLV.removed = out.filter(c => c.removed_at);   // (21c) removed cases leave every list
     { const [{ data: ph }, { data: ap }] = await Promise.all([SB.from('dlv_provider').select('id,name,active,match_keys,areas,work_days,holidays,daily_cap').order('name'), SB.from('dlv_agent_phone').select('profile_id,mobile,on_wa')]);
       for (const p of ph || []) DLV_PH.set(p.id, { ...(DLV_PH.get(p.id) || {}), ...p });
       DLV_AGPH = new Map((ap || []).filter(a => a.on_wa).map(a => [((TEAM || []).find(t => t.id === a.profile_id) || {}).name, a.mobile]).filter(x => x[0])); } DLV.month = month; DLV.at = Date.now(); return DLV;
@@ -9436,7 +9480,7 @@ function dlvView(r) {
   const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider…', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
   const match = c => !q.trim() || [c.member, c.member_name, c.provider, c.holder, c.mobile, c.agent, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(q.trim().toLowerCase());
-  const GROUPS = { all: ['All', () => true], ...DLV_OFFER_GROUPS, contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreedAll: ['Agreed', c => c.decision === 'agreed' && !['cancelled'].includes(c.stage)], agreed: ['Details needed', c => c.stage === 'agreed'], tosend: ['Ready for the pharmacy', c => c.stage === 'details_confirmed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
+  const GROUPS = { all: ['All', () => true], ...DLV_OFFER_GROUPS, contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreedAll: ['Agreed – open', c => c.decision === 'agreed' && !dlvDone(c) && DLV_ST[c.stage][2] !== 'closed'], agreed: ['Details needed', c => c.stage === 'agreed'], tosend: ['Ready for the pharmacy', c => c.stage === 'details_confirmed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
     problem: ['Problems', c => DLV_ST[c.stage][2] === 'problem'], way: ['On the way', c => DLV_ST[c.stage][2] === 'way'], done: ['Delivered', c => !!dlvFirst(c, 'delivered')], notneeded: ['Not needed', c => c.decision === 'not_needed'],
     renew: ['Renewal due', c => (c.renewals || []).length > 0], closed: ['Closed / cancelled', c => DLV_ST[c.stage][2] === 'closed'] };
   function draw() {
@@ -10023,8 +10067,9 @@ function dlvTable(list, empty, sel) {
       sel ? el('td', { class: 'dlc-ck' }, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + (c.member_name || c.member), checked: sel.set.has(c.id), onchange: e => { tick(c, e.target.checked); sel.redraw(); } })) : null,
       el('td', {}, el('div', { class: 'dlc-who' }, avatar(c.member_name || c.member, true), el('div', { style: 'min-width:0' },
         el('div', { class: 'dlc-name', dir: 'auto', title: c.member_name || '' }, c.member_name || '—'), el('div', { class: 'dlc-sub pspx-mono' }, c.member + (c.mobile ? ' · ' + c.mobile : '')),
-        (c.renewals || []).length ? el('span', { class: 'dlc-tag warn' }, '⚠ ' + [...new Set(c.renewals.map(x => DLV_RENEW[x.kind] || x.kind))].join(' · ')) : null,
-        dlvTypeTags(c)))),
+        (c.renewals || []).length ? (dlvDone(c) ? el('span', { class: 'dlc-tag', title: 'Delivered this month – to do before the next one' }, 'Next month: ' + [...new Set(c.renewals.map(x => DLV_RENEW[x.kind] || x.kind))].join(' · '))
+          : el('span', { class: 'dlc-tag warn' }, '⚠ ' + [...new Set(c.renewals.map(x => DLV_RENEW[x.kind] || x.kind))].join(' · '))) : null,
+        dlvTypeTags(c), dlvWaTag(c)))),
       el('td', { dir: 'auto' }, items.slice(0, 2).map(i => el('div', { class: 'dlc-med', title: i.medicine }, i.medicine, i.qty ? el('span', { class: 'dlc-q' }, ' × ' + i.qty + ' ' + (i.qty_type || '')) : null, i.late ? ' ⛔' : null)),
         items.length > 2 ? el('div', { class: 'dlc-sub' }, '+' + (items.length - 2) + ' more') : null),
       el('td', { dir: 'auto' }, ph ? el('div', { class: 'dlc-ph' }, '🏥 ' + ph) : pref ? el('div', { class: 'dlc-ph pref', title: 'Chosen on the case – not sent yet' }, '→ ' + pref) : null,
@@ -10851,6 +10896,7 @@ function dlvIcareSummary(d, readAt) {   // pure (tested)
 // (20 Dec 2026, 21a) the member type (from the GlobeMed lines) and Top urgent
 const DLV_MTYPE = { posted: ['Posted – not dispensed', 'All of this month is posted in i-CARE and nothing dispensed yet'], partial: ['Partly dispensed', 'Some items dispensed this month, the rest still posted – send only what is left'], dispensed: ['Dispensed this month', 'Dispenses on the same day each month – the approval is pulled at 00:01 on that day'] };
 function dlvTypeTags(c) {
+  if (dlvDone(c)) return [el('span', { class: 'dlc-tag done', title: 'Delivered this month – Top urgent and the i-CARE type no longer apply (GlobeMed may still show it as posted until its next file)' }, '✓ Delivered this month')];
   return [c.urgent ? el('span', { class: 'dlc-tag urg', title: 'A posted member who agreed – first in every list' }, '🔴 Top urgent') : null,
     DLV_MTYPE[c.mtype] ? el('span', { class: 'dlc-tag mt-' + c.mtype, title: DLV_MTYPE[c.mtype][1] }, DLV_MTYPE[c.mtype][0]) : null].filter(Boolean);
 }
@@ -12210,6 +12256,23 @@ function pcMemLine(M) {
   const top = (M.top || []).filter(t => t.name && t.mb >= 300).map(t => t.name + ' ' + gbOf(t.mb)).join(' · ');
   return (M.note ? '⚠ ' + M.note : '🧠 Chronic PC memory OK') + ' – ' + gbOf(M.commitFreeMb) + ' free' + (top ? ' · biggest: ' + top : '') + ' · checked ' + fmtDate(M.at);
 }
+// (22x, 24 Dec 2026) Admin › WhatsApp & SMS › Member messages: a member writing to the team number → a ticket; replies from it
+function waInBox(I, isAdm, redraw) {
+  if (!I) return null;
+  const box = el('div', { class: 'small', style: 'display:grid;gap:6px;border-top:1px solid var(--line);padding-top:8px' },
+    el('div', {}, el('b', {}, '📥 Member messages → tickets: '), I.on ? 'on' : el('b', { style: 'color:var(--bad)' }, 'off'), ' · replies from the ticket: ', I.replyAll ? el('b', {}, 'every member') : 'test card(s) only (' + ((I.testCards || []).join(', ') || 'none') + ')',
+      ' · same ticket for ' + I.reuseDays + ' days'));
+  if (!isAdm) return box;
+  const on = el('input', { type: 'checkbox', checked: I.on }), all = el('input', { type: 'checkbox', checked: I.replyAll }), cards = el('input', { value: (I.testCards || []).join(', '), style: 'width:180px', placeholder: '53911657' }),
+    days = el('input', { type: 'number', min: 1, max: 60, value: I.reuseDays, style: 'width:60px' });
+  const save = el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true;
+    if (all.checked && !I.replyAll && !confirm('Replies typed in a WhatsApp ticket will go to EVERY member who wrote (not only the test cards). Continue?')) { e.target.disabled = false; return; }
+    try { await portalCall({ action: 'wa_in_config', on: on.checked, replyAll: all.checked, testCards: cards.value, reuseDays: +days.value }); toast('Saved'); redraw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
+  box.append(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:4px' }, on, 'Turn a member\'s WhatsApp into a ticket'),
+      el('label', { class: 'row', style: 'gap:4px' }, all, 'Replies to every member'), 'test cards', cards, 'same ticket for', days, 'days', save),
+    el('div', { class: 'muted' }, 'A known member mobile goes to the member\'s ticket (with the delivery case and its agent); an unknown number goes to Supervisors; the team\'s own numbers never make a ticket. A problem word (ناقص، غلط، متأخر، ما وصلش، مشكلة…) makes it Urgent and marks the case. A reply goes only when an agent presses Send.' + (I.setBy ? ' Last change by ' + I.setBy + ' – ' + fmtDate(I.setAt) : '')));
+  return box;
+}
 function pcMemBox(M, isAdm, redraw) {
   const box = el('div', { class: 'small', style: 'display:grid;gap:6px' }, el('div', { style: M && M.note ? 'color:var(--bad);font-weight:600' : '' }, pcMemLine(M)));
   if (M && M.lastRestart) box.append(el('div', { class: 'muted' }, '↻ Last frozen bridge restarted by the PC: ' + (M.lastRestart.bridges || []).join(', ') + ' – ' + fmtDate(M.lastRestart.at)));
@@ -12255,7 +12318,7 @@ function waLinkBox() {
     const pw = L.power, pwLast = L.lastPower;
     const powerRow = pw ? el('div', { class: 'small', style: pw.ac === false ? 'color:var(--bad);font-weight:600' : '' }, pw.ac === false ? pcPowerNote(st) : '🔌 The Chronic PC is on the charger' + (pw.pct != null ? ' · battery ' + pw.pct + ' %' : ''))
       : pwLast && pwLast.ac === false ? el('div', { class: 'small', style: 'color:var(--bad)' }, '🔋 The last report of the Chronic PC was on battery' + (pwLast.pct != null ? ' (' + pwLast.pct + ' %)' : '') + ' – ' + fmtDate(pwLast.at)) : null;
-    const memRow = pcMemBox(L.mem, isAdm, () => { WA.at = 0; draw(); });
+    const memRow = pcMemBox(L.mem, isAdm, () => { WA.at = 0; draw(); }), inRow = waInBox(st.inbox, isAdm, () => { WA.at = 0; draw(); });
     const codeBtn = el('button', { class: 'btn sm', type: 'button', disabled: !isAdm, title: 'For when nobody can scan the QR on the Chronic PC screen: the team phone types an 8-character code instead', onclick: async e => { e.target.disabled = true;
       try { const r = await portalCall({ action: 'wa_pair', phone: (DB.settings.messaging || {}).sender || '' }); toast(r.note || 'Asked'); WA.at = 0; draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, '🔢 Link with a code instead of the QR');
     const codeRow = L.code ? el('div', { class: 'rule', style: 'display:grid;gap:6px' }, el('b', {}, 'Link code for the team phone'),
@@ -12288,7 +12351,7 @@ function waLinkBox() {
       el('div', { class: 'row', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, el('h3', { style: 'margin:0' }, '💬 WhatsApp – team number as a linked device (PSP provider groups)'), el('span', { class: 'pill ' + cls }, txt + (L.phone ? ' · ' + L.phone : '') + (L.name ? ' (' + L.name + ')' : ''))),
       el('div', { class: 'small muted' }, 'The Chronic PC keeps the team number linked like WhatsApp Web. When an agent presses “Send to the group”, the PSP approval (with its PDF) and a status poll go into the provider\'s group; the provider\'s choice (تم التواصل / تم التوصيل / لم نتمكن من الوصول …) is recorded in the register by itself. Automatic messages are only the follow-up below and the member messages below – both switched by an admin, every send is in the audit log.'),
       L.state !== 'ready' ? el('div', { class: 'banner', style: 'display:block;border-radius:8px' }, el('b', {}, 'To link the team number: '), 'on the team phone (' + ((DB.settings.messaging || {}).sender || 'the team number') + ') open WhatsApp › Settings › Linked devices › Link a device, and scan the QR ' + (st.qr ? 'below' : 'shown on the Chronic PC (Start-WaBridge.ps1 -Visible) – it also appears here when the PC asks for it') + '. ', L.detail ? el('div', { class: 'small' }, L.detail) : null) : el('div', { class: 'small muted' }, 'Last report ' + (L.at ? fmtDate(L.at) : '—') + ' from ' + (L.pc || 'the Chronic PC') + ' · ' + (L.groups || 0) + ' group(s) on the number · ' + (st.sentHour || 0) + ' message(s) in the last hour'),
-      powerRow, memRow,
+      powerRow, memRow, inRow,
       st.qr ? el('div', { style: 'background:#fff;padding:12px;justify-self:start;border-radius:8px' }, qrBox) : null,
       codeRow,
       el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Sending on')), el('label', {}, 'Max per hour ', ph), el('label', {}, 'Max per day ', pd)),
@@ -13375,7 +13438,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22w';
+const APP_VERSION = '2026-12-22x';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

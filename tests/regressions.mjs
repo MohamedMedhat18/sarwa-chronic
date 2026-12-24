@@ -922,7 +922,7 @@ ok(/ICARE_TEST_URL/.test(ib) && /\^http:\\\/\\\/\(127\\\.0\\\.0\\\.1\|localhost\
   const t = W.waMemberText('approval', i, p, W.WA_FOOTER);
   ok(/15185/.test(W.WA_FOOTER) && /29111672/.test(W.WA_FOOTER) && /Chronic@sarwa\.life/.test(W.WA_FOOTER) && /لا يتم الرد/.test(W.WA_FOOTER) && t.endsWith(W.WA_FOOTER) && /ثروة لايف للتأمين/.test(t)
     && W.waWithFooter(t, W.WA_FOOTER) === t && W.waWithFooter('x', '') === 'x' && W.waWithFooter('x', '  ') === 'x' && W.waMemberText('delivered', i, p) === W.waMemberText('delivered', i, p, ''), 'member messages end with the contact note (call center 15185 / +20 10 29111672 / Chronic@sarwa.life, the number does not answer) – once; empty note = none');
-  ok(srv.split('waWithFooter(text, cfg.footer ?? WA_FOOTER)').length === 3 && /waMemberText\(kind, i, p, cfg\.footer \?\? WA_FOOTER\)/.test(srv) && /logoOn: b\('logoOn', true\)/.test(srv) && /str\(body\.footer, 700\)/.test(srv) && /footerChanged/.test(srv) && /picture card/.test(grab(srv, 'waHealthLine')), 'the note goes on ticket, test and PSP member messages; the admin setting is saved with an audit entry and shown in the daily health report');
+  ok(srv.split('waWithFooter(text, cfg.footer ?? WA_FOOTER)').length === 4 && /waMemberText\(kind, i, p, cfg\.footer \?\? WA_FOOTER\)/.test(srv) && /logoOn: b\('logoOn', true\)/.test(srv) && /str\(body\.footer, 700\)/.test(srv) && /footerChanged/.test(srv) && /picture card/.test(grab(srv, 'waHealthLine')), 'the note goes on ticket, test and PSP member messages; the admin setting is saved with an audit entry and shown in the daily health report');
   ok(W.waCardOf({}, { kind: 'member', purpose: 'member_approval' }) === 'approval' && W.waCardOf({}, { kind: 'member', purpose: 'member_contacted' }) === 'contacted' && W.waCardOf({}, { kind: 'member', purpose: 'member_delivered' }) === 'delivered'
     && W.waCardOf({}, { kind: 'member', purpose: 'member_rating', poll: { q: 'x' } }) === null && W.waCardOf({}, { kind: 'psp', purpose: 'approval' }) === null && W.waCardOf({}, { kind: 'ticket', purpose: 'ticket' }) === 'general' && W.waCardOf({ logoOn: false }, { kind: 'member', purpose: 'member_approval' }) === null
     && /card: waCardOf\(cfg, r\)/.test(srv), 'the Sarwa Life card: on member, ticket and test messages (one per kind), never on a poll or a provider group, off when the admin switches it off');
@@ -2703,7 +2703,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/return pressed \? result\('done'/.test(pull) && /approvedSince\(snapshotRows\(sn\.rows\), job\.since\)/.test(pull), '21a (PC): after ✓ it is "done" whatever happens; the Snapshot is read first');
   ok(/p_to = 'dispensed' and c\.approval_path is null and not exists \(select 1 from icare_pull where case_id = c\.id and not dry and status in/.test(sp) && /!c0\.approval_path && /.test(prov), '21a: the pharmacy may mark "dispensed" when the pulled approval is already on the case (22a: or a real one is planned)');
   ok(/dlvIcareBox\(c\), dlvPullBox\(c, reopen\),/.test(app) && /SB\.rpc\('icare_pull_decide', \{ p_id: r\.id, p_ok: true, p_fp: r\.fp, p_qty: q \}\)/.test(app) && /\.\.\.dlvAgentAdmin\(save\), \.\.\.dlvPullAdmin\(save\)\]/.test(app), '21a (app): the pull box on the case (agent’s ✓ with the fingerprint) and the Admin switch');
-  ok(/dlvTypeTags\(c\)\)\)\),/.test(app) && /out\.sort\(\(a, b\) => \(b\.urgent === true\) - \(a\.urgent === true\)\)/.test(app) && /icare_code: ic \|\| null/.test(app), '21a (app): type + Top urgent tags, urgent first, the pharmacy’s i-CARE code');
+  ok(/dlvTypeTags\(c\), dlvWaTag\(c\)\)\)\),/.test(app) && /out\.sort\(\(a, b\) => \(b\.urgent === true\) - \(a\.urgent === true\)\)/.test(app) && /icare_code: ic \|\| null/.test(app), '21a (app): type + Top urgent tags, urgent first, the pharmacy’s i-CARE code');
 }
 { // 21b (20 Dec 2026): the pull rebuilt on the REAL i-CARE screens (walked through live with the team on the test card)
   const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8');
@@ -2813,7 +2813,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const R = L.dlvAgentLoad([{ agent: 'A', stage: 'agreed' }, { agent: 'A', stage: 'at_provider' }, { agent: 'A', stage: 'delivered' }, { agent: null, stage: 'prepared' }], [{ member: '1', agent: 'A' }, { member: '2', agent: 'B' }]);
   const a = R.find(r => r.agent === 'A');
   ok(a.members === 1 && a.cases.length === 3 && a.open === 2 && a.by.details === 1 && a.by.pharmacy === 1 && a.by.done === 1 && R[R.length - 1].agent === '' && R.some(r => r.agent === 'B' && r.members === 1), '21h: the Agents tab counts members and cases by where each stands');
-  ok(/agreedAll: \['Agreed', c => c\.decision === 'agreed'/.test(app) && /go\('agreedAll'\)/.test(app), '21h: the Agreed card opens all agreed cases');
+  ok(/agreedAll: \['Agreed – open', c => c\.decision === 'agreed' && !dlvDone\(c\)/.test(app) && /go\('agreedAll'\)/.test(app), '21h (22x): the Agreed card opens the agreed cases still open (delivered ones are under Delivered)');
   ok(/Array\.isArray\(r\.groups\) \? r\.groups : \[\]/.test(app), '21h: the pharmacy group list reads the groups the portal returns');
   ok(/const APP_VERSION = '2026-12-2(1[h-z]|2[a-z])'/.test(app) && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
   ok(/\/\^للاستفسار: واتساب فريق الأدوية المزمنة 01\[0125\]/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: the offer uses the agent number line');
@@ -3330,5 +3330,43 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 { // 22w (24 Dec 2026): "mail PC lost the Chronic mailbox" is the admins' business – only the mailbox admin can fix it
   const a = app.replace(/\r\n/g, '\n');
   ok(/const mbxLost = mailAccessLost\(\), noMbx = mbxLost && !!\(ME && ME\.role === 'admin'\);/.test(a) && /stuck\.length && !mbxLost \? el\('span'/.test(a) && /if \(!noMbx && !\(stuck\.length && !mbxLost\) && !failed\.length/.test(a) && /APP_VERSION = '2026-12-22[w-z]'/.test(a), '22w: the mailbox-lost banner shows to admins only; the team sees no "replies waiting" line for it either');
+}
+{ // 22x (24 Dec 2026): a member's WhatsApp to the team number → a ticket; the Agreed tab; the delivered case's flags
+  const { stripTypeScriptTypes } = await import('node:module');
+  const S = srv.replace(/\r\n/g, '\n'), a = app.replace(/\r\n/g, '\n');
+  const X = new Function(['WI_DEF', 'wiCfgOf', 'WI_PROBLEM', 'wiProblem', 'WI_KIND', 'wiKindOf', 'wiReplyOk', 'wiSubject', 'wiMask'].map((n) => stripTypeScriptTypes(grab(S, n))).join('\n') + '\nreturn { WI_DEF, wiCfgOf, wiProblem, wiKindOf, wiReplyOk, wiSubject, wiMask };')();
+  const d = X.wiCfgOf({});
+  ok(d.on === true && d.replyAll === false && d.testCards.join() === '53911657' && d.reuseDays === 14 && X.wiCfgOf({ on: false, testCards: '1234, x, 53911657;53911657', reuseDays: 99 }).testCards.join() === '1234,53911657' && X.wiCfgOf({ reuseDays: 99 }).reuseDays === 60 && X.wiCfgOf({ on: false }).on === false,
+    '22x: the member-message setting – on by default, replies to the test card only, 14 days; cleaned (cards, 1–60 days)');
+  ok(['الدوا ناقص علبة', 'العلاج موصلش لحد دلوقتي', 'في غلط في الطلب', 'المندوب متأخر', 'عندي مشكلة', 'the parcel is missing an item', 'not received yet'].every(X.wiProblem) && !['شكرا جزيلا', 'تمام وصل الحمد لله', 'ok thanks', ''].some(X.wiProblem),
+    '22x: problem words (Arabic and English) mark the ticket Urgent; a thank-you does not');
+  ok(X.wiKindOf('ptt') === 'voice note' && X.wiKindOf('image') === 'picture' && X.wiKindOf('document') === 'file' && X.wiKindOf('chat') === 'text' && X.wiKindOf('weird') === 'message', '22x: the kind of message is named');
+  ok(X.wiReplyOk(d, '53911657').ok && !X.wiReplyOk(d, '54044325').ok && /test card/.test(X.wiReplyOk(d, '54044325').why) && !X.wiReplyOk(d, '').ok && X.wiReplyOk({ ...d, replyAll: true }, '54044325').ok && X.wiReplyOk({ ...d, replyAll: true }, '').ok,
+    '22x: a reply from the ticket goes to the test card only until Admin turns replies on for every member');
+  ok(X.wiMask('01069146905') === '010•••••905' && X.wiMask('') === '' && X.wiSubject('Omar', '53911657', 'x') === 'WhatsApp – Omar (53911657)' && X.wiSubject('', '', '010•••••905') === 'WhatsApp – unknown number 010•••••905', '22x: the ticket title and the masked number (the page never gets the full one)');
+  const W = grab(S, 'waAction'); const mi = W.slice(W.indexOf("case 'wa_member_in'"), W.indexOf("case 'wa_thread_reply'"));
+  ok(mi.indexOf("from('wa_inbox').insert") > 0 && mi.indexOf("from('wa_inbox').insert") < mi.indexOf("rpc('portal_next_ticket')") && /duplicate\|unique/.test(mi) && /wiTeamPhone\(phone\)/.test(mi) && /key: 'wa:' \+ mid/.test(mi) && /finalTicket\(th\.ticket\)/.test(mi) && /group: m\.member \? 'Chronic review' : 'Supervisors'/.test(mi) && /priority: problem \? 'Urgent'/.test(mi) && /from\('dlv_case_wa'\)\.upsert/.test(mi) && /delete\(\)\.eq\('msg_id', mid\)\.is\('ticket', null\)/.test(mi) && !/wa_outbox|waPut/.test(mi),
+    '22x: a member message is claimed by its id first (no double line), team numbers skipped, the thread ticket reused (merged → final), unknown → Supervisors, a problem → Urgent + the case marked; a failure frees the claim; nothing is sent');
+  const tr = W.slice(W.indexOf("case 'wa_thread_reply'"), W.indexOf("case 'wa_in_config'"));
+  ok(/who\.kind !== 'user'/.test(tr) && /wiReplyOk\(wi, th\.member\)/.test(tr) && /eq\('ref', ref\)/.test(tr) && /purpose: 'wa_reply'/.test(tr) && /from\('wa_thread'\)/.test(tr) && !/body\.to\b/.test(tr),
+    '22x: the reply from a ticket – signed-in agent only, the number from the server (never from the page), test card gate, one job per reference');
+  const ic = W.slice(W.indexOf("case 'wa_in_config'"), W.indexOf("case 'wa_cancel'"));
+  ok(/isAdmin\(who\)/.test(ic) && /action: 'wa_in_config'/.test(ic) && /changed/.test(ic) && /inbox: wiCfgOf/.test(S) && /Member WhatsApp → tickets/.test(grab(S, 'waHealthLine')), '22x: the setting is admin-only with an audit entry, shown in Admin and the daily health report');
+  const code = [/const isAdmin = .*\n/, /const isSupervisor = .*\n/, /const WA_APP_ONLY = .*\n/, /const tokenMay = .*\n/].map((r) => (S.match(r) || [''])[0]).join('').replace(/\(w: Who \| null\)/g, '(w)').replace(/\(a: string\)/g, '(a)');
+  const F = new Function(code + 'return { tokenMay };')();
+  ok(F.tokenMay('wa_member_in') && !F.tokenMay('wa_thread_reply') && !F.tokenMay('wa_in_config'), '22x: the Chronic PC may hand over member messages; replies and the setting are app-only');
+  const K = await import(new URL('../tools/portal-bridge/wa-keep.mjs', import.meta.url)); const now = Date.now();
+  ok(K.isMemberChat('201069146905@c.us') && K.isMemberChat('123456789@lid') && !K.isMemberChat('120363@g.us') && !K.isMemberChat('status@broadcast') && K.wiPhone('201069146905', '') === '01069146905' && K.wiPhone('', '201069146905@c.us') === '01069146905' && K.wiPhone('', '99@lid') === ''
+    && K.wiFetch('image') && K.wiFetch('ptt') && !K.wiFetch('video') && K.wiCatch({ fromMe: false, timestamp: now / 1000 - 3600 }, now) && !K.wiCatch({ fromMe: true, timestamp: now / 1000 }, now) && !K.wiCatch({ fromMe: false, timestamp: now / 1000 - 5 * 86400 }, now),
+    '22x (PC): private chats only (not groups / status), the phone from the contact, pictures / voice / files up to 5 MB, unread messages of the last 3 days read again after a start');
+  const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
+  ok(/if \(isMemberChat\(msg\.from\)\) \{ if \(!msg\.fromMe\) await memberIn\(msg\); return; \}/.test(wb) && /catchUpPolls\(\); catchUpMembers\(\);/.test(wb) && !/sendSeen|markUnread/.test(wb.slice(wb.indexOf('async function memberIn'), wb.indexOf('async function catchUpMembers') + 900)), '22x (PC): member messages are passed on, also after a start; the chat is not marked read');
+  ok(/const dlvDone = c => \['delivered', 'rated'\]\.includes\(c\.stage\) \|\| !!dlvFirst\(c, 'delivered'\);/.test(a) && /if \(dlvDone\(c\)\) return \[el\('span', \{ class: 'dlc-tag done'/.test(a) && /'Next month: '/.test(a) && /await dlvLoadWa\(out\.map\(c => c\.id\)\)/.test(a) && /'💬 Member wrote'/.test(a),
+    '22x (app): a delivered case shows "✓ Delivered this month" instead of Top urgent / posted / renew-now; "💬 Member wrote" opens the ticket');
+  ok(/\.\.\.\(d\.waThread \? \{ waThread: true, waPhone: d\.waPhone \|\| '', dlvCase: d\.dlvCase \|\| null \} : \{\}\)/.test(a) && /if \(channel === 'whatsapp' && t && t\.waThread\) return waThreadDialog\(no\);/.test(a) && /action: 'wa_thread_reply', ticket: no, text: txt\.value, ref: ev\.id/.test(a) && /'↩ Reply on WhatsApp'/.test(a) && /action: 'wa_in_config'/.test(a),
+    '22x (app): a WhatsApp ticket answers on WhatsApp (no number on the page), from the message itself; Admin › WhatsApp & SMS › Member messages');
+  const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261231260000_wa_member_in.sql'), 'utf8');
+  ok(/msg_id\s+text primary key/.test(mg) && /alter table public\.wa_inbox enable row level security/.test(mg) && /alter table public\.wa_thread enable row level security/.test(mg) && !/policy[^;]*on public\.wa_(inbox|thread)/.test(mg) && /create policy dlv_case_wa_read on public\.dlv_case_wa for select to authenticated/.test(mg) && !/mobile|phone/.test(mg.slice(mg.indexOf('create table if not exists public.dlv_case_wa'))),
+    '22x (db): messages and numbers are server-only; the case marker has no number and is readable by the team');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

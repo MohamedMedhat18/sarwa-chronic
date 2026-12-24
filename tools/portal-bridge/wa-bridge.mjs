@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { retryAttach, watchStart, readStuck, writeStuck, backoffSeconds, votesToSend } from './wa-start.mjs';
 import { execFile } from 'node:child_process';
-import { POWER_PS, parsePower, powerLow, powerBack, keepCopy, restoreCopy, readJson, writeJson, dropFile, keepDue, keepRestoreDue, pairNumber, pairActive, PAIR } from './wa-keep.mjs';
+import { POWER_PS, parsePower, powerLow, powerBack, keepCopy, restoreCopy, readJson, writeJson, dropFile, keepDue, keepRestoreDue, pairNumber, pairActive, PAIR, WI, isMemberChat, wiFetch, wiPhone, wiCatch } from './wa-keep.mjs';
 
 const { Client, LocalAuth, MessageMedia, Poll } = pkg;
 const env = process.env;
@@ -111,8 +111,31 @@ client.on('ready', async () => {
   const w = client.info && client.info.wid ? client.info.wid.user : ''; S.phone = /^20\d{10}$/.test(w) ? '0' + w.slice(2) : w; S.name = (client.info && client.info.pushname) || '';
   S.state = 'ready'; S.qr = ''; S.code = ''; S.detail = S.restored ? 'the link came back from its kept copy – no new QR was needed' : ''; S.readyAt = Date.now(); log('ready as the team number ending ' + String(S.phone).slice(-3) + (S.restored ? ' (the kept copy of the link worked)' : '')); writeStuck(STUCK_FILE, 0);
   if (PAIRING) dropFile(PAIR_FILE);
-  await refreshGroups(); await report(); catchUpPolls();
+  await refreshGroups(); await report(); catchUpPolls(); catchUpMembers();
 });
+// (22x, 24 Dec 2026) a member's private message to the team number → Sarwa Chronic, which makes / continues the member's ticket.
+// Read only: nothing is sent and the chat is not marked as read (the team phone still shows it unread). A picture, voice note or
+// file up to 5 MB goes with it; a bigger one is named only. The server keeps each message id once (no double ticket line).
+async function memberIn(msg, catchup = false) {
+  if (!isMemberChat(msg.from) || msg.fromMe || msg.isStatus) return;
+  let phone = '', from = ''; try { const c = await msg.getContact(); phone = wiPhone(c.number, msg.from); from = c.pushname || c.name || ''; } catch { phone = wiPhone('', msg.from); }
+  let media = null;
+  if (msg.hasMedia) {
+    const name = (msg._data && msg._data.filename) || '', size = +((msg._data && msg._data.size) || 0);
+    if (wiFetch(msg.type) && (!size || size <= WI.mediaMax)) { try { const md = await msg.downloadMedia(); if (md && md.data && md.data.length * 0.75 <= WI.mediaMax) media = { name: md.filename || name || msg.type, mime: md.mimetype || '', data: md.data }; else media = { name: name || msg.type, why: 'larger than 5 MB' }; } catch { media = { name: name || msg.type, why: 'could not be downloaded' }; } }
+    else media = { name: name || msg.type, why: size > WI.mediaMax ? 'larger than 5 MB' : 'not downloaded' };
+  }
+  const r = await call('wa_member_in', { msg_id: (msg.id && msg.id._serialized) || '', chat_id: msg.from, phone, from, type: msg.type, text: String(msg.body || '').slice(0, 4000), media, at: new Date((msg.timestamp || Date.now() / 1000) * 1000).toISOString(), catchup });
+  if (r.ticket && !r.already) log('member message → ticket ' + r.ticket + (r.created ? ' (new)' : '') + (r.problem ? ' – a problem word' : '') + (catchup ? ' – read after the start' : ''));
+}
+// messages that came while the link was down: the unread private chats of the last 3 days are read again (the server keeps new ones only)
+async function catchUpMembers() {
+  try {
+    let n = 0; const chats = (await client.getChats()).filter((c) => !c.isGroup && c.unreadCount > 0 && isMemberChat(c.id && c.id._serialized)).slice(0, 40);
+    for (const c of chats) { const ms = await c.fetchMessages({ limit: Math.min(c.unreadCount, WI.catchPerChat) }); for (const m of ms) if (wiCatch(m)) { await memberIn(m, true).catch((e) => log('a member message after the start not read:', safe(e.message))); n++; } await sleep(300); }
+    if (chats.length) log(`member messages read again after the start: ${chats.length} chat(s), ${n} message(s)`);
+  } catch (e) { log('reading member messages again did not work:', safe((e && e.message) || e)); }
+}
 // 7 Dec 2026: answers given while the link was down or starting were never recorded. After every start the votes on our recent,
 // still open polls (the server's list) are read again from WhatsApp Web's own list and passed on marked "catchup" – the server
 // keeps only what the register does not have yet. It reads our own polls only and sends nothing to WhatsApp.
@@ -191,6 +214,7 @@ async function lowPowerHold(started) {
 // provider replies: only messages naming a PSP code / approval number (directly or in the message they answer) leave this PC
 client.on('message', async (msg) => {
   try {
+    if (isMemberChat(msg.from)) { if (!msg.fromMe) await memberIn(msg); return; }   // (22x) a member writing to the team number
     if (String(msg.from || '').endsWith('@g.us') && !S.groups.some((g) => g.id === msg.from)) groupsSoon();   // a group not in the list yet
     if (!String(msg.from || '').endsWith('@g.us') || msg.fromMe) return;
     const text = String(msg.body || ''); if (!CONFIRM.test(text)) return;

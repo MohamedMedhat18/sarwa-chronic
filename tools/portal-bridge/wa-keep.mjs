@@ -63,3 +63,11 @@ export const keepRestoreDue = (k, reason, upMs) => String(reason) === 'LOGOUT' &
 // the link code asked by an admin: "20" + 10 digits, valid for 10 minutes
 export const pairNumber = (s) => (/^20(1[0125]\d{8})$/.test(String(s || '')) ? String(s) : '');
 export const pairActive = (p, now = Date.now()) => !!pairNumber(p && p.phone) && +p.until > now;
+
+// (22x, 24 Dec 2026) a member writing to the team number: which chats count, which files are fetched, which unread messages
+// are read again after a start – pure; tested
+export const WI = { mediaMax: 5 * 1024 * 1024, catchDays: 3, catchPerChat: 20 };
+export const isMemberChat = (from) => /@(c\.us|lid)$/.test(String(from || '')) && !/^(status|0)@/.test(String(from || ''));
+export const wiFetch = (type) => ['image', 'document', 'ptt', 'audio'].includes(String(type || ''));
+export const wiPhone = (num, from) => { const d = String(num || (/^(\d+)@c\.us$/.exec(String(from || '')) || [])[1] || '').replace(/\D/g, ''); return /^201[0125]\d{8}$/.test(d) ? '0' + d.slice(2) : ''; };
+export const wiCatch = (m, now = Date.now()) => !!m && !m.fromMe && (now - (+m.timestamp || 0) * 1000) < WI.catchDays * 864e5;

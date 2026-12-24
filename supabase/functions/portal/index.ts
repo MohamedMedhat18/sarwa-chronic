@@ -2079,6 +2079,39 @@ async function cloudFetch(who: any, body: any) {
   await log({ direction: 'in', action: 'cloud_fetch', ok: !failed.length, actor: who.name, ticket: no, detail: { links: ids.length, saved: saved.length, access: access.length, failed: failed.length } });
   return { ok: true, saved: saved.map((x) => x.name), access: access.length, failed: failed.length };
 }
+// ---------- (22x, 24 Dec 2026) a member's WhatsApp message to the team number becomes a ticket ----------
+// Until now the PC read only provider answers in the linked groups; a member writing to the team number was never seen.
+// Now every private message (text, picture, voice, file) comes here once (msg id = idempotency): a known member mobile → the ticket
+// of the member's thread (new one after reuseDays), with the open delivery case and its agent; an unknown number → Supervisors.
+// The team's own numbers never make tickets. A reply typed in the ticket goes back on the team number – to the test cards only
+// until an admin turns replies on for all members (Admin › WhatsApp & SMS). Nothing is ever sent by itself.
+const WI_DEF = { on: true, replyAll: false, testCards: ['53911657'] as string[], reuseDays: 14 };
+function wiCfgOf(v: any) {
+  const o = v || {}; const cards = o.testCards == null ? WI_DEF.testCards : Array.isArray(o.testCards) ? o.testCards : String(o.testCards).split(/[\s,;]+/);   // never saved → the test card
+  return { on: o.on !== false, replyAll: o.replyAll === true, testCards: [...new Set(cards.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{4,12}$/.test(x)))].slice(0, 20) as string[],
+    reuseDays: Math.max(1, Math.min(60, Math.round(+o.reuseDays || WI_DEF.reuseDays))), setBy: String(o.setBy || ''), setAt: String(o.setAt || '') };
+}
+const WI_PROBLEM = /مشكل|مشكلة|ناقص|نقص|غلط|خطأ|خطا|متأخر|متاخر|اتأخر|تأخير|تاخير|لم يصل|ما وصل|موصلش|ماوصلش|موصلتش|مجاش|ماجاش|لسه موصل|محدش|ما حدش|مش موجود|مش لاقي|ملغي|اتلغى|رفض|شكوى|شكوي|استرجاع|بايظ|تالف|منتهي|غالي|problem|issue|missing|wrong|late|delay|not (yet )?(arrived|received|delivered)|complain|cancel|refund|damaged|expired/i;
+const wiProblem = (text: unknown) => WI_PROBLEM.test(String(text ?? ''));
+const WI_KIND: Record<string, string> = { chat: 'text', image: 'picture', ptt: 'voice note', audio: 'voice note', document: 'file', video: 'video', sticker: 'sticker', location: 'location', vcard: 'contact card', multi_vcard: 'contact card' };
+const wiKindOf = (t: unknown) => WI_KIND[String(t ?? '')] || 'message';
+// may a reply typed in this WhatsApp ticket go to the member now? – pure; tested
+const wiReplyOk = (c: any, member: unknown) => c.replyAll === true || (!!member && (c.testCards || []).includes(String(member)))
+  ? { ok: true, why: '' } : { ok: false, why: member ? 'WhatsApp replies from tickets go to the test card(s) only for now (Admin › WhatsApp & SMS › Member messages)' : 'replies to an unknown number stay off until replies are on for all members (Admin › WhatsApp & SMS › Member messages)' };
+const wiSubject = (name: unknown, member: unknown, phoneMasked: string) => 'WhatsApp – ' + (String(name || '').trim() || (member ? 'member ' + member : 'unknown number ' + phoneMasked)) + (member ? ' (' + member + ')' : '');
+const wiMask = (p: string) => p && p.length >= 7 ? p.slice(0, 3) + '•••••' + p.slice(-3) : '';
+async function wiMember(phone: string) {   // the member of a mobile: the newest delivery case first, then the team's fix, then the GlobeMed file
+  const { data: cs } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').or(`mobile.eq.${phone},alt_phone.eq.${phone},receiver_phone.eq.${phone}`).is('removed_at', null).order('id', { ascending: false }).limit(1);
+  let member = cs && cs[0] ? String(cs[0].member) : '', c: any = cs && cs[0] ? cs[0] : null;
+  if (!member) { const { data: fx } = await db.from('member_mobile_fix').select('member').eq('mobile', phone).limit(1); if (fx && fx[0]) member = String(fx[0].member); }
+  if (!member) { const { data: k } = await db.from('member_contact').select('member').eq('mobile', phone).limit(2); if (k && k.length === 1) member = String(k[0].member); }
+  if (member && !c) { const { data: c2 } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').eq('member', member).is('removed_at', null).order('id', { ascending: false }).limit(1); c = c2 && c2[0] ? c2[0] : null; }
+  let name = c ? String(c.member_name || '') : '';
+  if (member && !name) { const { data: cm } = await db.from('chronic_member').select('member_name').eq('member', member).maybeSingle(); name = cm ? String(cm.member_name || '') : ''; }
+  return { member, name, c };
+}
+async function wiTeamPhone(phone: string) { const { data } = await db.from('dlv_agent_phone').select('profile_id').eq('mobile', phone).limit(1); return !!(data && data.length); }
+
 async function waAction(who: any, body: any, isTok: boolean) {
   const cfg = await waCfg(); const actor = who.kind === 'user' ? who.name : 'token';
   const allowedGroups = new Map(Object.values(cfg.groupMap || {}).filter((g: any) => g && g.id).map((g: any) => [String(g.id), String(g.name || '')]));
@@ -2097,7 +2130,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
           followOn: cfg.followOn !== false, followHours: +cfg.followHours || 24, followMax: +cfg.followMax, memberOn: cfg.memberOn === true, memberTestOnly: cfg.memberTestOnly !== false, fromHour: +cfg.fromHour || 9, toHour: +cfg.toHour || 21,
           logoOn: cfg.logoOn !== false, footer: String(cfg.footer ?? WA_FOOTER), footerDefault: WA_FOOTER, memberOff: cfg.memberOff || [] },
         joins: isAdmin(who) ? (((await getState('wa_joins')).list || []) as any[]).slice(-20).map((x) => ({ provider: x.provider, state: x.state, at: x.at, by: x.by, group: x.group || '', error: x.error || '' })) : [],
-        options: WA_PSTATUS, qr: showQr ? qr.qr : '', recent: q || [], mine, sentHour: await waSentLastHours(1) };
+        inbox: wiCfgOf(await getState('wa_in_config')), options: WA_PSTATUS, qr: showQr ? qr.qr : '', recent: q || [], mine, sentHour: await waSentLastHours(1) };
     }
     // (19 Dec 2026) "Add as test number" from a delivery case (Admin): the case's own mobile joins the WhatsApp test numbers
     // (at most 5), so a test offer can be sent without typing the number. The number is never sent to the page; logged.
@@ -2246,6 +2279,69 @@ async function waAction(who: any, body: any, isTok: boolean) {
       await setState('pc_health_config', v);
       const changed = (['watchdog', 'minFreeGb', 'frozenMin'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k]) + ' → ' + String((v as any)[k]));
       await log({ direction: 'system', action: 'pc_health_config', ok: true, actor, detail: { changed } });
+      return { ok: true, cfg: v };
+    }
+    case 'wa_member_in': {   // (22x) a private message to the team number, from the Chronic PC
+      const wi = wiCfgOf(await getState('wa_in_config')); if (!wi.on) return { ok: true, off: true };
+      const mid = str(body.msg_id, 200).trim(); if (!mid) return { error: 'message id missing', status: 400 };
+      const phone = waLocal(body.phone); const at = body.at && !isNaN(Date.parse(body.at)) ? new Date(body.at).toISOString() : nowIso();
+      const text = str(body.text, 4000).trim(), kind = wiKindOf(body.type);
+      if (/^01[0125]\d{8}$/.test(phone) && await wiTeamPhone(phone)) return { ok: true, ignored: 'a team number' };
+      // claim the message first: the primary key stops a second delivery (catch-up after a restart, a retry) – no double ticket line
+      const { error: ce } = await db.from('wa_inbox').insert({ msg_id: mid, at, phone: phone || null, kind, chars: text.length, media: body.media && body.media.name ? str(body.media.name, 120) : null });
+      if (ce) { if (/duplicate|unique/i.test(ce.message)) { const { data: was } = await db.from('wa_inbox').select('ticket').eq('msg_id', mid).maybeSingle(); if (was && was.ticket) return { ok: true, already: true, ticket: was.ticket }; } else throw new Error(ce.message); }
+      try {
+        const okPhone = /^01[0125]\d{8}$/.test(phone); const m = okPhone ? await wiMember(phone) : { member: '', name: '', c: null as any };
+        const problem = wiProblem(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
+        const name = m.name || from;
+        // the member's thread: the same ticket while it is younger than reuseDays (a merged ticket → the one it went into)
+        const key = okPhone ? phone : 'chat:' + str(body.chat_id, 80);
+        const { data: th } = await db.from('wa_thread').select('ticket,last_at').eq('phone', key).maybeSingle();
+        let no = th && Date.now() - Date.parse(th.last_at) < wi.reuseDays * DAY ? await finalTicket(th.ticket) : '', created = false;
+        if (no) { const { data: ok } = await db.from('events').select('id').eq('type', 'ticket.create').eq('t', no).maybeSingle(); if (!ok) no = ''; }
+        if (!no) {
+          const { data: nt, error: e1 } = await db.rpc('portal_next_ticket'); if (e1 || !nt) throw new Error('ticket number: ' + (e1?.message || 'none'));
+          no = (nt as any).no as string; created = true;
+          await insertEv('Team WhatsApp', 'ticket.create', no, {
+            no, seq: (nt as any).seq, source: 'whatsapp', subject: wiSubject(name, m.member, masked), requester: { name, email: '', phone: masked }, member: m.member, memberName: m.name,
+            lang: 'AR', status: 'Open', priority: problem ? 'Urgent' : 'Medium', type: 'WhatsApp message', group: m.member ? 'Chronic review' : 'Supervisors', agent: m.member && m.c && m.c.agent ? String(m.c.agent) : '',
+            tags: ['whatsapp', 'wa_member', ...(m.member ? [] : ['wa_unknown']), ...(problem ? ['wa_problem'] : [])], ruleNames: [], createdAt: at, requestId: '', waThread: true, waPhone: masked, ...(m.c ? { dlvCase: m.c.id } : {}),
+          });
+        }
+        await db.from('wa_thread').upsert({ phone: key, ticket: no, member: m.member || null, last_at: at });
+        const atts = body.media && body.media.data ? await saveInlineAtts(no, [{ id: 'wa_' + mid.replace(/[^\w]/g, '').slice(-24), file_name: str(body.media.name, 120) || kind, mime_type: str(body.media.mime, 80), size: 0, content_base64: String(body.media.data) } as any]).then((l) => l.map((a) => ({ ...a, via: 'whatsapp' }))).catch(() => []) : [];
+        const shown = text || (body.media && !body.media.data ? '[' + kind + ' – ' + str(body.media.why || 'not downloaded', 80) + ' – open WhatsApp on the team phone to see it]' : '[' + kind + ']');
+        await insertEv('Team WhatsApp', 'msg.in', no, { key: 'wa:' + mid, channel: 'whatsapp', wa: true, fromName: name || masked, fromEmail: '', to: 'team WhatsApp', cc: '', date: at, subject: wiSubject(name, m.member, masked), text: shown, atts, ...(problem ? { waProblem: true } : {}) });
+        if (problem && !created) await insertEv('Team WhatsApp', 'update', no, { priority: 'Urgent' }).catch(() => {});
+        await db.from('wa_inbox').update({ ticket: no, member: m.member || null, case_id: m.c ? m.c.id : null, problem }).eq('msg_id', mid);
+        if (m.c) { const { data: cw } = await db.from('dlv_case_wa').select('n,problem').eq('case_id', m.c.id).maybeSingle();
+          await db.from('dlv_case_wa').upsert({ case_id: m.c.id, ticket: no, last_in_at: at, n: ((cw && cw.n) || 0) + 1, problem: problem || !!(cw && cw.problem) }); }
+        await log({ direction: 'in', action: 'wa_member_in', ok: true, ticket: no, detail: { created, known: !!m.member, case: m.c ? m.c.id : null, kind, problem, files: atts.length } });
+        return { ok: true, ticket: no, created, problem };
+      } catch (e) { await db.from('wa_inbox').delete().eq('msg_id', mid).is('ticket', null); await log({ direction: 'in', action: 'wa_member_in', ok: false, error: str(errMsg(e), 300) }); throw e; }
+    }
+    case 'wa_thread_reply': {   // (22x) an agent's reply typed in a WhatsApp ticket → the member, on the team number (never by itself)
+      if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
+      if (cfg.on !== true) return { error: 'WhatsApp sending is switched off (Admin › WhatsApp & SMS)', status: 400 };
+      const ticket = str(body.ticket, 30).trim(), ref = str(body.ref, 80).trim(), text = str(body.text, 4000).trim();
+      if (!/^[A-Z]{2,8}-\d{1,9}$/.test(ticket) || !ref || !text) return { error: 'Ticket, reference and text are needed', status: 400 };
+      const { data: dup } = await db.from('wa_outbox').select('id').eq('ref', ref).maybeSingle(); if (dup) return { ok: true, id: dup.id, already: true };
+      const { data: th } = await db.from('wa_thread').select('phone,member,ticket').eq('ticket', ticket).order('last_at', { ascending: false }).limit(1).maybeSingle();
+      if (!th || !/^01[0125]\d{8}$/.test(String(th.phone))) return { error: 'This ticket has no member WhatsApp number to answer', status: 400 };
+      const wi = wiCfgOf(await getState('wa_in_config')); const okR = wiReplyOk(wi, th.member); if (!okR.ok) return { error: okR.why, status: 400 };
+      if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
+      const id = await waPut({ kind: 'ticket', purpose: 'wa_reply', ticket, ref, chat_id: waChatOfPhone(String(th.phone)), chat_name: 'member …' + String(th.phone).slice(-3), text: waWithFooter(text, cfg.footer ?? WA_FOOTER), created_by: who.id, created_by_name: who.name });
+      if (!id) return { ok: true, already: true };
+      await log({ direction: 'out', action: 'wa_reply', ok: true, actor, ticket, detail: { id, member: th.member || null } });
+      const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
+      return { ok: true, id, to: wiMask(String(th.phone)), from: link.phone || '', ready, note: ready ? 'Sending on the team WhatsApp…' : 'Queued – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it goes out when it is back' };
+    }
+    case 'wa_in_config': {   // (22x) Admin › WhatsApp & SMS › Member messages
+      if (!isAdmin(who)) return { error: 'Only an admin changes member messages', status: 403 };
+      const prev = wiCfgOf(await getState('wa_in_config')); const v = { ...wiCfgOf(body), setBy: who.name, setAt: nowIso() };
+      await setState('wa_in_config', v);
+      const changed = (['on', 'replyAll', 'testCards', 'reuseDays'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k]) + ' → ' + String((v as any)[k]));
+      await log({ direction: 'system', action: 'wa_in_config', ok: true, actor, detail: { changed } });
       return { ok: true, cfg: v };
     }
     case 'wa_cancel': {
@@ -2452,8 +2548,14 @@ async function waHealthLine(now: number) {
   const { count: alerts } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_alert').eq('ok', false).not('detail', 'is', null).gte('at', since);
   const { count: unplug } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'pc_power').eq('ok', false).gte('at', since);
   const pwNow = waPowerNow(link, now);
+  // (22x) members writing to the team number
+  const wi = wiCfgOf(await getState('wa_in_config')); const { data: ins } = await db.from('wa_inbox').select('ticket,member,problem').gte('received_at', since).limit(2000);
+  const IN = (ins || []) as any[]; const { count: newT } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_member_in').eq('ok', true).eq('detail->>created', 'true').gte('at', since);
+  const { count: inErr } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_member_in').eq('ok', false).gte('at', since);
+  const repN = await cntP('wa_reply');
+  const inLine = `<p>Member WhatsApp → tickets: ${wi.on ? 'on' : '<b>off</b>'} · ${IN.length} message(s) in 24 h from ${new Set(IN.map((r) => r.ticket)).size} ticket(s) (${newT || 0} new, ${IN.filter((r) => !r.member).length} from unknown numbers, ${IN.filter((r) => r.problem).length} with a problem word)${inErr ? ' · <b>' + inErr + ' not saved – check the log</b>' : ''} · ${repN} WhatsApp repl${repN === 1 ? 'y' : 'ies'} from tickets (${wi.replyAll ? 'every member' : 'test cards only'})</p>`;
   const powerLine = `<p>Chronic PC power: ${pwNow ? (pwNow.ac ? 'on the charger' : '<b>on battery' + (pwNow.pct != null ? ' (' + pwNow.pct + ' %)' : '') + ' – plug it in</b>') + (pwNow.pct != null && pwNow.ac ? ' · battery ' + pwNow.pct + ' %' : '') : 'not reported now'} · unplugged ${unplug || 0} time(s) in 24 h</p>`;
-  return powerLine + `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded (${caught || 0} read again after a restart) · not connected ${outs.length + (lv.ready ? 0 : 1)} time(s), ${downMin} min in total${lv.ready ? '' : ' – <b>not connected now, since ' + cairo(new Date(lv.since || link.at)) + '</b>'} · ${alerts || 0} outage alert(s)</p>`
+  return inLine + powerLine + `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded (${caught || 0} read again after a restart) · not connected ${outs.length + (lv.ready ? 0 : 1)} time(s), ${downMin} min in total${lv.ready ? '' : ' – <b>not connected now, since ' + cairo(new Date(lv.since || link.at)) + '</b>'} · ${alerts || 0} outage alert(s)</p>`
     + `<p>PSP WhatsApp tracking: follow-up ${cfg.followOn !== false && +cfg.followMax > 0 ? 'after ' + (+cfg.followHours || 24) + ' h, up to ' + cfg.followMax + ' (' + (+cfg.fromHour || 9) + ':00–' + (+cfg.toHour || 21) + ':00 Cairo)' : '<b>off</b>'} · Sarwa Life picture card ${cfg.logoOn !== false ? 'on' : '<b>off</b>'}${(cfg.memberOff || []).length ? ' · member messages off for ' + cfg.memberOff.length + ' provider(s)' : ''} · contact note ${String(cfg.footer ?? WA_FOOTER).trim() ? 'on' : '<b>off</b>'} · member messages ${cfg.memberOn === true ? (cfg.memberTestOnly !== false ? 'on – <b>test numbers only</b>' : '<b>on – every member</b>') : 'off'} · last 24 h: ${await cntP('followup')} follow-up(s), ${await cntP('member_%')} member message(s) · ${open || 0} approval(s) sent to a provider and not delivered yet (45 days)</p>`;
 }
 async function otpHealthLine(now: number) {
@@ -3177,7 +3279,7 @@ const isAdmin = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true
 const isSupervisor = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true : w.role === 'admin' || w.role === 'supervisor');
 // what the bridge programs on the PCs call with the token (bridge.mjs / portal-agent.js, icare-bridge.mjs, wa-bridge.mjs);
 // everything else (settings, reports, the app's sending, a new token) needs a signed-in person
-const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_test_add', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel']);
+const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_test_add', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel', 'wa_thread_reply', 'wa_in_config']);
 const tokenMay = (a: string) => a.startsWith('bridge_') || a.startsWith('icare_') || (a.startsWith('wa_') && !WA_APP_ONLY.has(a)) || a === 'pc_health';   // (22u) the PC health check
 
 async function statusOf(c: Cfg) {
