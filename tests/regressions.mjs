@@ -3327,4 +3327,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/MainWindowTitle|CommandLine \}/.test(pc.replace(/-match \[regex\]::Escape/g, '')) && /RepetitionInterval \(New-TimeSpan -Minutes 10\)/.test(inst) && /-Loop" -WorkingDirectory/.test(inst) && !/conhost/.test(inst.replace(/^#.*$/gm, '')) && /-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries/.test(inst) && /TaskName 'ChronicPcHealth'/.test(inst), '22u: no window titles reported; task every 2 min, on battery too');
   ok(/\$low = \(\$commitFree -lt \$st\.cfg\.minFreeGb \* 1024\) -or \(\$ramRuns -ge 3\)/.test(pc), '22u: one low-RAM reading (waking from sleep) is not "out of memory" – the commit runs out, or 3 checks in a row');
 }
+{ // 22w (24 Dec 2026): "mail PC lost the Chronic mailbox" is the admins' business – only the mailbox admin can fix it
+  const a = app.replace(/\r\n/g, '\n');
+  ok(/const mbxLost = mailAccessLost\(\), noMbx = mbxLost && !!\(ME && ME\.role === 'admin'\);/.test(a) && /stuck\.length && !mbxLost \? el\('span'/.test(a) && /if \(!noMbx && !\(stuck\.length && !mbxLost\) && !failed\.length/.test(a) && /APP_VERSION = '2026-12-22[w-z]'/.test(a), '22w: the mailbox-lost banner shows to admins only; the team sees no "replies waiting" line for it either');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

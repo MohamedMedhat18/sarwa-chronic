@@ -7895,15 +7895,17 @@ async function outboxWatch() {
   const undone = viewTickets('portalundone');   // answered here with a decision, still open on the portal (7 Dec 2026)
   let waDown = ''; try { const ws = await waStatus(); waDown = waDownNote(ws); pcPowerChip(ws); PC_MEM_NOTE = (ws.link && ws.link.mem && ws.link.mem.note) || ''; } catch { }   // the team WhatsApp down for 5+ min (7 Dec 2026); the PC on battery: admins' chip (22s)
   const held = mailHeld();   // emails the antivirus of the mail PC did not let out (8 Dec 2026)
-  const noMbx = mailAccessLost();   // the mail PC cannot open the Chronic mailbox: shown at once, not after 5 minutes (13 Dec 2026)
+  // the mail PC cannot open the Chronic mailbox: shown at once, not after 5 minutes (13 Dec 2026) – (22w, 24 Dec) to admins only: only
+  // the mailbox admin can fix it; the team sees nothing about it (not even "replies waiting" – they go out by themselves afterwards)
+  const mbxLost = mailAccessLost(), noMbx = mbxLost && !!(ME && ME.role === 'admin');
   let box = document.getElementById('outboxAlert');
-  if (!noMbx && !stuck.length && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !held.length) { if (box) box.remove(); return; }
+  if (!noMbx && !(stuck.length && !mbxLost) && !failed.length && !waitIn.length && !lost.length && !missed.length && !attMiss.length && !undone.length && !waDown && !held.length) { if (box) box.remove(); return; }
   if (!box) { box = el('div', { id: 'outboxAlert', class: 'banner', role: 'alert', style: 'margin:0;border-radius:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap' }); const v = document.querySelector('.view'); if (v) v.before(box); }
   box.replaceChildren(
     noMbx ? el('span', { style: 'color:var(--bad)' }, '⛔ ', el('b', {}, 'No emails in or out: the mail PC has lost access to the Chronic mailbox'), ' – ' + mailReason() + (stuck.length ? ' (' + stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting: ' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')' : '')) : null,
     waDown ? el('a', { href: '#/psp', style: 'font-weight:600' }, '⚠ ' + waDown) : null,
     held.length ? el('a', { href: '#', style: 'font-weight:600', onclick: e => { e.preventDefault(); heldDialog(); } }, '⚠ ' + held.length + ' email(s) held back by the antivirus of the mail PC – no ticket was made; open to see which') : null,
-    stuck.length && !noMbx ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the mail PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
+    stuck.length && !mbxLost ? el('span', {}, '⚠ ', el('b', {}, stuck.length + ' repl' + (stuck.length > 1 ? 'ies' : 'y') + ' waiting for the mail PC over 5 min'), ' – ' + mailReason() + ' (' + [...new Set(stuck.map(x => x.ticket).filter(Boolean))].slice(0, 6).join(', ') + ')') : null,
     failed.length ? el('a', { href: '#/tickets?view=notsent&expect=' + failed.length, style: 'font-weight:600' }, '✕ ' + failed.length + ' repl' + (failed.length > 1 ? 'ies' : 'y') + ' not sent – open the ticket › Try again') : null,
     missed.length ? el('a', { href: '#/tickets?view=recipmiss&expect=' + missed.length, style: 'font-weight:600' }, '⚠ Reply All check: ' + missed.length + ' ticket(s) with a reply that did not reach everyone in copy') : null,
     undone.length ? el('a', { href: '#/tickets?view=portalundone&expect=' + undone.length, style: 'font-weight:600' }, '⚠ Portal: ' + undone.length + ' ticket(s) answered here with a decision, but still open on the portal – open › Post the decision') : null,
@@ -13373,7 +13375,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22v';
+const APP_VERSION = '2026-12-22w';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
