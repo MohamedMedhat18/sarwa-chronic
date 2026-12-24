@@ -1765,7 +1765,7 @@ const waInviteCode = (s: unknown) => { const m = /chat\.whatsapp\.com\/(?:invite
 // the message + the contact note (once) – pure; tested
 const waWithFooter = (text: string, footer: unknown) => { const f = String(footer ?? '').trim(); return !f || String(text).includes(f) ? String(text) : String(text).trimEnd() + '\n\n' + f; };
 // which Sarwa Life picture card goes on top of a message to a member (none on polls / provider groups) – pure; tested
-const waCardOf = (cfg: any, r: any) => cfg.logoOn === false || r.poll || !['member', 'ticket', 'test'].includes(r.kind) ? null
+const waCardOf = (cfg: any, r: any) => cfg.logoOn === false || r.poll || r.purpose === 'wa_bot' || !['member', 'ticket', 'test'].includes(r.kind) ? null
   : ({ member_approval: 'approval', member_contacted: 'contacted', member_delivered: 'delivered' } as Record<string, string>)[r.purpose] || 'general';
 const waCfg = async () => ({ ...WA_DEFAULT, ...(await getState('wa_config')) }) as typeof WA_DEFAULT & Record<string, any>;
 const waLocal = (s: unknown) => { const d = String(s ?? '').replace(/\D/g, ''); return /^201[0125]\d{8}$/.test(d) ? '0' + d.slice(2) : /^1[0125]\d{8}$/.test(d) ? '0' + d : d; };
@@ -1948,7 +1948,8 @@ async function waFollowUps(cfg: any, allowedGroups: Map<string, string>) {
   return n;
 }
 // a WhatsApp message of a ticket (kind 'ticket') may go to this chat? – a member's own mobile only (pure; tested)
-const waTicketChatOk = (chat: unknown) => /^201[0125]\d{8}@c\.us$/.test(String(chat || ''));
+const waTicketChatOk = (chat: unknown, purpose: unknown = '') => /^201[0125]\d{8}@c\.us$/.test(String(chat || ''))
+  || (/^wa_bot/.test(String(purpose || '')) && /^\d{6,20}@lid$/.test(String(chat || '')));   // (22y) the bot answers the chat that wrote, even when WhatsApp hides its number
 // ---- import of the old PSP working sheet (Admin, or the Chronic PC's portal token) – the same rules as the app's import dialog:
 // nothing is overwritten (a plan already open for the card + medicine is kept, an approval number already in the register is skipped),
 // every imported approval is history (tracked = false → no WhatsApp, no follow-up, no member message). dry = count only.
@@ -2085,11 +2086,11 @@ async function cloudFetch(who: any, body: any) {
 // of the member's thread (new one after reuseDays), with the open delivery case and its agent; an unknown number → Supervisors.
 // The team's own numbers never make tickets. A reply typed in the ticket goes back on the team number – to the test cards only
 // until an admin turns replies on for all members (Admin › WhatsApp & SMS). Nothing is ever sent by itself.
-const WI_DEF = { on: true, replyAll: false, testCards: ['53911657'] as string[], reuseDays: 14 };
+const WI_DEF = { on: true, replyAll: false, testCards: ['53911657'] as string[], reuseDays: 14, botOn: true, botAll: false };
 function wiCfgOf(v: any) {
   const o = v || {}; const cards = o.testCards == null ? WI_DEF.testCards : Array.isArray(o.testCards) ? o.testCards : String(o.testCards).split(/[\s,;]+/);   // never saved → the test card
   return { on: o.on !== false, replyAll: o.replyAll === true, testCards: [...new Set(cards.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{4,12}$/.test(x)))].slice(0, 20) as string[],
-    reuseDays: Math.max(1, Math.min(60, Math.round(+o.reuseDays || WI_DEF.reuseDays))), setBy: String(o.setBy || ''), setAt: String(o.setAt || '') };
+    reuseDays: Math.max(1, Math.min(60, Math.round(+o.reuseDays || WI_DEF.reuseDays))), botOn: o.botOn !== false, botAll: o.botAll === true, setBy: String(o.setBy || ''), setAt: String(o.setAt || '') };
 }
 const WI_PROBLEM = /مشكل|مشكلة|ناقص|نقص|غلط|خطأ|خطا|متأخر|متاخر|اتأخر|تأخير|تاخير|لم يصل|ما وصل|موصلش|ماوصلش|موصلتش|مجاش|ماجاش|لسه موصل|محدش|ما حدش|مش موجود|مش لاقي|ملغي|اتلغى|رفض|شكوى|شكوي|استرجاع|بايظ|تالف|منتهي|غالي|problem|issue|missing|wrong|late|delay|not (yet )?(arrived|received|delivered)|complain|cancel|refund|damaged|expired/i;
 const wiProblem = (text: unknown) => WI_PROBLEM.test(String(text ?? ''));
@@ -2109,6 +2110,117 @@ async function wiMember(phone: string) {   // the member of a mobile: the newest
   let name = c ? String(c.member_name || '') : '';
   if (member && !name) { const { data: cm } = await db.from('chronic_member').select('member_name').eq('member', member).maybeSingle(); name = cm ? String(cm.member_name || '') : ''; }
   return { member, name, c };
+}
+// ---------- (22y, 24 Dec 2026) the WhatsApp bot: a short Arabic menu, the member's answers on the ticket, the member's details ----------
+// It answers only: the test cards (or the WhatsApp test numbers) until an admin turns it on for every member; never after an agent
+// answered in the last 12 h; one menu per 12 h. Order status only to the mobile on file for that card (verified). A number not on
+// file is asked for the card number – the ticket is linked for the team, the number is told nothing about the member.
+const WI_DIG = (t: unknown) => String(t ?? '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+function wiChoice(t: unknown) {   // 1 delivery · 2 missing / wrong item · 3 approval / renewal · 4 the agent · 0 = free text – pure; tested
+  const x = WI_DIG(t).trim(); const d = /^([1-4])(?:\s|$|[.)\-️⃣])/.exec(x); if (d) return +d[1];
+  if (x.length > 30) return 0;
+  return /موعد|توصيل|امتى|إمتى|delivery/i.test(x) ? 1 : /ناقص|غلط|خطأ|missing|wrong/i.test(x) ? 2 : /موافق|تجديد|renew|approval/i.test(x) ? 3 : /مسؤول|مسئول|موظف|حد يكلمني|اكلم|agent/i.test(x) ? 4 : 0;
+}
+const wiCardIn = (t: unknown) => { const m = /(?:^|\D)(\d{6,12})(?:\D|$)/.exec(WI_DIG(t)); return m ? m[1] : ''; };
+const WI_STAGE: Record<string, string> = { prepared: 'جاري تجهيز طلبك', offered: 'تم إرسال عرض التوصيل لحضرتك', agreed: 'تم تأكيد طلبك وجاري استكمال البيانات', details_confirmed: 'جاري إرسال طلبك للصيدلية',
+  at_provider: 'طلبك عند الصيدلية', received: 'الصيدلية استلمت طلبك', ready: 'العلاج جاهز للتوصيل', dispensed: 'تم صرف العلاج', out: 'العلاج في الطريق إليك', out_for_delivery: 'العلاج في الطريق إليك', delivered: 'تم توصيل العلاج', rated: 'تم توصيل العلاج' };
+const WI_DAY = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+function wiStatusText(c: any, ph: unknown) {   // the member's own order, in Arabic – pure; tested
+  if (!c || !WI_STAGE[c.stage]) return '';
+  const L = ['• الحالة: ' + WI_STAGE[c.stage]]; if (String(ph || '').trim()) L.push('• الصيدلية: ' + String(ph).trim());
+  if (c.slot_date && !['delivered', 'rated'].includes(c.stage)) { const d = new Date(c.slot_date + 'T12:00:00Z'); L.push('• موعد التوصيل: ' + WI_DAY[d.getUTCDay()] + ' ' + c.slot_date.slice(8, 10) + '/' + c.slot_date.slice(5, 7) + (c.slot_window ? ' (' + c.slot_window + ')' : '')); }
+  return L.join('\n');
+}
+const WI_HI = 'معك فريق الأدوية المزمنة – ' + 'ثروة لايف للتأمين' + ' 🌿';
+const WI_TXT = {
+  menu: (name: string, no: string) => `أهلاً بحضرتك${name ? ' ' + name : ''}،\n${WI_HI}\nوصلتنا رسالتك وتم تسجيلها على التذكرة رقم ${no}.\n\nلخدمتك بشكل أسرع برجاء الرد برقم الاختيار:\n1️⃣ موعد / حالة توصيل العلاج\n2️⃣ صنف ناقص أو غير صحيح\n3️⃣ الموافقة أو تجديدها\n4️⃣ التحدث مع المسؤول عن حالتك\n\nأو اكتب استفسارك وسيتم الرد عليك في أقرب وقت.`,
+  askCard: (no: string) => `أهلاً بحضرتك،\n${WI_HI}\nوصلتنا رسالتك على التذكرة رقم ${no}.\nبرجاء كتابة رقم الكارت (رقم العضوية) الخاص بالمريض بالأرقام حتى نتمكن من خدمتك.`,
+  cardOk: (no: string) => `شكراً لحضرتك ✅ تم تسجيل رقم الكارت على التذكرة ${no}، وسيتواصل معك المسؤول قريباً.`,
+  cardAgain: () => 'عذراً، لم نتمكن من قراءة رقم الكارت. برجاء كتابته بالأرقام فقط (مثال: 53900000).',
+  handoff: (no: string) => `تم تحويل رسالتك على التذكرة ${no} للمسؤول عن حالتك، وسيتواصل معك في أقرب وقت 🙏`,
+  status: (st: string) => `حالة طلبك:\n${st}\n\nلأي استفسار آخر اكتب رسالتك هنا.`,
+  noStatus: (no: string) => `تم تسجيل طلبك لمعرفة موعد التوصيل على التذكرة ${no}، وسيرد عليك المسؤول عن حالتك قريباً.`,
+  askItem: () => 'برجاء كتابة اسم الصنف الناقص أو غير الصحيح (ويمكن إرسال صورة له).',
+  itemOk: (no: string) => `شكراً لحضرتك ✅ تم تسجيل الملاحظة على التذكرة ${no} وجاري المتابعة مع الصيدلية، وسيتواصل معك المسؤول.`,
+  approval: (no: string) => `تم تسجيل طلبك بخصوص الموافقة / التجديد على التذكرة ${no}، وسيتواصل معك المسؤول قريباً.`,
+};
+const WI_CHOICE_NAME = ['', 'delivery date / status', 'missing or wrong item', 'approval / renewal', 'talk to the agent'];
+// one step of the conversation – pure; tested. s: { step, menuAt, cardTries, known, verified, status, agentRecent, text, no, name, now }
+function wiBotStep(s: any) {
+  const now = s.now || Date.now(); if (s.agentRecent) return { reply: '', next: s.step || '', why: 'an agent answered in the last 12 h' };
+  if (s.step === 'ask_card') {
+    const card = wiCardIn(s.text); if (card) return { reply: WI_TXT.cardOk(s.no), next: 'done', link: card };
+    return (s.cardTries || 0) >= 1 ? { reply: WI_TXT.handoff(s.no), next: 'done', handoff: true } : { reply: WI_TXT.cardAgain(), next: 'ask_card', cardTry: true };
+  }
+  if (s.step === 'ask_item') return { reply: WI_TXT.itemOk(s.no), next: 'done', item: String(s.text || '').slice(0, 300), problem: true };
+  if (s.step === 'menu') {
+    const c = wiChoice(s.text);
+    if (c === 1) return s.verified && s.status ? { reply: WI_TXT.status(s.status), next: 'done', choice: 1 } : { reply: WI_TXT.noStatus(s.no), next: 'done', choice: 1, handoff: true };
+    if (c === 2) return { reply: WI_TXT.askItem(), next: 'ask_item', choice: 2, problem: true };
+    if (c === 3) return { reply: WI_TXT.approval(s.no), next: 'done', choice: 3, handoff: true };
+    if (c === 4) return { reply: WI_TXT.handoff(s.no), next: 'done', choice: 4, handoff: true };
+    return { reply: '', next: 'done', handoff: true, why: 'free text – the agent answers' };
+  }
+  if (s.menuAt && now - Date.parse(s.menuAt) < 12 * 3600000) return { reply: '', next: s.step || 'done', why: 'a menu went in the last 12 h' };
+  return s.known ? { reply: WI_TXT.menu(s.name || '', s.no), next: 'menu', menu: true } : { reply: WI_TXT.askCard(s.no), next: 'ask_card', menu: true };
+}
+const wiBotOk = (wi: any, waTest: string[], member: unknown, phone: string) => wi.botOn !== false && (wi.botAll === true || (!!member && (wi.testCards || []).includes(String(member))) || (!!phone && (waTest || []).includes(phone)));
+const esc5 = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[ch]);
+async function wiMemberByCard(card: string) {
+  const { data: cm } = await db.from('chronic_member').select('member,member_name').eq('member', card).maybeSingle();
+  const { data: c2 } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').eq('member', card).is('removed_at', null).order('id', { ascending: false }).limit(1);
+  const c = c2 && c2[0] ? c2[0] : null; if (!cm && !c) return { member: '', name: '', c: null as any };
+  return { member: card, name: String((c && c.member_name) || (cm && cm.member_name) || ''), c };
+}
+// the member's details on the ticket (a private note for the team; nothing of it goes to WhatsApp)
+async function wiMemberNote(no: string, member: string, verified: boolean, masked: string, how: string) {
+  const { data: cm } = await db.from('chronic_member').select('*').eq('member', member).maybeSingle();
+  const { data: cs } = await db.from('dlv_case').select('id,cycle,stage,items,pharmacy_id,slot_date,slot_window,agent,decision,destination,area,rating').eq('member', member).is('removed_at', null).order('id', { ascending: false }).limit(1);
+  const c: any = cs && cs[0]; let ph = ''; if (c && c.pharmacy_id) { const { data: p } = await db.from('dlv_provider').select('name').eq('id', c.pharmacy_id).maybeSingle(); ph = p ? String(p.name || '') : ''; }
+  const { data: ic } = await db.from('member_icare').select('read_at').eq('member', member).maybeSingle();
+  const { data: open } = await db.from('events').select('t').eq('type', 'ticket.create').eq('d->>member', member).neq('t', no).order('ts', { ascending: false }).limit(5);
+  const row = (k: string, v: unknown) => String(v ?? '').trim() ? `<tr><td style="color:#667;padding:1px 10px 1px 0">${k}</td><td>${esc5(v)}</td></tr>` : '';
+  const x: any = cm || {};
+  const html = `<p><b>🪪 Member details – WhatsApp</b> (${esc5(how)})</p><table style="font-size:12.5px">`
+    + row('Card', member) + row('Name', x.member_name || (c && '')) + row('Relation / age', [x.relation, x.age ? x.age + ' y' : ''].filter(Boolean).join(' · ')) + row('Policy holder', x.policy_holder) + row('Contract', x.contract)
+    + row('Risk carrier', x.risk_carrier_name || x.risk_carrier) + row('Provider (GlobeMed)', x.provider) + row('WhatsApp number', masked + (verified ? ' – the mobile on file for this card ✓' : ' – NOT the mobile on file (the bot gives no member data)'))
+    + (c ? row('Delivery case', '#' + c.id + ' · ' + String(c.cycle || '').slice(0, 7) + ' · ' + (WI_STAGE[c.stage] ? c.stage : c.stage)) + row('Items', ((c.items || []) as any[]).map((i) => (i.medicine || i.name || i.item || '') + (i.qty ? ' × ' + i.qty : '')).join(' · ')) + row('Pharmacy', ph)
+      + row('Delivery', [c.slot_date, c.slot_window, c.destination, c.area].filter(Boolean).join(' · ')) + row('Case agent', c.agent) + row('Member answer', c.decision) + row('Rating', c.rating ? c.rating + ' ★' : '') : row('Delivery case', 'none this month'))
+    + row('i-CARE last read', ic && ic.read_at ? new Date(ic.read_at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never')
+    + row('Other tickets', ((open || []) as any[]).map((o) => o.t).join(' · ')) + '</table>';
+  await insertEv('Sarwa Chronic bot', 'note', no, { html, auto: true, waMember: true });
+}
+async function wiSay(no: string, chat: string, toMasked: string, toName: string, text: string, purpose: string) {   // a bot message: on the ticket first, then queued
+  const ts = nowIso(), id = evId(ts);
+  const { error } = await db.from('events').insert({ id, ts, actor: 'Sarwa Chronic bot', pc: 'portal-sync', type: 'msg.sms', t: no, d: { channel: 'whatsapp', to: toMasked, toName, text, via: 'team', state: 'Queued', bot: true } });
+  if (error) throw new Error('bot message: ' + error.message);
+  await waPut({ kind: 'ticket', purpose, ticket: no, ref: id, chat_id: chat, chat_name: 'member ' + toMasked, text, created_by: null, created_by_name: 'Sarwa Chronic bot' });
+}
+async function wiLink(no: string, m: any, name: string, masked: string) {   // an unknown ticket becomes the member's (tag, title, group, number shown)
+  // the newest tag list of the ticket (an agent's own tags stay) without "wa_unknown"
+  const { data: tv } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->tags', 'is', null).order('ts', { ascending: false }).limit(1);
+  const tags = (((tv && tv[0] && (tv[0] as any).d && (tv[0] as any).d.tags) || []) as string[]).filter((x) => x !== 'wa_unknown');
+  await insertEv('Team WhatsApp', 'update', no, { member: m.member, memberName: m.name || '', group: 'Chronic review', subject: wiSubject(m.name || name, m.member, masked), tags, waPhone: masked, ...(m.c && m.c.agent ? { agent: String(m.c.agent) } : {}), ...(m.c ? { dlvCase: m.c.id } : {}) });
+}
+async function wiBot(x: any) {
+  const { wi, no, m, verified, okPhone, phone, chat, key, th, text, masked, name } = x;
+  if (!wiBotOk(wi, x.cfg.testNumbers || [], m.member, okPhone ? phone : '') || x.cfg.on !== true) return { said: '' };
+  const { data: st } = await db.from('wa_thread').select('bot_step,menu_at,card_tries').eq('phone', key).maybeSingle();
+  const { count: ag } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ticket', no).eq('purpose', 'wa_reply').gte('created_at', new Date(Date.now() - 12 * 3600000).toISOString());
+  let status = ''; if (verified && m.c) { const { data: c } = await db.from('dlv_case').select('stage,slot_date,slot_window,pharmacy_id').eq('id', m.c.id).maybeSingle(); let ph = ''; if (c && c.pharmacy_id) { const { data: p } = await db.from('dlv_provider').select('name').eq('id', c.pharmacy_id).maybeSingle(); ph = p ? String(p.name || '') : ''; } status = wiStatusText(c, ph); }
+  const r: any = wiBotStep({ step: (st && st.bot_step) || '', menuAt: st && st.menu_at, cardTries: (st && st.card_tries) || 0, known: !!m.member, verified, status, agentRecent: (ag || 0) > 0, text, no, name: String(m.name || '').split(/\s+/)[0] || '' });
+  const upd: Record<string, unknown> = { bot_step: r.next || null, bot_at: nowIso() }; if (r.menu) upd.menu_at = nowIso(); if (r.cardTry) upd.card_tries = ((st && st.card_tries) || 0) + 1;
+  if (r.link) {   // the card number the unknown number typed: linked for the team only
+    const lm = await wiMemberByCard(r.link);
+    if (lm.member) { upd.member = lm.member; await wiLink(no, lm, name, masked); await wiMemberNote(no, lm.member, false, masked, 'linked by the card number the sender typed – not the mobile on file').catch(() => {}); }
+    else r.reply = WI_TXT.handoff(no) + '\n(لم نجد رقم الكارت ' + r.link + ' – سيتأكد منه المسؤول)';
+  }
+  await db.from('wa_thread').update(upd).eq('phone', key);
+  if (r.choice || r.item) await insertEv('Sarwa Chronic bot', 'note', no, { auto: true, html: '<p>🤖 <b>WhatsApp bot</b>: ' + (r.choice ? 'the member chose ' + r.choice + ' – ' + esc5(WI_CHOICE_NAME[r.choice]) : '') + (r.item ? 'missing / wrong item named by the member: <b dir="auto">' + esc5(r.item) + '</b>' : '') + (r.handoff ? ' – handed to the agent' : '') + '</p>' });
+  if (r.problem) { await insertEv('Sarwa Chronic bot', 'update', no, { priority: 'Urgent' }).catch(() => {}); if (m.c) await db.from('dlv_case_wa').update({ problem: true }).eq('case_id', m.c.id); }
+  if (r.reply) await wiSay(no, chat, masked, m.name || name, r.reply, r.menu && m.member ? 'wa_bot_menu' : 'wa_bot');
+  await log({ direction: 'out', action: 'wa_bot', ok: true, ticket: no, detail: { step: r.next, said: r.reply ? (r.menu ? 'menu' : 'answer') : '', why: r.why || '', choice: r.choice || null, linked: !!r.link, verified } });
+  return { said: r.reply ? r.next : '' };
 }
 async function wiTeamPhone(phone: string) { const { data } = await db.from('dlv_agent_phone').select('profile_id').eq('mobile', phone).limit(1); return !!(data && data.length); }
 
@@ -2291,7 +2403,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const { error: ce } = await db.from('wa_inbox').insert({ msg_id: mid, at, phone: phone || null, kind, chars: text.length, media: body.media && body.media.name ? str(body.media.name, 120) : null });
       if (ce) { if (/duplicate|unique/i.test(ce.message)) { const { data: was } = await db.from('wa_inbox').select('ticket').eq('msg_id', mid).maybeSingle(); if (was && was.ticket) return { ok: true, already: true, ticket: was.ticket }; } else throw new Error(ce.message); }
       try {
-        const okPhone = /^01[0125]\d{8}$/.test(phone); const m = okPhone ? await wiMember(phone) : { member: '', name: '', c: null as any };
+        const okPhone = /^01[0125]\d{8}$/.test(phone); let m = okPhone ? await wiMember(phone) : { member: '', name: '', c: null as any };
+        const verified = !!m.member;   // (22y) found by the mobile itself – only then the bot may tell the order status
         const problem = wiProblem(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
         const name = m.name || from;
         // the member's thread: the same ticket while it is younger than reuseDays (a merged ticket → the one it went into)
@@ -2299,6 +2412,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         // the same chat seen first without its number (WhatsApp's private id) and now with it: one conversation, one ticket
         const { data: ths } = await db.from('wa_thread').select('phone,ticket,last_at,member').in('phone', [...new Set([key, lidKey])]).order('last_at', { ascending: false }).limit(2);
         const th = (ths || [])[0] as any;
+        if (!m.member && th && th.member) m = await wiMemberByCard(String(th.member));   // (22y) linked earlier by the card number the member typed
         let no = th && Date.now() - Date.parse(th.last_at) < wi.reuseDays * DAY ? await finalTicket(th.ticket) : '', created = false;
         if (no) { const { data: ok } = await db.from('events').select('id').eq('type', 'ticket.create').eq('t', no).maybeSingle(); if (!ok) no = ''; }
         if (!no) {
@@ -2311,7 +2425,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
           });
         }
         await db.from('wa_thread').upsert({ phone: key, ticket: no, member: m.member || null, last_at: at });
-        if (!created && m.member && th && !th.member) await insertEv('Team WhatsApp', 'update', no, { member: m.member, memberName: m.name || '', group: 'Chronic review', subject: wiSubject(name, m.member, masked) }).catch(() => {});   // now known: the member's ticket
+        if (!created && m.member && th && !th.member) await wiLink(no, m, name, masked);   // now known: the member's ticket
+        if (m.member && (created || (th && !th.member))) await wiMemberNote(no, m.member, verified, masked, verified ? 'found by the mobile' : 'linked by the card number').catch((e) => log({ direction: 'in', action: 'wa_member_note', ok: false, ticket: no, error: str(errMsg(e), 200) }));
         const atts = body.media && body.media.data ? await saveInlineAtts(no, [{ id: 'wa_' + mid.replace(/[^\w]/g, '').slice(-24), file_name: str(body.media.name, 120) || kind, mime_type: str(body.media.mime, 80), size: 0, content_base64: String(body.media.data) } as any]).then((l) => l.map((a) => ({ ...a, via: 'whatsapp' }))).catch(() => []) : [];
         const shown = text || (body.media && !body.media.data ? '[' + kind + ' – ' + str(body.media.why || 'not downloaded', 80) + ' – open WhatsApp on the team phone to see it]' : '[' + kind + ']');
         await insertEv('Team WhatsApp', 'msg.in', no, { key: 'wa:' + mid, channel: 'whatsapp', wa: true, fromName: name || masked, fromEmail: '', to: 'team WhatsApp', cc: '', date: at, subject: wiSubject(name, m.member, masked), text: shown, atts, ...(problem ? { waProblem: true } : {}) });
@@ -2320,7 +2435,9 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (m.c) { const { data: cw } = await db.from('dlv_case_wa').select('n,problem').eq('case_id', m.c.id).maybeSingle();
           await db.from('dlv_case_wa').upsert({ case_id: m.c.id, ticket: no, last_in_at: at, n: ((cw && cw.n) || 0) + 1, problem: problem || !!(cw && cw.problem) }); }
         await log({ direction: 'in', action: 'wa_member_in', ok: true, ticket: no, detail: { created, known: !!m.member, case: m.c ? m.c.id : null, kind, problem, files: atts.length } });
-        return { ok: true, ticket: no, created, problem };
+        // (22y) the bot – a failure here never loses the message (it is on the ticket already)
+        const bot = await wiBot({ cfg, wi, no, m, verified, okPhone, phone, chat: okPhone ? waChatOfPhone(phone) : str(body.chat_id, 80), key, th, text, masked, name }).catch(async (e) => { await log({ direction: 'out', action: 'wa_bot', ok: false, ticket: no, error: str(errMsg(e), 300) }); return null; });
+        return { ok: true, ticket: no, created, problem, bot: bot ? bot.said : '' };
       } catch (e) { await db.from('wa_inbox').delete().eq('msg_id', mid).is('ticket', null); await log({ direction: 'in', action: 'wa_member_in', ok: false, error: str(errMsg(e), 300) }); throw e; }
     }
     case 'wa_thread_reply': {   // (22x) an agent's reply typed in a WhatsApp ticket → the member, on the team number (never by itself)
@@ -2343,7 +2460,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (!isAdmin(who)) return { error: 'Only an admin changes member messages', status: 403 };
       const prev = wiCfgOf(await getState('wa_in_config')); const v = { ...wiCfgOf(body), setBy: who.name, setAt: nowIso() };
       await setState('wa_in_config', v);
-      const changed = (['on', 'replyAll', 'testCards', 'reuseDays'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k]) + ' → ' + String((v as any)[k]));
+      const changed = (['on', 'replyAll', 'testCards', 'reuseDays', 'botOn', 'botAll'] as const).filter((k) => String((prev as any)[k]) !== String((v as any)[k])).map((k) => k + ': ' + String((prev as any)[k]) + ' → ' + String((v as any)[k]));
       await log({ direction: 'system', action: 'wa_in_config', ok: true, actor, detail: { changed } });
       return { ok: true, cfg: v };
     }
@@ -2428,7 +2545,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         const fail = async (why: string) => { await db.from('wa_outbox').update({ status: 'failed', error: why }).eq('id', r.id); };
         if (r.kind === 'psp' && !allowedGroups.has(String(r.chat_id))) { await fail('group no longer linked to a provider'); continue; }
         if (r.kind === 'member') { const m = waMemberOk(cfg, String(r.chat_id).replace(/@c\.us$/, '')); if (!m.ok) { await fail('not sent: ' + m.why); continue; } }
-        if (r.kind === 'ticket' && !waTicketChatOk(r.chat_id)) { await fail('not a member mobile'); continue; }
+        if (r.kind === 'ticket' && !waTicketChatOk(r.chat_id, r.purpose)) { await fail('not a member mobile'); continue; }
         if (r.kind === 'team') { const why = await dlvAgentCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.kind === 'pgroup') { const why = await dlvGroupCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.kind === 'pharmacy') { const why = await dlvPwCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
@@ -2556,7 +2673,9 @@ async function waHealthLine(now: number) {
   const IN = (ins || []) as any[]; const { count: newT } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_member_in').eq('ok', true).eq('detail->>created', 'true').gte('at', since);
   const { count: inErr } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'wa_member_in').eq('ok', false).gte('at', since);
   const repN = await cntP('wa_reply');
-  const inLine = `<p>Member WhatsApp → tickets: ${wi.on ? 'on' : '<b>off</b>'} · ${IN.length} message(s) in 24 h from ${new Set(IN.map((r) => r.ticket)).size} ticket(s) (${newT || 0} new, ${IN.filter((r) => !r.member).length} from unknown numbers, ${IN.filter((r) => r.problem).length} with a problem word)${inErr ? ' · <b>' + inErr + ' not saved – check the log</b>' : ''} · ${repN} WhatsApp repl${repN === 1 ? 'y' : 'ies'} from tickets (${wi.replyAll ? 'every member' : 'test cards only'})</p>`;
+  const { data: BOT } = await db.from('portal_sync_log').select('ok,detail').eq('action', 'wa_bot').gte('at', new Date(Date.now() - DAY).toISOString()).limit(2000);
+  const botLine = `<p>🤖 WhatsApp bot: ${wi.botOn === false ? '<b>off</b>' : wi.botAll ? 'answers every member' : 'test card(s) only'} · ${(BOT || []).filter((r: any) => r.ok && r.detail && r.detail.said).length} answer(s) in 24 h (${(BOT || []).filter((r: any) => r.ok && r.detail && r.detail.said === 'menu').length} menu(s), ${(BOT || []).filter((r: any) => r.ok && r.detail && r.detail.linked).length} linked by card number)${(BOT || []).some((r: any) => !r.ok) ? ' · <b>' + (BOT || []).filter((r: any) => !r.ok).length + ' failed</b>' : ''}</p>`;
+  const inLine = botLine + `<p>Member WhatsApp → tickets: ${wi.on ? 'on' : '<b>off</b>'} · ${IN.length} message(s) in 24 h from ${new Set(IN.map((r) => r.ticket)).size} ticket(s) (${newT || 0} new, ${IN.filter((r) => !r.member).length} from unknown numbers, ${IN.filter((r) => r.problem).length} with a problem word)${inErr ? ' · <b>' + inErr + ' not saved – check the log</b>' : ''} · ${repN} WhatsApp repl${repN === 1 ? 'y' : 'ies'} from tickets (${wi.replyAll ? 'every member' : 'test cards only'})</p>`;
   const powerLine = `<p>Chronic PC power: ${pwNow ? (pwNow.ac ? 'on the charger' : '<b>on battery' + (pwNow.pct != null ? ' (' + pwNow.pct + ' %)' : '') + ' – plug it in</b>') + (pwNow.pct != null && pwNow.ac ? ' · battery ' + pwNow.pct + ' %' : '') : 'not reported now'} · unplugged ${unplug || 0} time(s) in 24 h</p>`;
   return inLine + powerLine + `<p>WhatsApp (team number, linked device on ${String(link.pc || 'the Chronic PC').replace(/</g, '&lt;')}): <b>${String(st).replace(/</g, '&lt;')}</b> · sending ${cfg.on === true ? 'on' : '<b>off</b>'} (max ${cfg.perHour}/hour, ${cfg.perDay}/day, ${Object.keys(cfg.groupMap || {}).length} provider group(s) linked) · last 24 h: ${await cnt('sent')} sent, ${await cnt('failed')} failed, ${waiting || 0} waiting now, ${conf || 0} provider answer(s) recorded (${caught || 0} read again after a restart) · not connected ${outs.length + (lv.ready ? 0 : 1)} time(s), ${downMin} min in total${lv.ready ? '' : ' – <b>not connected now, since ' + cairo(new Date(lv.since || link.at)) + '</b>'} · ${alerts || 0} outage alert(s)</p>`
     + `<p>PSP WhatsApp tracking: follow-up ${cfg.followOn !== false && +cfg.followMax > 0 ? 'after ' + (+cfg.followHours || 24) + ' h, up to ' + cfg.followMax + ' (' + (+cfg.fromHour || 9) + ':00–' + (+cfg.toHour || 21) + ':00 Cairo)' : '<b>off</b>'} · Sarwa Life picture card ${cfg.logoOn !== false ? 'on' : '<b>off</b>'}${(cfg.memberOff || []).length ? ' · member messages off for ' + cfg.memberOff.length + ' provider(s)' : ''} · contact note ${String(cfg.footer ?? WA_FOOTER).trim() ? 'on' : '<b>off</b>'} · member messages ${cfg.memberOn === true ? (cfg.memberTestOnly !== false ? 'on – <b>test numbers only</b>' : '<b>on – every member</b>') : 'off'} · last 24 h: ${await cntP('followup')} follow-up(s), ${await cntP('member_%')} member message(s) · ${open || 0} approval(s) sent to a provider and not delivered yet (45 days)</p>`;

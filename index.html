@@ -2987,7 +2987,7 @@ function msgCard(m, t, fromNo) {
     const wa = m.channel === 'whatsapp';
     const st = m.via === 'manual' ? ['Opened in ' + (wa ? 'WhatsApp' : 'SMS app'), 'p-muted'] : /fail|error/i.test(m.state || '') ? ['Failed', 'p-bad'] : /deliver|read/i.test(m.state || '') ? ['Delivered', 'p-ok'] : m.via === 'team' ? (/^sent/i.test(m.state || '') ? ['Sent', 'p-ok'] : ['Waiting for the Chronic PC', 'p-due']) : m.via === 'direct' ? ['Sent', 'p-ok'] : null;
     return el('div', { class: 'msg sms', style: 'border-left:3px solid ' + (wa ? '#25d366' : '#2f6fb0'), title: m.error || '' },
-      el('div', { class: 'smh' }, avatar(m.by, true), el('b', {}, m.by), el('span', { class: 'pill', style: 'background:' + (wa ? '#e6f9ee;color:#128c4a' : '#e7effa;color:#2f6fb0') }, wa ? '💬 WhatsApp' : '✉ SMS'),
+      el('div', { class: 'smh' }, avatar(m.by, true), el('b', {}, m.by), m.bot ? el('span', { class: 'pill', title: 'Sent by the WhatsApp bot by itself (22y) – Admin › WhatsApp & SMS turns it off', style: 'background:#efeafd;color:#5b3fb0' }, '🤖 Bot') : null, el('span', { class: 'pill', style: 'background:' + (wa ? '#e6f9ee;color:#128c4a' : '#e7effa;color:#2f6fb0') }, wa ? '💬 WhatsApp' : '✉ SMS'),
         el('span', {}, 'to ', el('b', {}, m.to), m.toName ? el('span', { class: 'muted' }, ' (' + m.toName + ')') : null),
         st ? el('span', { class: 'pill ' + st[1] }, st[0]) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null,
         el('span', { class: 'muted', style: 'margin-left:auto;white-space:nowrap', title: fmtDate(m.at) }, fmtDate(m.at) + ' (' + rel(m.at) + ')' + (m.from ? ' · from ' + m.from : ''))),
@@ -12264,15 +12264,19 @@ function waInBox(I, isAdm, redraw) {
   if (!I) return null;
   const box = el('div', { class: 'small', style: 'display:grid;gap:6px;border-top:1px solid var(--line);padding-top:8px' },
     el('div', {}, el('b', {}, '📥 Member messages → tickets: '), I.on ? 'on' : el('b', { style: 'color:var(--bad)' }, 'off'), ' · replies from the ticket: ', I.replyAll ? el('b', {}, 'every member') : 'test card(s) only (' + ((I.testCards || []).join(', ') || 'none') + ')',
-      ' · same ticket for ' + I.reuseDays + ' days'));
+      ' · same ticket for ' + I.reuseDays + ' days'),
+    el('div', {}, el('b', {}, '🤖 WhatsApp bot: '), I.botOn === false ? el('b', { style: 'color:var(--bad)' }, 'off') : I.botAll ? el('b', {}, 'answers every member') : 'answers the test card(s) only', ' – a short Arabic menu (delivery · missing item · approval · the agent), the order status only to the mobile on file, a number not on file is asked for the card number; it is silent once an agent answered (12 h)'));
   if (!isAdm) return box;
+  const bOn = el('input', { type: 'checkbox', checked: I.botOn !== false }), bAll = el('input', { type: 'checkbox', checked: !!I.botAll });
   const on = el('input', { type: 'checkbox', checked: I.on }), all = el('input', { type: 'checkbox', checked: I.replyAll }), cards = el('input', { value: (I.testCards || []).join(', '), style: 'width:180px', placeholder: '53911657' }),
     days = el('input', { type: 'number', min: 1, max: 60, value: I.reuseDays, style: 'width:60px' });
   const save = el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true;
+    if (bAll.checked && !I.botAll && !confirm('The WhatsApp bot will answer EVERY member who writes to the team number (not only the test cards). Continue?')) { e.target.disabled = false; return; }
     if (all.checked && !I.replyAll && !confirm('Replies typed in a WhatsApp ticket will go to EVERY member who wrote (not only the test cards). Continue?')) { e.target.disabled = false; return; }
-    try { await portalCall({ action: 'wa_in_config', on: on.checked, replyAll: all.checked, testCards: cards.value, reuseDays: +days.value }); toast('Saved'); redraw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
+    try { await portalCall({ action: 'wa_in_config', on: on.checked, replyAll: all.checked, testCards: cards.value, reuseDays: +days.value, botOn: bOn.checked, botAll: bAll.checked }); toast('Saved'); redraw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
   box.append(el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:4px' }, on, 'Turn a member\'s WhatsApp into a ticket'),
       el('label', { class: 'row', style: 'gap:4px' }, all, 'Replies to every member'), 'test cards', cards, 'same ticket for', days, 'days', save),
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:4px' }, bOn, '🤖 WhatsApp bot on (kill switch)'), el('label', { class: 'row', style: 'gap:4px' }, bAll, 'Bot answers every member')),
     el('div', { class: 'muted' }, 'A known member mobile goes to the member\'s ticket (with the delivery case and its agent); an unknown number goes to Supervisors; the team\'s own numbers never make a ticket. A problem word (ناقص، غلط، متأخر، ما وصلش، مشكلة…) makes it Urgent and marks the case. A reply goes only when an agent presses Send.' + (I.setBy ? ' Last change by ' + I.setBy + ' – ' + fmtDate(I.setAt) : '')));
   return box;
 }
@@ -13441,7 +13445,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22x';
+const APP_VERSION = '2026-12-22y';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
