@@ -3378,7 +3378,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 { // 22y (24 Dec 2026): the WhatsApp bot – a short Arabic menu, the member's answers on the ticket, the member's details
   const { stripTypeScriptTypes } = await import('node:module');
   const S = srv.replace(/\r\n/g, '\n'), a = app.replace(/\r\n/g, '\n');
-  const names = ['WI_DEF', 'wiCfgOf', 'WI_DIG', 'wiChoice', 'wiCardIn', 'WI_STAGE', 'WI_DAY', 'wiStatusText', 'WI_HI', 'WI_TXT', 'WI_CHOICE_NAME', 'wiBotStep', 'wiBotOk', 'waTicketChatOk'];
+  const names = ['WI_DEF', 'wiCfgOf', 'WI_DIG', 'wiChoice', 'wiCardIn', 'WI_STAGE', 'WI_DAY', 'wiStatusText', 'WI_HI', 'WI_TXT', 'WI_AGENT_QUIET_H', 'WI_CHOICE_NAME', 'wiBotStep', 'wiBotOk', 'waTicketChatOk'];
   const X = new Function(names.map((n) => stripTypeScriptTypes(grab(S, n))).join('\n') + '\nreturn {' + names.join(',') + '};')();
   // the choice: digits (Latin, Arabic, Persian, with the emoji keycap), or the words
   ok(X.wiChoice('1') === 1 && X.wiChoice('٢') === 2 && X.wiChoice('۳') === 3 && X.wiChoice('4️⃣') === 4 && X.wiChoice(' 2 ') === 2 && X.wiChoice('امتى التوصيل') === 1 && X.wiChoice('في صنف ناقص') === 2 && X.wiChoice('عايز اكلم المسؤول') === 4 && X.wiChoice('تجديد الموافقة') === 3
@@ -3414,5 +3414,15 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const botLine = /.test(S) && /inLine = botLine \+/.test(S), '22y: the daily health report has a bot line');
   ok(/'🤖 WhatsApp bot on \(kill switch\)'/.test(a) && /botOn: bOn\.checked, botAll: bAll\.checked/.test(a) && /The WhatsApp bot will answer EVERY member/.test(a) && /m\.bot \? el\('span', \{ class: 'pill'/.test(a), '22y (app): Admin switches (with a confirm for every member) and a 🤖 Bot pill on its messages');
   const mg = fs.readFileSync(path.join(root, 'supabase/migrations/20261231270000_wa_bot.sql'), 'utf8'); ok(/add column if not exists bot_step/.test(mg) && /Undo:/.test(mg) && !/policy/i.test(mg.replace(/^--.*$/gm, '')), '22y: the migration only adds the bot\'s place to the server-only wa_thread');
+}
+{ // 22y.1 (24 Dec 2026, live): WhatsApp notices made empty tickets; two at once made two; the bot quiet 2 h after an agent
+  const S = srv.replace(/\r\n/g, '\n'), wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const X = new Function(['WI_USER_TYPES', 'wiUserType'].map((n) => stripTypeScriptTypes(grab(S, n))).join('\n') + '\nreturn { wiUserType };')();
+  ok(X.wiUserType('chat') && X.wiUserType('ptt') && X.wiUserType('image') && X.wiUserType(undefined) && !X.wiUserType('e2e_notification') && !X.wiUserType('notification_template') && !X.wiUserType('call_log') && !X.wiUserType('protocol'), '22y.1: only real member messages count – WhatsApp\'s own notices do not');
+  ok(/if \(!wiUserType\(body\.type\) \|\| \(!text && !body\.media\)\) return \{ ok: true, ignored:/.test(S) && S.indexOf('if (!wiUserType(body.type)') < S.indexOf("from('wa_inbox').insert"), '22y.1: a notice or an empty message is ignored before anything is written');
+  ok(/if \(!WI_USER\.has\(String\(msg\.type \|\| 'chat'\)\)\) return Promise\.resolve\(\);/.test(wb) && /wiQueue\.get\(k\) \|\| Promise\.resolve\(\)\)\.then\(\(\) => memberIn1\(msg, catchup\)/.test(wb), '22y.1 (PC): notices are skipped and one chat\'s messages go one at a time (no two tickets at once)');
+  ok(/const WI_AGENT_QUIET_H = 2;/.test(S) && /WI_AGENT_QUIET_H \* 3600000/.test(S), '22y.1: the bot is silent for 2 h after an agent\'s own reply');
+  ok(/else if \(!created && m\.member\) \{[^\n]*\n[^\n]*includes\('wa_unknown'\)\) await wiLink/.test(S), '22y.1: a known member\'s ticket still marked unknown is tidied on the next message');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -2144,10 +2144,13 @@ const WI_TXT = {
   itemOk: (no: string) => `شكراً لحضرتك ✅ تم تسجيل الملاحظة على التذكرة ${no} وجاري المتابعة مع الصيدلية، وسيتواصل معك المسؤول.`,
   approval: (no: string) => `تم تسجيل طلبك بخصوص الموافقة / التجديد على التذكرة ${no}، وسيتواصل معك المسؤول قريباً.`,
 };
+const WI_AGENT_QUIET_H = 2;   // (22y.1) the bot is silent this long after an agent's own reply
+const WI_USER_TYPES = ['chat', 'image', 'video', 'ptt', 'audio', 'document', 'sticker', 'location', 'vcard', 'multi_vcard'];
+const wiUserType = (t: unknown) => WI_USER_TYPES.includes(String(t || 'chat'));
 const WI_CHOICE_NAME = ['', 'delivery date / status', 'missing or wrong item', 'approval / renewal', 'talk to the agent'];
 // one step of the conversation – pure; tested. s: { step, menuAt, cardTries, known, verified, status, agentRecent, text, no, name, now }
 function wiBotStep(s: any) {
-  const now = s.now || Date.now(); if (s.agentRecent) return { reply: '', next: s.step || '', why: 'an agent answered in the last 12 h' };
+  const now = s.now || Date.now(); if (s.agentRecent) return { reply: '', next: s.step || '', why: 'an agent answered in the last ' + WI_AGENT_QUIET_H + ' h' };
   if (s.step === 'ask_card') {
     const card = wiCardIn(s.text); if (card) return { reply: WI_TXT.cardOk(s.no), next: 'done', link: card };
     return (s.cardTries || 0) >= 1 ? { reply: WI_TXT.handoff(s.no), next: 'done', handoff: true } : { reply: WI_TXT.cardAgain(), next: 'ask_card', cardTry: true };
@@ -2206,7 +2209,7 @@ async function wiBot(x: any) {
   const { wi, no, m, verified, okPhone, phone, chat, key, th, text, masked, name } = x;
   if (!wiBotOk(wi, x.cfg.testNumbers || [], m.member, okPhone ? phone : '') || x.cfg.on !== true) return { said: '' };
   const { data: st } = await db.from('wa_thread').select('bot_step,menu_at,card_tries').eq('phone', key).maybeSingle();
-  const { count: ag } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ticket', no).eq('purpose', 'wa_reply').gte('created_at', new Date(Date.now() - 12 * 3600000).toISOString());
+  const { count: ag } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ticket', no).eq('purpose', 'wa_reply').gte('created_at', new Date(Date.now() - WI_AGENT_QUIET_H * 3600000).toISOString());
   let status = ''; if (verified && m.c) { const { data: c } = await db.from('dlv_case').select('stage,slot_date,slot_window,pharmacy_id').eq('id', m.c.id).maybeSingle(); let ph = ''; if (c && c.pharmacy_id) { const { data: p } = await db.from('dlv_provider').select('name').eq('id', c.pharmacy_id).maybeSingle(); ph = p ? String(p.name || '') : ''; } status = wiStatusText(c, ph); }
   const r: any = wiBotStep({ step: (st && st.bot_step) || '', menuAt: st && st.menu_at, cardTries: (st && st.card_tries) || 0, known: !!m.member, verified, status, agentRecent: (ag || 0) > 0, text, no, name: String(m.name || '').split(/\s+/)[0] || '' });
   const upd: Record<string, unknown> = { bot_step: r.next || null, bot_at: nowIso() }; if (r.menu) upd.menu_at = nowIso(); if (r.cardTry) upd.card_tries = ((st && st.card_tries) || 0) + 1;
@@ -2399,6 +2402,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const phone = waLocal(body.phone); const at = body.at && !isNaN(Date.parse(body.at)) ? new Date(body.at).toISOString() : nowIso();
       const text = str(body.text, 4000).trim(), kind = wiKindOf(body.type);
       if (/^01[0125]\d{8}$/.test(phone) && await wiTeamPhone(phone)) return { ok: true, ignored: 'a team number' };
+      if (!wiUserType(body.type) || (!text && !body.media)) return { ok: true, ignored: 'not a member message (a WhatsApp notice)' };   // (22y.1) live: two empty tickets from WhatsApp's own notices
       // claim the message first: the primary key stops a second delivery (catch-up after a restart, a retry) – no double ticket line
       const { error: ce } = await db.from('wa_inbox').insert({ msg_id: mid, at, phone: phone || null, kind, chars: text.length, media: body.media && body.media.name ? str(body.media.name, 120) : null });
       if (ce) { if (/duplicate|unique/i.test(ce.message)) { const { data: was } = await db.from('wa_inbox').select('ticket').eq('msg_id', mid).maybeSingle(); if (was && was.ticket) return { ok: true, already: true, ticket: was.ticket }; } else throw new Error(ce.message); }
@@ -2426,6 +2430,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
         }
         await db.from('wa_thread').upsert({ phone: key, ticket: no, member: m.member || null, last_at: at });
         if (!created && m.member && th && !th.member) await wiLink(no, m, name, masked);   // now known: the member's ticket
+        else if (!created && m.member) { const { data: tv } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->tags', 'is', null).order('ts', { ascending: false }).limit(1);
+          if (tv && tv[0] && ((tv[0] as any).d.tags || []).includes('wa_unknown')) await wiLink(no, m, name, masked); }
         if (m.member && (created || (th && !th.member))) await wiMemberNote(no, m.member, verified, masked, verified ? 'found by the mobile' : 'linked by the card number').catch((e) => log({ direction: 'in', action: 'wa_member_note', ok: false, ticket: no, error: str(errMsg(e), 200) }));
         const atts = body.media && body.media.data ? await saveInlineAtts(no, [{ id: 'wa_' + mid.replace(/[^\w]/g, '').slice(-24), file_name: str(body.media.name, 120) || kind, mime_type: str(body.media.mime, 80), size: 0, content_base64: String(body.media.data) } as any]).then((l) => l.map((a) => ({ ...a, via: 'whatsapp' }))).catch(() => []) : [];
         const shown = text || (body.media && !body.media.data ? '[' + kind + ' – ' + str(body.media.why || 'not downloaded', 80) + ' – open WhatsApp on the team phone to see it]' : '[' + kind + ']');

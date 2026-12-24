@@ -116,7 +116,14 @@ client.on('ready', async () => {
 // (22x, 24 Dec 2026) a member's private message to the team number → Sarwa Chronic, which makes / continues the member's ticket.
 // Read only: nothing is sent and the chat is not marked as read (the team phone still shows it unread). A picture, voice note or
 // file up to 5 MB goes with it; a bigger one is named only. The server keeps each message id once (no double ticket line).
-async function memberIn(msg, catchup = false) {
+const WI_USER = new Set(['chat', 'image', 'video', 'ptt', 'audio', 'document', 'sticker', 'location', 'vcard', 'multi_vcard']);
+const wiQueue = new Map();   // chat → the promise of its last message: one at a time per chat, in order
+function memberIn(msg, catchup = false) {
+  if (!WI_USER.has(String(msg.type || 'chat'))) return Promise.resolve();   // WhatsApp's own notices (security code, encryption, calls) are not member messages
+  const k = String(msg.from), p = (wiQueue.get(k) || Promise.resolve()).then(() => memberIn1(msg, catchup), () => memberIn1(msg, catchup));
+  wiQueue.set(k, p); p.finally(() => { if (wiQueue.get(k) === p) wiQueue.delete(k); }).catch(() => {}); return p;
+}
+async function memberIn1(msg, catchup = false) {
   if (!isMemberChat(msg.from) || msg.fromMe || msg.isStatus) return;
   let phone = '', from = ''; try { const c = await msg.getContact(); phone = wiPhone(c.number, msg.from); from = c.pushname || c.name || ''; } catch { phone = wiPhone('', msg.from); }
   // 24 Dec 2026 (live test): WhatsApp now shows many chats under a private id (…@lid) without the number – WhatsApp Web's own
