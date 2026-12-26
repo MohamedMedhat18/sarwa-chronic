@@ -4356,4 +4356,12 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 }
 // ===== STEP2-G END =====
 
+// ===== STEP3-SMO =====
+{ // 26 Dec 2026: since 1 Dec a comment swallowed the redraw, so new SMO cases showed only after something else changed
+  const run = async (sets) => { let n = 0, i = 0; const q = { select: () => q, is: () => q, order: () => q, limit: async () => ({ data: sets[i++], error: null }) };
+    const W = new Function('SB', 'STORE', 'SMO', 'SMO_FIELDS', 'scheduleRender', grab(app, 'loadSmo') + '\nreturn loadSmo;')({ from: () => q }, { connected: true }, { byTicket: new Map(), all: [], at: 0 }, '', () => { n++; }); const out = []; for (const _ of sets) { await W(true); out.push(n); } return out.join(); };
+  const c = (st) => [{ id: 1, ticket: 'C1', status: st }];
+  const res = await run([c('Draft'), c('Draft'), c('Closed')]); ok(res === '1,1,2', 'SMO: the screen is drawn again when the cases read are new or changed, and not when nothing changed (' + res + ')');
+}
+// ===== STEP3-SMO END =====
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

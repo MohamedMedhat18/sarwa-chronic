@@ -3718,7 +3718,8 @@ const SMO_FIELDS = 'id,ticket,member,member_name,mobile,holder,contract,conditio
 async function loadSmo(force) {
   if (!SB || !STORE.connected || (!force && Date.now() - SMO.at < 120000)) return; SMO.at = Date.now();
   const { data, error } = await SB.from('smo_cases').select(SMO_FIELDS).is('joined_into', null).order('id', { ascending: false }).limit(3000); if (error) throw error;   // a case joined into another is history only (18 Dec 2026)
-  SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).flatMap(c => [...(c.linked_tickets || []).map(n => [n, c]), [c.ticket, c]]));   // a linked ticket shows the same case if (force) scheduleRender();
+  const was = JSON.stringify(SMO.all); SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).flatMap(c => [...(c.linked_tickets || []).map(n => [n, c]), [c.ticket, c]]));   // a linked ticket shows the same case
+  if (JSON.stringify(SMO.all) !== was) scheduleRender();   // the SMO numbers and case boxes on screen follow what was just read
 }
 // a hint from the register (40 of 54 cases "unjustified protocol"; biologics; polypharmacy) – pure, tested
 const SMO_BIOLOGIC = /cosentyx|secukinumab|skyrizi|risankizumab|simponi|golimumab|emgality|galcanezumab|humira|adalimumab|amgevita|hyrimoz|enbrel|etanercept|stelara|ustekinumab|taltz|ixekizumab|dupixent|dupilumab|xolair|omalizumab|nucala|mepolizumab|fasenra|aimovig|erenumab|ajovy|fremanezumab|remicade|infliximab|actemra|tocilizumab|cimzia|certolizumab|tremfya|guselkumab|rinvoq|upadacitinib|xeljanz|tofacitinib|olumiant|baricitinib|kevzara|orencia|abatacept|entyvio|vedolizumab|bimzelx|kesimpta/i;
