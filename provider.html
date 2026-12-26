@@ -122,6 +122,7 @@ const L = {
     approvalUp: 'الموافقة مرفوعة', deliveredMsg: 'تم – وصلت رسالة للعضو بالتوصيل والتقييم',
     notices: 'الإشعارات', noNotices: 'لا توجد إشعارات.', newN: 'جديد', openCase: 'فتح الطلب',
     pullPlan: 'الموافقة هتتسحب تلقائياً', pullPlanD: 'ثروة لايف بتسحب الموافقة. جهّز الطلب واصرفه ووصّله عادي في معاده – الموافقة هتظهر هنا لوحدها، ومش محتاج ترفعها.',
+    agreedQ: 'المتفق عليه', noQty: 'الكمية غير محددة، اسأل فريق ثروة لايف', noAppr: 'لسه من غير موافقة، ما تتصرفش دلوقتي', pullPart: 'اصرف بس الأصناف اللي عليها موافقة.',
     pullDone: 'الموافقة اتسحبت', pullDoneD: 'ثروة لايف سحبت الموافقة على صيدليتك في i-CARE. اصرف الطلب عادي، ومش لازم ترفع ملف.',
     pullLate: 'الموافقة لسه ما اتسحبتش', pullLateD: 'فريق ثروة لايف بيتابعها. كمّل التجهيز، ولو سحبت الموافقة بنفسك ارفعها هنا.', pullStop: 'وقّف الطلب', pullStopD: 'العميل صرف نفس الأصناف من مكان تاني. ما تصرفش الطلب لحد ما فريق ثروة لايف يكلمك.' },
   en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
@@ -151,6 +152,7 @@ const L = {
     approvalUp: 'Approval uploaded', deliveredMsg: 'Done – the member got the delivered message and the rating',
     notices: 'Notices', noNotices: 'No notices.', newN: 'new', openCase: 'Open the order',
     pullPlan: 'The approval comes by itself', pullPlanD: 'Sarwa Life withdraws the approval. Prepare, dispense and deliver as usual – the approval appears here by itself, nothing to upload.',
+    agreedQ: 'agreed', noQty: 'quantity not given, ask Sarwa Life', noAppr: 'no approval yet, do not dispense', pullPart: 'Dispense only the items that have an approval.',
     pullDone: 'The approval is withdrawn', pullDoneD: 'Sarwa Life withdrew it on your pharmacy in i-CARE. Dispense as usual; no file is needed.',
     pullLate: 'The approval is not withdrawn yet', pullLateD: 'The Sarwa Life team is on it. Go on preparing; if you withdrew it yourself, upload it here.', pullStop: 'Stop this order', pullStopD: 'The member already dispensed the same items elsewhere. Do not dispense until the Sarwa Life team contacts you.' } };
 // the server answers in Arabic; the same messages in English
@@ -365,8 +367,10 @@ const stLabel = c => { const s = ST[c.stage] || [c.stage, c.stage, '']; return [
 // (22a) the approval that Sarwa Life withdraws: planned → the pharmacy just goes on; late / stop → the team is on it
 const pullNo = c => c.pull.no ? ' · ' + c.pull.no : '';
 const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'done' ? el('span', { class: 'pill ok' }, '🧾 ' + t('pullDone') + pullNo(c)) : c.pull.state === 'planned' ? el('span', { class: 'pill info' }, '🧾 ' + t('pullPlan') + (c.pull.day ? ' · ' + dm(c.pull.day) : '')) : el('span', { class: 'pill ' + (c.pull.state === 'stop' ? 'bad' : 'warn') }, t(c.pull.state === 'stop' ? 'pullStop' : 'pullLate'));
-const pullBox = c => c.approval || !c.pull ? null : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', done: 'pullDone', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'done' ? pullNo(c) : '') + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', done: 'pullDoneD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])));
-const itemTxt = i => i.medicine + ' × ' + (i.qty || 1) + ' ' + (i.qty_type || '');
+const pullBox = c => c.approval || !c.pull ? (c.items.some(i => i.no_approval) ? el('div', { class: 'box warn' }, el('b', {}, '⛔ ' + t('pullPart'))) : null) : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', done: 'pullDone', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'done' ? pullNo(c) : '') + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', done: 'pullDoneD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])), c.items.some(i => i.no_approval) ? el('b', {}, '⛔ ' + t('pullPart')) : null);
+// the approved quantity when there is one (the agreed one next to it when it differs); an unknown quantity is never shown as 1
+const itemTxt = i => { const a = i.qty ? (i.qty + ' ' + (i.qty_type || '')).trim() : '', diff = a && i.other;
+  return i.medicine + ' × ' + (i.approved ? i.approved + (diff ? ' (' + t('agreedQ') + ' ' + a + ')' : '') : (a || t('noQty')) + (i.no_approval ? ' – ⛔ ' + t('noAppr') : '')); };
 function card(c, selectable) {
   const [label, tone] = stLabel(c);
   const cb = selectable ? el('input', { type: 'checkbox', 'aria-label': t('selected'), checked: S.sel.has(c.id), onclick: e => { e.stopPropagation(); e.target.checked ? S.sel.add(c.id) : S.sel.delete(c.id); draw(); } }) : null;

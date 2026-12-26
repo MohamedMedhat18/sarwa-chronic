@@ -196,7 +196,7 @@ async function session(token: unknown) {
   return { s, p, acc };
 }
 
-const CASE_COLS = 'id,member,chosen,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at';
+const CASE_COLS = 'id,member,chosen,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at,approval_by';
 async function myCases(p: any, ids: number[] | null = null) {
   const keys = new Set<string>((p.match_keys || []).map(provKey));
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);
@@ -232,17 +232,38 @@ export function pullView(r: any) {
   if (r.status === 'skipped' && r.code === 'elsewhere') return { state: 'stop' };
   return null;
 }
+// one case's pulls, oldest first: the last one counts; an approval that is out stays. got = what all its approvals have (26 Dec 2026):
+// also one whose items changed afterwards, and what was already approved on this same pharmacy; a record that does not say where → { n: null } = not sure
+export function pullSum(rows: any[]) {
+  let v: any = null; const got: any[] = [];
+  for (const r of rows) { const x: any = pullView(r); 
+    if ((x && x.state === 'done') || (r.status === 'done' && !r.dry && r.alert === 'items_changed')) {
+      if (Array.isArray(r.got)) got.push(...r.got);
+      for (const m of Array.isArray(r.missing) ? r.missing : []) if (m && /^already approved/.test(String(m.why || ''))) { if (m.here === true) got.push({ n: m.n, medicine: m.medicine, qty: m.here_qty ?? m.qty, unit: m.unit }); else if (m.here !== false) got.push({ n: null }); }
+    }
+    if (!v || v.state !== 'done') v = x; }
+  return v && v.state === 'done' ? { ...v, got } : v;
+}
 async function pullsFor(ids: number[]) {
   const out = new Map<number, any>(); if (!ids.length) return out;
-  const { data } = await db.from('icare_pull').select('id,case_id,status,code,alert,ssnbr,dry,due_at,plan_day,hist').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
-  for (const r of (data || []) as any[]) if ((out.get(r.case_id) || {}).state !== 'done') out.set(r.case_id, pullView(r));   // the last one counts; an approval that is out stays
+  const { data } = await db.from('icare_pull').select('id,case_id,status,code,alert,ssnbr,dry,due_at,plan_day,hist,got,missing').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
+  const by = new Map<number, any[]>(); for (const r of (data || []) as any[]) by.set(r.case_id, [...(by.get(r.case_id) || []), r]);
+  for (const [id, rows] of by) out.set(id, pullSum(rows));
   return out;
 }
-export function view(c: any, p: any, appr: string[] = [], pull: any = null) {
+export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
+  // what was approved for each item, when Sarwa Life withdrew the approval: the pharmacy dispenses that, not what was agreed. "No approval" is said
+  // only when it is sure: not with a row a person ticked by hand (its item is not known), nor when the pharmacy uploaded an approval itself
+  const { got, ...pv } = pullIn || {}, pull = pullIn ? pv : null, G: any[] = Array.isArray(got) ? got.filter((g: any) => g) : [], all: any[] = Array.isArray(c.items) ? c.items : [];
+  const sure = G.length > 0 && G.every((g) => g.n != null) && (!c.approval_path || /^i-CARE pull| · No\. \d/.test(String(c.approval_by || '')));
+  const appOf = (i: any) => { const m = G.filter((g) => g.n != null && +g.n === all.indexOf(i) && g.medicine === i.medicine);
+    const u = (x: unknown) => String(x || '').toUpperCase().replace(/[^A-Z]/g, '').replace(/XES$/, 'X').replace(/S$/, '').replace(/^TABLET$/, 'TAB').replace(/^CAPSULE$/, 'CAP');   // Boxes = Box
+    const one = m.length > 0 && m.every((g) => g.qty != null && u(g.unit) === u(m[0].unit)), sum = m.reduce((a, g) => a + (+g.qty || 0), 0);
+    return m.length ? { approved: one ? (sum + ' ' + (m[0].unit || '')).trim() : m.map((g) => ((g.qty ?? '?') + ' ' + (g.unit || '')).trim()).join(' + '), other: !(one && sum === +i.qty && u(m[0].unit) === u(i.qty_type)) } : sure ? { no_approval: true } : {}; };
   const addr = p.delivers && ADDRESS_FROM.includes(c.stage);
   const v: Record<string, unknown> = {
     id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
-    items: chosenItems(c).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date, slot_window: c.slot_window,
+    items: chosenItems(c).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type, ...appOf(i) })), slot_date: c.slot_date, slot_window: c.slot_window,
     destination: c.destination, missing: c.missing || [], fail_reason: c.fail_reason || '', approvals: appr, rated: c.rating != null,
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
     area: c.area || '',

@@ -40,9 +40,11 @@ export function pullMatch(items: Item[], others: Item[], rows: any[], parts: any
     if (a.same.length) {
       const i = a.same[0];
       if (!placed.has(i.n)) return as('check', i.n, 0, 'two rows for the same medicine');
-      const top = base.max || base.presc, q = Number(i.qty), same = !!unitOf(i.qty_type) && unitOf(i.qty_type) === unitOf(r.unit);
-      const want = same && Number.isInteger(q) && q > 0 ? Math.min(q, top) : Math.min(base.qty, top);
-      return want > 0 && Number.isInteger(want) ? as('agreed', i.n, want) : as('check', i.n, 0, 'i-CARE gives no quantity');
+      // the quantity (26 Dec 2026): typed only when i-CARE's screen has the same number of the same unit as was agreed. Nothing is converted
+      // (3 strips are not 3 boxes) and i-CARE's own prefilled number is never taken over: any difference is said, and a person decides.
+      const q = Number(i.qty), u = unitOf(i.qty_type), whole = Number.isInteger(q) && q > 0;
+      if (whole && u && u === unitOf(r.unit) && q === base.presc && (!base.max || q <= base.max)) return as('agreed', i.n, q);
+      return as('check', i.n, 0, 'the quantity is not the same: agreed ' + (whole ? q : 'no number') + ' ' + (String(i.qty_type || '').trim() || '(no unit)') + ', i-CARE says ' + (base.presc || 'no number') + ' ' + (String(r.unit || '').trim() || '(no unit)') + (base.max && base.max !== base.presc ? ', at most ' + base.max : ''));
     }
     // no code of the case: the name only tells the person what to look at. n = the one agreed item it may be (after a person's ✓ it is not asked again)
     const near = a.alike.filter((i) => !placed.has(i.n)), no = o.alike.filter((i) => !i.taken && !placedO.has(i.n)), was = o.alike.filter((i) => i.taken && !placedO.has(i.n));
@@ -60,6 +62,8 @@ export function pullMatch(items: Item[], others: Item[], rows: any[], parts: any
 // the agreed items the Snapshot already shows approved in this period, by their code. meds: [{ code, item, prov, qty, date }] · here: the rows of OUR
 // pharmacy · others: the case's other medicines (an approval of theirs is no question). Only alike (another code / no code / another strength in the
 // name): part + alike = why – it is not skipped in silence and not asked a second time in silence: a person looks.
+// Quantities are compared as numbers only: the “(Strip)” / “(Box)” at the end of a Snapshot name describes the medicine, not the quantity
+// (live data, 26 Dec 2026: 23,056 of 23,837 lines “3 Box” in GlobeMed are the same 3 with “(Strip)” in the Snapshot, and are packs).
 export function pullHave(items: Item[], meds: any[], here: any[], others: Item[] = []) {
   const code = (x: any) => codeOf(x.code || (String(x.item || '').match(/^([A-Z0-9]{2,15})-/) || [])[1]), name = (x: any) => String(x.item || '').replace(/^[A-Z0-9]{2,15}-/, '').replace(/\([^)]*\)\s*$/, '');
   const known = new Set([...items, ...others].map((i) => codeOf(i.med_code)).filter(Boolean));
