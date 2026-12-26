@@ -99,6 +99,8 @@ body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="c
 .fpane .fsec .al{width:8px;height:8px;border-radius:50%;margin-left:auto;flex:none;background:var(--warn)} .fpane .fsec .al.bad{background:var(--bad)}
 .fpane .fsec .add{border:0;background:none;color:var(--muted);cursor:pointer;border-radius:6px;padding:3px 7px;font-size:12px} .fpane .fsec .add:hover{background:var(--surface-2);color:var(--text)}
 .fpane .fitems[hidden]{display:none}
+/* (24b) the amber written into the pages (#8a5200 = --warn of the light theme) follows the theme: on the dark page it was 2.3–2.9:1 */
+[style*="color:#8a5200"],[style*="color: rgb(138, 82, 0)"]{color:var(--warn)!important}
 .fpane .sub a{padding-left:32px;font-size:12.5px}
 .fpane .frow{position:relative}
 @media (prefers-reduced-motion:reduce){.fpane .fsec .chev{transition:none}}
@@ -311,7 +313,7 @@ dialog.mnav .fpane a{padding-top:9px;padding-bottom:9px}
 .seg button.on{background:var(--accent);color:#fff}
 .dash .kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .dash .kpi{transition:border-color .15s,box-shadow .15s,transform .15s}
-.dash .kpi:hover{box-shadow:0 4px 14px rgba(0,0,0,.07);transform:translateY(-1px)}
+.dash a.kpi:hover{box-shadow:0 4px 14px rgba(0,0,0,.07);transform:translateY(-1px)}
 .dash .kpi .klabel{color:var(--muted);font-size:12.5px}
 .dash .kpi b{margin:4px 0 2px}
 .kpi .delta{font-size:11px;font-weight:600;border-radius:999px;padding:1px 7px;white-space:nowrap}
@@ -332,7 +334,7 @@ dialog.mnav .fpane a{padding-top:9px;padding-bottom:9px}
 .hbar b{font-variant-numeric:tabular-nums;min-width:22px;text-align:right}
 .hbar .hs{grid-column:2/4;color:var(--muted);font-size:11px;margin-top:-4px}
 .stack{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--surface-2)}
-.stack a{display:block;height:100%;transition:filter .15s} .stack a:hover{filter:brightness(1.12)}
+.stack a,.stack span{display:block;height:100%;transition:filter .15s} .stack a:hover{filter:brightness(1.12)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px}
 .legend a,.legend span{color:var(--text);text-decoration:none;display:inline-flex;align-items:center;gap:6px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px}
@@ -420,6 +422,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 @media (max-width:1320px){.top .sync span.t{max-width:90px}}
 @media (max-width:1160px){#availBtn .t,#meName,.top .sync.busy span.t{display:none}#availBtn .s{display:inline}.me{padding:3px}}
 @media (max-width:900px){#presBtn .t,.top h1,.top .sync span.t{display:none!important}}
+@media (max-width:860px){.top #newBtn .t{display:none}.top .search{min-width:110px}}
 @media (max-width:760px){#availBtn .s{display:none!important}.top{height:auto;flex-wrap:wrap;gap:6px;padding:8px 10px}.top .grow{display:none}.top .search{order:9;flex:1 1 100%;max-width:none}.top .btn{padding:6px 9px}.top #newBtn .t,#presBtn .t,#meName{display:none}.me{margin-left:auto}.top .sync:not(.err):not(.busy){display:none}}
 @media (max-width:640px){#availBtn .t{display:none}.top h1{display:none}.sync span.t{display:none}.app{grid-template-columns:52px minmax(0,1fr)}.rail a{width:40px;height:40px}}
 /* ---- PSP register (6 Dec 2026): dashboard, KPI cards, charts, tracking ---- */
@@ -745,7 +748,26 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function hashStr(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 const AVC = ['#0d6b6b', '#2f6fb0', '#8a4fb5', '#b0532f', '#2f8a4f', '#a0742a', '#3d5a99', '#b03a6b'];
 function avatar(name, sm) { const n = String(name || '?').trim(); const ini = n.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?'; return el('span', { class: 'av' + (sm ? ' sm' : ''), style: 'background:' + AVC[hashStr(n) % AVC.length], 'aria-hidden': 'true' }, ini); }
-let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3500); }
+// 26 Dec 2026: a raw database error names internal tables and does not say what to do. Only those texts are replaced on the screen (the full
+// text stays in the browser console, the code still sees it); a message written for the team – also by the database rules – is shown as it is
+const DB_RAW = /row-level security|violates (?:not-null|foreign key|unique|check|exclusion) constraint|duplicate key value|permission denied for|(?:relation|column|function) \S+(?: of relation \S+)? does not exist|function [\w.]+\([^()]*\) does not exist|schema cache|invalid input syntax|canceling statement due to|deadlock detected/i;
+// each kind of raw text, as the database writes it: only these words are replaced, what stands around them ("Sent – … do not send again", "12 created") stays
+const RAW_PARTS = [
+  /(?:new row|null value in column|insert or update on|update or delete on|duplicate key value|conflicting key value)\b[^\n]*?(?:violates row-level security policy(?: "[^"]*")?(?: \([^()]*\))? for table "[^"]*"|violates (?:not-null|foreign key|unique|check|exclusion) constraint(?: "[^"]*")?(?: on table "[^"]*")?)/gi,
+  /permission denied for \w+ [\w.]+/gi, /function [\w.]+\([^()]*\) does not exist/gi, /(?:relation|column|function) \S+(?: of relation \S+)? does not exist/gi,
+  /Could not find the [^\n]*? in the schema cache/gi, /invalid input syntax for type \w+(?: \w+)*(?:: "[^"]*")?/gi, /canceling statement due to (?:statement timeout|lock timeout|user request|conflict with recovery)/gi, /deadlock detected/gi];
+function rawWords(x) {
+  return /canceling statement|deadlock/i.test(x) ? 'the server is busy – try again in a minute'
+  : /row-level|permission denied/i.test(x) ? 'the server did not accept it for your account – reload the page and sign in again; if it stays, tell an admin'
+  : /duplicate key/i.test(x) ? 'there is already one like it on the server – reload the page to see it'
+  : 'the server could not do this – try again; if it happens again, tell an admin what you pressed and the time';
+}
+function plainErr(m) {
+  if (typeof m !== 'string' || !DB_RAW.test(m)) return m; console.warn('[server error]', m);
+  let s = m.replace(/^[a-z]+(?:_[a-z0-9]+)+: /, ''); for (const re of RAW_PARTS) s = s.replace(re, rawWords);
+  return DB_RAW.test(s) ? rawWords(m) : s;   // a text of an unknown form: replaced as a whole
+}
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = plainErr(m); t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3500); }
 const isAr = s => (String(s || '').match(/[؀-ۿ]/g) || []).length > 3;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } }
@@ -1256,6 +1278,8 @@ const me = () => (ME && (ME.name || ME.email)) || '';
 // Only replies after this moment are judged (older tickets keep their history when the events are folded again).
 const PRESENCE_SINCE = '2026-12-12T12:00:00.000Z';
 const PRES_STATES = ['online', 'away', 'offline'];
+// (24b) a change of the SLA targets or business hours after this moment counts only for tickets created after the change (slaOf)
+const SLA_LOG_FROM = '2026-12-27T00:00:00.000Z';
 const DEFAULTS = {
   statuses: ['Open', 'Pending', 'Waiting on provider', 'Resolved', 'Closed'],
   paused: ['Pending', 'Waiting on provider'],
@@ -1426,14 +1450,14 @@ function reopenFor(S, t, e, why) {
   }
   if (from !== 'Open') { setStatus(t, 'Open', e.ts, 'System (customer replied)'); t.reopened = { at: e.ts, from, why }; }
   t.timeline.push({ ts: e.ts, by: 'System', text: why + (from !== 'Open' ? ' (was ' + from + ')' : '') });
-  const away = t.agent ? agentAway(S, t, t.agent) : '';
+  const away = t.agent ? agentAway(S, t, t.agent, e.ts) : '';
   if (away) { t.unassignedFrom = { agent: t.agent, at: e.ts, why: away }; t.timeline.push({ ts: e.ts, by: 'System', text: 'Unassigned: ' + t.agent + ' is ' + away + ' – the reply waits in Unassigned for someone available' }); t.agent = ''; }
 }
 function clearCR(t) { if (!t.custResp) return; t.custResp = null; t.tags = (t.tags || []).filter(x => x !== CR_TAG); }
 function applyEv(S, e) {
   const d = e.d || {}; const t = e.t ? S.tickets.get(e.t) : null;
   switch (e.type) {
-    case 'settings': if (d.section) S.settings[d.section] = d.value; break;
+    case 'settings': if (d.section) { if ((d.section === 'sla' || d.section === 'hours') && e.ts >= SLA_LOG_FROM) (S.slaLog = S.slaLog || []).push({ k: d.section, until: Date.parse(e.ts), v: S.settings[d.section] }); S.settings[d.section] = d.value; } break;
     case 'ticket.request': S.reqs.set(e.id, { id: e.id, ts: e.ts, by: e.by, d }); break;
     case 'request.done': S.reqs.delete(d.requestId); break;
     case 'ticket.create': {
@@ -1492,7 +1516,7 @@ function applyEv(S, e) {
       // 12 Dec 2026: the reply goes to Unassigned when the ticket's agent is not there to see it (Away, Offline, account disabled,
       // no longer in the team or in the ticket's group) – someone available picks it up. Kept with the agent while they are Online.
       if (!d.initial && !d.historical && newer && t.agent && !t.mergedInto && e.ts >= String((S.settings.presence || {}).since || '9')) {
-        const why = agentAway(S, t, t.agent);
+        const why = agentAway(S, t, t.agent, e.ts);
         if (why) { t.unassignedFrom = { agent: t.agent, at: e.ts, why }; t.timeline.push({ ts: e.ts, by: 'System', text: 'Unassigned: ' + t.agent + ' is ' + why + ' – the reply waits in Unassigned for someone available' }); t.agent = ''; }
       }
       if (!d.initial) t.timeline.push({ ts: e.ts, by: 'System', text: (d.historical ? 'Historical import (already handled in Outlook): ' : '') + (d.internal ? 'Sarwa colleague wrote' : 'Provider replied') + (d.threadBy ? ' (joined by ' + d.threadBy + ')' : '') });
@@ -1649,8 +1673,9 @@ function portalApplyStatus(m, t, { st, d, ts }) {
 }
 function fold() {
   const t0 = performance.now(); STORE.pend.length = 0;   // everything is in this rebuild
-  const S = newState(); S.team = TEAM;
+  const S = newState(); S.team = TEAM; S.offAt = {};
   const evs = [...STORE.events.values()].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (a.id < b.id ? -1 : 1));
+  for (const e of evs) if (e.type === 'agent.presence' && e.d && e.d.off) S.offAt[e.d.id] = e.ts;   // when an account was disabled: an older reply is not judged by it (agentAway)
   for (const e of evs) { try { applyEv(S, e); } catch (err) { console.warn('event', e, err); } }
   S.lastKey = evs.length ? evKey(evs[evs.length - 1]) : '';
   SPEED.folds++; SPEED.foldMs = Math.round(performance.now() - t0);
@@ -1675,11 +1700,12 @@ function senderGroupOf(email, S = DB.settings) {
 function presenceOk(st, state) { const P = (st && st.presence) || {}; if (!P.on || P.assignOnlineOnly === false) return true; return state !== 'offline' && state !== 'away'; }
 // is the ticket's agent there to see a reply? '' = yes, otherwise why not (pure on the folded state; tested). An empty team
 // list (not loaded) never unassigns anything.
-function agentAway(S, t, name) {
+// at = the time of the reply: an account disabled LATER was still there then (no date on record = disabled all the time, as before)
+function agentAway(S, t, name, at) {
   const P = (S.settings && S.settings.presence) || {}; if (!P.on || !name || !(S.team || []).length) return '';
   const p = S.team.find(x => (x.name || x.email) === name);
   if (!p) return 'no longer in the team';
-  if (p.active === false) return 'disabled';
+  if (p.active === false && !(at && at < ((S.offAt || {})[p.id] || ''))) return 'disabled';
   const g = agentGroupsOf(S.settings, p.id); if (t.group && g.length && !g.includes(t.group)) return 'no longer in the ' + t.group + ' group';
   const pr = S.presence && S.presence[p.id];
   if (pr && pr.state === 'offline') return 'offline' + (pr.manual ? ' (set by them)' : pr.why ? ' (' + pr.why + ')' : '');
@@ -1692,6 +1718,7 @@ function pickAgent(group, D = DB) {
   const on = (D.settings.agents || []).filter(a => a.active && a.avail && a.online !== false);
   let c = group ? on.filter(a => a.groups.includes(group)) : [];
   if (!c.length) c = on.filter(a => !a.groups.length);
+  c = c.filter(a => !a.rest);   // only assignLater sets it
   if (!c.length) return '';
   const load = n => { let k = 0; for (const t of D.tickets.values()) if (t.agent === n && t.status !== 'Resolved' && t.status !== 'Closed' && !t.mergedInto) k++; return k; };
   return c.map(a => [a.name, load(a.name)]).sort((x, y) => x[1] - y[1])[0][0];
@@ -1701,7 +1728,7 @@ function pickAgent(group, D = DB) {
    person's own Auto-assign switch is On (Off, on leave or offline = skipped – the switch keeps working as before). A ticket that
    already has an agent is NEVER reassigned. The reason is written in the ticket history. Pure on (queue, data, time) – tested. ---- */
 const QA_DEFAULT = { on: false, members: [], mode: 'least', max: 0, owner: '', fallback: '', hours: true };
-function inWorkHours(S, now) { const h = (S && S.hours) || { days: [0, 1, 2, 3, 4], start: 9, end: 17 }; const d = new Date(now); return (h.days || []).includes(d.getDay()) && d.getHours() >= +h.start && d.getHours() < +h.end; }
+function inWorkHours(S, now) { const h = (S && S.hours) || { days: [0, 1, 2, 3, 4], start: 9, end: 17 }; const d = bizParts(now); return !((h.holidays || []).length && h.holidays.includes(bizParts(now).iso)) && (h.days || []).includes(d.dow) && d.h >= +h.start && d.h < +h.end; }   // Cairo time, whatever the zone of the PC
 function queueAssignee(fd, D, now) {
   const A = { ...QA_DEFAULT, ...((fd && fd.assign) || {}) }; if (!A.on) return null;
   const agents = (D.settings.agents || []).filter(a => a.active !== false), by = n => agents.find(a => a.name === n);
@@ -1709,8 +1736,9 @@ function queueAssignee(fd, D, now) {
   const ok = n => { const a = by(n); return !!a && !!a.avail && a.online !== false && (!+A.max || openOf(n) < +A.max); };
   const fb = why => A.fallback && by(A.fallback) ? { agent: A.fallback, why: why + ' → fallback person' } : { agent: '', why: why + ' – left for the team' };
   if (A.hours && !inWorkHours(D.settings, now)) return fb('outside working hours');
-  if (A.owner && ok(A.owner)) return { agent: A.owner, why: 'default owner of the queue' };
-  const c = (A.members || []).filter(ok);
+  const rest = n => !!(by(n) || {}).rest;   // only assignLater sets it
+  if (A.owner && ok(A.owner)) return rest(A.owner) ? { agent: '', why: 'waits for the default owner of the queue' } : { agent: A.owner, why: 'default owner of the queue' };
+  const c = (A.members || []).filter(n => ok(n) && !rest(n));
   if (!c.length) return fb('nobody available');
   if (A.mode === 'rr') {
     let last = null; for (const t of D.tickets.values()) if (t.qAssign && t.qAssign.q === fd.id && t.qAssign.agent && (!last || String(t.qAssign.at) > String(last.at))) last = t.qAssign;
@@ -1733,6 +1761,50 @@ async function queueAssignAfterMove(nos) {
     const qa = queueAutoAssign(t); if (!qa || !qa.agent) continue;
     await emit('update', no, { agent: qa.agent, _qAssign: qa }); n++; }
   if (n) toast(n + ' ticket(s) auto-assigned by the queue');
+}
+/* (24b) Portal, Info Desk and WhatsApp tickets are made by the server, so the importer's auto-assign never saw them. And a ticket that
+   came while nobody was available waited until somebody took it. Two switches (Admin › Team), both OFF until an admin turns them on;
+   only tickets that came after that moment. The person is chosen as for a new email: the queue, else the group. Automation rules
+   are not run here (they test email text). Left alone: a ticket with an agent, one that somebody took off an agent by hand, one
+   not Open, decided on the portal, merged or historical. Pure on (data, time) – tested. → { t, qa, id } or null */
+function assignLater(D, now) {
+  const S = D.settings || {}, C = S.assignMore || {}; if (!C.channels && !C.waiting) return null;
+  const all = [...D.tickets.values()], min = s => (now - Date.parse(s)) / 60000, L = [];
+  for (const t of all) {
+    if (t.agent || t.mergedInto || t.historical || t.status !== 'Open' || (t.portal && PORTAL_FINAL.includes(+t.portal.statusCode))) continue;
+    const back = t.unassignedFrom, tl = t.timeline || [], at = String((back && back.at) || (tl[0] && tl[0].ts) || t.created || ''), age = min(at);
+    const srv = ['portal', 'callcenter', 'whatsapp'].includes(t.source), fresh = srv && !back && age < 30, since = fresh ? C.sinceChannels : C.sinceWaiting;
+    if (srv && !back && !(C.sinceChannels && at >= C.sinceChannels)) continue;   // the Portal switch turned on later: the older ones stay as they were
+    if ((srv && !back && !C.channels) || (!fresh && !C.waiting) || !since || at < since || !(age >= 2)) continue;   // 2 minutes: the server may still link or merge it
+    if (!back && tl.some(x => /^Agent: /.test(x.text))) continue;
+    if (age < 30 && (t.tags || []).includes('wa_unknown')) continue;
+    L.push([at, t, fresh]);
+  }
+  // waiting ones go only to somebody available now (never to the fallback person of the queue, who may be away), and one per person
+  // every 3 minutes: who just got one pauses (rest), so the others of the group get theirs and the first person Online does not get the
+  // whole weekend. A pause is not "away": the ticket still waits for its own group and for the default owner of its queue
+  const rest = new Set(all.filter(x => x.qAssign && x.qAssign.late && min(x.qAssign.at) < 3).map(x => x.qAssign.agent));
+  const DW = { ...D, settings: { ...S, agents: (S.agents || []).map(a => rest.has(a.name) ? { ...a, rest: true } : a), folders: (S.folders || []).map(f => f.assign ? { ...f, assign: { ...f.assign, fallback: '' } } : f) } };
+  for (const [at, t, fresh] of L.sort((a, b) => a[0] < b[0] ? -1 : 1)) {
+    const X = fresh ? D : DW; let qa = queueAutoAssign(t, X, now);
+    if (!qa) { const a = pickAgent(t.group, X); qa = a ? { agent: a, why: 'fewest open tickets of the group', q: '', qName: t.group || 'any group', at: new Date(now).toISOString() } : null; }
+    if (!qa || !qa.agent) continue;
+    return { t, qa: fresh ? qa : { ...qa, late: true }, id: 'aa_' + t.no + '_' + at.replace(/\D/g, '') };
+  }
+  return null;
+}
+// every open app looks; the event has a fixed id per ticket and moment, and _claimOf: the first one wins, never two agents
+async function assignTick() {
+  if (!DB || !STORE.connected || !me() || assignTick.busy) return; assignTick.busy = true;
+  try {
+    for (let i = 0; i < 5 && assignLater(DB, Date.now() + CLOCK.off); i++) {
+      if (await loadEvents()) catchUp();   // what the other devices did just now
+      const x = assignLater(DB, Date.now() + CLOCK.off); if (!x) return;
+      const ts = nowIso(), d = { agent: x.qa.agent, _claimOf: '', _qAssign: x.qa }, { error } = await SB.from('events').insert({ id: x.id, ts, actor: 'System', pc: MACHINE, type: 'update', t: x.t.no, d });
+      if (error) { if (!/duplicate|unique/i.test(error.message)) console.warn('auto-assign', x.t.no, error.message); return; }   // another device was first: its event is on the way
+      const e = { id: x.id, ts, by: 'System', pc: MACHINE, type: 'update', t: x.t.no, d }; STORE.events.set(e.id, e); dbApply(e); scheduleRender();
+    }
+  } finally { assignTick.busy = false; }
 }
 const DAY = 86400000;
 // new rows since the last one we have (cached in this browser, so start-up is instant)
@@ -1785,7 +1857,7 @@ async function poll() {
     const n = await loadEvents();
     if (n) { catchUp(); scheduleRender(); }
     await syncClock();
-    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); autoSnapshots().catch(e => console.warn('snapshots', e)); needIdAuto().catch(e => console.warn('needs member ID', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
+    await runImporter(); autoFillMembers().catch(e => console.warn('member names', e)).then(() => autoCardFix()).catch(e => console.warn('card fix', e)).then(() => icareAutoAsk()).catch(e => console.warn('i-CARE ask', e)); loadContracts().catch(() => { }); loadSmo().then(() => smoAutoRead()).catch(e => console.warn('SMO', e)); loadImgLib().then(() => autoReadPictures()).catch(e => console.warn('pictures', e)); autoSnapshots().catch(e => console.warn('snapshots', e)); needIdAuto().catch(e => console.warn('needs member ID', e)); cycleHousekeeping().catch(e => console.warn('pending cycle', e)); assignTick().catch(e => console.warn('auto-assign', e)); outboxWatch().catch(e => console.warn('outbox watch', e)); portalTick().catch(() => { });
     setSync('ok', (STORE.liveOk ? 'Live · ' : 'Synced ') + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   } catch (e) {
     console.error(e);
@@ -1805,17 +1877,18 @@ function tzOff(ms) {
   const p = {}; for (const x of (tzOff.f || (tzOff.f = new Intl.DateTimeFormat('en-US', { timeZone: BIZ_TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }))).formatToParts(new Date(k * 36e5))) p[x.type] = +x.value;
   o = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - k * 36e5; TZ_OFF.set(k, o); return o;
 }
-const bizParts = ms => { const d = new Date(ms + tzOff(ms)); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), dow: d.getUTCDay(), h: d.getUTCHours() }; };
+const bizParts = ms => { const d = new Date(ms + tzOff(ms)); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), dow: d.getUTCDay(), h: d.getUTCHours(), get iso() { return d.toISOString().slice(0, 10); } }; };   // iso: the Cairo day, only made when asked
 // the moment of a wall-clock time (month 0–11; day + 1 is fine). The night without a 00:00 (summer time starts) begins at 01:00
 const bizAt = (y, m, d, h) => { const g = Date.UTC(y, m, d, h || 0); return g - tzOff(g - tzOff(g)); };
 const bizDay0 = (ms, add) => { const p = bizParts(ms); return bizAt(p.y, p.m, p.d + (add || 0), 0); };   // 00:00 of that day, + n days
+const bizYmd = v => { const ms = typeof v === 'number' ? v : Date.parse(v || ''); return isFinite(ms) ? new Date(ms + tzOff(ms)).toISOString().slice(0, 10) : ''; };   // (24b) the Cairo day, yyyy-mm-dd
 function nextStart(t, cal) { const p = bizParts(t); return bizAt(p.y, p.m, p.d + 1, cal.start); }
 function bizAdd(startMs, hours, cal) {
   let t = startMs, rem = hours * 3600e3, g = 0;
   if (!cal.days.length || cal.end <= cal.start) return t + rem;
   while (rem > 0 && g++ < 5000) {
     const p = bizParts(t), s = bizAt(p.y, p.m, p.d, cal.start), e = bizAt(p.y, p.m, p.d, cal.end);
-    if (!cal.days.includes(p.dow) || t >= e) { t = nextStart(t, cal); continue; }
+    if (!cal.days.includes(p.dow) || t >= e || ((cal.holidays || []).length && cal.holidays.includes(p.iso))) { t = nextStart(t, cal); continue; }
     if (t < s) t = s; const avail = e - t; if (rem <= avail) return t + rem; rem -= avail; t = nextStart(t, cal);
   }
   return t;
@@ -1825,7 +1898,7 @@ function bizBetween(a, b, cal) {
   let t = a, tot = 0, g = 0;
   while (t < b && g++ < 5000) {
     const p = bizParts(t), s = bizAt(p.y, p.m, p.d, cal.start), e = bizAt(p.y, p.m, p.d, cal.end);
-    if (!cal.days.includes(p.dow) || t >= e) { t = nextStart(t, cal); continue; }
+    if (!cal.days.includes(p.dow) || t >= e || ((cal.holidays || []).length && cal.holidays.includes(p.iso))) { t = nextStart(t, cal); continue; }
     if (t < s) t = s; if (t >= b) break; tot += Math.max(0, Math.min(e, b) - t); t = nextStart(t, cal);
   }
   return tot;
@@ -1898,8 +1971,10 @@ const DONE_ST = ['Resolved', 'Closed'];
 function slaOf(t) {
   // historical imports (handled in Outlook before the helpdesk had them): no SLA timers, never late / overdue
   if (t.historical) return { frDue: 0, resDue: 0, done: true, isPaused: false, frAt: null, resAt: null, frLate: false, resLate: false, overdue: false, dueToday: false, frPending: false, exempt: true };
-  const S = DB.settings, cal = S.hours, cfg = S.sla[t.priority] || S.sla.Medium || { first: 4, resolve: 16 }, now = Date.now();
-  const created = Date.parse(t.created), resAt = t.resolvedAt ? Date.parse(t.resolvedAt) : null; let paused = 0;
+  // (24b) the targets and hours that were valid when the ticket was created (holidays: always the list as it is now)
+  const S = DB.settings, created = Date.parse(t.created), rule = k => { const x = (DB.slaLog || []).find(l => l.k === k && created < l.until); return x ? x.v : S[k]; }, H0 = rule('hours');
+  const cal = H0 === S.hours ? H0 : { ...H0, holidays: S.hours.holidays }, sla = rule('sla'), cfg = sla[t.priority] || sla.Medium || { first: 4, resolve: 16 }, now = Date.now();
+  const resAt = t.resolvedAt ? Date.parse(t.resolvedAt) : null; let paused = 0;
   // the timer stands still while we wait for the client (paused statuses) and – (23a) – while the ticket was already answered /
   // closed before the client came back: that time is not the team's. Nothing after the final answer counts
   for (let i = 0; i < t.history.length; i++) if (S.paused.includes(t.history[i].status) || DONE_ST.includes(t.history[i].status)) {
@@ -1909,6 +1984,7 @@ function slaOf(t) {
   const fa = firstReplyAt(t), frAt = fa ? Date.parse(fa) : null, ours = teamStarted(t), noFr = !frAt && !done && !ours;
   const tomorrow = bizDay0(now, 1);
   return {
+    cal,   // the working hours this ticket is judged by: a time shown beside the verdict uses the same
     frDue, resDue, done, isPaused, frAt, resAt,
     frLate: ours ? false : frAt ? frAt > frDue : (noFr && now > frDue), resLate: resAt ? resAt > resDue : (!done && !isPaused && now > resDue),
     overdue: !done && !isPaused && now > resDue, dueToday: !done && !isPaused && resDue < tomorrow && now <= resDue,
@@ -1997,9 +2073,8 @@ function loadContracts(force) {
 async function loadKnown(nums) {
   const need = [...new Set(nums)].filter(n => /^\d{6,10}$/.test(n) && !CARDS.known.has(n)).slice(0, 300);
   if (!need.length) return;
-  const { data, error } = await SB.from('member_meds').select('member,member_name,policy_holder,contract,last_dist').in('member', need).limit(3000);
-  if (error) throw error;
-  const best = new Map(); for (const r of data || []) { const b = best.get(r.member); if (!b || String(r.last_dist || '') > String(b.last_dist || '')) best.set(r.member, r); }
+  const data = await allRows(() => SB.from('member_meds').select('member,member_name,policy_holder,contract,last_dist').in('member', need).order('member').order('last_dist', { ascending: false }).order('med_code'));
+  const best = new Map(); for (const r of data) { const b = best.get(r.member); if (!b || String(r.last_dist || '') > String(b.last_dist || '')) best.set(r.member, r); }
   for (const n of need) { const r = best.get(n); CARDS.known.set(n, r ? { name: r.member_name || '', holder: r.policy_holder || '', contract: r.contract || '' } : null); }
 }
 function cardIgnoreFor(email) { const S = (DB && DB.settings.cardIgnore) || {}; return new Set([...(S['*'] || []), ...(S[domainOf(email)] || [])]); }
@@ -2571,6 +2646,29 @@ function noReplyNote(t) {
       el('button', { class: 'btn sm primary', type: 'button', onclick: () => emit('update', t.no, { status: 'Open', _reopenedBy: me() }) }, 'Reopen to reply'),
       el('button', { class: 'btn sm', type: 'button', onclick: async () => { const g = await replyGate(t, 'Leaving it ' + stName(t.status)); if (g && g.why) { await emit('update', t.no, noReplyFields(g)); toast(t.no + ': noted – ' + g.why); } } }, 'No reply email was needed…')));
 }
+// (24b) a dashboard number and the list it opens: ONE rule. View "d:<kind>:<days / age / domain>:<policy holder>" (days start at 00:00 Cairo)
+const DASH_KINDS = { open: 'Open now', overdue: 'Overdue', today: 'Due today', unassigned: 'Unassigned', responded: 'Provider replied', received: 'Received', done: 'Answered / closed', age: 'Open for (days)', domain: 'Open from', dec: 'Decided', rej: 'Rejected', pend: 'Pending now', nodec: 'Open without a decision', icare: 'Open, checked in i-CARE' };
+const decWhy = t => (t.decisionReason || 'Not given').replace(t.decision === 'Pending' ? /\s*\(.*\)$/ : /$^/, '');   // the reason as the dashboard groups it
+const dashArg = a => String(a).replace(/[%:]/g, encodeURIComponent);   // ":" separates the parts of the view; a reason may contain one
+function dashKind(kind, arg, holder, t, s, now) {
+  if (!t || t.mergedInto || (holder && holderOf(t) !== holder)) return false; now = now || Date.now();
+  if (kind === 'received' || kind === 'done') { if ((s && s.exempt) || (kind === 'done' && openT(t))) return false; const x = Date.parse((kind === 'done' ? t.resolvedAt : t.created) || ''); return x >= bizDay0(now, 1 - (+arg || 7)) && x <= now; }
+  if (kind === 'open') return openT(t);
+  if (kind === 'age') { const [lo, hi] = String(arg).split('-'), d = (now - Date.parse(t.created)) / 864e5; return openT(t) && (!+lo || d >= +lo) && (!+hi || d < +hi); }
+  if (kind === 'dec' || kind === 'rej') { const i = String(arg).indexOf('|'), x = Date.parse(t.decisionAt || t.updated || ''), w = String(arg).slice(i + 1); return !t.historical && !!t.decision && w === (kind === 'dec' ? t.decision : t.decision === 'Rejected' ? decWhy(t) : null) && x >= bizDay0(now, 1 - (parseInt(arg, 10) || 7)) && x <= now; }
+  if (kind === 'pend') return openT(t) && t.decision === 'Pending' && decWhy(t) === arg;
+  if (kind === 'nodec') return openT(t) && !t.decision;
+  if (kind === 'icare') return openT(t) && /^\d{6,10}$/.test(memberNo(t)) && !!t.icare;
+  if (kind === 'domain') return openT(t) && ((t.requester.email || '').split('@')[1] || '—') === arg;
+  return ['overdue', 'today', 'unassigned', 'responded'].includes(kind) && !!VIEW_DEFS[kind].f(t, s);   // the same rule as the left menu
+}
+// a "d:" list of one policy holder opened directly (page refreshed): the holders are read first, then the list is drawn again
+function dashHolders(view) {
+  if (!/^d:[^:]*:[^:]*:./.test(view) || dashHolders.busy || Date.now() - (dashHolders.failed || 0) < 30000) return;
+  const need = [...DB.tickets.values()].filter(t => !t.mergedInto).map(memberNo).filter(m => /^\d{6,12}$/.test(m) && !HOLDERS.memberOf.has(m));
+  if (!need.length) return; dashHolders.busy = true;
+  loadMemberHolders(need).then(() => { dashHolders.busy = false; scheduleRender(); }, e => { dashHolders.busy = false; dashHolders.failed = Date.now(); console.warn('holders', e); });
+}
 const VIEW_DEFS = {
   unresolved: { label: 'Unresolved', desc: 'New or not replied yet – not in a team queue', f: t => openT(t) && !t.mergedInto && !queueOf(t) && needsReply(t) },
   awaiting: { label: 'Replied – awaiting', desc: 'We replied – waiting for the provider / member (not in a team queue)', f: t => openT(t) && !t.mergedInto && !queueOf(t) && !needsReply(t) },
@@ -2725,7 +2823,7 @@ function workloadStats(tickets, { from, to, keep, slaFn }) {
     for (const r of rs) if (inR(r.at)) add(r.by, a => { a.replies++; for (const w of r.ways) a.ways[w] = (a.ways[w] || 0) + 1; });
     if (t.mergedInto || t.historical) continue;
     const s = (slaFn || slaOf)(t), all = t.mergedFrom && t.mergedFrom.length ? repliesOf(t, msgsWithMerged(t)) : rs, fr = all.find(r => r.answers);
-    if (fr && inR(fr.at) && !teamStarted(t)) add(fr.by, a => { a.frN++; a.fr.push(bizBetween(Date.parse(t.created), Date.parse(fr.at), cal)); if (Date.parse(fr.at) <= s.frDue) a.frOk++; });
+    if (fr && inR(fr.at) && !teamStarted(t)) add(fr.by, a => { a.frN++; a.fr.push(bizBetween(Date.parse(t.created), Date.parse(fr.at), s.cal || cal)); if (Date.parse(fr.at) <= s.frDue) a.frOk++; });
     else if (s.frPending && s.frLate) add(t.agent, a => { a.frN++; });
     const own = () => { if (t.agent) return t.agent; let x = ''; for (const r of all) if (!t.resolvedAt || r.at <= t.resolvedAt) x = r.by; return x; };
     if (!openT(t)) { if (inR(t.resolvedAt)) add(own(), a => { a.slaN++; if (!s.resLate) a.slaOk++; }); }
@@ -2750,6 +2848,9 @@ const WL_COLS = [
 function viewDef(view) {
   if (view && view.startsWith('a:')) { const i = view.indexOf(':', 2), kind = view.slice(2, i), name = view.slice(i + 1);
     return { label: name + ' – ' + (AGENT_KINDS[kind] || kind), desc: 'Team workload: the tickets behind the number (' + (AGENT_KINDS[kind] || kind) + ')', f: (t, s) => agentKind(kind, name, t, s) }; }
+  if (view && view.startsWith('d:')) { const p = view.split(':'), kind = p[1], arg = (x => { try { return decodeURIComponent(x); } catch { return x; } })(p[2] || ''), holder = p.slice(3).join(':'); if (!Object.hasOwn(DASH_KINDS, kind)) return VIEW_DEFS.unresolved;
+    const per = kind === 'received' || kind === 'done' ? ' – ' + (+arg === 1 ? 'today' : 'last ' + (+arg || 7) + ' days') : kind === 'age' ? ' ' + arg.replace(/^(\d+)-$/, '$1+') : kind === 'domain' ? ' ' + arg : kind === 'pend' ? ' – ' + arg : kind === 'dec' || kind === 'rej' ? ' – ' + arg.slice(arg.indexOf('|') + 1) + (parseInt(arg, 10) === 1 ? ' – today' : ' – last ' + (parseInt(arg, 10) || 7) + ' days') : '';
+    return { label: DASH_KINDS[kind] + per + (holder ? ' · ' + holder : ''), desc: 'Dashboard: the tickets behind the number', f: (t, s) => dashKind(kind, arg, holder, t, s) }; }
   if (view && view.startsWith('g:')) { const g = view.slice(2); return { label: g, desc: 'Team queue – open tickets of group ' + g, f: t => t.group === g && openT(t) && !t.mergedInto }; }
   if (view && view.startsWith('f:')) { const fd = folders().find(x => x.id === view.slice(2)); return fd ? { label: fd.name, desc: 'Team queue – open tickets in this folder' + (fd.group ? ' · group ' + fd.group : '') + ((fd.domains || []).length ? ' · from @' + fd.domains.join(', @') : '') + (fd.tag ? ' · tag #' + fd.tag : ''), f: t => inFolder(fd, t) && openT(t) && !t.mergedInto, folder: fd } : VIEW_DEFS.unresolved; }
   if (view && view.startsWith('pr:')) { const r = view.slice(3); return { label: 'Pending – ' + r, desc: 'Pending tickets with this reason (SLA paused)', f: t => pendingReasonOf(t) === r && !t.mergedInto }; }
@@ -2882,13 +2983,14 @@ const canClose = () => !!ME && ['admin', 'supervisor'].includes(ME.role);
 const roleOf = () => (ME && ME.role) || 'agent';
 const isMgr = () => ['admin', 'supervisor', 'senior'].includes(roleOf());
 const MGR_VIEWS = new Set(['review', 'pendall', 'remind', 'pending', 'nodecision', 'approved', 'partial', 'rejected', 'needidold']);
-const canSeeView = v => isMgr() || !(MGR_VIEWS.has(String(v)) || String(v).startsWith('pr:'));
+const canSeeView = v => isMgr() || !(MGR_VIEWS.has(String(v)) || /^(pr:|d:(dec|rej|pend|nodec):)/.test(String(v)));
 const MGR_PAGES = new Set(['ignored', 'contacts', 'reports']);
 function noAccessView(what) {
   emit('audit', null, { what: 'Refused for role ' + roleOf() + ': ' + what }).catch(() => { });
   return { el: el('div', { class: 'pad' }, el('h2', { style: 'margin:0 0 6px;font-size:18px' }, 'Not available for your role'), el('p', { class: 'muted' }, 'This page is for Seniors, Supervisors and Admins. Ask your supervisor if you need it.'), el('a', { href: '#/tickets?view=mine' }, '← My tickets')), update: () => { } };
 }
 const stName = s => s === 'Resolved' ? 'Answered' : s;
+const evText = s => /^(Status |Reopened: )/.test(s) ? s.replace(/\bResolved\b/g, stName) : s;   // (24b) the history line of a ticket, with the status name the screens use
 const statusChoices = cur => DB.settings.statuses.filter(x => x !== 'Closed' || canClose() || x === cur);
 const CLOSE_REASONS = ['Answered – nothing more to do', 'Duplicate request', 'Not a request / spam', 'Handled outside the helpdesk (Outlook / phone)', 'Client asked to cancel', 'Other'];
 // (23b) one change on many tickets: a refused ticket never stops the others. Returns the ones not changed, and why
@@ -2923,6 +3025,7 @@ const SIDE_LABEL = { status: 'Status', priority: 'Priority', type: 'Type', group
 function ticketList(r) {
   const view = r.params.get('view') || 'unresolved', q = r.params.get('q') || ''; const VD = viewDef(view);
   if (!canSeeView(view)) return noAccessView('view ' + view);
+  dashHolders(view);
   setOrigin('#/tickets?' + (r.params.toString() || 'view=unresolved'), VD.label);
   const F = LIST.filters; F.sort = F.sort || 'created'; F.dir = F.dir || 'desc';
   const root = el('div', { class: 'lt' }); const left = el('div'); const filters = el('aside', { class: 'filters', 'aria-label': 'Filters' });
@@ -2955,18 +3058,20 @@ function ticketList(r) {
     return out;
   }
   // compact inline editor that looks like a chip until you point at it
-  function chipSel(t, field, values, labelNone, cls) {
-    return el('select', { class: 'csel ' + (cls || ''), 'aria-label': field + ' of ' + t.no, title: field[0].toUpperCase() + field.slice(1) + ' – change it here', onclick: e => e.stopPropagation(), onchange: async e => { const v = e.target.value;
+  function chipSel(t, field, values, labelNone, cls) { const mine = [t[field] || ''];   // what this box was drawn with, and what this person chose in it
+    return el('select', { class: 'csel ' + (cls || ''), 'aria-label': field + ' of ' + t.no, title: field[0].toUpperCase() + field.slice(1) + ' – change it here', onclick: e => e.stopPropagation(), onchange: async e => { const v = e.target.value, live = (DB.tickets.get(t.no) || t)[field] || '';
+      // (24b) a colleague changed it while this box was open: show it, never replace it unseen
+      if (!mine.includes(live)) { if (live !== v) toast(`${t.no}: ${field} is already “${(field === 'status' ? stName(live) : live) || 'none'}” – a colleague changed it. Choose again if needed`); return draw(); }
       try {
         // 8 Dec 2026: one click here used to set Pending without a reason, and "Answered" / Closed with nothing sent. The status
         // chip now opens the same steps as the ticket page: Pending → the reason, Closed → the close reason, Answered → the reply check
         if (field === 'status' && v !== t.status) {
-          if (v === 'Pending') { e.target.value = t.status; return pendingDialog(DB.tickets.get(t.no) || t); }
+          if (v === 'Pending') { e.target.value = t.status; return pendingDialog(DB.tickets.get(t.no) || t, undefined, { after: () => mine.push(v) }); }
           if (v === 'Closed') { e.target.value = t.status; return closeTicketDialog(DB.tickets.get(t.no) || t); }
-          if (v === 'Resolved') { const g = await replyGate(DB.tickets.get(t.no) || t, 'Setting it Answered'); if (!g) { e.target.value = t.status; return; } await emit('update', t.no, { status: v, ...noReplyFields(g) }); toast(`${t.no}: status → Answered`);
+          if (v === 'Resolved') { const g = await replyGate(DB.tickets.get(t.no) || t, 'Setting it Answered'); if (!g) { e.target.value = t.status; return; } mine.push(v); await emit('update', t.no, { status: v, ...noReplyFields(g) }); toast(`${t.no}: status → Answered`);
             setTimeout(() => { const u = DB.tickets.get(t.no); if (u && portalUnposted(u) && confirm(u.no + ' has the decision “' + u.decision + '”, but portal request #' + u.portal.requestId + ' is still ' + (u.portal.statusName || 'open') + ' on the portal.\n\nPost the decision to the portal now? (You check it before it is sent.)')) portalPostSaved(u); }, 500); return; }   // 22s
         }
-        await emit('update', t.no, { [field]: v }); toast(`${t.no}: ${field} → ${(field === 'status' ? stName(v) : v) || 'none'}`); } catch (x) { draw(); } } },
+        mine.push(v); await emit('update', t.no, { [field]: v }); toast(`${t.no}: ${field} → ${(field === 'status' ? stName(v) : v) || 'none'}`); } catch (x) { draw(); } } },
       labelNone != null ? opt('', labelNone, t[field] || '') : null, values.map(v => opt(v, field === 'status' ? stName(v) : v, t[field])));
   }
   // whose turn it is, said in words under the status (8 Dec 2026)
@@ -3037,7 +3142,7 @@ function ticketList(r) {
       view === 'recipmiss' ? recipMissPanel() : null);
     const tools = el('div', { class: 'tools' }, q ? el('span', { class: 'chip' }, 'Search: ' + q, el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', onclick: () => { $('#q').value = ''; setParam('q', ''); } }, '×')) : null, sortSel, dirB,
       el('button', { class: 'btn sm' + (nF ? ' primary' : ''), type: 'button', onclick: () => filters.classList.toggle('show') }, 'Filters' + (nF ? ' · ' + nF : '')),
-      el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv(LIST.last.map(x => x.t)) }, 'Export'),
+      isMgr() ? el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv(LIST.last.map(x => x.t)) }, 'Export') : null,
       canClose() ? el('button', { class: 'btn sm', type: 'button', title: 'New team queue (folder)', onclick: () => folderDialog() }, '+ Queue') : null, canClose() ? editF : null);
     const sortBy = (k, label, cls) => el('button', { type: 'button', class: 'th ' + (cls || '') + (F.sort === k ? ' on' : ''), title: 'Sort by ' + label, onclick: () => { if (F.sort === k) F.dir = F.dir === 'asc' ? 'desc' : 'asc'; else { F.sort = k; F.dir = k === 'due' ? 'asc' : 'desc'; } saveF(); draw(); } }, label, F.sort === k ? (F.dir === 'asc' ? ' ↑' : ' ↓') : '');
     const allCb = el('input', { type: 'checkbox', 'aria-label': 'Select all shown', checked: LIST.last.length > 0 && LIST.last.slice(0, LIST.shown).every(x => LIST.sel.has(x.t.no)), onchange: e => { for (const x of LIST.last.slice(0, LIST.shown)) e.target.checked ? LIST.sel.add(x.t.no) : LIST.sel.delete(x.t.no); draw(); } });
@@ -3087,18 +3192,25 @@ function ticketList(r) {
       el('h3', {}, 'Priority'), ck('priority', DB.settings.priorities),
       el('h3', {}, 'Tag'), el('input', { type: 'text', value: F.tag || '', placeholder: 'contains…', onchange: e => { F.tag = e.target.value.trim(); saveF(); draw(); } }));
   }
-  function draw() {
-    LIST.last = compute(); drawHead(); drawFilters();
+  // (24b) a live update never redraws the part of the list this person is using right now (an open sort / status / agent box, the filters):
+  // that part follows a few seconds after the choice is made or the box is left. The person's own actions redraw everything at once
+  let used = null, later = 0;
+  for (const k of ['pointerdown', 'keydown', 'focusin']) root.addEventListener(k, e => { if (/^(SELECT|INPUT)$/.test(e.target.tagName)) used = { el: e.target, at: Date.now() }; });
+  root.addEventListener('change', () => { used = null; });
+  const inUse = box => !!used && used.el === document.activeElement && box.contains(used.el) && Date.now() - used.at < 30000;
+  function draw(live) {
+    const hold = live === true ? { head: inUse(head), filters: filters.contains(document.activeElement), rows: inUse(tl) } : {};
+    if ((hold.head || hold.rows) && !later) later = setTimeout(() => { later = 0; if (root.isConnected) draw(true); }, 3000);
+    LIST.last = compute(); if (!hold.head) drawHead(); if (!hold.filters) drawFilters();
     pane = menuSwap(pane, folderPane(view));
     if (DRAWER && DRAWER.view === view) { const o = DRAWER.d.querySelector('.fpane'), top = o.scrollTop, k = o.contains(document.activeElement) ? document.activeElement.dataset.k : '', np = folderPane(view); if (o.innerHTML !== np.innerHTML) { o.replaceWith(np); np.scrollTop = top; const f = k && [...np.querySelectorAll('[data-k]')].find(x => x.dataset.k === k); if (f) f.focus({ preventScroll: true }); } }
-    const reqs = [...DB.reqs.values()];
+    if (hold.rows) return;
     tl.replaceChildren(
-      reqs.length ? null : null,
-      ...(LIST.last.length ? LIST.last.slice(0, LIST.shown).map(row) : [el('div', { class: 'empty' }, DB.tickets.size ? 'No tickets in this view.' : 'No tickets yet. New emails to the Chronic mailbox appear here within a couple of minutes.')]),
+      ...(LIST.last.length ? LIST.last.slice(0, LIST.shown).map(row) : [el('div', { class: 'empty' }, dashHolders.busy ? 'Loading policy holders…' : DB.tickets.size ? 'No tickets in this view.' : 'No tickets yet. New emails to the Chronic mailbox appear here within a couple of minutes.')]),
       LIST.last.length > LIST.shown ? el('div', { style: 'text-align:center' }, el('button', { class: 'btn', type: 'button', onclick: () => { LIST.shown += 50; draw(); } }, `Show more (${LIST.last.length - LIST.shown} left)`)) : null);
   }
   LIST.shown = 50; draw(); requestAnimationFrame(() => menuPlace(pane));
-  return { el: root, update: draw };
+  return { el: root, update: () => { dashHolders(view); draw(true); } };
 }
 
 /* ---------------- Ticket detail ---------------- */
@@ -3156,10 +3268,12 @@ function md5hex(bytes) {
 const IMGLIB = new Map(); let IMGLIB_AT = 0;
 const FPCACHE = new Map();   // path → fingerprint, for pictures saved before fingerprints were stored
 const IMGOCR = new Map();    // fingerprint → { state, text, card, medicines, pharmacy }
+// (24b) the database returns at most 1,000 rows per request, whatever the limit says: read page by page, always in a fixed order (mk makes the query again for every page)
+async function allRows(mk) { const out = []; for (let from = 0; from < 200000; from += 1000) { const { data, error } = await mk().range(from, from + 999); if (error) throw error; out.push(...(data || [])); if (!data || data.length < 1000) break; } return out; }
 async function loadImgLib(force) {
   if (!SB || (!force && Date.now() - IMGLIB_AT < 600000)) return; IMGLIB_AT = Date.now();
-  const { data, error } = await SB.from('img_lib').select('etag,kind,source,tickets').limit(20000); if (error) throw error;
-  IMGLIB.clear(); for (const r of data || []) IMGLIB.set(r.etag, r);
+  const data = await allRows(() => SB.from('img_lib').select('etag,kind,source,tickets').order('etag'));
+  IMGLIB.clear(); for (const r of data) IMGLIB.set(r.etag, r);
 }
 const isPic = a => !!a && (String(a.mime || '').startsWith('image/') || /\.(png|jpe?g|gif|bmp|webp)$/i.test(String(a.name || '')));
 const picFp = a => (a && (a.fp || FPCACHE.get(a.path))) || '';
@@ -3771,8 +3885,8 @@ const SMO_PROVIDERS = ['HealPath', 'MIH', 'Salam Kattameya', 'Cairo Specialized'
 const SMO_FIELDS = 'id,ticket,member,member_name,mobile,holder,contract,condition,reason,request,provider,doctor,specialty,status,outcome,member_status,sent_at,replied_at,amount_requested,amount_approved,months,handler,notes,source,created_at,created_by,updated_at,updated_by,subject,sub_status,appointment_at,last_smo_at,attachments,smo_rec,field_conf,our_decision,our_decision_at,our_decision_by,client_replied_at,fee_amount,reopened_at,reopen_why,channel,urgent,linked_tickets,booking_confirmed_at,seen_at,estimate_amount,approved_part,provider_ref';
 async function loadSmo(force) {
   if (!SB || !STORE.connected || (!force && Date.now() - SMO.at < 120000)) return; SMO.at = Date.now();
-  const { data, error } = await SB.from('smo_cases').select(SMO_FIELDS).is('joined_into', null).order('id', { ascending: false }).limit(3000); if (error) throw error;   // a case joined into another is history only (18 Dec 2026)
-  const was = JSON.stringify(SMO.all); SMO.all = data || []; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).flatMap(c => [...(c.linked_tickets || []).map(n => [n, c]), [c.ticket, c]]));   // a linked ticket shows the same case
+  const data = await allRows(() => SB.from('smo_cases').select(SMO_FIELDS).is('joined_into', null).order('id', { ascending: false }));   // a case joined into another is history only (18 Dec 2026)
+  const was = JSON.stringify(SMO.all); SMO.all = data; SMO.byTicket = new Map(SMO.all.filter(c => c.ticket).flatMap(c => [...(c.linked_tickets || []).map(n => [n, c]), [c.ticket, c]]));   // a linked ticket shows the same case
   if (JSON.stringify(SMO.all) !== was) scheduleRender();   // the SMO numbers and case boxes on screen follow what was just read
 }
 // a hint from the register (40 of 54 cases "unjustified protocol"; biologics; polypharmacy) – pure, tested
@@ -4422,7 +4536,7 @@ function smoView() {
   if (!canClose()) { root.append(el('p', {}, 'SMO & savings is for Supervisors and Admins.')); return { el: root, update: () => { } }; }
   const now = new Date(), y0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1));
   const fromIn = el('input', { type: 'date', value: y0.toISOString().slice(0, 10) }), toIn = el('input', { type: 'date', value: new Date(Date.now() + 864e5).toISOString().slice(0, 10) });
-  const out = el('div', {}, el('p', { class: 'muted' }, 'Loading…')); let R = null;
+  const out = el('div', {}, el('p', { class: 'muted' }, 'Loading…')); let R = null, shown = 300;
   const tile = (l, v, sub) => el('div', { class: 'kpi', style: 'border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:150px' }, el('div', { class: 'small muted' }, l), el('div', { style: 'font-size:22px;font-weight:700' }, v), sub ? el('div', { class: 'small muted' }, sub) : null);
   const bars = (title, rows) => { const mx = Math.max(1, ...rows.map(r => r[1])); return el('div', { style: 'min-width:260px;flex:1' }, el('h3', {}, title), rows.length ? rows.map(([k, v, txt]) => el('div', { class: 'small', style: 'display:grid;grid-template-columns:150px 1fr 70px;gap:6px;align-items:center;margin:2px 0' }, el('span', { title: k, style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, k), el('span', { style: 'background:var(--accent);height:10px;border-radius:5px;width:' + Math.max(2, Math.round(v / mx * 100)) + '%' }), el('span', { style: 'text-align:right' }, txt || String(v)))) : el('p', { class: 'small muted' }, 'No data')); };
   const group = (list, key) => { const m = new Map(); for (const x of list) { const k = (typeof key === 'function' ? key(x) : x[key]) || '—'; m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10); };
@@ -4445,14 +4559,14 @@ function smoView() {
         tile('Cost avoided – our validation', fmtEgp(valAv), CA.length + ' refused item(s)' + (unpriced ? ' · ' + unpriced + ' without a price' : '')),
         tile('Decisions', Object.values(decTot).reduce((a, b) => a + b, 0), Object.entries(decTot).map(([k, v]) => (k === 'Partially approved' ? 'Partial' : k) + ' ' + v).join(' · '))),
       el('div', { class: 'row', style: 'gap:18px;flex-wrap:wrap;align-items:flex-start' },
-        bars('SMO cases by month', sumBy(S, x => String(x.sent_at || x.created_at).slice(0, 7), () => 1).map(([k, v]) => [k, v])),
+        bars('SMO cases by month', sumBy(S, x => bizYmd(x.sent_at || x.created_at).slice(0, 7), () => 1).map(([k, v]) => [k, v])),
         bars('By channel', group(S, x => x.channel || 'Email')), bars('By stage', group(S, 'stage')),
-        bars('Saving by month (SMO)', sumBy(S.filter(x => +x.avoided), x => String(x.our_decision_at || x.replied_at || x.sent_at || x.created_at).slice(0, 7), x => x.avoided).map(([k, v]) => [k, v, fmtEgp(v)])),
+        bars('Saving by month (SMO)', sumBy(S.filter(x => +x.avoided), x => bizYmd(x.our_decision_at || x.replied_at || x.sent_at || x.created_at).slice(0, 7), x => x.avoided).map(([k, v]) => [k, v, fmtEgp(v)])),
         bars('Saving by reason (SMO)', sumBy(S.filter(x => +x.avoided), x => x.reason || '—', x => x.avoided).map(([k, v]) => [k, v, fmtEgp(v)])),
         bars('Turnaround: sent → report (days)', group(ans, x => { const n = +x.days; return n <= 3 ? '0–3' : n <= 7 ? '4–7' : n <= 14 ? '8–14' : '15+'; })),
         bars('By diagnosis', group(S, 'condition')), bars('By reason', group(S, 'reason')), bars('By SMO provider', group(S, 'provider')),
         bars('By policy holder', group(S, 'holder')), bars('By handler', group(S, x => String(x.handler || '').trim().toLowerCase().replace(/^./, c => c.toUpperCase()))),
-        bars('Cost avoided by month (validation)', sumBy(CA, x => String(x.decided_at).slice(0, 7), x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
+        bars('Cost avoided by month (validation)', sumBy(CA, x => bizYmd(x.decided_at).slice(0, 7), x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
         bars('Cost avoided by reason (validation)', sumBy(CA, x => FL[x.final] || x.final, x => x.amount).map(([k, v]) => [k, v, fmtEgp(v)])),
         bars('Decisions by month', Object.entries(R.decisions).sort().map(([m, o]) => [m, Object.values(o).reduce((a, b) => a + b, 0), Object.entries(o).map(([k, v]) => (k[0]) + v).join(' ')]))),
       (() => { const A = S.map(x => [x, smoAttention(x, Date.now())]).filter(x => x[1]); if (!A.length) return el('p', { class: 'small muted' }, '✓ No SMO case needs attention.');
@@ -4461,9 +4575,9 @@ function smoView() {
         return el('div', {}, el('h3', {}, '⚑ Needs attention (' + A.length + ')'), ...[...G.entries()].map(([k, L]) => el('details', { open: L.length <= 8 }, el('summary', { class: 'small' }, el('b', {}, k + ' – ' + L.length)),
           el('ul', { class: 'small', style: 'margin:2px 0;padding-left:18px' }, L.map(([x, s]) => el('li', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : 'register', ' · ' + (x.member_name || x.member || '') + ' · ' + (x.condition || '') + ' · ' + s))))));
       })(),
-      el('h3', {}, 'SMO register'),
+      el('h3', {}, 'SMO register'), cutNote(Math.min(shown, S.length), S.length, () => { shown += 300; draw(); }),
       el('div', { style: 'overflow:auto' }, el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, ['Ticket', 'Member', 'Came by', 'Diagnosis', 'Reason', 'Stage', 'SMO says', 'Our decision', 'Sent', 'Days', 'Attention', 'Estimate', 'Saving', 'Files', 'Handler'].map(h => el('th', {}, h)))),
-        el('tbody', {}, S.slice(0, 300).map(x => el('tr', {}, el('td', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : '—'), el('td', {}, x.member_name || x.member || ''), el('td', {}, (x.channel || 'Email') + (x.urgent ? ' · urgent' : '')), el('td', {}, x.condition || ''), el('td', {}, x.reason || ''), el('td', {}, x.stage || x.status), el('td', {}, x.outcome || (x.smo_rec && x.smo_rec.recommendation ? SMO_REC[x.smo_rec.recommendation] + (x.smo_rec.confirmed ? '' : ' (to confirm)') : '')), el('td', { style: x.mismatch ? 'color:var(--bad,#b0281c);font-weight:600' : '' }, (x.our_decision || '') + (x.mismatch ? ' ⚠' : '')), el('td', {}, x.sent_at ? fmtDate(x.sent_at) : ''), el('td', {}, String(x.days ?? '')), el('td', { class: 'small' }, smoAttention(x, Date.now())), el('td', {}, x.estimate_amount != null ? fmtEgp(+x.estimate_amount) : ''), el('td', {}, x.avoided ? fmtEgp(x.avoided) : ''), el('td', { class: 'small', title: [x.files_client, x.files_smo].filter(Boolean).join(' | ') }, (x.attachments || []).length ? (x.attachments || []).length + (x.files_smo && /report/i.test(x.files_smo) ? ' · report' : '') : ''), el('td', {}, x.handler || '')))))),
+        el('tbody', {}, S.slice(0, shown).map(x => el('tr', {}, el('td', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : '—'), el('td', {}, x.member_name || x.member || ''), el('td', {}, (x.channel || 'Email') + (x.urgent ? ' · urgent' : '')), el('td', {}, x.condition || ''), el('td', {}, x.reason || ''), el('td', {}, x.stage || x.status), el('td', {}, x.outcome || (x.smo_rec && x.smo_rec.recommendation ? SMO_REC[x.smo_rec.recommendation] + (x.smo_rec.confirmed ? '' : ' (to confirm)') : '')), el('td', { style: x.mismatch ? 'color:var(--bad,#b0281c);font-weight:600' : '' }, (x.our_decision || '') + (x.mismatch ? ' ⚠' : '')), el('td', {}, x.sent_at ? fmtDate(x.sent_at) : ''), el('td', {}, String(x.days ?? '')), el('td', { class: 'small' }, smoAttention(x, Date.now())), el('td', {}, x.estimate_amount != null ? fmtEgp(+x.estimate_amount) : ''), el('td', {}, x.avoided ? fmtEgp(x.avoided) : ''), el('td', { class: 'small', title: [x.files_client, x.files_smo].filter(Boolean).join(' | ') }, (x.attachments || []).length ? (x.attachments || []).length + (x.files_smo && /report/i.test(x.files_smo) ? ' · report' : '') : ''), el('td', {}, x.handler || '')))))),
       el('p', { class: 'small muted' }, 'Cost avoided is an ESTIMATE, not cash. Validation: each item our team did not approve (not covered, not covered for the diagnosis, not medically justified) × the usual monthly cost of that medicine in the GlobeMed files × the months asked (1–12); the same member and medicine count once a year; alternatives, acute items and pending items count 0. SMO: rejected after SMO = monthly requested × months; accepted for less = the difference × months.'));
   };
   const load = async (exp) => {
@@ -4655,8 +4769,22 @@ async function logView(no) {   // quietly, at most once per agent per ticket eve
 }
 const stripHtml = h => { const d = document.createElement('div'); d.innerHTML = sanitize(String(h || '')); return (d.innerText || d.textContent || '').replace(/\n{3,}/g, '\n\n').trim(); };
 const clip = (s, n = 400) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+// (24b) the fields of a change in words. Left out: helper fields that only repeat who did it and when (the line itself says that)
+const EV_FIELD = { ...SIDE_LABEL, tags: 'Tags', mobile: 'Mobile', subject: 'Subject', decision: 'Decision', pendingReason: 'Pending reason', waPhone: 'WhatsApp number', _noReplyWhy: 'No reply needed', _closeReason: 'Close reason', _autoClosed: 'Closed by itself', _reopenedBy: 'Reopened by',
+  _decisionReason: 'Decision reason', _decisionNote: 'Decision note', _pendingNote: 'Pending note', _memberConfirm: 'Member card confirmed', _memberWhy: 'Member card found in', _memberSrc: 'Member name taken from', _mobileSrc: 'Mobile taken from',
+  _qAssign: 'Assigned by the queue', _crAck: 'Customer response seen', _custResp: 'Customer response', _portalAck: 'Portal difference accepted', _reviewedBy: 'Reviewed by', _taskDismissed: 'Not a policy task' };
+const EV_SKIP = new Set(['_claimOf', '_noReplyAt', '_noReplyBy', '_closedBy', '_decisionAt', '_decisionBy', '_reviewedAt', '_memberAuto', '_src']);
+const evField = k => EV_FIELD[k] || k.replace(/^_/, '').replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, c => c.toUpperCase());
+function evValue(k, v) {
+  if (v === '' || v == null || (Array.isArray(v) && !v.length)) return '—';
+  if (k === 'status') return stName(v);
+  if (k === 'folder') return (folders().find(f => f.id === v) || {}).name || String(v);
+  if (Array.isArray(v)) return v.join(', ');
+  if (typeof v === 'object') return [v.no, v.agent, v.qName, v.from && 'was ' + stName(v.from), v.why || v.reason, v.note, v.by && 'by ' + v.by].filter(Boolean).join(' · ') || JSON.stringify(v);
+  return typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v) ? fmtDate(v) : String(v);
+}
 function describeEv(e) {
-  const d = e.d || {}; const fmtV = v => Array.isArray(v) ? v.join(', ') || '—' : v && typeof v === 'object' ? JSON.stringify(v) : (v === '' || v == null ? '—' : String(v));
+  const d = e.d || {};
   switch (e.type) {
     case 'ticket.create': return ['change', 'Ticket created' + (d.source === 'email' ? ' from email' : d.source === 'manual' ? ' manually' : d.source === 'outbound' ? ' by a new email (✉ New email)' : ''), [d.subject, d.fromEmail || d.requester && d.requester.email].filter(Boolean).join('\n')];
     case 'msg.in': return ['message', d.internal ? 'Email from a Sarwa colleague' : 'Email received', `From: ${d.fromName || ''} <${d.fromEmail || ''}>\nSubject: ${d.subject || ''}${(d.atts || []).length ? `\nAttachments: ${d.atts.length}` : ''}\n${clip(d.text || stripHtml(d.html))}`];
@@ -4670,7 +4798,7 @@ function describeEv(e) {
     case 'note': return ['message', d.desc ? 'Description added' : 'Private note', clip(stripHtml(d.html))];
     case 'msg.sms': return ['message', (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' – sent directly' : d.via === 'team' ? ' – team WhatsApp' : d.via === 'manual' ? ' – opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS app') : ''), (d.toName ? d.toName + '\n' : '') + (d.from ? 'From: ' + d.from + '\n' : '') + clip(d.text)];
     case 'msg.sms.state': return ['message', (e.by === 'Team WhatsApp' ? 'WhatsApp: ' : 'SMS delivery: ') + d.state, d.error || ''];
-    case 'update': { const ks = Object.keys(d); return ['change', ks.some(k => k === 'status') ? 'Status → ' + d.status : 'Changed ' + ks.map(k => k.replace(/^_/, '')).join(', '), ks.map(k => k.replace(/^_/, '') + ': ' + clip(fmtV(d[k]), 160)).join('\n')]; }
+    case 'update': { const ks = Object.keys(d).filter(k => !EV_SKIP.has(k)); return ['change', 'status' in d ? 'Status → ' + stName(d.status) : 'Changed: ' + (ks.map(evField).join(', ') || 'ticket'), ks.map(k => evField(k) + ': ' + clip(evValue(k, d[k]), 160)).join('\n')]; }
     case 'validation': return ['change', 'Validation saved', typeof valSummary === 'function' ? valSummary(d) : ''];
     case 'ai.request': return ['ai', 'Asked the AI reader to read the attachments', ''];
     case 'ai.read': return ['ai', d.error ? 'AI reader: could not read' : 'AI reader read the prescription', d.error || ((d.data && d.data.items || []).length + ' item(s)' + (d.notes ? '\n' + d.notes : ''))];
@@ -4795,7 +4923,7 @@ function ticketView(r) {
     el('button', { type: 'button', onclick: () => fileIn.click() }, '📎 Attach'));
   // "Then set Pending – <reason>": the reply itself is the request to the customer, the reason files it in its Pending sub-folder
   const afterSel = el('select', { 'aria-label': 'Status after sending' }, opt('', 'Keep status'),
-    DB.settings.statuses.filter(s => s !== 'Pending').map(s => opt(s, 'Then set ' + s, '')),
+    DB.settings.statuses.filter(s => s !== 'Pending').map(s => opt(s, 'Then set ' + stName(s), '')),
     el('optgroup', { label: 'Then set Pending –' }, PENDING_REASONS.map(r => opt('Pending|' + r, 'Pending – ' + r, ''))));
   const afterSplit = () => { const v = afterSel.value; return v.startsWith('Pending|') ? { status: 'Pending', pendingReason: v.slice(8) } : v ? { status: v } : null; };
   const sendBtn = el('button', { class: 'btn primary', type: 'button', onclick: send }, 'Send');
@@ -4951,7 +5079,7 @@ function ticketView(r) {
       docreqBanner(t), policyTaskBanner(t),
       // not certain enough to merge by itself: shown for the team to confirm (certain ones are merged by the server)
       ...dupHints(t).map(h => el('div', { class: 'banner', style: 'border-radius:8px;background:var(--warn-bg);color:inherit' },
-        el('b', {}, h.file ? '⚠ Same request? ' : 'Possible duplicate: '), el('a', { href: '#/t/' + h.o.no }, h.o.no), ' (' + h.o.status + (isPortal(h.o) ? ' · portal #' + h.o.portal.requestId : '') + ') – ' + h.why + (h.file ? ' and a file of the same size ("' + h.file + '")' : ', within 3 days') + '.',
+        el('b', {}, h.file ? '⚠ Same request? ' : 'Possible duplicate: '), el('a', { href: '#/t/' + h.o.no }, h.o.no), ' (' + stName(h.o.status) + (isPortal(h.o) ? ' · portal #' + h.o.portal.requestId : '') + ') – ' + h.why + (h.file ? ' and a file of the same size ("' + h.file + '")' : ', within 3 days') + '.',
         h.bothPortal ? el('span', { class: 'small' }, ' Two portal requests: each needs its own answer on the portal (e.g. Rejected – "Duplicate request" on the newer one); not merged.')
           : el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', onclick: () => mergeDialog([t.no, h.o.no]) }, 'Merge…'))),
       attMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Attachment missing or failed to load'), ' – ' + attMissAt(t).flatMap(m => attProblems(m).map(p => p.name)).join(', ') + '. See the email below (Retry), nothing was deleted.') : null,
@@ -4973,7 +5101,7 @@ function ticketView(r) {
   }
   function drawSide() {
     const t = DB.tickets.get(no), s = slaOf(t), S = DB.settings;
-    const f = {}; const sel = (k, vals, none) => (f[k] = el('select', { id: 'f-' + k }, none != null ? opt('', none, t[k]) : null, vals.map(v => opt(v, v, t[k]))));
+    const f = {}; const sel = (k, vals, none) => (f[k] = el('select', { id: 'f-' + k }, none != null ? opt('', none, t[k]) : null, vals.map(v => opt(v, k === 'status' ? stName(v) : v, t[k]))));
     const memberIn = el('input', { type: 'text', value: t.member, inputmode: 'numeric' }), memberNameIn = el('input', { type: 'text', value: t.memberName, dir: 'auto' });
     const langSel = el('select', {}, opt('AR', 'العربية', t.lang), opt('EN', 'English', t.lang));
     const tagIn = el('input', { type: 'text', placeholder: 'Add tag + Enter', onkeydown: async e => { if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); await emit('update', no, { tags: [...new Set([...t.tags, e.target.value.trim()])] }); } } });
@@ -5037,7 +5165,7 @@ function ticketView(r) {
       (() => { const P = participantsOf(t).filter(([e]) => e !== String(t.requester.email || '').toLowerCase()); return P.length ? el('div', { style: 'margin-top:8px' }, el('div', { class: 'small muted' }, 'In copy (' + P.length + ') – replies go to all of them'), P.map(([e, n]) => el('div', { class: 'small', style: 'overflow-wrap:anywhere' }, n && n !== e ? n + ' · ' : '', el('span', { class: 'muted' }, e)))) : null; })(),
       other.length ? el('div', { style: 'margin-top:8px' }, el('div', { class: 'small muted' }, 'Other tickets (same sender or member)'), other.map(x => el('div', { class: 'small' }, el('a', { href: '#/t/' + x.no }, x.no), ' ', el('span', { class: stCls(x.status) }, stName(x.status)), ' ', el('span', { dir: 'auto' }, x.subject.slice(0, 50))))) : null,
       el('h3', {}, 'Activity'),
-      el('div', {}, [...t.timeline].reverse().slice(0, 40).map(x => el('div', { class: 'tline' }, el('div', { style: 'color:var(--text)' }, x.text), (x.by || '') + ' · ' + fmtDate(x.ts)))));
+      el('div', {}, [...t.timeline].reverse().slice(0, 40).map(x => el('div', { class: 'tline' }, el('div', { style: 'color:var(--text)' }, evText(x.text)), (x.by || '') + ' · ' + fmtDate(x.ts)))));
     before = read();
   }
   // keep what the user is doing: don't redraw the properties while they are being edited,
@@ -5073,8 +5201,8 @@ function dashboard() {
   let defOpen = false;   // "What each number means" stays open while the page updates itself
   const pct = (a, b) => b ? Math.round(a / b * 100) : null;
   function kpi({ label, value, href, tone, delta, deltaGood, hint, spark }) {
-    const d = delta == null || !isFinite(delta) || delta === 0 ? null : el('span', { class: 'delta ' + ((delta > 0) === (deltaGood !== false) ? 'up' : 'down') }, (delta > 0 ? '▲ ' : '▼ ') + Math.abs(Math.round(delta)) + (typeof delta === 'number' && hint === '%' ? ' pts' : '%'));
-    return el('a', { class: 'kpi' + (tone ? ' ' + tone : ''), href: href || '#/tickets', title: hint && hint !== '%' ? hint : label },
+    const d = delta == null || !isFinite(delta) || delta === 0 ? null : el('span', { class: 'delta ' + ((delta > 0) === (deltaGood !== false) ? 'up' : 'down'), title: 'Compared with ' + (range === 1 ? 'the same day last week' : 'the ' + range + ' days before') + ', up to the same hour' }, (delta > 0 ? '▲ ' : '▼ ') + Math.abs(Math.round(delta)) + (typeof delta === 'number' && hint === '%' ? ' pts' : '%'));
+    return el(href ? 'a' : 'div', { class: 'kpi' + (tone ? ' ' + tone : ''), href: href || undefined, title: hint && hint !== '%' ? hint : label },
       el('div', { class: 'row', style: 'justify-content:space-between;gap:6px;flex-wrap:nowrap' }, el('span', { class: 'klabel' }, label), d),
       el('b', {}, value == null ? '—' : String(value)), spark || null);
   }
@@ -5090,8 +5218,8 @@ function dashboard() {
   }
   function stacked(parts, total) {   // one horizontal bar split in coloured parts, with a legend
     const sum = total || parts.reduce((a, p) => a + p.v, 0) || 1;
-    return [el('div', { class: 'stack' }, parts.filter(p => p.v).map(p => el('a', { href: p.href || '#/tickets', style: `width:${p.v / sum * 100}%;background:${p.c}`, title: p.l + ': ' + p.v }))),
-      el('div', { class: 'legend' }, parts.map(p => el('a', { href: p.href || '#/tickets' }, el('i', { style: 'background:' + p.c }), p.l + ' ', el('b', {}, p.v))))];
+    return [el('div', { class: 'stack' }, parts.filter(p => p.v).map(p => el(p.href ? 'a' : 'span', { href: p.href || null, style: `width:${p.v / sum * 100}%;background:${p.c}`, title: p.l + ': ' + p.v }))),
+      el('div', { class: 'legend' }, parts.map(p => el(p.href ? 'a' : 'span', { href: p.href || null }, el('i', { style: 'background:' + p.c }), p.l + ' ', el('b', {}, p.v))))];
   }
   function trend(days, series) {   // grouped bars per day + open backlog line
     const W = 640, Hh = 170, n = days.length, bw = W / n;
@@ -5111,40 +5239,42 @@ function dashboard() {
     return el('div', {}, g, el('div', { class: 'legend' }, series.map(s => el('span', {}, el('i', { style: 'background:' + s.c + (s.kind === 'line' ? ';height:3px;border-radius:2px' : '') }), s.l))));
   }
   function draw() {
-    const now = Date.now(), from = bizDay0(now, -(range - 1)), prevFrom = bizDay0(now, -(2 * range - 1));   // calendar days, 00:00 Cairo
+    const now = Date.now(), from = bizDay0(now, -(range - 1)), back = range === 1 ? 7 : range, prevFrom = bizDay0(now, 1 - range - back), prevTo = bizDay0(now, -back) + (now - bizDay0(now)) + 1;   // calendar days, 00:00 Cairo. (24b) the arrows compare the same length of time: the period before, up to the same hour (Today: the same weekday last week)
     const inR = (x, a = from, b = now + 1) => { const v = x ? Date.parse(x) : NaN; return v >= a && v < b; };
     const T0 = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical);   // historical imports: not in volumes / SLA
     // policy holder of every ticket (member card → GlobeMed files); loaded once in the background, then the page redraws
-    const unknown = T0.map(memberNo).filter(m => /^\d{6,12}$/.test(m) && !HOLDERS.memberOf.has(m));
+    const unknown = [...DB.tickets.values()].filter(t => !t.mergedInto).map(memberNo).filter(m => /^\d{6,12}$/.test(m) && !HOLDERS.memberOf.has(m));
     if (unknown.length && !dashboard.loadingHolders) { dashboard.loadingHolders = true; Promise.all([loadMemberHolders(unknown), loadHolderDays(), loadMedCat()]).then(() => { if (root.isConnected) draw(); }).catch(e => console.warn('holders', e)).finally(() => { dashboard.loadingHolders = false; }); }
     else if (!HOLDERS.days.size && !dashboard.loadingHolders) { dashboard.loadingHolders = true; Promise.all([loadHolderDays(), loadMedCat()]).then(() => { if (root.isConnected) draw(); }).catch(() => { }).finally(() => { dashboard.loadingHolders = false; }); }
     const T = holderF ? T0.filter(t => holderOf(t) === holderF) : T0;
-    const open = T.filter(openT), sl = new Map(T.map(t => [t.no, slaOf(t)]));
-    const created = T.filter(t => inR(t.created)), createdPrev = T.filter(t => inR(t.created, prevFrom, from));
-    const closed = T.filter(t => !openT(t) && inR(t.resolvedAt)), closedPrev = T.filter(t => !openT(t) && inR(t.resolvedAt, prevFrom, from));
+    const sl = new Map(T.map(t => [t.no, slaOf(t)])), slaFn = t => { let s = sl.get(t.no); if (!s) sl.set(t.no, s = slaOf(t)); return s; };
+    // (24b) dl = the tickets of a number, dh = the link to exactly these tickets (the same rule: dashKind)
+    const dl = (k, a = '') => [...DB.tickets.values()].filter(t => dashKind(k, a, holderF, t, slaFn(t), now)), dh = (k, a = '') => !isMgr() && ['dec', 'rej', 'pend', 'nodec'].includes(k) ? '' : '#/tickets?view=' + encodeURIComponent('d:' + k + ':' + dashArg(a) + ':' + holderF);
+    const open = dl('open'), free = dl('unassigned');
+    const created = T.filter(t => inR(t.created)), createdPrev = T.filter(t => inR(t.created, prevFrom, prevTo));
+    const closed = T.filter(t => !openT(t) && inR(t.resolvedAt)), closedPrev = T.filter(t => !openT(t) && inR(t.resolvedAt, prevFrom, prevTo));
     // (23a) replies, first reply and SLA: one calculation for the cards and the Team workload table
-    const slaFn = t => sl.get(t.no) || slaOf(t), keep = holderF ? t => holderOf(t) === holderF : null;
-    const WS = workloadStats(DB.tickets.values(), { from, to: now + 1, keep, slaFn }), WP = workloadStats(DB.tickets.values(), { from: prevFrom, to: from, keep, slaFn });
+    const keep = holderF ? t => holderOf(t) === holderF : null;
+    const WS = workloadStats(DB.tickets.values(), { from, to: now + 1, keep, slaFn }), WP = workloadStats(DB.tickets.values(), { from: prevFrom, to: prevTo, keep, slaFn });
     const fr = [...WS.team.fr, ...WS.nobody.fr], frPrev = [...WP.team.fr, ...WP.nobody.fr];
     const rt = closed.map(t => Date.parse(t.resolvedAt) - Date.parse(t.created)), rtPrev = closedPrev.map(t => Date.parse(t.resolvedAt) - Date.parse(t.created));
     const slaOk = WS.team.slaOk + WS.nobody.slaOk, slaN = WS.team.slaN + WS.nobody.slaN, slaOkC = closed.filter(t => !sl.get(t.no).resLate).length, slaOkPrev = closedPrev.filter(t => !sl.get(t.no).resLate).length;
     const frOk = WS.team.frOk + WS.nobody.frOk, frN = WS.team.frN + WS.nobody.frN;
     const chg = (a, b) => b ? (a - b) / b * 100 : null;
-    const overdue = open.filter(t => sl.get(t.no).overdue), dueToday = open.filter(t => sl.get(t.no).dueToday);
+    const overdue = dl('overdue'), dueToday = dl('today');
     // per-day series
     const days = [...Array(range)].map((_, i) => new Date(bizDay0(now, i - range + 1) + 12 * H));   // noon of each day (labels); its limits are bizDay0
     const perDay = f => days.map(d => { const a = bizDay0(d.getTime()), b = bizDay0(d.getTime(), 1); return T.filter(t => { const x = f(t); return x && inR(x, a, b); }).length; });
     const cr = perDay(t => t.created), rs = perDay(t => openT(t) ? null : t.resolvedAt);
     const backlog = days.map(d => { const end = bizDay0(d.getTime(), 1); return T.filter(t => Date.parse(t.created) < end && (openT(t) || Date.parse(t.resolvedAt || t.closedAt || now) >= end)).length; });
     // decisions (in the period, by decision time) and pending reasons (open now)
-    const decIn = T.filter(t => t.decision && inR(t.decisionAt || t.updated));
-    const dc = k => decIn.filter(t => t.decision === k).length;
+    const decIn = T.filter(t => t.decision && inR(t.decisionAt || t.updated)), dcH = k => dh('dec', range + '|' + k);
+    const dc = k => dl('dec', range + '|' + k).length;
     const pendingNow = open.filter(t => t.decision === 'Pending');
-    const reasons = {}; pendingNow.forEach(t => { const r = (t.decisionReason || 'Not given').replace(/\s*\(.*\)$/, ''); reasons[r] = (reasons[r] || 0) + 1; });
-    const rejReasons = {}; decIn.filter(t => t.decision === 'Rejected').forEach(t => { const r = t.decisionReason || 'Not given'; rejReasons[r] = (rejReasons[r] || 0) + 1; });
+    const reasons = {}; pendingNow.forEach(t => { const r = decWhy(t); reasons[r] = (reasons[r] || 0) + 1; });
+    const rejReasons = {}; decIn.filter(t => t.decision === 'Rejected').forEach(t => { const r = decWhy(t); rejReasons[r] = (rejReasons[r] || 0) + 1; });
     // ageing of open tickets
-    const age = t => (now - Date.parse(t.created)) / DAYMS;
-    const buckets = [['< 1 day', t => age(t) < 1, '#2f8a4f'], ['1–2 days', t => age(t) >= 1 && age(t) < 2, '#7aa83a'], ['2–3 days', t => age(t) >= 2 && age(t) < 3, '#c98a00'], ['3–7 days', t => age(t) >= 3 && age(t) < 7, '#d0662b'], ['> 7 days', t => age(t) >= 7, 'var(--bad)']];
+    const buckets = [['< 1 day', '0-1', '#2f8a4f'], ['1–2 days', '1-2', '#7aa83a'], ['2–3 days', '2-3', '#c98a00'], ['3–7 days', '3-7', '#d0662b'], ['> 7 days', '7-', 'var(--bad)']];
     // providers (sender domains) with open tickets
     const prov = {}; open.forEach(t => { const d = (t.requester.email || '').split('@')[1] || '—'; prov[d] = (prov[d] || 0) + 1; });
     // items most often not covered / rejected in the period
@@ -5189,25 +5319,25 @@ function dashboard() {
           el('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, RANGES.map(([v, l]) => el('button', { type: 'button', class: range === v ? 'on' : '', 'aria-pressed': range === v ? 'true' : 'false', onclick: () => { range = v; lsSet('hd-dash-range', String(v)); draw(); } }, l))))),
       holderF ? el('div', { class: 'small', style: 'margin:-4px 0 10px' }, '🏢 Showing ', el('b', {}, holderF), (() => { const hd = holderDay(holderF); return hd ? ' · starting day ' + hd.day + (hd.manual ? ' (set by the team)' : hd.share != null ? ' (' + Math.round(hd.share * 100) + '% of members)' : '') + ' · current cycle from ' + dmy(cycleStart(hd.day)) : ''; })(), ' · ', el('a', { href: '#', onclick: e => { e.preventDefault(); holderF = ''; lsSet('hd-dash-holder', ''); draw(); } }, 'show all')) : null,
       el('div', { class: 'kpis' },
-        kpi({ label: 'Open now', value: open.length, href: '#/tickets?view=open', spark: spark(backlog, 'var(--accent)') }),
-        kpi({ label: 'Overdue', value: overdue.length, href: '#/tickets?view=overdue', tone: overdue.length ? 'bad' : 'ok' }),
-        kpi({ label: 'Due today', value: dueToday.length, href: '#/tickets?view=today', tone: dueToday.length ? 'warn' : '' }),
-        kpi({ label: 'Unassigned', value: open.filter(t => !t.agent).length, href: '#/tickets?view=unassigned', tone: open.some(t => !t.agent) ? 'warn' : '' }),
-        kpi({ label: 'Received', value: created.length, href: '#/tickets?view=all', delta: chg(created.length, createdPrev.length), deltaGood: true, spark: spark(cr, 'var(--accent)') }),
-        kpi({ label: 'Closed / resolved', value: closed.length, href: '#/tickets?view=closed', delta: chg(closed.length, closedPrev.length), deltaGood: true, spark: spark(rs, '#2f8a4f'), tone: 'ok' }),
+        kpi({ label: 'Open now', value: open.length, href: dh('open'), hint: 'Every ticket not Answered or Closed – Pending and waiting ones included', spark: spark(backlog, 'var(--accent)') }),
+        kpi({ label: 'Overdue', value: overdue.length, href: dh('overdue'), tone: overdue.length ? 'bad' : 'ok' }),
+        kpi({ label: 'Due today', value: dueToday.length, href: dh('today'), tone: dueToday.length ? 'warn' : '' }),
+        kpi({ label: 'Unassigned', value: free.length, href: dh('unassigned'), hint: VIEW_DEFS.unassigned.desc, tone: free.length ? 'warn' : '' }),
+        kpi({ label: 'Received', value: created.length, href: dh('received', range), delta: chg(created.length, createdPrev.length), deltaGood: true, spark: spark(cr, 'var(--accent)') }),
+        kpi({ label: 'Answered / closed', value: closed.length, href: dh('done', range), delta: chg(closed.length, closedPrev.length), deltaGood: true, spark: spark(rs, '#2f8a4f'), tone: 'ok' }),
         kpi({ label: 'SLA met (resolution)', value: slaN ? pct(slaOk, slaN) + '%' : null, tone: slaN && pct(slaOk, slaN) < 85 ? 'warn' : 'ok', hint: '%', delta: closed.length && closedPrev.length ? pct(slaOkC, closed.length) - pct(slaOkPrev, closedPrev.length) : null }),   // the arrow compares finished tickets with finished tickets
-        kpi({ label: 'First reply (median, working hours)', value: durW(median(fr)), delta: median(frPrev) && fr.length ? -chg(median(fr), median(frPrev)) : null, hint: 'Middle value of the working hours from the request to our first reply, for first replies in the period' }),
-        kpi({ label: 'Resolution time (median)', value: dur(median(rt)), delta: median(rtPrev) ? -chg(median(rt), median(rtPrev)) : null, hint: 'Median time from request to close in the period' }),
-        kpi({ label: 'Waiting for provider reply', value: open.filter(t => VIEW_DEFS.responded.f(t)).length, href: '#/tickets?view=responded', hint: 'Provider wrote back and nobody answered yet' })),
+        kpi({ label: 'First reply (median, working hours)', value: durW(median(fr)), delta: median(frPrev) && fr.length ? chg(median(fr), median(frPrev)) : null, deltaGood: false, hint: 'Middle value of the working hours from the request to our first reply, for first replies in the period' }),
+        kpi({ label: 'Resolution time (median, calendar)', value: dur(median(rt)), delta: median(rtPrev) && rt.length ? chg(median(rt), median(rtPrev)) : null, deltaGood: false, hint: 'Middle value of the calendar time from the request to the answer / closing, for tickets finished in the period. Nights, weekends and Pending time are included; Reports shows the average in working hours' }),
+        kpi({ label: 'Provider replied – needs our answer', tone: open.some(t => VIEW_DEFS.responded.f(t)) ? 'warn' : '', value: dl('responded').length, href: dh('responded'), hint: 'Provider wrote back and nobody answered yet' })),
       el('div', { class: 'dgrid' },
-        el('section', { class: 'panel span2' }, el('div', { class: 'phead' }, el('h3', {}, 'Requests received vs closed'), el('span', { class: 'small muted' }, 'dashed line = open backlog at day end')),
-          trend(days, [{ l: 'Received', v: cr, c: 'var(--accent)', kind: 'bar' }, { l: 'Closed', v: rs, c: '#2f8a4f', kind: 'bar' }, { l: 'Open backlog', v: backlog, c: '#c98a00', kind: 'line' }])),
+        el('section', { class: 'panel span2' }, el('div', { class: 'phead' }, el('h3', {}, 'Requests received vs answered / closed'), el('span', { class: 'small muted' }, 'dashed line = open backlog at day end')),
+          trend(days, [{ l: 'Received', v: cr, c: 'var(--accent)', kind: 'bar' }, { l: 'Answered / closed', v: rs, c: '#2f8a4f', kind: 'bar' }, { l: 'Open backlog', v: backlog, c: '#c98a00', kind: 'line' }])),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Decisions'), el('span', { class: 'small muted' }, decIn.length + ' in the period')),
-          decIn.length ? stacked([{ l: 'Approved', v: dc('Approved'), c: '#2f8a4f', href: '#/tickets?view=approved' }, { l: 'Partial', v: dc('Partially approved'), c: '#2f6fb0', href: '#/tickets?view=partial' }, { l: 'Pending', v: dc('Pending'), c: '#c98a00', href: '#/tickets?view=pending' }, { l: 'Rejected', v: dc('Rejected'), c: 'var(--bad)', href: '#/tickets?view=rejected' }]) : el('div', { class: 'small muted' }, 'No decisions yet – use Decision in the ticket (Approved / Pending / Rejected).'),
+          decIn.length ? stacked([{ l: 'Approved', v: dc('Approved'), c: '#2f8a4f', href: dcH('Approved') }, { l: 'Partial', v: dc('Partially approved'), c: '#2f6fb0', href: dcH('Partially approved') }, { l: 'Pending', v: dc('Pending'), c: '#c98a00', href: dcH('Pending') }, { l: 'Rejected', v: dc('Rejected'), c: 'var(--bad)', href: dcH('Rejected') }]) : el('div', { class: 'small muted' }, 'No decisions yet – use Decision in the ticket (Approved / Pending / Rejected).'),
           el('div', { class: 'small muted', style: 'margin:12px 0 6px' }, 'Pending now – why (' + pendingNow.length + ')'),
-          Object.keys(reasons).length ? hbars(Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([r, v]) => [r, v, '#/tickets?view=pending', '#c98a00'])) : el('div', { class: 'small muted' }, 'Nothing pending.'),
-          Object.keys(rejReasons).length ? [el('div', { class: 'small muted', style: 'margin:12px 0 6px' }, 'Rejected – why'), hbars(Object.entries(rejReasons).sort((a, b) => b[1] - a[1]).map(([r, v]) => [r, v, '#/tickets?view=rejected', 'var(--bad)']))] : null,
-          el('a', { class: 'small', href: '#/tickets?view=nodecision', style: 'display:inline-block;margin-top:10px' }, open.filter(t => !t.decision).length + ' open without a decision →')),
+          Object.keys(reasons).length ? hbars(Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([r, v]) => [r, v, dh('pend', r), '#c98a00'])) : el('div', { class: 'small muted' }, 'Nothing pending.'),
+          Object.keys(rejReasons).length ? [el('div', { class: 'small muted', style: 'margin:12px 0 6px' }, 'Rejected – why'), hbars(Object.entries(rejReasons).sort((a, b) => b[1] - a[1]).map(([r, v]) => [r, v, dh('rej', range + '|' + r), 'var(--bad)']))] : null,
+          el(dh('nodec') ? 'a' : 'span', { class: 'small', href: dh('nodec') || null, style: 'display:inline-block;margin-top:10px' }, dl('nodec').length + ' open without a decision' + (dh('nodec') ? ' →' : ''))),
         // Team workload (2 Dec 2026): every number opens EXACTLY its tickets (the same rule: view "a:<what>:<agent>"); Supervisor /
         // Admin see everyone (filter by team); everyone else sees only his own row
         (() => {
@@ -5258,11 +5388,11 @@ function dashboard() {
             el('div', { class: 'row', style: 'gap:4px' }, el('button', { class: 'btn sm ghost', type: 'button', title: 'Every holder: starting day, members, requests, decision rates, top item codes', onclick: holdersXlsx }, '⬇'), el('button', { class: 'btn sm ghost', type: 'button', title: 'Item code rules: every item code with the decisions the team took before, the confidence, and split decisions for the medical team', onclick: itemRulesXlsx }, '⬇ Codes'))),
             bars || el('div', { class: 'small muted' }, dashboard.loadingHolders ? 'Loading policy holders…' : 'Nothing open.'));
         })(),
-        el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Open tickets by age')), stacked(buckets.map(([l, f, c]) => ({ l, v: open.filter(f).length, c, href: '#/tickets?view=open' })), open.length),
+        el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Open tickets by age')), stacked(buckets.map(([l, a, c]) => ({ l, v: dl('age', a).length, c, href: dh('age', a) })), open.length),
           el('div', { class: 'small muted', style: 'margin:14px 0 6px' }, 'Coverage of open tickets'),
-          hbars([['AI read the prescription', aiRead, '#/tickets?view=open', 'var(--accent)', withFiles.length ? pct(aiRead, withFiles.length) + '% of ' + withFiles.length : ''], ['Checked in i-CARE', icared, '#/tickets?view=unverified', '#2f6fb0', withMember.length ? pct(icared, withMember.length) + '% of ' + withMember.length : ''], ['First reply on time (period)', frOk, '#/tickets?view=all', '#2f8a4f', frN ? pct(frOk, frN) + '% of ' + frN : '']])),
+          hbars([['AI read the prescription', aiRead, '', 'var(--accent)', withFiles.length ? pct(aiRead, withFiles.length) + '% of ' + withFiles.length : ''], ['Checked in i-CARE', icared, dh('icare'), '#2f6fb0', withMember.length ? pct(icared, withMember.length) + '% of ' + withMember.length : ''], ['First reply on time (period)', frOk, '', '#2f8a4f', frN ? pct(frOk, frN) + '% of ' + frN : '']])),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Domains Open Requests')),
-          Object.keys(prov).length ? hbars(Object.entries(prov).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([d, v]) => [d, v, '#/tickets?view=open&q=' + encodeURIComponent(d)])) : el('div', { class: 'small muted' }, 'Nothing open.')),
+          Object.keys(prov).length ? hbars(Object.entries(prov).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([d, v]) => [d, v, dh('domain', d)])) : el('div', { class: 'small muted' }, 'Nothing open.')),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Items most often not covered / rejected')),
           Object.keys(items).length ? hbars(Object.entries(items).sort((a, b) => b[1].n - a[1].n).slice(0, 8).map(([k, x]) => [k, x.n, '', x.d === 'NOT_JUSTIFIED' ? '#d0662b' : 'var(--bad)', DEC[x.d] ? DEC[x.d].en : x.d])) : el('div', { class: 'small muted' }, 'No rejected items in the period.')),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Live activity')),
@@ -5272,23 +5402,27 @@ function dashboard() {
 }
 
 /* ---------------- Ignored emails ---------------- */
+// (24b) a long table says how much of it is on the screen
+const cutNote = (n, all, more) => all > n ? el('div', { style: 'text-align:center;padding:10px' }, el('span', { class: 'small muted' }, 'Showing ' + n.toLocaleString('en') + ' of ' + all.toLocaleString('en') + ' '), el('button', { class: 'btn sm', type: 'button', onclick: more }, 'Show more')) : null;
 function ignoredView() {
-  const root = el('div', { class: 'pad' });
+  const root = el('div', { class: 'pad' }), box = el('div'); let q = '', shown = 300;
   function draw() {
-    const list = [...DB.ignored.values()].sort((a, b) => String(b.date || b.ts) < String(a.date || a.ts) ? -1 : 1);
+    const ql = normDigits(q.trim().toLowerCase()), list = [...DB.ignored.values()].filter(x => !ql || normDigits([x.subject, x.file, x.fromName, x.fromEmail, x.why].join(' ').toLowerCase()).includes(ql)).sort((a, b) => String(b.date || b.ts) < String(a.date || a.ts) ? -1 : 1);
     const pending = new Set([...DB.reqs.values()].map(r => r.d.fromFile).filter(Boolean));
-    root.replaceChildren(el('h2', { style: 'margin:0 0 4px;font-size:18px' }, 'Emails not turned into tickets'),
-      el('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Emails without attachments (and files that could not be read) are kept here. Press "Create ticket" to open a ticket for one.'),
+    box.replaceChildren(cutNote(Math.min(shown, list.length), list.length, () => { shown += 300; draw(); }),
       list.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, el('th', {}, 'Received'), el('th', {}, 'From / subject'), el('th', {}, 'Reason'), el('th', {}, ''))),
-        el('tbody', {}, list.slice(0, 300).map(x => el('tr', {}, el('td', { class: 'n' }, fmtDate(x.date || x.ts)), el('td', { dir: 'auto' }, el('div', { style: 'font-weight:600' }, x.subject || x.file), el('div', { class: 'small muted' }, [x.fromName, x.fromEmail].filter(Boolean).join(' · '))), el('td', { class: 'small' }, x.why),
-          el('td', {}, pending.has(x.file) ? el('span', { class: 'small muted' }, 'Creating…') : !canClose() ? el('span', { class: 'small muted' }, 'view only') : el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await importFile(x.file, { force: true, fromIgnored: true }); toast('Ticket created'); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Create ticket'))))))) : el('div', { class: 'empty' }, 'Nothing here.'));
+        el('tbody', {}, list.slice(0, shown).map(x => el('tr', {}, el('td', { class: 'n' }, fmtDate(x.date || x.ts)), el('td', { dir: 'auto' }, el('div', { style: 'font-weight:600' }, x.subject || x.file), el('div', { class: 'small muted' }, [x.fromName, x.fromEmail].filter(Boolean).join(' · '))), el('td', { class: 'small' }, x.why),
+          el('td', {}, pending.has(x.file) ? el('span', { class: 'small muted' }, 'Creating…') : !canClose() ? el('span', { class: 'small muted' }, 'view only') : el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; try { await importFile(x.file, { force: true, fromIgnored: true }); toast('Ticket created'); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Create ticket'))))))) : el('div', { class: 'empty' }, q.trim() ? 'No email matches the search.' : 'Nothing here.'));
   }
+  root.append(el('h2', { style: 'margin:0 0 4px;font-size:18px' }, 'Emails not turned into tickets'),
+    el('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Emails without attachments (and files that could not be read) are kept here. Press "Create ticket" to open a ticket for one.'),
+    el('input', { type: 'search', placeholder: 'Search sender, subject or reason…', 'aria-label': 'Search emails', style: 'margin:0 0 12px;min-width:min(320px,100%)', oninput: e => { q = e.target.value; draw(); } }), box);
   draw(); return { el: root, update: draw };
 }
 
 /* ---------------- Contacts & members ---------------- */
 function contactsView(r) {
-  const root = el('div', { class: 'pad' }); const tab = r.params.get('tab') || 'req'; let q = '';
+  const root = el('div', { class: 'pad' }); const tab = r.params.get('tab') || 'req'; let q = '', shown = 500;
   const box = el('div'); const bar = el('div'); const sel = new Set();   // selected keys: email (senders) or domain (domains)
   const isAdmin = ME && ME.role === 'admin';
   const groupOfKey = k => tab === 'dom' ? (Object.entries(DB.settings.senderGroups || {}).find(([g, v]) => (v.domains || []).includes(k)) || [''])[0] : senderGroupOf(k);
@@ -5352,13 +5486,13 @@ function contactsView(r) {
     const rows = rowsNow();
     drawBar();
     const pickable = c => !(tab === 'dom' && isFreeMail(c.key));
-    const allOn = rows.some(pickable) && rows.slice(0, 500).filter(pickable).every(c => sel.has(c.key));
+    const allOn = rows.some(pickable) && rows.slice(0, shown).filter(pickable).every(c => sel.has(c.key));
     const head = tab === 'mem' ? [el('th', {}, 'Member no.'), el('th', {}, 'Member name')]
-      : [el('th', { style: 'width:28px' }, el('input', { type: 'checkbox', 'aria-label': 'Select all', checked: allOn, onchange: e => { rows.slice(0, 500).filter(pickable).forEach(c => e.target.checked ? sel.add(c.key) : sel.delete(c.key)); draw(); } })),
+      : [el('th', { style: 'width:28px' }, el('input', { type: 'checkbox', 'aria-label': rows.length > shown ? 'Select the ' + shown + ' shown' : 'Select all', title: rows.length > shown ? 'Select the ' + shown + ' shown (of ' + rows.length + ')' : 'Select all', checked: allOn, onchange: e => { rows.slice(0, shown).filter(pickable).forEach(c => e.target.checked ? sel.add(c.key) : sel.delete(c.key)); draw(); } })),
         ...(tab === 'req' ? [el('th', {}, 'Name'), el('th', {}, 'Email')] : [el('th', {}, 'Domain'), el('th', {}, 'Senders')]), el('th', {}, 'Group')];
-    box.replaceChildren(rows.length ? el('div', { class: 'tw' }, el('table', { class: 't' },
+    box.replaceChildren(cutNote(Math.min(shown, rows.length), rows.length, () => { shown += 500; draw(); }), rows.length ? el('div', { class: 'tw' }, el('table', { class: 't' },
       el('thead', {}, el('tr', {}, head, el('th', {}, 'Tickets'), el('th', {}, 'Open'), el('th', {}, 'Last ticket'))),
-      el('tbody', {}, rows.slice(0, 500).map(c => {
+      el('tbody', {}, rows.slice(0, shown).map(c => {
         const g = tab === 'mem' ? '' : groupOfKey(c.key);
         const cells = tab === 'mem' ? [el('td', {}, el('a', { href: '#/tickets?view=all&q=' + encodeURIComponent(c.member) }, c.member)), el('td', { dir: 'auto' }, c.name || '—')]
           : [el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Select ' + c.key, disabled: tab === 'dom' && isFreeMail(c.key), title: tab === 'dom' && isFreeMail(c.key) ? 'Personal email domain – add these senders one by one from Providers / senders' : '', checked: sel.has(c.key), onchange: e => { e.target.checked ? sel.add(c.key) : sel.delete(c.key); drawBar(); } })),
@@ -5375,6 +5509,8 @@ function contactsView(r) {
 }
 
 /* ---------------- Reports ---------------- */
+// (24b) how many times a ticket came back (Answered / Closed → open again) from ≤ time < to. The status history keeps every change
+const reopensIn = (t, from, to) => (t.history || []).filter((h, i, H) => i && DONE_ST.includes(H[i - 1].status) && !DONE_ST.includes(h.status) && Date.parse(h.ts) >= from && Date.parse(h.ts) < to).length;
 function reportsView() {
   const root = el('div', { class: 'pad' });
   const ymd = ms => new Date(ms + tzOff(ms)).toISOString().slice(0, 10), day0 = (v, add) => { const [y, m, d] = String(v).split('-').map(Number); return bizAt(y, m - 1, d + (add || 0), 0); };   // Cairo days
@@ -5383,26 +5519,26 @@ function reportsView() {
   from.onchange = to.onchange = () => draw();
   let lastRows = [];
   function draw() {
-    const a = day0(from.value), b = day0(to.value, 1); const cal = DB.settings.hours;
+    const a = day0(from.value), b = day0(to.value, 1), calOf = t => slaOf(t).cal || DB.settings.hours;
     const T = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical);   // historical imports are not the team's helpdesk work
     const inR = x => x && Date.parse(x) >= a && Date.parse(x) < b;
     const groups = new Map(); const add = (k, t) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); };
-    T.forEach(t => { if (inR(t.created) || inR(t.resolvedAt)) { add('All agents', t); add(t.agent || 'Unassigned', t); } });
+    T.forEach(t => { if (inR(t.created) || inR(t.resolvedAt) || reopensIn(t, a, b)) { add('All agents', t); add(t.agent || 'Unassigned', t); } });
     const avgH = arr => arr.length ? (arr.reduce((s, v) => s + v, 0) / arr.length / 3600e3).toFixed(1) : '—';
     lastRows = [...groups.entries()].map(([k, ts]) => {
       const created = ts.filter(t => inR(t.created)), resolved = ts.filter(t => inR(t.resolvedAt));
-      const fr = created.filter(t => !teamStarted(t) && firstReplyAt(t)).map(t => bizBetween(Date.parse(t.created), Date.parse(firstReplyAt(t)), cal));
-      const rt = resolved.map(t => bizBetween(Date.parse(t.created), Date.parse(t.resolvedAt), cal));
+      const fr = created.filter(t => !teamStarted(t) && firstReplyAt(t)).map(t => bizBetween(Date.parse(t.created), Date.parse(firstReplyAt(t)), calOf(t)));
+      const rt = resolved.map(t => bizBetween(Date.parse(t.created), Date.parse(t.resolvedAt), calOf(t)));
       const sl = created.filter(t => !teamStarted(t)).map(slaOf).filter(s => s.frAt || s.frLate); const frMet = sl.length ? Math.round(sl.filter(s => !s.frLate).length / sl.length * 100) + '%' : '—';   // no reply yet and late = a miss
       const rsl = resolved.map(slaOf); const resMet = rsl.length ? Math.round(rsl.filter(s => !s.resLate).length / rsl.length * 100) + '%' : '—';
-      return [k, created.length, resolved.length, avgH(fr), avgH(rt), frMet, resMet];
+      return [k, created.length, resolved.length, avgH(fr), avgH(rt), frMet, resMet, ts.reduce((n, t) => n + reopensIn(t, a, b), 0)];
     }).sort((x, y) => x[0] === 'All agents' ? -1 : y[0] === 'All agents' ? 1 : y[1] - x[1]);
-    box.replaceChildren(lastRows.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Agent', 'Created', 'Resolved', 'Avg first response (business h)', 'Avg resolution (business h)', 'First response SLA met', 'Resolution SLA met'].map(h => el('th', {}, h)))),
+    box.replaceChildren(lastRows.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Agent', 'Created', 'Resolved', 'Avg first response (business h)', 'Avg resolution (business h)', 'First response SLA met', 'Resolution SLA met', 'Reopened (times)'].map(h => el('th', {}, h)))),
       el('tbody', {}, lastRows.map(r => el('tr', { style: r[0] === 'All agents' ? 'font-weight:650' : '' }, r.map((c, i) => el('td', { class: i ? 'n' : '' }, c))))))) : el('div', { class: 'empty' }, 'No tickets in this period.'));
   }
   root.append(el('div', { class: 'row', style: 'margin-bottom:12px' }, el('h2', { style: 'margin:0;font-size:18px' }, 'Reports'), el('label', { class: 'small' }, 'From ', from), el('label', { class: 'small' }, 'To ', to),
-    el('button', { class: 'btn sm', type: 'button', onclick: () => downloadCsv('report', [['Agent', 'Created', 'Resolved', 'Avg first response h', 'Avg resolution h', 'First response SLA met', 'Resolution SLA met'], ...lastRows]) }, 'Export CSV'),
-    el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv([...DB.tickets.values()].filter(t => { const x = Date.parse(t.created); return x >= day0(from.value) && x < day0(to.value, 1); })) }, 'Export tickets (CSV)')),
+    el('button', { class: 'btn sm', type: 'button', onclick: () => downloadCsv('report', [['Agent', 'Created', 'Resolved', 'Avg first response h', 'Avg resolution h', 'First response SLA met', 'Resolution SLA met', 'Reopened (times)'], ...lastRows]) }, 'Export CSV'),
+    el('button', { class: 'btn sm', type: 'button', title: 'Every ticket created in the period, also the ones the table leaves out: merged (column “Merged into”) and historical (tag “Historical Import”)', onclick: () => exportCsv([...DB.tickets.values()].filter(t => { const x = Date.parse(t.created); return x >= day0(from.value) && x < day0(to.value, 1); })) }, 'Export tickets (CSV)')),
     el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Times count business hours only (Admin › Business hours & SLA), ' + BIZ_TZ + ' time. Tickets are listed under the agent they belong to now; the Dashboard credits first replies to the person who wrote them.'), box,
     accuracyReport(from, to),
     el('div', { class: 'panel', style: 'margin-top:16px' }, el('h2', {}, 'GlobeMed upload (approved medicines)'),
@@ -5466,7 +5602,7 @@ function accuracyReport(from, to) {
     const mm = new Map(); for (const x of I) if (!x.correct) for (const e of x.errs) { const key = e === 'name' ? `${e}|${nm(x.read)}→${nm(x.final)}` : e === 'dose' ? `${e}|${nm(x.final)}|${x.readDose}→${x.finalDose}` : e === 'class' ? `${e}|${x.readCls}→${x.finalCls}` : `${e}|${x.aiDecision}→${x.finalDecision}|${x.finalCls}`; const m = mm.get(key) || { kind: e, n: 0, ex: x }; m.n++; mm.set(key, m); }
     const mistakes = [...mm.values()].sort((a, b) => b.n - a.n).slice(0, 15);
     // trend by day
-    const days = new Map(); for (const x of I) { const d = String(x.at).slice(0, 10); const v = days.get(d) || { d, n: 0, ok: 0 }; v.n++; if (x.correct) v.ok++; days.set(d, v); }
+    const days = new Map(); for (const x of I) { const d = bizYmd(x.at); const v = days.get(d) || { d, n: 0, ok: 0 }; v.n++; if (x.correct) v.ok++; days.set(d, v); }
     const trend = [...days.values()].sort((a, b) => a.d.localeCompare(b.d)).slice(-21);
     box.replaceChildren(
       n ? null : el('div', { class: 'empty' }, 'No validated tickets with an AI reading in this period yet. Every “Save” in Validate after Claude’s reading adds to this report.'),
@@ -5508,8 +5644,8 @@ function accuracyReport(from, to) {
     box);
 }
 function pspReport(from, to) {
-  const box = el('div');
-  const inRange = (t, e) => { const p = String(e.date || '').split('/'); const iso = p.length === 3 ? `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}` : String(e.at || '').slice(0, 10); return iso >= from.value && iso <= to.value; };
+  const box = el('div'); let shown = 200;
+  const inRange = (t, e) => { const p = String(e.date || '').split('/'); const iso = p.length === 3 ? `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}` : bizYmd(e.at); return iso >= from.value && iso <= to.value; };
   const waiting = () => [...DB.tickets.values()].filter(t => isPSP(t) && !(t.eobs || []).length && !t.mergedInto && t.status !== 'Closed');
   function draw() {
     const list = allEOBs(inRange); const rows = eobRows(list); const w = waiting();
@@ -5517,8 +5653,9 @@ function pspReport(from, to) {
     box.replaceChildren(
       el('div', { class: 'kpis' }, el('div', { class: 'kpi' }, el('b', {}, list.length), el('span', {}, 'EOB approvals in the period')), el('div', { class: 'kpi' }, el('b', {}, tot.toLocaleString()), el('span', {}, 'Total approved (EGP)')), el('div', { class: 'kpi' }, el('b', {}, net.toLocaleString()), el('span', {}, 'Net amount (EGP)')),
         el('a', { class: 'kpi' + (w.length ? ' warn' : ''), href: '#/tickets?view=all&q=PSP' }, el('b', {}, w.length), el('span', {}, 'PSP tickets waiting for EOB'))),
+      cutNote(Math.min(shown, rows.length), rows.length, () => { shown += 200; draw(); }),
       rows.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Ticket', 'Approval', 'Date', 'Member', 'Name', 'Provider', 'Item', 'Qty appr.', 'Total appr.', 'Net'].map(h => el('th', {}, h)))),
-        el('tbody', {}, rows.slice(0, 200).map(r => el('tr', {}, el('td', {}, el('a', { href: '#/t/' + r.Ticket }, r.Ticket)), el('td', { class: 'n' }, r['Approval no.']), el('td', { class: 'n' }, r['Transaction date']), el('td', { class: 'n' }, r['Member card']), el('td', { dir: 'auto' }, r.Name),
+        el('tbody', {}, rows.slice(0, shown).map(r => el('tr', {}, el('td', {}, el('a', { href: '#/t/' + r.Ticket }, r.Ticket)), el('td', { class: 'n' }, r['Approval no.']), el('td', { class: 'n' }, r['Transaction date']), el('td', { class: 'n' }, r['Member card']), el('td', { dir: 'auto' }, r.Name),
           el('td', { class: 'small' }, r.Provider), el('td', { dir: 'auto' }, r.Item), el('td', { class: 'n' }, r['Qty approved']), el('td', { class: 'n' }, r['Total approved']?.toLocaleString()), el('td', { class: 'n' }, r['Net amount']?.toLocaleString())))))) : el('div', { class: 'empty' }, 'No EOB approvals in this period.'));
   }
   from.addEventListener('change', draw); to.addEventListener('change', draw); draw();
@@ -5528,15 +5665,70 @@ function pspReport(from, to) {
     el('p', { class: 'small muted' }, 'Every EOB approval uploaded to a ticket (read automatically from the GlobeMed PDF): one row per approved item, with totals, co-insurance and patient share. PSP tickets cannot be resolved or closed before their EOB is uploaded.'), box);
 }
 
+/* ---------------- Audit log (Admin › Audit log) ---------------- */
+const auditText = v => { const s = v === undefined || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v); return s.length > 160 ? s.slice(0, 160) + '…' : s; };
+// what changed between two values of one setting: one line per field; a list by its entries (id / name / title)
+function settingsDiff(a, b, path = '') {
+  if (JSON.stringify(a) === JSON.stringify(b)) return [];
+  const o = x => !!x && typeof x === 'object' && !Array.isArray(x), at = k => path ? path + ' › ' + k : String(k), pre = path ? path + ': ' : '';
+  if (o(a) && o(b)) return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap(k => settingsDiff(a[k], b[k], at(k)));
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const key = x => o(x) ? String(x.id || x.name || x.title || JSON.stringify(x)) : JSON.stringify(x), M = new Map(a.map(x => [key(x), x])), N = new Map(b.map(x => [key(x), x])), say = x => auditText(o(x) ? x.name || x.title || x : x), out = [];
+    for (const [k, x] of M) if (!N.has(k)) out.push(pre + 'removed ' + say(x));
+    for (const [k, x] of N) if (!M.has(k)) out.push(pre + 'added ' + say(x)); else if (o(x)) out.push(...settingsDiff(M.get(k), x, at(x.name || x.title || k)));
+    return out.length ? out : [pre + 'changed (order or repeated lines)'];
+  }
+  return [pre + auditText(a) + ' → ' + auditText(b)];
+}
+// the settings and audit events, newest first; a settings event also has the value before it
+function auditRows(events) {
+  const last = {}, out = [];
+  for (const e of [...events].filter(e => e.type === 'settings' || e.type === 'audit').sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.id < b.id ? -1 : 1)) {
+    const d = e.d || {}; if (e.type === 'audit') { out.push({ ts: e.ts, by: e.by, kind: 'audit', what: d.what || '', d }); continue; }
+    out.push({ ts: e.ts, by: e.by, kind: 'settings', what: 'Settings: ' + (d.section || ''), was: d.section in last ? last[d.section] : DEFAULTS[d.section], now: d.value }); last[d.section] = d.value;
+  }
+  return out.reverse();
+}
+function auditDetail(r) {
+  if (r.kind === 'settings') { const D = settingsDiff(r.was, r.now).map(x => x.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, id => (TEAM.find(p => p.id === id) || {}).name || id)); return D.length ? D : ['saved without a change']; }
+  return Object.entries(r.d).filter(([k, v]) => k !== 'what' && v !== '' && v != null).map(([k, v]) => k + ': ' + auditText(v));
+}
+function auditAdmin() {
+  if (!ME || ME.role !== 'admin') return [el('p', { class: 'muted' }, 'Only an admin can read the audit log.')];
+  const all = auditRows(STORE.events.values()), box = el('div'); let n = 100;
+  const q = el('input', { type: 'search', placeholder: 'Search: person or action', 'aria-label': 'Search the audit log', oninput: () => { n = 100; draw(); } });
+  const kind = el('select', { 'aria-label': 'Show', onchange: () => { n = 100; draw(); } }, opt('', 'Everything', ''), opt('settings', 'Settings changes', ''), opt('audit', 'Accounts, exports and other actions', ''));
+  function draw() {
+    const s = q.value.trim().toLowerCase(), L = all.filter(r => (!kind.value || r.kind === kind.value) && (!s || (r.by + ' ' + r.what).toLowerCase().includes(s)));
+    box.replaceChildren(el('p', { class: 'small muted' }, 'Showing ' + Math.min(n, L.length) + ' of ' + L.length), el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['When', 'Who', 'What', 'Details'].map(h => el('th', {}, h)))),
+      el('tbody', {}, L.slice(0, n).map(r => { const D = auditDetail(r); return el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(r.ts)), el('td', {}, r.by), el('td', {}, r.what), el('td', { class: 'small', dir: 'auto', style: 'overflow-wrap:anywhere' }, D.slice(0, 12).map(x => el('div', {}, x)), D.length > 12 ? el('div', { class: 'muted' }, '… and ' + (D.length - 12) + ' more') : null)); })))),
+      L.length > n ? el('button', { class: 'btn sm', type: 'button', style: 'margin-top:8px', onclick: () => { n += 100; draw(); } }, 'Show more') : '');
+  }
+  draw();
+  return [el('h2', {}, 'Audit log'), el('p', { class: 'small muted' }, 'Every change of the team settings (before → after) and the recorded actions, newest first. Read only. Account changes are listed from 27 Dec 2026 on.'), el('div', { class: 'row' }, q, kind), box];
+}
+
 /* ---------------- Admin ---------------- */
+// (24b) where a group is used: it cannot leave the list before that (its people, senders and tickets would keep a name nobody can see). SG = the senders as edited now. Pure – tested
+function groupUses(S, tickets, g, SG) {
+  const u = [], in_ = (S.agents || []).filter(a => (a.groups || []).includes(g)), n = in_.length, dis = in_.filter(a => a.active === false).length, v = (SG || {})[g] || {}, open = [...tickets].filter(t => t.group === g && openT(t) && !t.mergedInto).length;
+  if (n) u.push(n + ' team member(s)' + (dis ? ', ' + dis + ' of them disabled' : '') + ' – Admin › Team'); if ((v.domains || []).length || (v.emails || []).length) u.push('its senders (below)');
+  if (((S.general || {}).defaultGroup) === g) u.push('the default group – Admin › General');
+  for (const f of S.folders || []) if (f.group === g) u.push('folder “' + f.name + '”');
+  for (const r of S.rules || []) if (r && r.set && r.set.group === g) u.push('rule “' + (r.name || 'Rule') + '”');
+  if (['Chronic review', 'Supervisors'].includes(g)) u.push('new WhatsApp / Portal / Info Desk tickets (the server writes this name)');
+  if (open) u.push(open + ' open ticket(s)');
+  return u;
+}
 function adminView(r) {
   const sec = r.arg || 'general'; const S = DB.settings;
-  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['presence', 'Availability & returns'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['dlvportal', 'Pharmacy portal'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data']];
+  const SECS = [['general', 'General'], ['autoack', 'Auto-acknowledgement'], ['docreq', 'Missing-documents request'], ['ai', 'AI reading'], ['agents', 'Team'], ['presence', 'Availability & returns'], ['bridge', 'Outlook bridge'], ['groups', 'Groups & types'], ['sla', 'Business hours & SLA'], ['canned', 'Canned responses'], ['messaging', 'WhatsApp & SMS'], ['portal', 'Portal (Chronic Attach)'], ['icare', 'i-CARE reader'], ['psp', 'PSP register'], ['dlvportal', 'Pharmacy portal'], ['rules', 'Automation rules'], ['signature', 'Email signature'], ['data', 'Data'], ...(ME && ME.role === 'admin' ? [['audit', 'Audit log']] : [])];
   const panel = el('div', { class: 'panel' });
   const save = async (section, value) => { if (!ME || ME.role !== 'admin') return toast('Only an admin can change team settings'); await emit('settings', null, { section, value }); toast('Saved for the whole team'); };
   const lines = arr => arr.join('\n'); const unlines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
   const b = {
     portal() { return portalAdmin(); },
+    audit() { return auditAdmin(); },
     psp() { return pspAdmin(save); },
     dlvportal() { return dlvPortalAdmin(save); },
     icare() { return [el('h2', {}, 'i-CARE reader'), el('p', { class: 'small' }, 'The reader on the Chronic PC reads members from i-CARE (read-only). When i-CARE asks for a verification code (OTP), a red banner appears for everyone and a Supervisor / Admin enters the code there – encrypted for the reader only, used once, never saved.'), icareAdmin()]; },
@@ -5600,7 +5792,7 @@ function adminView(r) {
       const ck = (k, label) => el('label', { class: 'row', style: 'margin-bottom:8px' }, el('input', { type: 'checkbox', checked: !!g[k], onchange: e => g[k] = e.target.checked }), label);
       const sel = (k, vals) => el('select', { onchange: e => g[k] = e.target.value }, vals.map(v => opt(v, v, g[k])));
       return [el('h2', {}, 'Tickets'),
-        ck('noAttachTickets', 'Create tickets also for emails without attachments'),
+        el('label', { class: 'row', style: 'margin-bottom:8px' }, el('input', { type: 'checkbox', checked: g.skipNoAttach !== true, onchange: e => g.skipNoAttach = !e.target.checked }), 'Create tickets also for emails without attachments (off = they go to “Emails not turned into tickets”)'),
         el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Auto-assign is switched by each agent (button at the top) – see Admin › Team.'),
         el('label', { class: 'blk' }, 'Default priority', sel('defaultPriority', S.priorities)),
         el('label', { class: 'blk' }, 'Default type', sel('defaultType', S.types)),
@@ -5664,7 +5856,7 @@ function adminView(r) {
             el('div', { class: 'small muted' }, 'No group ticked = takes any group.')));
       };
       const availOf = p => { const a = (S.agents || []).find(x => x.id === p.id); return !!(a && a.avail); };
-      const act = async (body2, okMsg) => { try { await teamCall(body2); await loadTeam(); DB = fold(); toast(okMsg); render(true); } catch (e) { toast(e.message); } };
+      const act = async (body2, okMsg) => { try { await teamCall(body2); if (body2.active === false) await memberOff(body2.user_id); await loadTeam(); DB = fold(); toast(okMsg); render(true); } catch (e) { toast(e.message); } };
       body.replaceChildren(...TEAM.map(p => el('tr', {},
         el('td', {}, el('div', { class: 'row', style: 'flex-wrap:nowrap' }, avatar(p.name || p.email, true), el('div', {}, el('b', {}, p.name || '—'), el('div', { class: 'small muted' }, p.email)))),
         el('td', {}, isAdmin ? el('select', { 'aria-label': 'Role', onchange: e => act({ action: 'update', user_id: p.id, role: e.target.value }, 'Role changed') }, opt('agent', 'Agent', p.role === 'assessor' ? 'agent' : p.role), opt('senior', 'Senior (sees management views, read only)', p.role), opt('supervisor', 'Supervisor (closes / reopens, reviews, reports)', p.role), opt('admin', 'Admin', p.role)) : (ROLE_LABEL[p.role] || 'Agent')),
@@ -5681,6 +5873,11 @@ function adminView(r) {
         el('div', { class: 'tw', style: 'overflow:visible' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Member', 'Role', 'Groups', 'Auto-assign', 'Now', 'Status', ''].map(h => el('th', {}, h)))), body)),
         el('p', { class: 'small muted' }, 'Auto-assign: new tickets of an agent’s groups go straight to the agents of that group who switched it on (fewest open tickets first). If nobody from the group is on, agents with no group ticked take it; otherwise it waits unassigned in the group. Each agent switches it from the button next to their name at the top.'),
         isAdmin ? el('div', { class: 'row', style: 'margin-top:10px' }, el('button', { class: 'btn primary', type: 'button', onclick: () => save('agentGroups', groups) }, 'Save groups')) : null,
+        ...(() => { const M = { channels: false, waiting: false, ...(DB.settings.assignMore || {}) }, ck = (k, label) => el('label', { class: 'row', style: 'margin:6px 0' }, el('input', { type: 'checkbox', disabled: !isAdmin, checked: !!M[k], onchange: e => M[k] = e.target.checked }), label);
+          return [ck('channels', 'Auto-assign also new Portal, Info Desk and WhatsApp tickets (off = only tickets from emails)'), ck('waiting', 'When somebody becomes available, give out the tickets that are still waiting (one per person every 3 minutes)'),
+            el('p', { class: 'small muted' }, 'By the team queue, else by the group, as for emails. Only tickets that come after you switch it on; a ticket that has an agent never moves.'),
+            isAdmin ? el('button', { class: 'btn', type: 'button', onclick: () => { const cur = DB.settings.assignMore || {}, from = (k, s) => !M[k] ? '' : (cur[k] && cur[s]) || nowIso();   // each switch counts from the moment it was switched on
+              save('assignMore', { channels: !!M.channels, waiting: !!M.waiting, sinceChannels: from('channels', 'sinceChannels'), sinceWaiting: from('waiting', 'sinceWaiting') }); } }, 'Save auto-assign') : null]; })(),
         isAdmin ? el('div', { class: 'panel', style: 'margin-top:16px;background:var(--surface-2)' }, el('h2', {}, 'Add a team member'),
           el('div', { class: 'g2' }, inp('name', 'Name'), inp('email', 'Work email', 'email', { placeholder: 'name@sarwa.life', dir: 'ltr' })),
           el('div', { class: 'g2', style: 'margin-top:8px' }, inp('password', 'First password (8+ characters)', 'text', { autocomplete: 'off' }), el('label', {}, 'Role', nf.role = el('select', {}, opt('agent', 'Agent', 'agent'), opt('senior', 'Senior', 'agent'), opt('supervisor', 'Supervisor', 'agent'), opt('admin', 'Admin', 'agent')))),
@@ -5716,19 +5913,27 @@ function adminView(r) {
         el('div', { class: 'row', style: 'margin-top:10px' }, el('button', { class: 'btn primary', type: 'button', onclick: async () => {
           const out = {};
           for (const [name, ta] of Object.entries(sgBox)) { const L = unlines(ta.value.toLowerCase()); const v = { domains: L.filter(x => x.startsWith('@')).map(x => x.slice(1)).filter(d => d && !isFreeMail(d)), emails: L.filter(x => !x.startsWith('@') && x.includes('@')) }; if (v.domains.length || v.emails.length) out[name] = v; }
-          await save('groups', unlines(g.value)); await save('types', unlines(ty.value)); await save('senderGroups', out);
+          const keep = unlines(g.value), used = S.groups.filter(x => !keep.includes(x)).map(x => [x, groupUses(S, DB.tickets.values(), x, out)]).filter(x => x[1].length);
+          if (used.length) return openDialog('This group is still in use', [...used.map(([x, u]) => el('div', { style: 'margin-bottom:8px' }, el('b', {}, x), el('ul', { class: 'small', style: 'margin:4px 0' }, u.map(y => el('li', {}, y))))), el('p', { class: 'small muted' }, 'Nothing was saved. To rename a group: add the new name and keep the old one, move these to the new name, then remove the old one.')], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], '460px');
+          await save('groups', keep); await save('types', unlines(ty.value)); await save('senderGroups', out);
         } }, 'Save'))];
     },
     sla() {
+      const hol = el('textarea', { rows: 5, style: 'width:100%', placeholder: 'One per line: 07/01/2027' }, (S.hours.holidays || []).map(dmy).join('\n'));
       const h = clone(S.hours), sla = clone(S.sla); const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       return [el('h2', {}, 'Business hours'),
         el('div', { class: 'row', style: 'margin-bottom:8px' }, DAYS.map((d, i) => el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', checked: h.days.includes(i), onchange: e => { h.days = e.target.checked ? [...new Set([...h.days, i])] : h.days.filter(x => x !== i); } }), d))),
         el('div', { class: 'row', style: 'margin-bottom:14px' }, el('label', {}, 'From ', el('input', { type: 'number', min: 0, max: 23, value: h.start, style: 'width:70px', onchange: e => h.start = +e.target.value })), el('label', {}, 'to ', el('input', { type: 'number', min: 1, max: 24, value: h.end, style: 'width:70px', onchange: e => h.end = +e.target.value })), el('span', { class: 'small muted' }, 'hour of day (24h)')),
-        el('h2', {}, 'SLA targets (business hours)'),
+        el('h2', {}, 'Public holidays'), el('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'Days the office is closed, one per line. They are not counted in the SLA, the reminders of pending tickets and the working hours of the team queues. Empty = no holidays. The PSP register keeps its own list (Admin › PSP register).'), hol,
+        el('h2', { style: 'margin-top:14px' }, 'SLA targets (business hours)'),
         el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Priority', 'First response within', 'Resolve within'].map(x => el('th', {}, x)))),
           el('tbody', {}, S.priorities.map(p => { sla[p] = sla[p] || { first: 4, resolve: 16 }; return el('tr', {}, el('td', {}, el('span', { class: 'pri pri-' + p }, p)), el('td', {}, el('input', { type: 'number', min: 0, step: .5, value: sla[p].first, style: 'width:90px', onchange: e => sla[p].first = +e.target.value }), ' h'), el('td', {}, el('input', { type: 'number', min: 0, step: .5, value: sla[p].resolve, style: 'width:90px', onchange: e => sla[p].resolve = +e.target.value }), ' h')); })))),
         el('p', { class: 'small muted' }, 'The resolution timer pauses while a ticket is Pending or Waiting on provider.'),
-        el('button', { class: 'btn primary', type: 'button', onclick: async () => { if (h.end <= h.start) return toast('End hour must be after start hour'); await save('hours', h); await save('sla', sla); } }, 'Save')];
+        el('button', { class: 'btn primary', type: 'button', onclick: async () => { if (h.end <= h.start) return toast('End hour must be after start hour');
+          const HD2 = dlvParseDays(hol.value), old = (DB.settings.hours || {}).holidays || [], today = bizParts(Date.now()).iso, past = [...HD2.days.filter(x => !old.includes(x)), ...old.filter(x => !HD2.days.includes(x))].filter(x => x < today);
+          if (HD2.bad.length) return toast('Not a date: ' + HD2.bad.slice(0, 3).join(', ') + ' – write 07/01/2027');
+          if (past.length && !confirm('You changed a day that has passed (' + past.map(dmy).join(', ') + ').\n\nThe SLA results of tickets around it change in the reports. Save?')) return;
+          if (HD2.days.length || old.length || h.holidays) h.holidays = HD2.days; await save('hours', h); await save('sla', sla); } }, 'Save')];
     },
     canned() {
       const list = clone(S.canned || []); const box = el('div');
@@ -5754,7 +5959,7 @@ function adminView(r) {
       const draw = () => box.replaceChildren(...list.map((r, i) => {
         r.conds = r.conds || []; r.set = r.set || {};
         const conds = el('div', { style: 'display:grid;gap:6px' }, r.conds.map((c, j) => el('div', { class: 'row' }, el('select', { onchange: e => c.field = e.target.value }, F.map(([v, l]) => opt(v, l, c.field))), el('select', { onchange: e => c.op = e.target.value }, OP.map(([v, l]) => opt(v, l, c.op))), el('input', { type: 'text', value: c.value || '', dir: 'auto', onchange: e => c.value = e.target.value }), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { r.conds.splice(j, 1); draw(); } }, '×'))));
-        const set = (k, vals) => el('label', { class: 'small' }, k[0].toUpperCase() + k.slice(1) + ' ', el('select', { onchange: e => r.set[k] = e.target.value }, opt('', '(keep)', r.set[k] || ''), vals.map(v => opt(v, v, r.set[k]))));
+        const set = (k, vals) => el('label', { class: 'small' }, k[0].toUpperCase() + k.slice(1) + ' ', el('select', { onchange: e => r.set[k] = e.target.value }, opt('', '(keep)', r.set[k] || ''), vals.map(v => opt(v, k === 'status' ? stName(v) : v, r.set[k]))));
         return el('div', { class: 'rule' },
           el('div', { class: 'row' }, el('input', { type: 'text', value: r.name || '', placeholder: 'Rule name', 'aria-label': 'Rule name', style: 'flex:1', onchange: e => r.name = e.target.value }), el('label', { class: 'small row' }, el('input', { type: 'checkbox', checked: !r.off, onchange: e => r.off = !e.target.checked }), 'On'), el('button', { class: 'btn sm danger', type: 'button', onclick: () => { list.splice(i, 1); draw(); } }, 'Delete')),
           el('div', { class: 'small' }, 'When a new ticket is created from an email and ', el('select', { onchange: e => r.match = e.target.value }, opt('all', 'all', r.match || 'all'), opt('any', 'any', r.match)), ' of these match:'),
@@ -5791,7 +5996,7 @@ function adminView(r) {
     data() {
       return [el('h2', {}, 'Data'), el('p', { class: 'small muted' }, 'Stored in Sarwa Chronic’s private cloud database (EU, Frankfurt), visible only to signed-in team members.'),
         el('p', { class: 'small muted' }, `${STORE.events.size} change records · ${DB.tickets.size} tickets · ${DB.processed.size} emails processed.`),
-        el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => exportCsv([...DB.tickets.values()]) }, 'Export all tickets (CSV)'),
+        el('div', { class: 'row' }, isMgr() ? el('button', { class: 'btn', type: 'button', onclick: () => exportCsv([...DB.tickets.values()]) }, 'Export all tickets (CSV)') : null,
           el('button', { class: 'btn', type: 'button', onclick: async () => { await IDB.evClearAll(STORE.rootId); location.reload(); } }, 'Clear this browser\'s cache & reload'))];
     }
   };
@@ -6014,7 +6219,7 @@ async function xlsxDownload(name, sheets) {   // sheets: [{ name, rows: [ {col: 
     const keys = Object.keys(sh.rows[0] || { '': '' }); ws['!cols'] = keys.map(k => ({ wch: Math.min(48, Math.max(10, k.length + 2, ...sh.rows.slice(0, 300).map(r => String(r[k] ?? '').length + 1))) }));
     ws['!autofilter'] = { ref: ws['!ref'] }; XLSX.utils.book_append_sheet(wb, ws, sh.name.slice(0, 31));
   }
-  XLSX.writeFile(wb, `${name}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `${name}-${bizYmd(Date.now())}.xlsx`);
 }
 /* ---------------- PSP: EOB (Explanation of Benefits) approvals ---------------- */
 const ROLE_LABEL = { admin: 'Admin', supervisor: 'Supervisor', senior: 'Senior', assessor: 'Agent', agent: 'Agent' };
@@ -7598,9 +7803,8 @@ function portalHealthBox(s) {
   const box = el('div', { class: 'slabox', style: 'display:grid;gap:4px' }, el('b', {}, 'Portal health'), el('div', { class: 'small muted' }, 'Loading…'));
   (async () => {
     const since = new Date(Date.now() - 86400000).toISOString();
-    const { data, error } = await SB.from('portal_outbox').select('status,created_at,sent_at').gte('created_at', since).limit(2000);
-    if (error) { box.lastChild.textContent = error.message; return; }
-    const rows = data || []; const sent = rows.filter(r => r.status === 'sent' && r.sent_at).map(r => (Date.parse(r.sent_at) - Date.parse(r.created_at)) / 1000).sort((a, b) => a - b);
+    let rows; try { rows = await allRows(() => SB.from('portal_outbox').select('status,created_at,sent_at').gte('created_at', since).order('created_at').order('id')); } catch (error) { box.lastChild.textContent = error.message; return; }
+    const sent = rows.filter(r => r.status === 'sent' && r.sent_at).map(r => (Date.parse(r.sent_at) - Date.parse(r.created_at)) / 1000).sort((a, b) => a - b);
     const waiting = rows.filter(r => ['queued', 'sending'].includes(r.status)); const oldest = waiting.length ? Math.max(...waiting.map(r => (Date.now() - Date.parse(r.created_at)) / 1000)) : 0;
     const failed = rows.filter(r => ['conflict', 'error', 'dead'].includes(r.status)).length;
     const med = sent.length ? sent[Math.floor(sent.length / 2)] : null, worst = sent.length ? sent[sent.length - 1] : null;
@@ -7704,7 +7908,7 @@ function portalAdmin() {
         el('thead', {}, el('tr', {}, ['When', 'Dir', 'Action', 'Request', 'Ticket', 'Result', 'Status', 'By', 'Detail'].map(h => el('th', {}, h)))),
         el('tbody', {}, (r.rows || []).map(x => el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(x.at)), el('td', {}, x.direction), el('td', {}, x.action), el('td', {}, x.request_id || ''), el('td', {}, x.ticket ? el('a', { href: '#/t/' + x.ticket }, x.ticket) : ''),
           el('td', { style: x.ok ? '' : 'color:var(--bad);font-weight:600' }, x.ok ? 'OK' + (x.http_code ? ' ' + x.http_code : '') : 'Failed' + (x.http_code ? ' ' + x.http_code : '')), el('td', {}, [x.old_status, x.new_status].filter(Boolean).join(' → ')), el('td', {}, x.actor || ''),
-          el('td', { style: 'max-width:340px;overflow-wrap:anywhere' }, x.error || (x.detail && Object.keys(x.detail).length ? JSON.stringify(x.detail).slice(0, 200) : ''))))))));
+          el('td', { style: 'max-width:340px;overflow-wrap:anywhere' }, (x.detail && x.detail.ref ? x.detail.ref + ' · ' + (x.detail.action || '') + ': ' : '') + (x.error || '') || (x.detail && Object.keys(x.detail).length ? JSON.stringify(x.detail).slice(0, 200) : ''))))))));
     } catch (x) { logBox.replaceChildren(el('p', { class: 'small', style: 'color:var(--bad)' }, x.message)); }
   };
   portalCall({ action: 'status' }).then(draw).catch(e => box.replaceChildren(el('p', { style: 'color:var(--bad)' }, e.message)));
@@ -8189,7 +8393,7 @@ function cyclePanelMain(t) {
   if (t.custResp && openT(t)) {
     return el('div', { class: 'slabox', style: 'border-left:3px solid #1d5ca8;margin:8px 0' },
       el('div', {}, el('b', {}, '✉ Customer response'), ' ', el('span', { class: 'small muted' }, rel(t.custResp.at))),
-      el('div', { class: 'small' }, 'The customer replied while the ticket was ' + t.custResp.from + (t.custResp.reason ? ' – ' + t.custResp.reason : '') + '. Check what they sent, then continue.'),
+      el('div', { class: 'small' }, 'The customer replied while the ticket was ' + stName(t.custResp.from) + (t.custResp.reason ? ' – ' + t.custResp.reason : '') + '. Check what they sent, then continue.'),
       el('div', { class: 'row', style: 'gap:6px' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { const ch = { _crAck: new Date().toISOString() }; if (!t.agent && me()) Object.assign(ch, { agent: me(), _claimOf: '' }); await emit('update', t.no, ch); if (ch.agent) claimCheck(t.no); toast('Working on ' + t.no); } }, '▶ Start working'),
         el('span', { class: 'small muted' }, 'or reply / add a note – the tag goes away by itself')));
   }
@@ -9710,7 +9914,7 @@ function dlvAgentLoad(cases, owners) {
   return [...rows.values()].sort((a, b) => (a.agent === '') - (b.agent === '') || b.open - a.open || a.agent.localeCompare(b.agent));
 }
 function dlvAgentsTab(L, month, picked, draw, st) {
-  if (!DLV.owners) { SB.from('member_owner').select('member,agent').limit(20000).then(({ data, error }) => { DLV.owners = error ? [] : data || []; draw(); }); return el('p', { class: 'muted' }, 'Loading…'); }
+  if (!DLV.owners) { allRows(() => SB.from('member_owner').select('member,agent').order('member')).catch(() => []).then(data => { DLV.owners = data; draw(); }); return el('p', { class: 'muted' }, 'Loading…'); }
   const R = dlvAgentLoad(L, DLV.owners); const sel = R.find(r => r.agent === st.agent);
   const n = (v, tone) => el('td', { class: 'num' }, v ? el('b', { class: tone || '' }, v.toLocaleString('en-US')) : el('span', { class: 'muted' }, '0'));
   return [el('div', { class: 'pspx-pbox info' }, 'Who works what in ' + dmyMonth(month) + ': members = members owned by the agent (their new cases start with them); the other columns = this month’s cases by where each request stands. Press an agent to see the cases.'),
@@ -10727,7 +10931,7 @@ async function dlvCycleLoad(C, by, values) {
   for (const part of dlvChunks([...ids], 150)) {
     // (15 Dec 2026) O: the opt-out list; F: the mobiles of the GlobeMed file (restricted – one audit row per call, Supervisor / Senior / Admin)
     const [L, I, Q, K, P, O, F] = await Promise.all([
-      SB.from('member_meds').select(cols).in('member', part).gte('last_dist', E + '-01').limit(5000),
+      allRows(() => SB.from('member_meds').select(cols).in('member', part).gte('last_dist', E + '-01').order('member').order('med_code').order('last_dist').order('cov_start')).then(data => ({ data }), error => ({ error })),
       SB.from('member_icare').select('member,d,read_at').in('member', part).limit(1000),
       SB.from('icare_queue').select('member,status').in('member', part).eq('ticket', '').gte('requested_at', since).in('status', ['queued', 'taken', 'notfound']).limit(2000),
       SB.from('dlv_case').select('member').eq('cycle', C + '-01').is('removed_at', null).in('member', part).limit(2000),
@@ -13391,7 +13595,7 @@ function globemedExport(onlyNew) {
   const T = [...DB.tickets.values()].filter(t => t.validation && (t.status === 'Closed' || t.status === 'Resolved') && (!onlyNew || !t.exportedAt));
   const rows = [['Individual number', 'Item', 'Units per day', 'Quantity per month', 'Start date', 'Expiry date', 'Ticket']];
   for (const t of T) for (const x of t.validation.result || []) if (x.final === 'APPROVED' && x.finalQty > 0) rows.push([t.member, x.name, x.upd, x.finalQty, dmy(x.from), dmy(x.to), t.no]);
-  if (rows.length === 1) return toast('No approved items to export'); downloadCsv('globemed-upload', rows); return T.map(t => t.no);
+  if (rows.length === 1) return toast('No approved items to export'); downloadCsv('globemed-upload', rows); emit('audit', null, { what: 'GlobeMed upload file downloaded', rows: rows.length - 1 }).catch(() => { }); return T.map(t => t.no);
 }
 
 /* ---------------- Dialogs ---------------- */
@@ -13675,14 +13879,15 @@ function mergeDialog(nos) {
 }
 function askName() { showSetup('Please sign in again.'); }
 function downloadCsv(name, rows) {
-  const q = v => { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })), download: `${name}-${new Date().toISOString().slice(0, 10)}.csv` });
+  const q = v => { v = v == null ? '' : String(v); if (/^[=+\-@\t\r]./s.test(v) && !/^[+-]?[\d.,]+%?$/.test(v)) v = "'" + v;   // (24b) text that starts like a formula stays text in Excel
+    return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })), download: `${name}-${bizYmd(Date.now())}.csv` });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function exportCsv(tickets) {
   const rows = [['Ticket', 'Subject', 'Status', 'Priority', 'Type', 'Group', 'Agent', 'Requester', 'Requester email', 'Member no.', 'Member name', 'Tags', 'Created', 'First response', 'Resolved', 'Closed', 'Resolution due', 'Overdue', 'Messages in', 'Replies', 'Merged into']];
   for (const t of tickets.slice().sort((a, b) => a.seq - b.seq)) { const s = slaOf(t); rows.push([t.no, t.subject, t.status, t.priority, t.type, t.group, t.agent, t.requester.name, t.requester.email, t.member, t.memberName, t.tags.join('; '), fmtDate(t.created), fmtDate(firstReplyAt(t)), fmtDate(t.resolvedAt), fmtDate(t.closedAt), fmtDate(s.resDue), s.overdue ? 'Yes' : '', t.msgs.filter(m => m.kind === 'in').length, repliesOf(t).length, t.mergedInto]); }
-  downloadCsv('tickets', rows);
+  downloadCsv('tickets', rows); emit('audit', null, { what: 'Tickets exported (CSV)', rows: rows.length - 1, from: location.hash }).catch(() => { });
 }
 
 /* =====================================================================
@@ -13795,17 +14000,19 @@ async function startNow() {
    server time). The server marks a person Away after "idleMin" minutes without a click or key in the helpdesk and Offline after
    "offlineMin" minutes without a check-in (app closed, PC asleep or off). Working again = Online again by itself, unless the
    person chose Away / Offline themselves. Only the changes are saved (agent.presence events), not the check-ins. ---- */
-const PRES = { lastInput: Date.now(), timer: null, lastEmit: 0 };
+const PRES = { lastInput: Date.now(), timer: null, lastEmit: 0, real: false };   // real = the person touched the app since it was loaded (a reload by itself is not work)
 const PRES_LABEL = { online: '🟢 Online', away: '🟡 Away', offline: '⚫ Offline', unknown: '⚪ Status' };
 const myPresence = () => (ME && DB && DB.presence && DB.presence[ME.id]) || null;
-for (const evName of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(evName, () => { const idle = Date.now() - PRES.lastInput > 60000; PRES.lastInput = Date.now(); if (idle) presenceTick(); }, { passive: true, capture: true });
+for (const evName of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(evName, () => { const idle = Date.now() - PRES.lastInput > 60000; PRES.lastInput = Date.now(); PRES.real = true; if (idle) presenceTick(); }, { passive: true, capture: true });
+// (24b) Away / Offline chosen by the person is for that day: on a later (Cairo) day working makes them Online again
+const presHeld = (pr, now) => !!(pr && pr.manual) && bizDay0(Date.parse(pr.ts)) === bizDay0(now);
 async function presenceTick() {
   if (!ME || !DB || !SB || !STORE.connected || !(DB.settings.presence || {}).on) return;
   const active = Date.now() - PRES.lastInput < 70000;
   SB.rpc('presence_ping', { p_active: active }).then(() => { }, () => { });
   const pr = myPresence();
   // back at work: Online again – not when the person set Away / Offline themselves; at most once in 2 minutes (several tabs)
-  if (active && (!pr || pr.state !== 'online') && !(pr && pr.manual) && Date.now() - PRES.lastEmit > 120000) {
+  if (active && (!pr || pr.state !== 'online') && !presHeld(pr, Date.now()) && (PRES.real || !(pr && pr.manual)) && Date.now() - PRES.lastEmit > 120000) {
     PRES.lastEmit = Date.now(); emit('agent.presence', null, { id: ME.id, state: 'online', why: pr ? 'working again' : 'signed in' }).catch(() => { });
   }
   drawPresence();
@@ -13829,7 +14036,7 @@ $('#presBtn').onclick = () => {
   openDialog('My status', [opt3('online', PRES_LABEL.online, 'Working: replies on your tickets stay with you' + (P.assignOnlineOnly !== false ? ', new tickets can come to you (Auto-assign On)' : '') + '.'),
     opt3('away', PRES_LABEL.away, 'Break, meeting, phone call: replies on your tickets go to Unassigned' + (P.awayUnassigns === false ? ' only when you are Offline' : '') + '.'),
     opt3('offline', PRES_LABEL.offline, 'Leaving for the day: replies on your tickets go to Unassigned. Signing out does the same.'),
-    el('p', { class: 'small muted' }, 'It changes by itself: Away after ' + (P.idleMin || 45) + ' min without using the helpdesk, Offline ' + (P.offlineMin || 10) + ' min after the app is closed or the PC sleeps, Online again when you work (unless you chose Away / Offline here).')],
+    el('p', { class: 'small muted' }, 'It changes by itself: Away after ' + (P.idleMin || 45) + ' min without using the helpdesk, Offline ' + (P.offlineMin || 10) + ' min after the app is closed or the PC sleeps, Online again when you work (if you chose Away / Offline here: from the next day, or when you choose Online).')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], '420px');
 };
 // take a ticket nobody has: the first one wins (two agents at the same moment – see applyEv "_claimOf")
@@ -13843,6 +14050,14 @@ function drawAvail() {
   b.replaceChildren(on ? '🟢' : '⚪', el('span', { class: 't' }, ' Auto-assign: ' + (on ? 'On' : 'Off')), el('span', { class: 's' }, ' Auto'));
   if (!b.tip) b.tip = b.title || ''; b.title = 'Auto-assign: ' + (on ? 'On' : 'Off') + (b.tip ? ' – ' + b.tip : ''); b.setAttribute('aria-label', 'Auto-assign: ' + (on ? 'On' : 'Off'));
   b.style.borderColor = on ? 'var(--ok, #2f8a4f)' : ''; b.style.color = on ? 'var(--ok, #2f8a4f)' : '';
+}
+// an account was disabled: the date goes on record (so past tickets keep their agent), and the admin decides about the open ones
+async function memberOff(id) {
+  const p = TEAM.find(x => x.id === id), name = p && (p.name || p.email); if (!name) return;
+  const off = () => emit('agent.presence', null, { id, state: 'offline', off: true, why: 'account disabled' });
+  await off().catch(off).catch(() => alert(name + ' is disabled, but the date could not be saved, so finished tickets may show without their agent. Press Enable and then Disable again to save it.'));
+  const nos = [...DB.tickets.values()].filter(t => t.agent === name && openT(t) && !t.mergedInto).map(t => t.no);
+  if (nos.length && confirm(name + ' has ' + nos.length + ' open ticket(s).\n\nMove them to Unassigned now? Cancel = they stay with ' + name + '. Finished tickets always keep their agent.')) { const bad = await bulkEach(nos, no => emit('update', no, { agent: '' })); if (bad.length) toast(bad.length + ' ticket(s) could not be moved to Unassigned'); }
 }
 async function setAvail(id, on) {
   await emit('agent.avail', null, { id, on });
@@ -13875,7 +14090,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-26c';
+const APP_VERSION = '2026-12-26d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

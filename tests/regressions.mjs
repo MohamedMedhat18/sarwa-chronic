@@ -517,7 +517,7 @@ const kc = (k, n, s) => tw.filter(t => AK.agentKind(k, n, t, s || {}, now0)).len
 ok(kc('open', 'A') === 3 && kc('waiting', 'A') === 1 && kc('answered', 'A') === 1 && kc('closedtoday', 'A') === 1 && kc('closedweek', 'A') === 2 && kc('overdue', 'A', { overdue: true }) === 3 && kc('open', 'Unassigned') === 1 && kc('open', 'B') === 1, 'Team workload: open / waiting / answered / closed today / closed 7 days / overdue per agent – one rule for the number and its list (merged never counted)');
 ok(/agentKind\(k, n, t, s, now\)/.test(grab(app, 'dashboard')) && /id = 'a:' \+ k \+ ':' \+ n/.test(grab(app, 'dashboard')) && /f: \(t, s\) => agentKind\(kind, name, t, s\)/.test(grab(app, 'viewDef')) && /if \(!all\) rows = rows\.filter\(n => n === me\(\)\)/.test(app) && /startsWith\('a:'\)/.test(grab(app, 'viewDef')), 'Team workload links open exactly the counted tickets; an Agent / Senior sees only his own row');
 // queue auto-assign
-const QA = load(app, ['QA_DEFAULT', 'inWorkHours', 'queueAssignee'], '');
+const QA = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee'], '');
 const mkD = (tickets, agents, hours) => ({ settings: { agents, hours: hours || { days: [0, 1, 2, 3, 4, 5, 6], start: 0, end: 24 } }, tickets: new Map(tickets.map((t, i) => ['T' + i, t])) });
 const ppl = [{ name: 'A', avail: true }, { name: 'B', avail: true }, { name: 'C', avail: false }, { name: 'F', avail: false }];
 const openT3 = n => Array.from({ length: n }, () => ({ agent: 'A', status: 'Open' }));
@@ -1549,7 +1549,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 // Now: Online / Away / Offline per person (agent.presence events, written only when the status changes); a real reply on a
 // ticket whose agent is not there goes to Unassigned, with the reason in the history. Synthetic people and tickets only.
 {
-  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'pickAgent']);
+  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'pickAgent']);
   const team = [{ id: 'u-a', name: 'Agent A', active: true }, { id: 'u-b', name: 'Agent B', active: true }, { id: 'u-c', name: 'Agent C', active: false }];
   const P0 = { on: true, since: F.PRESENCE_SINCE, offlineMin: 10, idleMin: 45, awayUnassigns: true, assignOnlineOnly: true };
   const mkS = (presence = P0, extra = {}) => ({ tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team, midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0,
@@ -2088,7 +2088,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const n0 = K.applied.length; K.catchUp(); ok(K.folds === 4 && K.applied.length === n0, 'nothing new → nothing done');
   ok(K.evKey(ev('2026-12-14T10:00:00.000Z', 'a')) < K.evKey(ev('2026-12-14T10:00:00.000Z', 'b')), 'same second: the id decides the order (as in fold)');
   // every place that loaded events and rebuilt now catches up; our own changes and views use the same one-by-one path
-  ok(!/if \(await loadEvents\(\)\) DB = fold\(\)/.test(app) && (app.match(/if \(await loadEvents\(\)\) catchUp\(\)/g) || []).length === 6, 'after loading events: catch up (6 places), never a blind full rebuild');
+  ok(!/if \(await loadEvents\(\)\) DB = fold\(\)/.test(app) && (app.match(/if \(await loadEvents\(\)\) catchUp\(\)/g) || []).length === 7, 'after loading events: catch up (7 places), never a blind full rebuild');
   ok(/if \(FULL_FOLD_TYPES\.has\(type\)\) DB = fold\(\); else dbApply\(e\);/.test(grab(app, 'emit')) && /STORE\.events\.set\(id, e\); dbApply\(e\);/.test(grab(app, 'logView')), 'own changes and views keep DB.lastKey');
   ok(/STORE\.pend\.push\(e\); refoldSoon\(\)/.test(app) && /catchUp\(\); scheduleRender\(\); updateBadges\(\)/.test(grab(app, 'refoldSoon')), 'a live event from a colleague is queued and caught up');
   ok(/S\.lastKey = evs\.length \? evKey\(evs\[evs\.length - 1\]\) : ''/.test(grab(app, 'fold')) && /STORE\.pend\.length = 0/.test(grab(app, 'fold')), 'a full rebuild records the newest event and empties the queue');
@@ -3121,7 +3121,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 }
 
 { // 22l (22 Dec 2026): the portal answered a job before the agent's "queued" event was written (CHR-001479, 2 s) – the answer is kept and applied, never lost
-  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'pickAgent', 'portalApplyStatus', 'portalFollowMerge', 'portalWhy', 'portalFinalConflict']);
+  const F = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyEv', 'BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'pickAgent', 'portalApplyStatus', 'portalFollowMerge', 'portalWhy', 'portalFinalConflict']);
   const mkS = () => ({ tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0,
     settings: { general: { mailbox: 'chronic@sarwa.life' }, presence: { on: false }, agentGroups: {}, agents: [] } });
   let k = 0; const ev = (type, t, d, ts, by = 'Agent A') => ({ id: 'p' + (++k), ts, by, type, t, d });
@@ -4358,8 +4358,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 
 // ===== STEP3-SMO =====
 { // 26 Dec 2026: since 1 Dec a comment swallowed the redraw, so new SMO cases showed only after something else changed
-  const run = async (sets) => { let n = 0, i = 0; const q = { select: () => q, is: () => q, order: () => q, limit: async () => ({ data: sets[i++], error: null }) };
-    const W = new Function('SB', 'STORE', 'SMO', 'SMO_FIELDS', 'scheduleRender', grab(app, 'loadSmo') + '\nreturn loadSmo;')({ from: () => q }, { connected: true }, { byTicket: new Map(), all: [], at: 0 }, '', () => { n++; }); const out = []; for (const _ of sets) { await W(true); out.push(n); } return out.join(); };
+  const run = async (sets) => { let n = 0, i = 0; const q = { select: () => q, is: () => q, order: () => q, range: async () => ({ data: sets[i++], error: null }) };
+    const W = new Function('SB', 'STORE', 'SMO', 'SMO_FIELDS', 'scheduleRender', grab(app, 'allRows') + grab(app, 'loadSmo') + '\nreturn loadSmo;')({ from: () => q }, { connected: true }, { byTicket: new Map(), all: [], at: 0 }, '', () => { n++; }); const out = []; for (const _ of sets) { await W(true); out.push(n); } return out.join(); };
   const c = (st) => [{ id: 1, ticket: 'C1', status: st }];
   const res = await run([c('Draft'), c('Draft'), c('Closed')]); ok(res === '1,1,2', 'SMO: the screen is drawn again when the cases read are new or changed, and not when nothing changed (' + res + ')');
 }
@@ -4413,5 +4413,558 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/class: 'viewsel'/.test(app) && /\.menubtn\{display:inline-flex\}/.test(app) && /folderPane\(view\)/.test(grab(app, 'menuDrawer')), '24a: a narrow window opens the same menu as a drawer (no second, shorter list)');
 }
 // ===== STEP3-MENU END =====
+
+// ===== STEP3-REST: the remaining audit findings (24b, 26 Dec 2026) =====
+{
+// ---- 24b dashboard harness: runs the REAL dashboard() (and the real list rule viewTickets) at a fixed Cairo time ----
+var dashWorld = (tickets, NOW, range = 7, holder = '', mgr = true) => {
+  const mk = (tag, a, ...k) => ({ tag, a: a || {}, k: k.flat(Infinity).filter((x) => x != null && x !== false), children: [], isConnected: true, append(...x) { this.k.push(...x); }, setAttribute(n, v) { this.a[n] = v; }, replaceChildren(...x) { this.k = x.flat(Infinity).filter((y) => y != null && y !== false); } });
+  const FD = class extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } };
+  const has = (n) => { try { grab(app, n); return true; } catch { return false; } };
+  const names = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'bizYmd', 'nextStart', 'bizAdd', 'bizBetween', 'DONE_ST', 'SMO_DOMAIN', 'isSmoAddr', 'outlookAside', 'othersWait', 'familyOf', 'isAutoSubject', 'answersTicket', 'msgsWithMerged', 'replyWay', 'replyTime', 'repliesOf', 'firstReplyAt', 'teamStarted', 'slaOf', 'openT', 'WAIT_ST', 'lastReplyAt', 'needsReply', 'AGENT_KINDS', 'agentKind', 'workloadStats', 'WL_COLS', 'DASH_KINDS', 'decWhy', 'dashArg', 'dashKind', 'VIEW_DEFS', 'viewDef', 'viewMatch', 'viewTickets', 'dashboard'].filter(has);
+  const W = new Function('el', 'tickets', 'range', 'holder', 'Date', 'const DAY = 864e5, SS = { hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 }, paused: ["Pending", "Waiting on provider"], sla: { Medium: { first: 4, resolve: 16 } }, agents: [], groups: [], folders: [] }, DB = { settings: SS, tickets: new Map(tickets.map((t) => [t.no, t])) }, STORE = { events: new Map() }, TEAM = [], ME = null, HOLDERS = { days: new Map([["x", {}]]), memberOf: new Map() }, SMO = { byTicket: new Map() }, DEC = {}, folders = () => [], queueOf = () => null, lsGet = (k, d) => k === "hd-dash-range" ? String(range) : k === "hd-dash-holder" ? holder : d, lsSet = () => {}, opt = () => null, holderOf = (t) => t.holder || "", memberNo = () => "", holderDay = () => null, canClose = () => true, isMgr = () => ' + mgr + ', me = () => "A", avatar = () => null, fmtDay = () => "", pendingReasonOf = () => "", dmy = String, cycleStart = String, document = { createElementNS: (n, t) => el(t), createTextNode: String };\n' + names.map((n) => grab(app, n)).join('\n') + '\nreturn { dashboard, viewTickets };')(mk, tickets, range, holder, FD);
+  const root = W.dashboard().el, walk = (n, f, out = []) => { if (n && n.tag) { if (f(n)) out.push(n); n.k.forEach((c) => walk(c, f, out)); } return out; }, text = (n) => (n && n.tag ? n.k.map(text).join('') : String(n ?? ''));
+  const listN = (href) => { const p = new URLSearchParams(String(href).split('?')[1] || ''); return W.viewTickets(p.get('view') || 'unresolved').length; };   // what the list shows before any search
+  const cards = walk(root, (n) => /^kpi( |$)/.test(n.a.class || '')).map((n) => { const d = walk(n, (x) => /^delta /.test(x.a.class || ''))[0]; return { label: text(walk(n, (x) => x.a.class === 'klabel')[0]), v: text(walk(n, (x) => x.tag === 'b')[0]), tag: n.tag, href: n.a.href, title: n.a.title, tone: n.a.class.slice(4), delta: d ? text(d) : '', dcls: d ? d.a.class : '' }; });
+  return { root, walk, text, listN, cards, card: (re) => cards.find((c) => re.test(c.label)) || {}, view: W.viewTickets };
+};
+var dashC = (d, h = '10:00') => new Date(d + 'T' + h + ':00+02:00').toISOString();   // Cairo wall time (winter)
+var dashT = (no, o = {}) => ({ no, agent: 'A', status: 'Open', priority: 'Medium', created: dashC('2026-12-20'), history: [{ ts: o.created || dashC('2026-12-20'), status: 'Open' }], msgs: [], tags: [], requester: { email: 'x@one.com' }, mergedInto: '', ...o });
+{ // 24b: every card of the dashboard = the list it opens
+  const now = Date.parse(dashC('2026-12-23', '12:00')), done = (d, st) => ({ status: st, resolvedAt: dashC(d), history: [{ ts: dashC('2026-12-20'), status: 'Open' }, { ts: dashC(d), status: st }] });
+  const L = [dashT('1'), dashT('2', { status: 'Pending' }), dashT('3', { status: 'Pending', agent: '' }), dashT('4', { agent: '', created: dashC('2026-12-23', '09:30'), requester: { email: 'y@two.com' } }), dashT('5', done('2026-12-22', 'Resolved')), dashT('6', done('2026-12-22', 'Closed')), dashT('7', { created: dashC('2026-11-01'), ...done('2026-11-02', 'Closed') }),
+    dashT('8', { mergedInto: '1' }), dashT('9', { created: dashC('2026-12-10'), holder: 'Acme', agent: '' }), dashT('10', { holder: 'Acme', created: dashC('2026-12-22'), lastIn: dashC('2026-12-22'), msgs: [{ kind: 'in', at: dashC('2026-12-22'), fromEmail: 'x@one.com', initial: true }, { kind: 'in', at: dashC('2026-12-22', '11:00'), fromEmail: 'x@one.com' }] }),
+    dashT('11', { status: 'Closed', historical: true, history: [{ ts: dashC('2026-12-21'), status: 'Closed' }], created: dashC('2026-12-21') })];
+  for (const [r, h] of [[7, ''], [1, ''], [30, ''], [7, 'Acme']]) {
+    let D, err = ''; try { D = dashWorld(L, now, r, h); } catch (e) { err = e.message; }
+    const bad = D ? D.cards.filter((c) => c.tag === 'a' && D.listN(c.href) !== +c.v).map((c) => c.label + ' ' + c.v + ' opens ' + D.listN(c.href)) : [err];
+    ok(D && D.cards.length === 10 && !bad.length, '24b: every dashboard card = its list (' + r + ' days' + (h ? ', one holder' : '') + ')' + (bad.length ? ': ' + bad.join('; ') : ''));
+    if (!D) continue;
+    const rows = D.walk(D.root, (n) => n.a.class === 'legend').slice(0, 9).flatMap((l) => l.k).filter((a) => a.tag === 'a' && /day/.test(D.text(a))), wrong = rows.filter((a) => D.listN(a.a.href) !== +D.text(a.k[a.k.length - 1]));
+    ok(rows.length === 5 && !wrong.length, '24b: "Open tickets by age" opens the tickets of that age (' + r + (h ? ', one holder' : '') + ')' + (wrong.length ? ': ' + wrong.map((a) => D.text(a) + ' opens ' + D.listN(a.a.href)).join('; ') : ''));
+    const dom = D.walk(D.root, (n) => /^hbar$/.test(n.a.class || '') && /\.com$/.test(D.text(n.k[0])));
+    ok(dom.length && dom.every((n) => D.listN(n.a.href) === +D.text(n.k[2])), '24b: "Domains Open Requests" opens the tickets of that domain (' + r + (h ? ', one holder' : '') + ')');
+  }
+  let D; try { D = dashWorld(L, now, 7); } catch { D = null; }
+  ok(D && D.card(/^SLA met/).tag === 'div' && D.card(/^First reply/).tag === 'div' && D.card(/^Resolution time/).tag === 'div', '24b: a card without a list (a percentage, a time) is not a link');
+  ok(D && +D.card(/^Unassigned/).v === D.view('unassigned').length, '24b: Unassigned on the dashboard = Unassigned in the menu');
+  ok(D && D.view('d:approved::').length === D.view('unresolved').length, '24b: an unknown "d:" link never opens a list the role may not see');
+}
+{ // 24b: the resolution card says it is calendar time (Reports shows working hours). Uses dashWorld (24b, ui 1)
+  const D = dashWorld([dashT('1')], Date.parse(dashC('2026-12-23', '12:00'))), c = D.card(/^Resolution time/);
+  ok(/calendar/.test(c.label) && /working hours/.test(c.title), '24b: "Resolution time" says calendar time, and that Reports uses working hours');
+}
+{ // 24b: the card said "Waiting for provider reply" when the provider had written and WE had not answered. Uses dashWorld (24b, ui 1)
+  const inn = (h, o = {}) => ({ kind: 'in', at: dashC('2026-12-22', h), fromEmail: 'x@one.com', ...o }), now = Date.parse(dashC('2026-12-23', '12:00'));
+  const D = dashWorld([dashT('1', { lastIn: dashC('2026-12-22', '11:00'), msgs: [inn('10:00', { initial: true }), inn('11:00')] })], now), c = D.cards.find((x) => /provider/i.test(x.label));
+  const Z = dashWorld([dashT('1')], now).cards.find((x) => /provider/i.test(x.label));
+  ok(c.v === '1' && /needs our answer/.test(c.label) && !/waiting for provider/i.test(c.label) && /warn/.test(c.tone) && Z.v === '0' && !/warn/.test(Z.tone), '24b: the provider card says that WE owe the answer, amber only above 0 (' + c.label + ')');
+}
+{ // 24b: an arrow compares the same length of time. Uses dashWorld (24b, ui 1)
+  const now = Date.parse(dashC('2026-12-23', '10:00')), L = []; let k = 0;
+  for (let d = 1; d <= 23; d++) for (const h of ['08:00', '15:00']) if (d < 23 || h === '08:00') L.push(dashT('T' + (++k), { created: dashC('2026-12-' + String(d).padStart(2, '0'), h) }));   // the same work every day
+  const arrow = (r, l = L) => dashWorld(l, now, r).card(/^Received/).delta;
+  ok(arrow(1) === '' && arrow(7) === '', '24b: the same work every day = no arrow, also in the morning (Today "' + arrow(1) + '", 7 days "' + arrow(7) + '")');
+  const wk = [dashT('a', { created: dashC('2026-12-23', '08:00') }), dashT('b', { created: dashC('2026-12-23', '09:00') }), dashT('c', { created: dashC('2026-12-16', '08:00') }), dashT('d', { created: dashC('2026-12-16', '15:00') }), dashT('e', { created: dashC('2026-12-22', '08:00') }), dashT('f', { created: dashC('2026-12-22', '09:00') })];
+  ok(arrow(1, wk) === '▲ 100%', '24b: Today is compared with the same weekday last week up to the same hour (' + arrow(1, wk) + ')');
+}
+{ // 24b: a ticket is in this number when it was answered (it closes by itself days later): the name says so. Uses dashWorld (24b, ui 1)
+  const t = dashT('1', { status: 'Resolved', resolvedAt: dashC('2026-12-22'), history: [{ ts: dashC('2026-12-20'), status: 'Open' }, { ts: dashC('2026-12-22'), status: 'Resolved' }] });
+  const D = dashWorld([t], Date.parse(dashC('2026-12-23', '12:00')), 7), c = D.card(/^Answered \/ closed/);
+  ok(c.v === '1' && D.listN(c.href) === 1, '24b: an answered ticket is in "Answered / closed" and in its list');
+}
+{ // 24b: files, the accuracy chart and the PSP report use the Cairo day (after midnight it is not yesterday)
+  const Z = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizYmd'].filter((n) => { try { grab(app, n); return true; } catch { return false; } }), NOW = Date.parse('2026-12-25T23:30:00Z');   // 01:30 on 26 Dec in Cairo
+  const FD = class extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } };
+  let name = ''; new Function('Date', 'el', 'URL', 'Blob', 'document', 'setTimeout', Z.map((n) => grab(app, n)).join('\n') + '\n' + grab(app, 'downloadCsv') + '\ndownloadCsv("report", [["a"]]);')(FD, (t, a) => { name = a.download; return { click() { }, remove() { } }; }, { createObjectURL: () => 'x' }, class { }, { body: { append() { } } }, () => { });
+  ok(name === 'report-2026-12-26.csv', '24b: the name of an exported file has the Cairo day (' + name + ')');
+  ok(/bizYmd\(x\.at\)/.test(grab(app, 'accuracyReport')) && /bizYmd\(e\.at\)/.test(grab(app, 'pspReport')) && /bizYmd\(Date\.now\(\)\)\}\.xlsx/.test(app), '24b: the accuracy chart, the PSP report and the Excel files use the same day');
+  if (Z.includes('bizYmd')) { const Y = load(app, Z); ok(Y.bizYmd('2026-07-10T21:30:00Z') === '2026-07-11' && Y.bizYmd('2026-01-10T21:30:00Z') === '2026-01-10' && Y.bizYmd('') === '' && Y.bizYmd('bad') === '', '24b: summer and winter time; no date = empty, never an error'); }
+}
+{ // 24b: the arrow points the way the number moved; the colour says if it is good. Uses dashWorld (24b, ui 1)
+  const now = Date.parse(dashC('2026-12-23', '12:00')), fin = (no, d, h) => dashT(no, { created: dashC(d, '09:00'), status: 'Resolved', resolvedAt: dashC(d, h), history: [{ ts: dashC(d, '09:00'), status: 'Open' }, { ts: dashC(d, h), status: 'Resolved' }], msgs: [{ kind: 'out', id: no, at: dashC(d, h), by: 'A', state: 'sent' }] });
+  const run = (h0, h1) => dashWorld([fin('p', '2026-12-14', h0), fin('n', '2026-12-21', h1)], now, 7);
+  const less = run('13:00', '11:00'), more = run('11:00', '13:00');   // 4 h → 2 h, and back
+  for (const re of [/^First reply/, /^Resolution time/]) { const a = less.card(re), b = more.card(re);
+    ok(a.delta === '▼ 50%' && / up$/.test(a.dcls) && b.delta === '▲ 100%' && / down$/.test(b.dcls), '24b: ' + a.label + ': shorter = arrow down in green, longer = arrow up in red (' + a.delta + ' ' + a.dcls + ', ' + b.delta + ' ' + b.dcls + ')'); }
+}
+}
+{
+// 24b: the REAL portal server file on a small database that never gives more than 1,000 rows, like the real one (T = tables; H.rpc, H.fail, H.puts, H.serve)
+const { stripTypeScriptTypes: strip24 } = await import('node:module');
+const srv24 = (names, T, H = {}) => {
+  const col = (r, c) => { const p = c.split(/->>?/); let v = r[p[0]]; for (const k of p.slice(1)) v = v == null ? undefined : v[k]; return v == null ? null : c.includes('->>') && typeof v !== 'object' ? String(v) : v; };
+  const V = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? Date.parse(v) : v, cmp = (a, b) => (V(a) < V(b) ? -1 : V(a) > V(b) ? 1 : 0);
+  const qry = (t, rows) => { const F = [], q = {}, ord = []; let op = '', val, a = 0, b = 999, head = false, one = false; const add = (f) => { F.push(f); return q; };
+    Object.assign(q, { select: (c, o) => { if (o && o.head) head = true; return q; }, eq: (c, v) => add((r) => String(col(r, c)) === String(v)), neq: (c, v) => add((r) => String(col(r, c)) !== String(v)), in: (c, L) => add((r) => L.map(String).includes(String(col(r, c)))), is: (c, v) => add((r) => col(r, c) === v), not: (c, o, v) => add((r) => col(r, c) !== v),
+      gte: (c, v) => add((r) => cmp(col(r, c), v) >= 0), gt: (c, v) => add((r) => cmp(col(r, c), v) > 0), lt: (c, v) => add((r) => cmp(col(r, c), v) < 0), lte: (c, v) => add((r) => cmp(col(r, c), v) <= 0), like: (c, v) => add((r) => String(col(r, c)).startsWith(v.replace(/%.*/, ''))), or: () => q,
+      order: (c, o) => { ord.push([c, !(o && o.ascending === false), !!(o && o.nullsFirst === false)]); return q; }, limit: (n) => { b = Math.min(b, n - 1); return q; }, range: (x, y) => { a = x; b = Math.min(y, x + 999); return q; }, maybeSingle: () => { one = true; return q; }, single: () => { one = true; return q; }, catch: (f) => q.then((x) => x, f) });
+    for (const k of ['insert', 'upsert', 'update', 'delete']) q[k] = (v) => { op = k; val = v; return q; };
+    q.then = (yes, no) => Promise.resolve().then(() => { const why = H.fail && H.fail(t, op); if (why) return { data: null, error: { message: why } };
+      if (op === 'insert' || op === 'upsert') { for (const v of [].concat(val)) { const had = t === 'portal_state' && rows.find((r) => r.key === v.key); if (had) Object.assign(had, v); else rows.push({ id: rows.length + 1, ...structuredClone(v) }); } return { data: null, error: null }; }
+      let out = rows.filter((r) => F.every((f) => f(r))); if (op === 'update') { out.forEach((r) => Object.assign(r, val)); return { data: null, error: null }; } if (op === 'delete') { out.forEach((r) => rows.splice(rows.indexOf(r), 1)); return { data: null, error: null }; }
+      out.sort((x, y) => { for (const [c, up, nl] of ord) { const m = col(x, c), n = col(y, c); if (m == null || n == null) { if (m == n) continue; return (m == null) === (up || nl) ? 1 : -1; } const d = cmp(m, n); if (d) return up ? d : -d; } return 0; });
+      const count = out.length; out = out.slice(a, b + 1); return head ? { data: null, error: null, count } : { data: one ? out[0] || null : out, error: null, count }; }).then(yes, no); return q; };
+  const db = { from: (t) => qry(t, T[t] || (T[t] = [])), rpc: (n, p) => { const r = H.rpc && H.rpc(n, p); return Array.isArray(r) ? qry('rpc ' + n, r) : Promise.resolve({ data: true, error: (r && r.error) || null }); }, auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) }, storage: { from: () => ({ upload: async (p, x) => { (H.puts || (H.puts = [])).push([p, new TextDecoder().decode(x)]); return { error: null }; } }) } };
+  const js = strip24(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/\r\n/g, '\n').replace('constructor(public status: number, msg: string) { super(msg); }', 'constructor(status, msg) { super(msg); this.status = status; }').replace(/^import .*$/gm, '')).replace(/^export /gm, '');
+  return new Function('createClient', 'Deno', 'pullMatch', 'pullHave', js + '\nreturn {' + names.join(',') + '};')(() => db, { env: { get: () => 'x' }, serve: (f) => { H.serve = f; } });
+};
+const at24 = (now, min) => new Date(now + min * 60000).toISOString();
+{ // 24b security 1: decided tickets do not take the 40 places of the missing-documents check; the duplicate check sees the newest tickets
+  const now = Date.now(), T = { events: [], portal_state: [{ key: 'docreq', value: { mode: 'suggest', since: at24(now, -5000) } }] }; let n = 0;
+  const ev = (type, t, min, d) => T.events.push({ id: 'e' + String(++n).padStart(5, '0'), ts: at24(now, min), actor: 'x', type, t, d });
+  const mk = (no, min) => { ev('ticket.create', no, min, { source: 'email', subject: 'Request', status: 'Open', requester: { name: 'Client ' + no, email: no.toLowerCase() + '@example.com' }, intake: { empty: true } }); ev('msg.in', no, min, { initial: true, date: at24(now, min), fromEmail: no.toLowerCase() + '@example.com', atts: [] }); };
+  for (let i = 1; i <= 45; i++) { mk('CHR-' + i, -2500 + i); ev('docreq', 'CHR-' + i, -2400 + i, { stage: i % 2 ? 'skipped' : 'suggest' }); }
+  mk('CHR-99', -60);
+  await srv24(['docRequestJobs'], T, { rpc: (f) => f === 'docreq_related' ? [] : null }).docRequestJobs({}, now);
+  ok(T.events.some((e) => e.type === 'docreq' && e.t === 'CHR-99'), '24b: a new ticket is checked for missing documents even after 45 decided ones in 3 days');
+  ok(T.events.filter((e) => e.type === 'docreq').length === 46 && !(T.outbox || []).length, '24b: the decided ones are not decided again, and suggest-only mode sends nothing');
+  const D = { portal_state: [{ key: 'dedupe', value: { since: at24(now, -5000) } }], events: [] }, seen = [];
+  for (let i = 1; i <= 70; i++) D.events.push({ id: 'c' + i, ts: at24(now, -300 + i), type: 'ticket.create', t: 'CHR-' + i, d: { member: '5' + i, source: 'email' } });
+  for (const e of D.events) Object.defineProperty(e.d, 'member', { enumerable: true, get() { if (!seen.includes(e.t)) seen.push(e.t); return ''; } });
+  await srv24(['dedupe'], D).dedupe(now); ok(seen.includes('CHR-70') && seen.indexOf('CHR-60') < seen.indexOf('CHR-70'), '24b: the duplicate check reaches the newest ticket when more than 60 came in 6 hours, older ones first');
+}
+{ // 24b security 2: the SMO report counts everything, not the first 1,000 rows
+  const T = { smo_cases: [...Array(1100)].map((_, i) => ({ id: i + 1, joined_into: null, created_at: '2026-11-10T10:00:00.000Z', sent_at: '2026-11-10T10:00:00.000Z', attachments: [] })), events: [...Array(2300)].map((_, i) => ({ id: 'd' + String(i).padStart(5, '0'), ts: '2026-11-12T10:00:00.000Z', type: 'update', t: 'CHR-' + i, d: { decision: i % 2 ? 'Approved' : 'Rejected' } })) };
+  const R = await srv24(['smoReport'], T, { rpc: () => [...Array(1200)].map((_, i) => ({ ticket: 'CHR-' + i, code: 'C', item: 'x', amount: 10 })) }).smoReport('2026-11-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+  ok(R.smo.length === 1100 && R.costAvoided.length === 1200 && R.decisions['2026-11'].Approved + R.decisions['2026-11'].Rejected === 2300, '24b: SMO report: 1,100 cases, 1,200 cost lines and 2,300 decisions are all counted');
+  let err = ''; try { await srv24(['smoReport'], T, { rpc: () => [], fail: (t) => t === 'events' ? 'down' : '' }).smoReport('2026-11-01', '2026-12-01'); } catch (e) { err = e.message; } ok(/down/.test(err), '24b: SMO report: a failed read is an error, never "0 decisions"');
+}
+{ // 24b security 3: errors are judged on the whole log, not on 1,000 rows of it
+  const now = Date.now(), L = [...Array(1500)].map((_, i) => ({ id: i + 1, ok: false, at: at24(now, -9000 + i), action: 'reconcile', error: null })); const add = (min, error) => L.push({ id: L.length + 1, ok: false, at: at24(now, min), action: 'save', error, ticket: 'CHR-1' });
+  for (let i = 0; i < 1200; i++) add(-6000 + i, 'known problem A'); add(-3000, 'known problem B'); add(-5, 'known problem B'); add(-4, 'never seen before');
+  const K = await srv24(['errorKinds'], { portal_sync_log: L }).errorKinds(now, 15 * 60000), f = (s) => K.find((k) => k.kind.includes(s));
+  ok(f('never seen') && f('never seen').fresh === true, '24b: a new kind of error is found behind 2,700 older failed rows'); ok(f('problem B') && f('problem B').fresh === false, '24b: an error known since days is not called new');
+  const html = (await srv24(['healthHtml'], {}, { fail: (t, op) => t === 'portal_sync_log' && !op ? 'log down' : '' }).healthHtml(now).catch((e) => ({ html: 'threw ' + e.message }))).html;
+  ok(/The error list could not be read/.test(html) && !/No errors in the last 24 hours/.test(html), '24b: an unreadable log is said in the daily check, never "No errors"');
+}
+{ // 24b security 8: the monthly i-CARE night reads take the 1,500 costliest members not read for 25 days
+  const now = Date.parse('2026-12-02T10:00:00Z'), id = (i) => String(50000000 + i);
+  const T = { portal_state: [{ key: 'icare_health', value: { at: 'x' } }], member_cost: [...Array(5000)].map((_, i) => ({ member: id(i), monthly_cost: i < 10 ? null : 100000 - i })), member_icare: [...Array(2000)].map((_, i) => ({ member: id(10 + i), read_at: at24(now, -1440) })), icare_queue: [] };
+  await srv24(['monthlyLimitJobs'], T).monthlyLimitJobs({}, now); const q = T.icare_queue.map((x) => x.member);
+  ok(q.length === 1500 && q[0] === id(2010) && q[1499] === id(3509), '24b: night reads: 1,500 members, the costliest first, nobody read in the last 25 days (' + q.length + ')');
+}
+{ // 24b security 9: the daily figures count a day with more than 1,000 events
+  const now = Date.now(), T = { events: [...Array(1400)].map((_, i) => ({ id: 'u' + String(i).padStart(5, '0'), ts: at24(now, -1000 + i / 2), type: 'update', t: 'CHR-' + i, d: { _taskDismissed: true } })) };
+  for (let i = 0; i < 1300; i++) T.events.push({ id: 's' + String(i).padStart(5, '0'), ts: at24(now, -900 + i / 2), type: 'out.status', t: 'CHR-' + i, d: { recips: [{ email: 'a@example.com' }] } });
+  const S = srv24(['teamHealth', 'replyAllHealth'], T); ok(/marked "not a task": 1400 /.test(await S.teamHealth(now)), '24b: daily check: 1,400 changes in a day are all counted'); ok(/1300 sent replies checked/.test(await S.replyAllHealth(now)), '24b: daily check: 1,300 sent replies are all checked');
+  const src = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'); ok(/outs = await evSince\('msg\.out'/.test(src) && /Duplicate sends could not be checked/.test(src), '24b: daily check: duplicate sends are looked for in all replies of the day; a failed read is said');
+}
+{ // 24b security 10: text from an email never becomes a formula in an exported file
+  const { stripTypeScriptTypes: st } = await import('node:module'); const src = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), cell = new Function(st(grab(src, 'csvCell')) + '\nreturn csvCell;')();
+  let out = ''; new Function('rec', 'const el = () => ({ click() {}, remove() {} }), document = { body: { append() {} } }, URL = { createObjectURL: () => "", revokeObjectURL() {} }, setTimeout = () => 0, bizYmd = () => "2026-12-26", Blob = class { constructor(p) { rec(p[0]); } };\n' + grab(app, 'downloadCsv') + '\nreturn downloadCsv;')((x) => { out = x.slice(1); })('t', [['=1+1', '@x', '+cmd', '-5', '-5.5', '+201001234567', '-', 'RE: a', -7, null]]);
+  ok(cell('=HYPERLINK("http://x.example","Open")') === '"\'=HYPERLINK(""http://x.example"",""Open"")"' && ['+cmd', '-2+3', '@x', '\tx'].every((x) => cell(x) === "'" + x), '24b: report files: text that starts like a formula stays text');
+  ok(cell(-5) === '-5' && cell('-1,250.5') === '"-1,250.5"' && cell('+201001234567') === '+201001234567' && cell('-') === '-' && cell('a=b') === 'a=b' && cell(null) === '', '24b: report files: numbers and normal text are not touched');
+  ok(out === "'=1+1,'@x,'+cmd,-5,-5.5,+201001234567,-,RE: a,-7,", '24b: Export CSV in the app does the same (' + out + ')');
+}
+{ // 24b security 12: months and hours of the jobs in Cairo time, summer too
+  const mail = [{ key: 'smo_report', value: { to: 'a@sarwa.life' } }], calls = [], H = { rpc: (n, p) => { if (n === 'cost_avoided') { calls.push(p); return []; } return null; } };
+  const T = { portal_state: structuredClone(mail), events: [['a', '2026-11-30T22:30:00.000Z'], ['b', '2026-10-31T22:30:00.000Z']].map(([t, ts]) => ({ id: t, t, ts, type: 'update', d: { decision: 'Approved' } })) };
+  const S = srv24(['monthlySmoReport', 'smoReport'], T, H); await S.monthlySmoReport({}, Date.parse('2026-12-01T05:30:00Z'));
+  ok(calls[0] && calls[0].p_from === '2026-10-31T22:00:00.000Z' && calls[0].p_to === '2026-11-30T22:00:00.000Z' && (T.outbox || []).length === 1 && / 2026-11$/.test(T.outbox[0].job.subject) && /Approved 1</.test(T.outbox[0].job.html), '24b: the SMO month is the Cairo month: 1 Dec 00:30 Cairo is December, 1 Nov 00:30 is November');
+  ok(Object.entries((await S.smoReport('2026-10-01T00:00:00Z', '2026-12-31T00:00:00Z')).decisions).map(([m, o]) => m + '=' + o.Approved).sort().join() === '2026-11=1,2026-12=1', '24b: decisions by month use the Cairo month');
+  const sent = async (iso) => { const X = { portal_state: structuredClone(mail) }; await srv24(['monthlySmoReport'], X, { rpc: (n) => n === 'cost_avoided' ? [] : null }).monthlySmoReport({}, Date.parse(iso)); return (X.outbox || []).length; };
+  ok(await sent('2026-07-01T04:30:00Z') === 1 && await sent('2026-07-01T03:30:00Z') === 0 && await sent('2026-12-01T04:30:00Z') === 0, '24b: "from 07:00 Cairo" is 07:00 in summer and in winter');
+  const src = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'); ok(!/new Date\((?:now)?\)\.getUTCHours\(\)/.test(src) && !/now \+ 2 \* 3600000/.test(src) && /h = cairoHour\(Date\.now\(\)\); return h >= 20 \|\| h < 7/.test(src), '24b: no job uses a fixed UTC+2 any more (night reads 20:00–07:00 Cairo)');
+}
+{ // 24b security 15: a raw database error is not shown to a person; it is in the log under a reference
+  const call = async (msg) => { const T = { profiles: [{ id: 'u1', name: 'Agent A', role: 'admin', active: true }] }, H = { rpc: (n) => n === 'cost_avoided' ? { error: { message: msg } } : null, fail: (t, op) => t === 'smo_cases' && !op ? msg : '' }; srv24([], T, H);
+    const r = await H.serve(new Request('https://x.example/portal', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: JSON.stringify({ action: 'smo_report' }) })); return { status: r.status, error: (await r.json()).error, log: T.portal_sync_log || [] }; };
+  const a = await call('new row violates row-level security policy for table "events"'), ref = (/E-[a-z0-9]{6}/.exec(a.error) || [''])[0], row = a.log.find((x) => x.action === 'user_error');
+  ok(a.status === 500 && !/row-level|events/.test(a.error) && ref && row && row.detail.ref === ref && /row-level security/.test(row.error), '24b: a raw database error becomes a plain message with a reference; the full text is in the log');
+  const b = await call('Only a Supervisor or Admin can close a ticket'); ok(/Only a Supervisor or Admin can close a ticket/.test(b.error), '24b: a message our own rules raise is still shown as written');
+}
+}
+// ui:ui 5
+{
+{ // 24b ui5: the real list page with a small fake page: a live update leaves the box in use alone, the person's own action redraws
+  const doc = { activeElement: null }, timers = []; let now = 1e12; const D2 = class extends Date { static now() { return now; } };
+  const el = (tag, a = {}, ...kids) => { const n = { tagName: tag.toUpperCase(), a: a || {}, kids: [], par: null, ls: {}, isConnected: true, classList: { toggle() { }, remove() { } }, dataset: {}, scrollTop: 0, append(...k) { for (const x of k.flat(Infinity)) if (x && x.a) { x.par = n; n.kids.push(x); } }, replaceChildren(...k) { for (const x of n.kids) x.par = null; n.kids = []; n.append(...k); }, contains(x) { for (; x; x = x.par) if (x === n) return true; return false; }, querySelector: () => null, addEventListener(k, f) { (n.ls[k] = n.ls[k] || []).push(f); } }; n.append(...kids); return n; };
+  const all = (n) => [n, ...n.kids.flatMap(all)], fire = (n, k) => { for (let x = n; x; x = x.par) (x.ls[k] || []).forEach((f) => f({ target: n })); };
+  const t = { no: 'T1', subject: 's', status: 'Open', priority: 'Low', agent: '', tags: [], msgs: [], requester: { name: 'N', email: '' }, member: '', created: '2026-12-01', updated: '2026-12-01' }, F = {};
+  const env = { el, dashHolders() { }, isMgr: () => true, document: doc, Date: D2, setTimeout: (f) => timers.push(f), LIST: { filters: F, sel: new Set() }, DB: { tickets: new Map([['T1', t]]), reqs: new Map(), settings: { priorities: ['Low'], groups: [], types: [], statuses: ['Open', 'Resolved'], paused: [] } }, viewDef: () => ({ label: 'x', f: () => true }), canSeeView: () => true, setOrigin() { }, lsSet() { }, slaOf: () => ({ resDue: 0 }), viewMatch: () => true, normDigits: (x) => x, opt: (v) => el('option', { value: v }), stName: (x) => x, queueOf: () => null, openT: () => true, needsReply: () => false, VIEW_DEFS: { responded: { f: () => false }, noreply: {} }, DECISIONS: {}, notEligible: () => false, avatar: () => el('i'), ico: () => el('i'), rel: () => '', fmtDate: () => '', isDone: () => false, replyFailed: () => false, statusChoices: () => ['Open'], agentsList: () => [], canClose: () => false, folders: () => [], menuSwap: (a) => a, folderPane: () => el('nav'), menuPlace() { }, requestAnimationFrame() { }, DRAWER: null, DAY: 864e5 };
+  const ticketList = new Function(...Object.keys(env), grab(app, 'ticketList') + '\nreturn ticketList;')(...Object.values(env)), v = ticketList({ params: new URLSearchParams('view=all') });
+  const pick = (label) => all(v.el).find((n) => n.a['aria-label'] === label), tag = () => all(v.el).find((n) => n.a.placeholder === 'contains…');
+  const use = (n) => { doc.activeElement = n; fire(n, 'pointerdown'); fire(n, 'focusin'); };
+  const st = pick('status of T1'); ok(!!st, '24b ui5: the test page has the status box of the row'); use(st); v.update(); ok(pick('status of T1') === st, '24b ui5: a live update does not close the status box somebody has open');
+  { const s0 = pick('Sort by'); use(st); v.update(); ok(pick('Sort by') !== s0, '24b ui5: … while the rest of the list (header) still follows'); }
+  fire(st, 'change'); v.update(); ok(pick('status of T1') !== st, '24b ui5: after the choice the row follows again');
+  const so = pick('Sort by'); use(so); v.update(); ok(pick('Sort by') === so, '24b ui5: an open Sort box stays'); now += 31000; v.update(); ok(pick('Sort by') !== so, '24b ui5: a box only left focused holds the list 30 seconds at most');
+  const tg = tag(); use(tg); now += 600000; v.update(); ok(tag() === tg, '24b ui5: a half-typed tag in Filters is never wiped'); tg.a.onchange({ target: { value: 'abc' } }); ok(F.tag === 'abc' && tag() !== tg, '24b ui5: Enter in the tag box filters at once');
+  F.tag = ''; doc.activeElement = null; timers.splice(0).forEach((f) => f());
+  { const s2 = pick('status of T1'); use(s2); v.update(); doc.activeElement = null; ok(timers.length > 0, '24b ui5: a held part is drawn later'); timers.splice(0).forEach((f) => f()); ok(pick('status of T1') !== s2, '24b ui5: … as soon as the box is left'); }
+}
+}
+// ui:ui 6
+{
+{ // 24b ui6: one status, one name
+  const W = new Function(grab(app, 'stName') + '\n' + (/^const evText\b/m.test(app) ? grab(app, 'evText') : 'const evText = (x) => x;') + '\nreturn { stName, evText };')();
+  ok(W.evText('Status Open → Resolved') === 'Status Open → Answered' && W.evText('Reopened: client replied (was Resolved)') === 'Reopened: client replied (was Answered)', '24b ui6: the ticket history says Answered');
+  ok(W.evText('Subject: Resolved → x') === 'Subject: Resolved → x', '24b ui6: other lines of the history are not touched');
+  const line = app.split('\n').find((l) => /const f = \{\}; const sel = \(k, vals, none\)/.test(l)); const sel = new Function('t', 'el', 'opt', 'stName', line + '\nreturn sel;')({ status: 'Resolved', priority: 'Low' }, (g, a, ...k) => k.flat().filter(Boolean), (v, l) => v + '|' + (l ?? v), W.stName);
+  ok(sel('status', ['Open', 'Resolved']).join() === 'Open|Open,Resolved|Answered', '24b ui6: the Status box of a ticket shows Answered and still saves Resolved'); ok(sel('priority', ['Low']).join() === 'Low|Low', '24b ui6: the other boxes are as before');
+  ok(!/'Then set ' \+ s,/.test(app) && !/' \(' \+ h\.o\.status/.test(app) && !/ticket was ' \+ t\.custResp\.from/.test(app) && !/opt\(v, v, r\.set\[k\]\)/.test(app), '24b ui6: reply box, duplicate banner, customer response and automation rules use the same name');
+}
+}
+// ui:ui 12
+{
+{ // 24b ui12: a long table says how much of it is shown, and the rest can be reached
+  const el = (tag, a = {}, ...kids) => { const n = { tag, a: a || {}, kids: [], replaceChildren(...k) { n.kids = []; n.append(...k); }, append(...k) { n.kids.push(...k.flat(Infinity).filter((x) => x != null && x !== false)); } }; n.append(...kids); return n; };
+  const all = (n) => n && n.kids ? [n, ...n.kids.flatMap(all)] : [], text = (n) => n && n.kids ? n.kids.map(text).join('') : String(n), rows = (r) => all(r).filter((n) => n.tag === 'tr').length - 1;
+  const base = { el, normDigits: (x) => x, fmtDate: String, canClose: () => true, importFile() { }, toast() { } }, cut = /^const cutNote\b/m.test(app) ? grab(app, 'cutNote') + '\n' : '';
+  const mk = (n) => new Function(...Object.keys(base), 'DB', cut + grab(app, 'ignoredView') + '\nreturn ignoredView();')(...Object.values(base), { reqs: new Map(), ignored: new Map(Array.from({ length: n }, (_, i) => ['k' + i, { file: 'f' + i, subject: i === 0 ? 'OLDEST needle' : 'mail ' + i, why: 'no attachments', date: String(1000 + i) }])) }).el;
+  const r = mk(420), more = () => all(r).find((n) => n.tag === 'button' && text(n) === 'Show more');
+  ok(rows(r) === 300 && /Showing 300 of 420/.test(text(r)), '24b ui12: 420 emails not turned into tickets: the page says 300 of 420'); if (more()) more().a.onclick(); ok(rows(r) === 420 && !more(), '24b ui12: Show more brings the rest');
+  const r2 = mk(420), s = all(r2).find((n) => n.a.type === 'search'); if (s) s.a.oninput({ target: { value: 'needle' } }); ok(!!s && rows(r2) === 1 && all(r2).includes(s), '24b ui12: an old email is found with the search box, which stays while typing');
+  ok(!/Showing/.test(text(mk(10))), '24b ui12: a short list has no note');
+  const T = new Map(Array.from({ length: 620 }, (_, i) => ['T' + i, { no: 'T' + i, requester: { name: 'n' + i, email: 'a' + i + '@x.example' }, created: '2026-12-01', status: 'Open' }]));
+  const c = new Function(...Object.keys(base), 'DB', 'ME', 'domainOf', 'openT', 'senderGroupOf', 'isFreeMail', 'opt', cut + grab(app, 'contactsView') + '\nreturn contactsView({ params: new URLSearchParams("") });')(...Object.values(base), { tickets: T, settings: { groups: [], senderGroups: {} } }, { role: 'admin' }, (e) => e.split('@')[1], () => true, () => '', () => false, () => null).el;
+  ok(/Showing 500 of 620/.test(text(c)) && all(c).some((n) => n.a['aria-label'] === 'Select the 500 shown'), '24b ui12: Contacts says 500 of 620 and the box says it selects the 500 shown');
+  all(c).filter((n) => n.tag === 'button' && text(n) === 'Show more').forEach((b) => b.a.onclick()); ok(rows(c) === 620 && all(c).some((n) => n.a['aria-label'] === 'Select all'), '24b ui12: Contacts: Show more brings the rest');
+  ok(/cutNote\(Math\.min\(shown, S\.length\)/.test(grab(app, 'smoView')) && /cutNote\(Math\.min\(shown, rows\.length\)/.test(grab(app, 'pspReport')) && !/slice\(0, 300\)/.test(grab(app, 'smoView')) && !/slice\(0, 200\)/.test(grab(app, 'pspReport')), '24b ui12: the SMO register and the EOB list too');
+}
+}
+// ui:ui 13
+{
+{ // 24b ui13: the activity log in words, no field names of the program
+  const names = ['stName', 'SIDE_LABEL', ...['EV_FIELD', 'EV_SKIP', 'evField', 'evValue'].filter((n) => new RegExp('^(const|function) ' + n + '\\b', 'm').test(app)), 'describeEv'];
+  const D = new Function(names.map((n) => grab(app, n)).join('\n') + '\nconst folders = () => [{ id: "f_x1", name: "Glow" }], fmtDate = (x) => "<" + x.slice(0, 10) + ">", clip = (x) => x;\nreturn describeEv;')(), up = (d) => D({ type: 'update', d });
+  ok(up({ agent: 'Agent A', _claimOf: '' })[1] === 'Changed: Agent' && up({ agent: 'Agent A', _claimOf: '' })[2] === 'Agent: Agent A', '24b ui13: Assign to me = "Changed: Agent", no claimOf');
+  { const k = up({ _noReplyWhy: 'By phone', _noReplyAt: '2026-12-26T10:00:00Z', _noReplyBy: 'Agent A' }); ok(k[1] === 'Changed: No reply needed' && k[2] === 'No reply needed: By phone', '24b ui13: the reason no reply was needed, without raw fields'); }
+  ok(up({ folder: 'f_x1' })[2] === 'Folder: Glow' && up({ folder: '' })[2] === 'Folder: —', '24b ui13: a folder has its name'); ok(up({ status: 'Resolved' })[1] === 'Status → Answered' && up({ status: 'Resolved' })[2] === 'Status: Answered', '24b ui13: the status name of the screens');
+  ok(up({ _crAck: '2026-12-26T10:00:00Z' })[2] === 'Customer response seen: <2026-12-26>', '24b ui13: a time is written as a date'); ok(up({ _memberConfirm: { no: '123', by: 'Agent A', at: 'x' } })[2] === 'Member card confirmed: 123 · by Agent A', '24b ui13: no JSON in the log');
+  ok(up({ _someNewField: 1 })[1] === 'Changed: Some new field' && up({ tags: ['a', 'b'] })[2] === 'Tags: a, b', '24b ui13: a field without a label is still shown');
+}
+}
+// ui:ui 15
+{
+{ // 24b ui15: the amber warnings can be read on the dark page (at least 4.5:1)
+  const lum = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0), cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const css = app.slice(app.indexOf('<style>'), app.indexOf('</style>')), theme = (s) => { const b = css.slice(css.indexOf(s)); return (n) => b.match(new RegExp('--' + n + ':(#[0-9a-f]{6}|#fff)'))[1].replace(/^#fff$/, '#ffffff'); }, dark = theme(':root[data-theme="dark"]{'), light = theme(':root{');
+  const rule = /\[style\*="color:#8a5200"\][^{}]*\{color:var\(--warn\)!important\}/.test(css), seen = (th) => rule ? th('warn') : '#8a5200';
+  ok(['warn-bg', 'surface', 'bg'].every((b) => cr(seen(dark), dark(b)) >= 4.5), '24b ui15: amber text on the dark page and the dark warning box is at least 4.5:1'); ok(seen(light) === '#8a5200', '24b ui15: the light page looks as before');
+}
+}
+// ui:security 14
+{
+{ // 24b sec14: the database gives at most 1,000 rows per request: the long lists are read page by page, in a fixed order
+  const N = 2500, asked = []; const SB = { from: (tbl) => { let lo = 0, hi = 1e9, ord = []; const q = { select: () => q, is: () => q, gte: () => q, in: () => q, order: (k) => { ord.push(k); return q; }, range: (a, b) => { lo = a; hi = b; return q; }, limit: (n) => { hi = lo + n - 1; return q; }, then: (a, b) => { asked.push(tbl + ':' + ord.join('+')); return Promise.resolve({ data: Array.from({ length: Math.max(0, Math.min(N, hi + 1, lo + 1000) - lo) }, (_, i) => ({ id: lo + i, etag: 'e' + (lo + i), ticket: 'T' + (lo + i), member: 'm' + (lo + i), agent: 'A' })), error: null }).then(a, b); } }; return q; } };
+  const pg = /^async function allRows\b/m.test(app) ? grab(app, 'allRows') + '\n' : '';
+  const L = new Function('SB', 'const IMGLIB = new Map(); let IMGLIB_AT = 0;\n' + pg + grab(app, 'loadImgLib') + '\nreturn loadImgLib(true).then(() => IMGLIB.size);'); ok(await L(SB) === N, '24b sec14: all 2,500 known signature pictures are loaded, not 1,000');
+  const S = { byTicket: new Map(), all: [], at: 0 }; await new Function('SB', 'STORE', 'SMO', 'SMO_FIELDS', 'scheduleRender', pg + grab(app, 'loadSmo') + '\nreturn loadSmo(true);')(SB, { connected: true }, S, '', () => { }); ok(S.all.length === N && S.byTicket.has('T2499'), '24b sec14: all SMO cases are loaded');
+  const DLV = { owners: null }; await new Promise((done) => new Function('SB', 'DLV', 'el', 'draw', pg + grab(app, 'dlvAgentsTab') + '\ndlvAgentsTab([], "", null, draw, {});')(SB, DLV, () => ({}), done)); ok(DLV.owners.length === N, '24b sec14: the members of every agent are counted');
+  ok(asked.every((x) => /:.+/.test(x)), '24b sec14: every page is asked in a fixed order'); ok(!/\.limit\((2000|3000|20000)\)/.test(['loadImgLib', 'loadSmo', 'dlvAgentsTab', 'portalHealthBox'].map((n) => grab(app, n)).join('')) && /allRows\(/.test(grab(app, 'portalHealthBox')), '24b sec14: the portal health box too');
+}
+}
+// ui:security 14b
+{
+{ // 24b sec14b: a card with its GlobeMed lines after row 1,000 was taken as "not in the files"
+  const R = Array.from({ length: 1500 }, (_, i) => ({ member: i < 1499 ? '1000001' : '1000002', member_name: 'N' + i, last_dist: '2026-01-01' })); const SB = { from: () => { let lo = 0, hi = 1e9; const q = { select: () => q, in: () => q, order: () => q, range: (a, b) => { lo = a; hi = b; return q; }, limit: (n) => { hi = n - 1; return q; }, then: (a, b) => Promise.resolve({ data: R.slice(lo, Math.min(hi + 1, lo + 1000)), error: null }).then(a, b) }; return q; } };
+  const CARDS = { known: new Map() }; await new Function('SB', 'CARDS', (/^async function allRows\b/m.test(app) ? grab(app, 'allRows') + '\n' : '') + grab(app, 'loadKnown') + '\nreturn loadKnown(["1000001", "1000002"]);')(SB, CARDS); ok(!!CARDS.known.get('1000002'), '24b sec14b: a card past the first 1,000 lines is still known');
+  ok(!/\.limit\(5000\)/.test(grab(app, 'dlvCycleLoad')) && /allRows\(\(\) => SB\.from\('member_meds'\)\.select\(cols\)/.test(grab(app, 'dlvCycleLoad')), '24b sec14b: the medicines of a new delivery cycle are read to the last line');
+}
+}
+// admin:admin 1
+{
+{
+  const W = new Function('performance', "const STORE = { pend: [], events: new Map() }, SPEED = { folds: 0 }; let TEAM = []; const DEFAULTS = { general: { mailbox: 'chronic@sarwa.life' }, presence: { on: true, since: '2026-12-12T12:00:00.000Z', awayUnassigns: true }, agentGroups: {}, agents: [] }, clone = (x) => JSON.parse(JSON.stringify(x));\n"
+    + ['PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'finalOf', 'reopenFor', 'applyEv', 'newState', 'evKey', 'fold'].map((n) => grab(app, n)).join('\n') + '\nreturn { fold, STORE, team: (x) => { TEAM = x; } };')(performance);
+  let k = 0; const add = (type, t, d, ts) => { const id = 'e' + String(++k).padStart(3, '0'); W.STORE.events.set(id, { id, ts, by: 'X', type, t, d }); };
+  for (const [no, day] of [['T1', '15'], ['T2', '28']]) { add('ticket.create', null, { no, subject: 'R', status: 'Resolved', agent: 'Agent A', requester: {}, createdAt: '2026-12-14T09:00:00.000Z' }, '2026-12-14T09:00:00.000Z'); add('msg.in', no, { key: no, date: '2026-12-' + day + 'T10:00:00.000Z', fromEmail: 'c@client.example', subject: 'again' }, '2026-12-' + day + 'T10:00:00.000Z'); }
+  add('agent.presence', null, { id: 'a', state: 'online' }, '2026-12-14T08:00:00.000Z');
+  const who = (active) => { W.team([{ id: 'a', name: 'Agent A', active }]); const D = W.fold(); return D.tickets.get('T1').agent + '|' + D.tickets.get('T2').agent; };
+  ok(who(true) === 'Agent A|Agent A' && who(false) === '|', '24b: disabled with no date on record: as before');
+  add('agent.presence', null, { id: 'a', state: 'offline', off: true, why: 'account disabled' }, '2026-12-20T10:00:00.000Z');
+  ok(who(false) === 'Agent A|', '24b: an account disabled on 20 Dec keeps its ticket of 15 Dec; a reply on 28 Dec goes to Unassigned (' + who(false) + ')');
+  ok(/if \(body2\.active === false\) await memberOff\(body2\.user_id\)/.test(app), '24b: Disable puts its date on record');
+}
+}
+// admin:admin 3
+{
+{
+  const F = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'nextStart', 'bizAdd', 'bizBetween', 'inWorkHours']);
+  const H = { days: [0, 1, 2, 3, 4], start: 9, end: 17 }, X = { ...H, holidays: ['2027-01-07'] }, C = (d, h) => Date.parse(d + 'T' + h + ':00+02:00');
+  ok(F.bizAdd(C('2027-01-06', '16:00'), 4, H) === C('2027-01-07', '12:00') && F.bizAdd(C('2027-01-06', '16:00'), 4, { ...H, holidays: [] }) === C('2027-01-07', '12:00'), '24b: an empty holiday list changes nothing');
+  ok(F.bizAdd(C('2027-01-06', '16:00'), 4, X) === C('2027-01-10', '12:00') && F.bizBetween(C('2027-01-06', '16:00'), C('2027-01-10', '10:00'), X) === 2 * 36e5, '24b: Thursday 7 Jan is a holiday: the 4 hours end on Sunday 12:00');
+  ok(F.inWorkHours({ hours: H }, C('2027-01-07', '12:00')) === true && F.inWorkHours({ hours: X }, C('2027-01-07', '12:00')) === false, '24b: a holiday is outside working hours');
+}
+}
+// admin:admin 5
+{
+{
+  let G = null; try { G = load(app, ['openT', 'groupUses']); } catch { }
+  const S = { agents: [{ name: 'A', groups: ['Pharmacy'] }], general: { defaultGroup: 'Pharmacy' }, folders: [{ name: 'F', group: 'Pharmacy' }], rules: [{ name: 'R', set: { group: 'Pharmacy' } }] };
+  const tk = [{ group: 'Pharmacy', status: 'Open' }, { group: 'Pharmacy', status: 'Closed' }];
+  ok(!!G && G.groupUses(S, tk, 'Pharmacy', { Pharmacy: { domains: ['x.example'] } }).length === 6 && G.groupUses(S, tk, 'Old', {}).length === 0 && G.groupUses({}, [], 'Supervisors', {}).length === 1, '24b: a group in use is found everywhere (people, senders, default, folder, rule, open tickets)');
+  const a = grab(app, 'adminView'); ok(a.indexOf('groupUses(S,') > 0 && a.indexOf('groupUses(S,') < a.indexOf("save('groups'"), '24b: a group in use is not removed: checked before anything is saved');
+}
+}
+// admin:admin 11
+{
+{
+  const g = app.slice(app.indexOf('    general() {'), app.indexOf('    ai() {')), box = (v) => { let got = null; const mk = (tag, a, ...k) => { if (tag === 'input' && a.type === 'checkbox' && got === null) got = a; return {}; };
+    const gen = new Function('el', 'S', 'save', 'cloudOn', 'opt', 'clone', 'return ({' + g + '}).general();'); const S = { general: v, priorities: [], types: [], groups: [] }; let copy = null; gen(mk, S, () => {}, () => true, () => {}, (x) => (copy = { ...x })); return { got, copy }; };
+  const a = box({}); ok(a.got.checked === true, '24b: emails without attachments become tickets today, so the box shows ticked');
+  a.got.onchange({ target: { checked: false } }); ok(a.copy.skipNoAttach === true && box({ skipNoAttach: true }).got.checked === false, '24b: unticking it writes the value the importer reads');
+}
+}
+// admin:admin 15
+{
+{
+  const F = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'inWorkHours']), S = { hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 } }, tz = process.env.TZ;
+  const r = ['Asia/Dubai', 'America/New_York', 'Africa/Cairo'].map((z) => { process.env.TZ = z; return ['2026-12-28T06:59:00Z', '2026-12-28T07:00:00Z', '2026-12-28T14:59:00Z', '2026-12-28T15:00:00Z', '2026-12-25T10:00:00Z'].map((x) => +F.inWorkHours(S, Date.parse(x))).join(''); });
+  if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  ok(r.every((x) => x === '01100'), '24b: queue working hours are 09:00-17:00 Cairo on a PC in any time zone (' + r.join(' ') + ')');
+}
+}
+// rights:security 15
+{
+// ---- 26 Dec 2026: a raw database error is not shown to the team (security 15) ----
+{
+  const has = (n) => { try { return grab(app, n) + '\n'; } catch { return ''; } }, line = app.split('\n').find((x) => x.startsWith('let toastT; function toast('));
+  const show = (m) => { const t = { classList: { add() { }, remove() { } } }; new Function('$', 'console', 'setTimeout', 'clearTimeout', has('DB_RAW') + has('RAW_PARTS') + has('rawWords') + has('plainErr') + line + '\nreturn toast;')(() => t, { warn() { } }, () => 0, () => { })(m); return t.textContent; };
+  const a = show('Could not save: new row violates row-level security policy for table "events"'), b = show('Could not save: canceling statement due to statement timeout'), c = show('dlv_case: duplicate key value violates unique constraint "dlv_case_open"');
+  ok(/^Could not save: /.test(a) && /sign in again/.test(a) && !/row-level|table/.test(a) && /^Could not save: the server is busy/.test(b) && /^there is already one/.test(c), 'a database error on the screen says what to do, without table names (' + [a, b, c].map((x) => x.slice(0, 45)).join(' | ') + ')');
+  const own = 'Could not save: Only a Supervisor or Admin can close a ticket – send the decision instead (it closes by itself)'; ok(show(own) === own && show('Saved') === 'Saved', 'a message written for the team is shown as it is');
+}
+}
+// rights:admin 10
+{
+// ---- 26 Dec 2026: every export of tickets is in the audit log (admin 10) ----
+{
+  const run = (fn, call) => { const log = [], files = []; new Function('downloadCsv', 'emit', 'location', 'slaOf', 'fmtDate', 'firstReplyAt', 'repliesOf', 'DB', 'toast', 'dmy', grab(app, fn) + '\n' + call)((n, r) => files.push([n, r.length]), async (type, t, d) => { log.push([type, d]); }, { hash: '#/tickets?view=mine' }, () => ({}), () => '', () => '', () => [], { tickets: new Map([[1, { no: 'CHR-1', status: 'Closed', member: '1', validation: { result: [{ final: 'APPROVED', finalQty: 1 }] } }]]) }, () => {}, () => ''); return { log, files }; };
+  const t = "{ no: 'CHR-1', seq: 1, requester: {}, tags: [], msgs: [] }", a = run('exportCsv', 'exportCsv([' + t + ', ' + t + ']);'), b = run('globemedExport', 'globemedExport(false);');
+  ok(a.files.length === 1 && a.log.length === 1 && a.log[0][0] === 'audit' && a.log[0][1].rows === 2 && a.log[0][1].from === '#/tickets?view=mine', 'an export of tickets writes who, how many and from which list');
+  ok(b.files.length === 1 && b.log.length === 1 && b.log[0][1].rows === 1, 'the GlobeMed upload file too');
+}
+}
+// rights:admin 12
+{
+// ---- 26 Dec 2026: Admin › Audit log (admin 12) ----
+{
+  let X = null; try { X = load(app, ['auditText', 'settingsDiff', 'auditRows', 'auditDetail'], "const DEFAULTS = { sla: { High: { first: 2 } } }, TEAM = [{ id: '11111111-2222-3333-4444-555555555555', name: 'Agent B' }];\n"); } catch { }
+  ok(!!X, 'audit log: the page exists');
+  if (X) {
+    const ev = (id, type, d, by = 'Admin A') => ({ id, ts: '2026-12-26T10:00:0' + id + '.000Z', by, type, d });
+    const R = X.auditRows(new Map([ev(3, 'audit', { what: 'Tickets exported (CSV)', rows: 5 }, 'Agent B'), ev(1, 'settings', { section: 'sla', value: { High: { first: 3 } } }), ev(2, 'settings', { section: 'sla', value: { High: { first: 4 } } }), ev(4, 'note', {})].map((e) => [e.id, e])).values());
+    ok(R.length === 3 && R[0].by === 'Agent B' && X.auditDetail(R[0]).join() === 'rows: 5', 'audit log: settings and audit events only, newest first, with who and the details');
+    ok(X.auditDetail(R[1]).join() === 'High › first: 3 → 4' && X.auditDetail(R[2]).join() === 'High › first: 2 → 3', 'audit log: the value before and after (the first change is compared with the default)');
+    ok(X.settingsDiff([{ id: 1, name: 'Q', on: false }, { id: 2, name: 'Z' }], [{ id: 1, name: 'Q', on: true }, { id: 3, name: 'N' }]).join('|') === 'removed Z|Q › on: false → true|added N', 'audit log: a list says what was added, removed or changed');
+    ok(X.auditDetail({ kind: 'settings', was: {}, now: { '11111111-2222-3333-4444-555555555555': ['G'] } }).join() === 'Agent B: (empty) → ["G"]', 'audit log: a person is shown by name');
+    const page = (role) => new Function('ME', 'el', grab(app, 'auditAdmin') + '; return auditAdmin();')({ role }, (...a) => JSON.stringify(a)); ok(/Only an admin/.test(String(page('agent'))) && /ME\.role === 'admin' \? \[\['audit', 'Audit log'\]\]/.test(app), 'audit log: for an admin only');
+  }
+  const { stripTypeScriptTypes } = await import('node:module'); const src = fs.readFileSync(path.join(root, 'supabase/functions/team/index.ts'), 'utf8').replace(/^import .*$/m, '');
+  const run = async (body) => {
+    const P = [{ id: 'u1', role: 'admin', active: true, name: 'Admin A', email: 'a@x.example' }, { id: 'u2', role: 'agent', active: true, name: 'Agent B', email: 'b@x.example' }], log = []; let serve;
+    const from = (t) => { let f = null, ch = null; const q = { select: () => q, eq: (k, v) => { f = v; if (ch) Object.assign(P.find((p) => p.id === v), ch); return q; }, maybeSingle: async () => ({ data: { ...P.find((p) => p.id === f) } }), update: (c) => { ch = c; return q; }, insert: (r) => { if (t === 'events') log.push(r); return Promise.resolve({ error: null }); }, then: (r, j) => Promise.resolve({ count: P.length, error: null }).then(r, j) }; return q; };
+    const db = { from, auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }), admin: { signOut: async () => ({}), updateUserById: async () => ({ error: null }), createUser: async () => ({ data: { user: { id: 'u3' } } }) } } };
+    new Function('createClient', 'Deno', stripTypeScriptTypes(src))(() => db, { env: { get: () => 'x' }, serve: (f) => { serve = f; } });
+    await serve(new Request('http://x/', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: JSON.stringify({ user_id: 'u2', ...body }) })); return log;
+  };
+  const a = await run({ action: 'update', role: 'supervisor' }), b = await run({ action: 'set_password', password: 'test-pass-1' }), c = await run({ action: 'create', email: 'n@x.example', name: 'New N', password: 'test-pass-1' }), d = await run({ action: 'update', role: 'agent' });
+  ok(a.length === 1 && a[0].type === 'audit' && a[0].actor === 'Admin A' && a[0].d.what === 'Account changed: Agent B – role agent → supervisor', 'audit log: a role change is recorded with who, before and after');
+  ok(b.length === 1 && b[0].d.what === 'Password reset: Agent B' && c.length === 1 && c[0].d.what === 'Account added: New N (agent)' && !/test-pass/.test(JSON.stringify([b, c])) && !d.length, 'audit log: a new account and a password reset are recorded, never the password; no change = no line');
+}
+}
+// rights:admin 14
+{
+// ---- 26 Dec 2026: switching an account off ends its sign-in (admin 14 / security 11) ----
+{
+  const { stripTypeScriptTypes } = await import('node:module'); const src = fs.readFileSync(path.join(root, 'supabase/functions/team/index.ts'), 'utf8').replace(/^import .*$/m, '');
+  const run = async (body, banFails) => {
+    const P = [{ id: 'u1', role: 'admin', active: true, name: 'Admin A', email: 'a@x.example' }, { id: 'u2', role: 'agent', active: body.active === false, name: 'Agent B', email: 'b@x.example' }], bans = []; let serve;
+    const from = (t) => { let f = null, ch = null; const q = { select: () => q, eq: (k, v) => { f = v; if (ch) Object.assign(P.find((p) => p.id === v), ch); return q; }, maybeSingle: async () => ({ data: t === 'profiles' ? { ...P.find((p) => p.id === f) } : null }), update: (c) => { ch = c; return q; }, insert: () => Promise.resolve({ error: null }), then: (r, j) => Promise.resolve({ count: P.length, error: null }).then(r, j) }; return q; };
+    const db = { from, auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }), admin: { signOut: async () => ({ error: { message: 'invalid JWT' } }), updateUserById: async (id, x) => { if (banFails) return { error: { message: 'busy' } }; bans.push([id, x.ban_duration].join()); return { error: null }; } } } };
+    new Function('createClient', 'Deno', stripTypeScriptTypes(src))(() => db, { env: { get: () => 'x' }, serve: (f) => { serve = f; } });
+    const r = await serve(new Request('http://x/', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: JSON.stringify({ action: 'update', user_id: 'u2', ...body }) })); return { st: r.status, j: await r.json(), bans };
+  };
+  const off = await run({ active: false }), on = await run({ active: true }), role = await run({ role: 'senior' }), bad = await run({ active: false }, true);
+  ok(off.st === 200 && off.bans.join() === 'u2,876000h', 'team: switching an account off also ends its sign-in (' + off.bans.join() + ')');
+  ok(on.st === 200 && on.bans.join() === 'u2,none' && role.st === 200 && !role.bans.length, 'team: switching it on again lifts that; a role change does not touch the sign-in');
+  ok(bad.st === 500 && /press the button again/.test(bad.j.error || ''), 'team: when the sign-in could not be ended the admin is told, not "Access removed"');
+}
+}
+// ===== STEP3-REST END =====
+
+// ===== STEP3-REVIEW (findings of the independent review of 24b, and the parts the owner approved on 26 Dec) =====
+{ // review: only the raw database text is replaced; "do not send again", counts and names around it stay
+  const has = (n) => { try { return grab(app, n) + '\n'; } catch { return ''; } };
+  const pe = new Function('console', ['DB_RAW', 'RAW_PARTS', 'rawWords', 'plainErr'].map(has).join('') + 'return plainErr;')({ warn() { } });
+  const a = pe('Sent – but the status was not changed (canceling statement due to statement timeout). Set it by hand; do not send again');
+  ok(/^Sent – but the status was not changed \(the server is busy/.test(a) && /Set it by hand; do not send again$/.test(a) && !/canceling/.test(a), '24b review: "Sent … do not send again" keeps its words (' + a + ')');
+  const b = pe('Portal: queued. Email: not queued – canceling statement due to statement timeout (send it from the reply box)');
+  ok(/^Portal: queued\. Email: not queued – the server is busy/.test(b) && /\(send it from the reply box\)$/.test(b), '24b review: "Portal: queued" is never shown as failed (' + b + ')');
+  const c = pe('12 case(s) created for 01/2027 – nothing was sent yet · 1 not: 123: new row violates row-level security policy for table "dlv_case"');
+  ok(/^12 case\(s\) created/.test(c) && /123: the server did not accept it/.test(c) && !/row-level|dlv_case/.test(c), '24b review: a partial success keeps its count (' + c + ')');
+  const raw = ['new row violates row-level security policy "p x" for table "events"', 'null value in column "a" of relation "b" violates not-null constraint', 'insert or update on table "secret_t" violates foreign key constraint "fk"', 'update or delete on table "secret_t" violates foreign key constraint "fk" on table "secret_u"', 'duplicate key value violates unique constraint "secret_k"', 'new row for relation "secret_t" violates check constraint "c"', 'permission denied for table secret_t', 'relation "public.secret_t" does not exist', 'column secret_t.x does not exist', 'function public.secret_f(text, integer) does not exist', "Could not find the function public.secret_f(a, b) in the schema cache", "Could not find the 'secret_c' column of 'secret_t' in the schema cache", 'invalid input syntax for type uuid: "secret"', 'canceling statement due to lock timeout', 'deadlock detected'];
+  const left = raw.filter((m) => { const x = pe('Could not save: ' + m); return !/^Could not save: \S/.test(x) || /secret|constraint|violates|relation|schema|deadlock|canceling|syntax|policy/.test(x); });
+  ok(!left.length, '24b review: every kind of raw database text is replaced as a whole' + (left.length ? ': ' + left.map((m) => pe('Could not save: ' + m)).join(' | ') : ''));
+}
+{ // review: every link of the dashboard opens exactly its number
+  const now = Date.parse(dashC('2026-12-23', '12:00')), dec = (decision, o = {}) => ({ decision, decisionAt: dashC('2026-12-22'), icare: { x: 1 }, ...o });
+  const L = [dashT('1', dec('Approved')), dashT('2', dec('Approved', { decisionAt: dashC('2026-11-02') })), dashT('3', dec('Approved', { holder: 'Acme' })), dashT('4', dec('Partially approved')), dashT('5', dec('Rejected', { decisionReason: 'Not covered' })), dashT('6', dec('Rejected', { decisionReason: 'Other: x 50%', status: 'Closed', resolvedAt: dashC('2026-12-22') })),
+    dashT('7', dec('Pending', { decisionReason: 'Missing documents (x)', status: 'Pending' })), dashT('8', dec('Pending', { decisionReason: 'Missing documents', status: 'Pending', decisionAt: dashC('2026-11-02') })), dashT('9', dec('Pending', { decisionReason: 'Other: y', status: 'Pending', holder: 'Acme' })), dashT('10'), dashT('11', { holder: 'Acme' }), dashT('12', dec('Approved', { historical: true, status: 'Closed' })), dashT('13', dec('Approved', { mergedInto: '1' }))];
+  for (const [r, h] of [[7, ''], [90, ''], [7, 'Acme']]) {
+    let D; try { D = dashWorld(L, now, r, h); } catch (e) { ok(false, '24b review: dashboard runs: ' + e.message); continue; }
+    const links = D.walk(D.root, (n) => n.tag === 'a' && /^#\/tickets\?view=/.test(n.a.href || '') && !/^kpi/.test(n.a.class || '')), num = (n) => { const m = D.text(n).match(/\d+/g) || []; return !D.text(n) ? +n.a.title.split(': ').pop() : n.a.class === 'hbar' ? +D.text(n.k[2]).match(/\d+/)[0] : /open without a decision/.test(D.text(n)) ? +m[0] : +m[m.length - 1]; };
+    const wl = links.filter((n) => !/view=a%3A|view=a:/.test(n.a.href)), bad = wl.filter((n) => D.listN(n.a.href) !== num(n));
+    ok(wl.length >= 6 && !bad.length, '24b review: every dashboard link = its list (' + r + (h ? ', one holder' : '') + ', ' + wl.length + ' links)' + (bad.length ? ': ' + bad.map((n) => D.text(n) + ' opens ' + D.listN(n.a.href)).join('; ') : ''));
+  }
+  const D = dashWorld(L, now, 7); ok(D.walk(D.root, (n) => n.a.href && /view=(unverified|approved|partial|pending|rejected|nodecision)$/.test(n.a.href)).length === 0, '24b review: no dashboard number opens a list of other tickets');
+}
+{ // review: a list with a policy holder asks again for tickets that came later, one read at a time, with a pause after a failure
+  const run = async (fail) => { let calls = 0, now = 1e12; const H = { memberOf: new Map() }, T = new Map([['1', { no: '1', m: '1234567' }]]); const D2 = class extends Date { static now() { return now; } };
+    const f = new Function('HOLDERS', 'DB', 'Date', 'memberNo', 'loadMemberHolders', 'scheduleRender', 'console', grab(app, 'dashHolders') + '\nreturn dashHolders;')(H, { tickets: T }, D2, (t) => t.m, async (n) => { calls++; if (fail) throw new Error('x'); n.forEach((m) => H.memberOf.set(m, 'A')); }, () => { }, { warn() { } });
+    f('d:open::A'); f('d:open::A'); const one = calls; await new Promise((r) => setTimeout(r, 0)); f('d:open::A'); const soon = calls; now += 60000; T.set('2', { no: '2', m: '7654321' }); f('d:open::A'); await new Promise((r) => setTimeout(r, 0)); return [one, soon, calls].join(); };
+  const a = await run(false), b = await run(true); ok(a === '1,1,2' && b === '1,1,2', '24b review: holders of later tickets are read too, one read at a time, a failure waits (' + a + ' / ' + b + ')');
+  ok(/update: \(\) => \{ dashHolders\(view\); draw\(true\); \}/.test(grab(app, 'ticketList')) && /const unknown = \[\.\.\.DB\.tickets\.values\(\)\]\.filter\(t => !t\.mergedInto\)/.test(grab(app, 'dashboard')), '24b review: the open list and the dashboard ask for the same tickets');
+}
+{ // review: a box in the list never overwrites what a colleague chose while it was open
+  const src = grab(app, 'ticketList'), i = src.indexOf('function chipSel('), body = src.slice(i, src.indexOf('// whose turn it is', i));
+  const run = async (liveAgent, pick) => { const out = [], t = { no: 'T1', agent: '', status: 'Open' }, el = (tag, a) => ({ a }), DB = { tickets: new Map([['T1', t]]) };
+    const s = new Function('el', 'DB', 'emit', 'toast', 'draw', 'opt', 'stName', 'pendingDialog', 'closeTicketDialog', 'replyGate', body + '\nreturn chipSel;')(el, DB, async (k, no, d) => out.push('save ' + d.agent), (m) => out.push('say'), () => out.push('draw'), () => null, (x) => x)(t, 'agent', ['A', 'B'], 'Unassigned');
+    t.agent = liveAgent; const e = { target: { value: pick } }; await s.a.onchange(e); return out.join(); };
+  const a = await run('B', 'A'), b = await run('', 'A'), c = await run('A', 'A'); ok(a === 'say,draw' && /^save A/.test(b) && !/^save/.test(c), '24b review: a colleague\'s choice made meanwhile is shown, not replaced (' + [a, b, c].join(' | ') + ')');
+}
+{ // review: holidays can be removed again on the same page; a disabled member keeps the group in use; the disable date is not lost silently
+  const a = grab(app, 'adminView'); ok(/old = \(DB\.settings\.hours \|\| \{\}\)\.holidays \|\| \[\]/.test(a) && /if \(HD2\.days\.length \|\| old\.length \|\| h\.holidays\) h\.holidays = HD2\.days/.test(a), '24b review: an emptied holiday box is saved as empty, also right after the first save');
+  const G = load(app, ['openT', 'groupUses']).groupUses({ agents: [{ name: 'B', active: false, groups: ['Old'] }] }, [], 'Old', {}); ok(G.length === 1 && /disabled/.test(G[0]), '24b review: a group of a disabled member counts as in use');
+  const run = async (fails) => { let n = 0; const said = []; await new Function('TEAM', 'emit', 'DB', 'openT', 'confirm', 'bulkEach', 'toast', 'alert', grab(app, 'memberOff') + '\nreturn memberOff("1");')([{ id: '1', name: 'B' }], async () => { if (n++ < fails) throw new Error('x'); }, { tickets: new Map() }, () => true, () => true, async () => [], (m) => said.push(m), (m) => said.push(m)); return n + ':' + said.length; };
+  const x = [await run(0), await run(1), await run(9)].join(' '); ok(x === '1:0 2:0 2:1', '24b review: the disable date is tried twice, then the admin is told (' + x + ')');
+}
+{ // review: sign-in first, profile second: a failed call never leaves a half-disabled account
+  const s = fs.readFileSync(path.join(root, 'supabase/functions/team/index.ts'), 'utf8'), u = s.slice(s.indexOf("action === 'update'"), s.indexOf("action === 'bridge_token'"));
+  ok(u.indexOf('ban_duration') > 0 && u.indexOf('ban_duration') < u.indexOf(".update(ch)"), '24b review: the sign-in is ended before the account is marked off');
+  ok(/if \(error\) \{[^}]*ban_duration/.test(u.slice(u.indexOf('.update(ch)'))), '24b review: when the profile cannot be saved the sign-in is put back');
+}
+{ // review, server
+  const F = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), m = grab(F, 'monthlyLimitJobs');
+  ok(/x\.detail && x\.detail\.ref/.test(grab(app, 'portalAdmin')), '24b review: the reference given to staff is shown in the Portal log');
+  ok(/kErr \? 'error list not read'/.test(F) && (F.match(/errorKinds\(now, DAY\)/g) || []).length === 1, '24b review: the daily subject says when the error list was not read, and the report reads it once');
+  ok(/\.in\('status', \['queued', 'taken'\]\)/.test(m) && /queued: done \+ added/.test(m) && !/queued: pick\.length/.test(m), '24b review: members already waiting are skipped and the number really added is stored');
+  const v = app.slice(app.indexOf("bars('SMO cases by month'"), app.indexOf("bars('Cost avoided by month (validation)'") + 160); ok((v.match(/bizYmd\(/g) || []).length === 3, '24b review: the three month charts of SMO & savings use Cairo months, as the table beside them');
+}
+{ // approved: Reports shows how many times tickets came back
+  let R; try { R = load(app, ['DONE_ST', 'reopensIn']).reopensIn; } catch { R = () => -1; }
+  const a = Date.parse('2026-12-15T00:00:00Z'), b = Date.parse('2026-12-22T00:00:00Z'), h = (ts, status) => ({ ts: ts + 'T10:00:00Z', status });
+  const t = { history: [h('2026-12-01', 'Open'), h('2026-12-02', 'Resolved'), h('2026-12-05', 'Closed'), h('2026-12-16', 'Open'), h('2026-12-17', 'Pending'), h('2026-12-18', 'Open'), h('2026-12-19', 'Resolved'), h('2026-12-20', 'Open')] };
+  ok(R(t, a, b) === 2 && R(t, 0, a) === 0 && R({ history: [h('2026-12-16', 'Open')] }, a, b) === 0, '24b: only Answered / Closed → open again counts as reopened, in the period it happened');
+  ok((grab(app, 'reportsView').match(/'Reopened \(times\)'/g) || []).length === 2, '24b: Reopened is in the table and in the CSV');
+}
+{
+  let L = null; try { L = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'queueAutoAssign', 'pickAgent', 'PORTAL_FINAL', 'assignLater'], 'const inFolder = (f, t) => f.group === t.group;\n'); } catch { }
+  ok(!!L, '24b: tickets made by the server can be auto-assigned');
+  if (L) {
+    const NOW = Date.parse('2026-12-28T08:00:00Z'), ago = (m) => new Date(NOW - m * 60000).toISOString();   // Monday 10:00 Cairo
+    const tk = (no, m, o = {}) => ({ no, source: 'portal', status: 'Open', agent: '', group: 'Chronic review', tags: [], created: ago(m + 99), timeline: [{ ts: ago(m), text: 'Ticket created' }], ...o });
+    const D = (C, ts, q = true) => ({ settings: { assignMore: C, hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 }, agents: [{ name: 'A', active: true, avail: true, online: true, groups: ['Chronic review'] }], folders: q ? [{ id: 'q', name: 'Q', group: 'Chronic review', assign: { on: true, members: ['A'], hours: true } }] : [] }, tickets: new Map(ts.map((t) => [t.no, t])) });
+    const C = { channels: true, waiting: false, sinceChannels: ago(6000), sinceWaiting: ago(6000) }, W = { channels: true, waiting: true, sinceChannels: ago(6000), sinceWaiting: ago(6000) }, no = (c, ts, q) => { const x = L.assignLater(D(c, ts, q), NOW); return x ? x.t.no + '>' + x.qa.agent : ''; };
+    ok(no(undefined, [tk('T1', 5)]) === '' && no({ channels: false, waiting: false, sinceChannels: ago(6000), sinceWaiting: ago(6000) }, [tk('T1', 5)]) === '', '24b: off until an admin switches it on');
+    ok(no(C, [tk('T1', 5)]) === 'T1>A' && no(C, [tk('T1', 5, { source: 'callcenter' })]) === 'T1>A' && no(C, [tk('T1', 5, { source: 'whatsapp' })], false) === 'T1>A', '24b: new Portal / Info Desk / WhatsApp tickets go to the queue, else the group');
+    ok(no(W, [tk('T1', 1)]) === '' && no(W, [tk('T1', 5, { agent: 'B' })]) === '' && no(W, [tk('T1', 5, { mergedInto: 'X' })]) === '' && no(W, [tk('T1', 5, { portal: { statusCode: 4 } })]) === '' && no(W, [tk('T1', 9000)]) === '' && no(W, [tk('T1', 5, { timeline: [{ ts: ago(5), text: 'Ticket created' }, { ts: ago(3), text: 'Agent: A → —' }] })]) === '', '24b: too new, taken, merged, decided, older than the switch, or taken off by hand: left alone');
+    ok(no(C, [tk('T1', 900)]) === '' && no(W, [tk('T1', 900)]) === 'T1>A' && no(W, [tk('T1', 900, { source: 'email' })]) === 'T1>A', '24b: waiting tickets only with the second switch');
+    ok(no(W, [tk('T0', 950, { agent: 'A', qAssign: { late: true, agent: 'A', at: ago(1) } }), tk('T1', 900)]) === '' && no(W, [tk('T0', 950, { agent: 'A', qAssign: { late: true, agent: 'A', at: ago(4) } }), tk('T1', 900)]) === 'T1>A', '24b: one waiting ticket per person every 3 minutes');
+    const a = L.assignLater(D(C, [tk('T1', 5)]), NOW), b = L.assignLater(D(C, [tk('T1', 5)]), NOW + 9000); ok(a.id === b.id && /_claimOf: '', _qAssign: x\.qa/.test(grab(app, 'assignTick')), '24b: every device writes the same event id, and the first take wins');
+  }
+}
+{ // the event of the automatic assignment is told apart from a person's, and a live run never gives a ticket twice
+  ok(/actor: 'System'/.test((() => { try { return grab(app, 'assignTick'); } catch { return ''; } })()), '24b: the automatic assignment is written as System');
+}
+{
+  const run = async (pr, at) => { const out = [], src = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'presHeld', 'presenceTick'].filter((n) => { try { grab(app, n); return true; } catch { return false; } }).map((n) => grab(app, n)).join('\n');
+    await new Function('out', 'pr', 'T', "const RD = Date, ME = { id: 'a' }, DB = { settings: { presence: { on: true } } }, STORE = { connected: true }, SB = { rpc: async () => ({}) }, PRES = { lastInput: T, lastEmit: 0, real: true }, myPresence = () => pr, drawPresence = () => {}, emit = async (a, b, d) => { out.push(d.state); };\n{ const Date = class extends RD { static now() { return T; } };\n" + src + '\nreturn presenceTick(); }')(out, pr, Date.parse(at)); return out.join(); };
+  const off = { state: 'offline', manual: true, ts: '2026-12-27T15:00:00.000Z' };
+  ok(await run(off, '2026-12-27T16:00:00Z') === '', '24b: Offline chosen today stays, also when the person clicks');
+  ok(await run(off, '2026-12-28T07:00:00Z') === 'online', '24b: the next day working makes them Online again');
+}
+{
+  const run = (evs) => { const names = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'nextStart', 'bizAdd', 'bizBetween', 'DONE_ST', 'SLA_LOG_FROM', 'applyEv', 'slaOf'].filter((n) => { try { grab(app, n); return true; } catch { return false; } });
+    const W = new Function("const firstReplyAt = () => '', teamStarted = () => false; const DB = { tickets: new Map(), settings: { hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 }, paused: ['Pending'], sla: { Medium: { first: 4, resolve: 16 } } } };\n" + names.map((n) => grab(app, n)).join('\n') + '\nreturn { DB, applyEv, slaOf };')();
+    for (const [ts, v] of evs) W.applyEv(W.DB, { id: ts, ts, by: 'x', type: 'settings', d: { section: 'sla', value: { Medium: { first: 4, resolve: v } } } });
+    return (created, end) => W.slaOf({ priority: 'Medium', status: 'Resolved', created, resolvedAt: end, history: [{ ts: created, status: 'Open' }, { ts: end, status: 'Resolved' }], msgs: [] }).resLate; };
+  const q = run([['2026-12-01T08:00:00.000Z', 16], ['2026-12-31T08:00:00.000Z', 8]]);   // 16 h, from 31 Dec 8 h; both tickets took 12 working hours
+  ok(q('2026-12-28T07:00:00.000Z', '2026-12-29T11:00:00.000Z') === false, '24b: a ticket created before the change keeps the target it was promised');
+  ok(q('2027-01-03T07:00:00.000Z', '2027-01-04T11:00:00.000Z') === true, '24b: a ticket created after the change has the new target');
+  ok(run([['2026-12-10T08:00:00.000Z', 8]])('2026-12-01T07:00:00.000Z', '2026-12-02T11:00:00.000Z') === true, '24b: changes made before this version: the figures stay as they are today');
+}
+ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button', onclick: \(\) => exportCsv\(/g) || []).length === 2 && !/^\s*el\('button'[^\n]{0,90}exportCsv\(/m.test(app), 'an agent has no Export button on the ticket list or in Admin › Data');
+{
+  const f = path.join(root, 'supabase/migrations/20261231300000_events_actor_guard.sql'), sql = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/--.*$/gm, '') : '';
+  ok(/before insert on public\.events/.test(sql) && /new\.by_uid := auth\.uid\(\)/.test(sql) && /security invoker/.test(sql) && /current_user <> 'authenticated' then return new/.test(sql) && /new\.actor := v_name/.test(sql) && !/raise exception|\b(delete|truncate|drop table)\b|update public/i.test(sql), 'migration: the database writes who saved an event; nothing is refused, no old event changed');
+}
+{ const f = path.join(root, 'supabase/migrations/20261231300000_events_actor_guard.sql'), sql = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; ok(/new\.type = 'update' and new\.d \? '_qAssign'/.test(sql), 'migration: the automatic assignment stays System in the history'); }
+{
+  const f = path.join(root, 'supabase/migrations/20261231310000_close_guard_sent_reminders.sql'), sql = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/--.*$/gm, '') : '';
+  ok(/join outbox o on o\.id = r\.d->>'outId' and o\.ticket = r\.t and o\.status = 'sent'/.test(sql) && /interval '4 days'/.test(sql) && /_pendingSince/.test(sql) && /role in \('admin', 'supervisor'\)/.test(sql) && !/\b(delete|truncate|drop table)\b/i.test(sql), 'migration: an automatic close needs two reminders the mail PC really sent; who may close is unchanged');
+}
+{
+  const f = path.join(root, 'supabase/migrations/20261231290000_active_members_read.sql'), sql = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/--.*$/gm, '') : '';
+  ok((sql.match(/for select to authenticated using \(\(select public\.is_member\(\)\)\)/g) || []).length === 3 && !/using \(true\)|\b(delete|update|truncate|drop table)\b/i.test(sql), 'migration: presence and WhatsApp marks are readable by active members only, no data changed');
+}
+{ // approved: public holidays are not working days in the automatic close either
+  const f = path.join(root, 'supabase/migrations/20261231320000_answered_due_holidays.sql'), sql = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '', old = fs.readFileSync(path.join(root, 'supabase/migrations/20261231280100_failed_replies_do_not_close.sql'), 'utf8'), fn = (s) => { const i = s.indexOf('create or replace function public.answered_due'); return i < 0 ? '' : s.slice(i, s.indexOf('$$;', i)); };
+  const n = fn(sql); ok(/hol as materialized/.test(n) && /not in \(select d from hol\)/.test(n) && /'holidays'/.test(n), 'migration: the days of Admin › SLA are skipped in the 3 working days before closing');
+  const back = n.replace(/\n  hol as materialized \([\s\S]*?\n  \),/, '').replace(" and to_char(g.day, 'YYYY-MM-DD') not in (select d from hol)", ''); ok(n && back === fn(old), 'migration: nothing else in answered_due is changed');
+  ok(/revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated/.test(sql), 'migration: only the server may call it, as before');
+}
+{ // second review: automatic assignment – only somebody available gets a waiting ticket, everybody available gets one, each switch has its own start
+  let L = null; try { L = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'queueAutoAssign', 'pickAgent', 'PORTAL_FINAL', 'assignLater'], 'const inFolder = (f, t) => f.group === t.group;\n'); } catch { }
+  const NOW = Date.parse('2026-12-28T08:00:00Z'), ago = (m) => new Date(NOW - m * 60000).toISOString(), ag = (name, o = {}) => ({ name, active: true, avail: true, online: true, groups: ['G'], ...o });
+  const tk = (no, m, o = {}) => ({ no, source: 'email', status: 'Open', agent: '', group: 'G', tags: [], created: ago(m), timeline: [{ ts: ago(m), text: 'Ticket created' }], ...o });
+  const go = (C, agents, ts, assign) => { const x = L && L.assignLater({ settings: { assignMore: C, hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 }, agents, folders: assign ? [{ id: 'q', name: 'Q', group: 'G', assign: { on: true, members: ['A'], fallback: 'M', ...assign } }] : [] }, tickets: new Map(ts.map((t) => [t.no, t])) }, NOW); return x ? x.t.no + '>' + x.qa.agent : ''; };
+  const W = { waiting: true, sinceWaiting: ago(9000) }, back = tk('T1', 900, { unassignedFrom: { agent: 'M', at: ago(10) } });
+  ok(go(W, [ag('A', { online: false }), ag('M', { online: false })], [back], {}) === '' && go(W, [ag('A'), ag('M', { online: false })], [back], {}) === 'T1>A', '24b review: a waiting ticket never goes back to somebody who is away');
+  const late = tk('T0', 950, { agent: 'A', qAssign: { late: true, agent: 'A', at: ago(1) } }), busy = [...Array(4)].map((_, i) => tk('B' + i, 950, { agent: 'B' }));
+  ok(go(W, [ag('A'), ag('B')], [late, ...busy, tk('T1', 900)]) === 'T1>B' && go(W, [ag('A')], [late, tk('T1', 900)]) === '', '24b review: while one person has the 3-minute pause the others get theirs');
+  ok(go({ ...W, channels: true, sinceChannels: ago(1) }, [ag('A')], [tk('T1', 900)]) === 'T1>A' && go({ channels: true, sinceChannels: ago(9), waiting: true, sinceWaiting: ago(1) }, [ag('A')], [tk('T1', 5, { source: 'portal' })]) === 'T1>A', '24b review: each switch has its own start time');
+  const v = grab(app, 'adminView'); ok(/save\('assignMore', \{ channels: /.test(v) && /cur = DB\.settings\.assignMore/.test(v) && !/save\('assignMore', M\)/.test(v), '24b review: a tick that was not saved changes nothing; saving again keeps the start time');
+}
+{ // second review: a reload by itself is not "working again"
+  const run = async (real) => { const out = [], src = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'presHeld', 'presenceTick'].map((n) => grab(app, n)).join('\n'), T = Date.parse('2026-12-28T07:00:00Z');
+    await new Function('out', 'T', "const RD = Date, ME = { id: 'a' }, DB = { settings: { presence: { on: true } } }, STORE = { connected: true }, SB = { rpc: async () => ({}) }, PRES = { lastInput: T, lastEmit: 0, real: " + real + " }, myPresence = () => ({ state: 'offline', manual: true, ts: '2026-12-27T15:00:00.000Z' }), drawPresence = () => {}, emit = async (a, b, d) => { out.push(d.state); };\n{ const Date = class extends RD { static now() { return T; } };\n" + src + '\nreturn presenceTick(); }')(out, T); return out.join(); };
+  const a = await run(false), b = await run(true); ok(a === '' && b === 'online' && /PRES\.real = true/.test(app), '24b review: Offline by hand ends on a later day only when the person really touches the app (' + a + '|' + b + ')');
+}
+{ // second review: roles
+  const C = (role) => new Function('roleOf', ['isMgr', 'MGR_VIEWS', 'canSeeView'].map((n) => grab(app, n)).join('\n') + '\nreturn canSeeView;')(() => role), K = ['d:dec:7|Approved:', 'd:rej:7|x:', 'd:pend:x:', 'd:nodec::'];
+  ok(K.every((k) => !C('agent')(k) && C('senior')(k)) && C('agent')('d:open::') && C('agent')('d:icare::'), '24b review: an agent cannot open the decision lists by the new links either');
+  const now = Date.parse(dashC('2026-12-23', '12:00')), D = dashWorld([dashT('1', { decision: 'Approved', decisionAt: dashC('2026-12-22') }), dashT('2')], now, 7, '', false), h = D.walk(D.root, (n) => /d%3A(dec|rej|pend|nodec)/.test(n.a.href || '')), st = D.walk(D.root, (n) => n.a.class === 'legend' && /Approved/.test(D.text(n)))[0];
+  ok(!h.length && st && !D.walk(st, (n) => n.tag === 'a').length, '24b review: agents see these numbers without a link');
+}
+{ // second review: my own quick second choice is not a colleague's
+  const src = grab(app, 'ticketList'), i = src.indexOf('function chipSel('), body = src.slice(i, src.indexOf('// whose turn it is', i)), out = [], t = { no: 'T1', priority: 'Medium', status: 'Open' }, el = (tag, a) => ({ a }), wait = [];
+  const s = new Function('el', 'DB', 'emit', 'toast', 'draw', 'opt', 'stName', 'pendingDialog', 'closeTicketDialog', 'replyGate', body + '\nreturn chipSel;')(el, { tickets: new Map([['T1', t]]) }, (k, no, d) => { out.push(d.priority); return new Promise((r) => wait.push(() => { t.priority = d.priority; r(); })); }, () => out.push('say'), () => out.push('draw'), () => null, (x) => x)(t, 'priority', ['Medium', 'High', 'Urgent']);
+  const p = s.a.onchange({ target: { value: 'High' } }); wait[0](); await p; const q = s.a.onchange({ target: { value: 'Urgent' } }); (wait[1] || (() => { }))(); await q; out.splice(0, out.length, ...out.filter((x) => x !== 'say' || true)); ok(out.includes('Urgent') && !out.includes('draw'), '24b review: a second choice in the same box is saved (' + out.join() + ')');
+}
+{ // second review: one calendar for the time and the verdict, honest daily counts, the monthly limit
+  const F = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), m = grab(F, 'monthlyLimitJobs');
+  ok(/bizBetween\(Date\.parse\(t\.created\), Date\.parse\(fr\.at\), s\.cal \|\| cal\)/.test(grab(app, 'workloadStats')) && (grab(app, 'reportsView').match(/calOf\(t\)\)/g) || []).length === 2 && /\n    cal,/.test(grab(app, 'slaOf')), '24b review: response times use the same working hours as the SLA verdict beside them');
+  ok(/given out automatically/.test(F) && /startsWith\('aa_'\)/.test(F), '24b review: the daily email tells automatic assignments from tickets moved into a queue');
+  ok(/slice\(0, Math\.max\(0, 1500 - done\)\)/.test(m) && /partial: month, queued: done \+ added/.test(m), '24b review: a night read that broke off goes on with the rest, never above 1,500 a month');
+}
+{ // last review before the release
+  let L = null; try { L = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'QA_DEFAULT', 'inWorkHours', 'queueAssignee', 'queueAutoAssign', 'pickAgent', 'PORTAL_FINAL', 'assignLater'], 'const inFolder = (f, t) => f.group === t.group;\n'); } catch { }
+  const NOW = Date.parse('2026-12-28T08:00:00Z'), ago = (m) => new Date(NOW - m * 60000).toISOString(), ag = (name, o = {}) => ({ name, active: true, avail: true, online: true, groups: ['G'], ...o });
+  const tk = (no, m, o = {}) => ({ no, source: 'email', status: 'Open', agent: '', group: 'G', tags: [], created: ago(m), timeline: [{ ts: ago(m), text: 'Ticket created' }], ...o });
+  const go = (C, agents, ts, assign) => { const x = L && L.assignLater({ settings: { assignMore: C, hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 }, agents, folders: assign ? [{ id: 'q', name: 'Q', group: 'G', assign: { on: true, hours: true, ...assign } }] : [] }, tickets: new Map(ts.map((t) => [t.no, t])) }, NOW); return x ? x.t.no + '>' + x.qa.agent : ''; };
+  const C = { channels: true, sinceChannels: ago(10), waiting: true, sinceWaiting: ago(4320) }, old = tk('T1', 2880, { source: 'portal' });
+  ok(go(C, [ag('A')], [old]) === '' && go({ ...C, sinceChannels: ago(4320) }, [ag('A')], [old]) === 'T1>A' && go(C, [ag('A')], [tk('T1', 2880)]) === 'T1>A', '24b last review: the Portal switch turned on later leaves the older Portal tickets alone');
+  const W = { waiting: true, sinceWaiting: ago(9000) }, late = tk('T0', 950, { agent: 'A', qAssign: { late: true, agent: 'A', at: ago(1) } }), M = ag('M', { groups: [] }), w = tk('T1', 900);
+  ok(go(W, [ag('A'), M], [late, w]) === '' && go(W, [ag('A', { avail: false }), M], [late, w]) === 'T1>M' && go(W, [ag('A'), ag('B'), M], [late, w]) === 'T1>B', '24b last review: the 3-minute pause never sends a ticket outside its group');
+  ok(go(W, [ag('A'), ag('B')], [late, w], { owner: 'A', members: ['A', 'B'] }) === '' && go(W, [ag('A', { online: false }), ag('B')], [late, w], { owner: 'A', members: ['A', 'B'] }) === 'T1>B' && go(W, [ag('A'), ag('B')], [late, w], { members: ['A', 'B'] }) === 'T1>B', '24b last review: nor past the default owner of the queue');
+  const src = grab(app, 'ticketList'), i = src.indexOf('function chipSel('), body = src.slice(i, src.indexOf('// whose turn it is', i));
+  for (const v of ['Closed', 'Pending', 'Resolved']) {
+    const out = [], t = { no: 'T1', status: 'Open' }, s = new Function('el', 'DB', 'emit', 'toast', 'draw', 'opt', 'stName', 'pendingDialog', 'closeTicketDialog', 'replyGate', body + '\nreturn chipSel;')((g, a) => ({ a }), { tickets: new Map([['T1', t]]) }, async (k, no, d) => { out.push('save ' + d.status); }, () => out.push('say'), () => out.push('draw'), () => null, (x) => x, () => { }, () => { }, async () => null)(t, 'status', ['Open', 'On hold', v]);
+    await s.a.onchange({ target: { value: v } }); t.status = v; await s.a.onchange({ target: { value: 'On hold' } });
+    ok(out.join() === 'say,draw', '24b last review: a cancelled "' + v + '" does not hide a colleague\'s ' + v + ' (' + out.join() + ')');
+  }
+}
+{ // my own Pending, saved in its dialog, is not a colleague's
+  const src = grab(app, 'ticketList'), i = src.indexOf('function chipSel('), body = src.slice(i, src.indexOf('// whose turn it is', i)), out = [], t = { no: 'T1', status: 'Open' }; let opts = null;
+  const s = new Function('el', 'DB', 'emit', 'toast', 'draw', 'opt', 'stName', 'pendingDialog', 'closeTicketDialog', 'replyGate', body + '\nreturn chipSel;')((g, a) => ({ a }), { tickets: new Map([['T1', t]]) }, async (k, no, d) => { out.push('save ' + d.status); }, () => out.push('say'), () => out.push('draw'), () => null, (x) => x, (x, p, o) => { opts = o; }, () => { }, async () => null)(t, 'status', ['Open', 'Pending', 'On hold']);
+  await s.a.onchange({ target: { value: 'Pending' } }); t.status = 'Pending'; if (opts && opts.after) opts.after(); await s.a.onchange({ target: { value: 'On hold' } });
+  ok(out[0] === 'save On hold' && !out.includes('draw'), '24b last review: after my own Pending the next choice in the box is saved (' + out.join() + ')');
+  ok(/if \(opts\.after\) opts\.after\(\)/.test(grab(app, 'pendingDialog')) && /if \(opts\.after\) opts\.after\(\)/.test(grab(app, 'portalDecisionDialog')), '24b last review: both Pending windows say when it is saved');
+}
+// ===== STEP3-REVIEW END =====
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

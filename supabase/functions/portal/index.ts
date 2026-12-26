@@ -61,6 +61,9 @@ const readable = (mime: string) => /^(image\/(jpeg|png|webp|gif)|application\/pd
 function b64(bytes: Uint8Array) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); }
 const errMsg = (e: unknown) => String((e as Error)?.message || e).slice(0, 500);
 
+// (24b) a raw database error names internal tables and does not say what to do; messages our own code and rules raise are not matched
+const DB_RAW = /row-level security|violates .*constraint|duplicate key value|permission denied for|(?:relation|column|function|type) .+ does not exist|schema cache|invalid input syntax|statement timeout|deadlock detected|JSON object requested/i;
+
 async function insertEv(actor: string, type: string, t: string | null, d: Record<string, unknown>) {
   const ts = nowIso();
   const { error } = await db.from('events').insert({ id: evId(ts), ts, actor, pc: 'portal-sync', type, t, d });
@@ -357,9 +360,9 @@ async function dedupe(now: number) {
   const { data: go } = await db.rpc('portal_try_lock', { p_key: 'lock:dedupe', p_secs: 280 }); if (!go) return 0;
   const st0 = await getState('dedupe'); if (!st0.since) { await setState('dedupe', { since: new Date(now).toISOString() }); return 0; }
   const from = new Date(Math.max(Date.parse(st0.since), now - 6 * 3600000)).toISOString();
-  const { data: fresh } = await db.from('events').select('t,ts,d').eq('type', 'ticket.create').gte('ts', from).order('ts').limit(60);
+  const { data: fresh } = await db.from('events').select('t,ts,d').eq('type', 'ticket.create').gte('ts', from).order('ts', { ascending: false }).limit(60);   // (24b) the newest 60, looked at oldest first: a new ticket never waits behind 60 older ones
   let merged = 0;
-  for (const n of (fresh || []) as any[]) {
+  for (const n of ((fresh || []) as any[]).reverse()) {
     const no = n.t, member = String(n.d?.member || ''); if (!member || n.d?.source === 'callcenter' || await mergedInto(no)) continue;   // Info Desk tickets are linked, never merged
     const { count: acted } = await db.from('events').select('id', { count: 'exact', head: true }).eq('t', no).in('type', ['msg.out', 'portal.queued']);
     if (acted) continue;
@@ -596,9 +599,10 @@ async function fail(j: any, status: 'conflict' | 'error' | 'dead', http: number 
 const errorKind = (action: string, error: string) => (action + ': ' + String(error || ''))
   .replace(/pd_[a-z0-9]+|out_[a-z0-9_]+|CHR-\d+|MCC-\d{4}-\d+/gi, '#').replace(/\d+/g, '#').replace(/["'\s]+/g, ' ').trim().slice(0, 110);
 async function errorKinds(now: number, recentMs: number) {
-  const { data } = await db.from('portal_sync_log').select('at,action,error,ticket').eq('ok', false).gte('at', new Date(now - 8 * DAY).toISOString()).neq('action', 'new_error_kind').limit(5000);
+  // (24b) all of them, in pages (rows without an error text are not errors): a cut list hid new errors and called old ones new
+  const data = await allPages(() => db.from('portal_sync_log').select('id,at,action,error,ticket').eq('ok', false).gte('at', new Date(now - 8 * DAY).toISOString()).neq('action', 'new_error_kind').not('error', 'is', null).order('id'));
   const recent = new Map<string, { kind: string; n: number; tickets: string[]; sample: string; last: string }>(), before = new Set<string>();
-  for (const r of (data || []) as any[]) {
+  for (const r of data) {
     if (!r.error || /^rule:/.test(r.action)) continue; const k = errorKind(r.action, r.error);   // rule results are not errors
     if (now - Date.parse(r.at) <= recentMs) { const x = recent.get(k) || { kind: k, n: 0, tickets: [], sample: r.error || r.action, last: r.at }; x.n++; if (r.ticket && !x.tickets.includes(r.ticket)) x.tickets.push(r.ticket); if (r.at > x.last) x.last = r.at; recent.set(k, x); }
     else if (now - Date.parse(r.at) <= recentMs + 7 * DAY) before.add(k);
@@ -615,7 +619,7 @@ async function mailHealth() {
   const age = (Date.now() - Date.parse(m.at)) / 60000; return { ...m, stale: age > 3, ageMin: Math.round(age), mode, blocked };
 }
 async function healthHtml(now: number) {
-  const kinds = await errorKinds(now, DAY); const esc2 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
+  let kErr = ''; const kinds = await errorKinds(now, DAY).catch((e) => { kErr = errMsg(e); return [] as Awaited<ReturnType<typeof errorKinds>>; }); const esc2 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
   // the same text sent twice to one portal request within 30 minutes (e.g. Message, then Approved with the same letter)
   const { data: ps } = await db.from('portal_outbox').select('ticket,request_id,job,created_at').eq('status', 'sent').gte('created_at', new Date(now - DAY - 1800000).toISOString()).order('created_at');
   const twice: string[] = []; const seen = new Map<string, number>();
@@ -656,14 +660,14 @@ async function healthHtml(now: number) {
       const { count: sw } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).is('joined_into', null).in('status', ['Sent to SMO', 'Waiting for SMO']);
       const { count: sr } = await db.from('smo_cases').select('id', { count: 'exact', head: true }).is('joined_into', null).eq('status', 'SMO replied');
       const sr2 = await getState('smo_report');
-      return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>${await picHealth(now)}`; })()
-    + await replyAllHealth(now)
-    + await teamHealth(now)
-    + (kinds.length ? `<p>Kinds of errors (${kinds.length}):</p><ul>${kinds.slice(0, 25).map((k) => `<li>${k.fresh ? '<b style="color:#b0281c">NEW</b> ' : ''}${k.n}× ${esc2(k.kind)}${k.tickets.length ? ' – ' + k.tickets.slice(0, 6).join(', ') : ''}</li>`).join('')}</ul>` : '<p>No errors in the last 24 hours.</p>')
+      return `<p>Closing: ${ac || 0} answered ticket(s) closed automatically · ${await cnt('mcc_status_only')} Call Center status-only line(s) not reopening a closed ticket (last 24 h)</p><p>SMO: ${sw || 0} case(s) waiting for SMO · ${sr || 0} replied (to act on) · monthly report ${sr2.to ? 'to ' + esc2(String(sr2.to).split(';').length) + ' internal address(es)' : '<b>no address set yet</b>'}</p><p>Manual "Send now" (last 24 h): AML report ${await cnt('aml_report_manual')} · SMO report ${await cnt('smo_report_manual')}</p>${await picHealth(now).catch((e) => '<p>Pictures: could not be read (' + esc2(errMsg(e)) + ')</p>')}`; })()
+    + await replyAllHealth(now).catch((e) => '<p>Reply All check: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await teamHealth(now).catch((e) => '<p>Team queues: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + (kinds.length ? `<p>Kinds of errors (${kinds.length}):</p><ul>${kinds.slice(0, 25).map((k) => `<li>${k.fresh ? '<b style="color:#b0281c">NEW</b> ' : ''}${k.n}× ${esc2(k.kind)}${k.tickets.length ? ' – ' + k.tickets.slice(0, 6).join(', ') : ''}</li>`).join('')}</ul>` : kErr ? '<p><b>The error list could not be read</b> (' + esc2(kErr) + ')</p>' : '<p>No errors in the last 24 hours.</p>')
     + (twice.length ? `<p><b>The same text went twice to the same portal request</b> (member got it twice): ${esc2(twice.join(', '))}</p>` : '')
     + (emails.length ? `<p><b>Emails not sent</b>: ${esc2(emails.map((x) => x.ticket + ' ' + x.status + (x.error ? ' (' + String(x.error).slice(0, 80) + ')' : '')).join('; '))}</p>` : '')
     + (mr.at ? `<p>Info Desk: ${mr.portal_open ?? '?'} Call Center requests in the lists, ${mr.with_ticket ?? '?'} with a ticket, ${mr.watching ?? 0} still with the Call Center, ${(mr.missing || []).length} missing; last read ${mr.secs ?? '?'} s.</p>` : '');
-  return { html, kinds: kinds.length, fresh: kinds.filter((k) => k.fresh).length };
+  return { html, kErr, list: kinds, kinds: kinds.length, fresh: kinds.filter((k) => k.fresh).length };
 }
 // "already Rejected on the portal": who decided it, and whether there is anything left to do (26 Nov 2026, CHR-000898: our own
 // earlier decision from the same ticket; the old text "request changed on the portal" sent the team to Try again 4 times)
@@ -1255,6 +1259,8 @@ export function cairoOffsetMs(ms: number) {
   return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour') % 24, g('minute')) - Math.floor(ms / 60000) * 60000;
 }
 const cairoDayStart = (ms: number, off: number) => Math.floor((ms + off) / 864e5) * 864e5 - off;
+const cairoHour = (ms: number) => new Date(ms + cairoOffsetMs(ms)).getUTCHours();
+const cairoMonthStart = (y: number, m: number) => { const u = Date.UTC(y, m, 1); return new Date(u - cairoOffsetMs(u)).toISOString(); };   // 00:00 in Cairo on the 1st (m: 0 = January)
 // may a member offer / reminder go now? '' = yes, else why not (pure; tested)
 export function dlvPaceWhy(p: any, nowMs: number, off: number, sentToday: number, nextAtMs: number) {
   const c = new Date(nowMs + off), h = c.getUTCHours();
@@ -2926,28 +2932,34 @@ async function amlReportRows(threshold: number) {
   }));
 }
 const AML_COLS: [string, string][] = [['card', 'Member card'], ['name', 'Name'], ['holder', 'Policy holder'], ['contract', 'Contract'], ['start', 'Contract start'], ['expiry', 'Contract expiry'], ['amlLimit', 'AML limit'], ['amlUsed', 'AML used'], ['amlBalance', 'AML balance'], ['amlPct', 'AML balance %'], ['chronic', 'Chronic & Pre-existing limit / used / balance'], ['monthly', 'Monthly chronic treatment'], ['readAt', 'Read from i-CARE'], ['tickets', 'Tickets'], ['action', 'Suggested action']];
-const csvCell = (v: unknown) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+// (24b) text from outside (an email subject) that starts like a formula gets an apostrophe, so Excel shows it as text; numbers stay numbers
+const csvCell = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]./s.test(s) && !/^[+-]?[\d.,]+%?$/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 // monthly jobs (from the 1st): the night reads of the 1,500 members with the highest monthly treatment cost (not read for 25 days),
 // and the AML report email once the internal address is set (Settings: aml_report_config). Nothing is sent to members.
 async function monthlyLimitJobs(c: Cfg, now: number) {
-  const month = new Date(now + 2 * 3600000).toISOString().slice(0, 7), day = +new Date(now + 2 * 3600000).toISOString().slice(8, 10);
+  const cNow = new Date(now + cairoOffsetMs(now)).toISOString(), month = cNow.slice(0, 7), day = +cNow.slice(8, 10);
   const cfg = await getState('aml_report');
   const night = await getState('aml_night');
   if (night.month !== month && day <= 5 && (await getState('icare_health')).at) {
     const { data: go } = await db.rpc('portal_try_lock', { p_key: 'aml_night_enqueue', p_secs: 3600 });
     if (go) {
-      const since = new Date(now - 25 * 86400000).toISOString(); const { data: fresh } = await db.from('member_icare').select('member').gte('read_at', since).limit(20000);
-      const skip = new Set(((fresh || []) as any[]).map((r) => r.member));
-      const { data: top } = await db.from('member_cost').select('member').order('monthly_cost', { ascending: false }).limit(2500);
-      if ((top || []).length) {   // (no member costs yet = the history sync has not sent them – tried again later)
-      const pick = ((top || []) as any[]).map((r) => r.member).filter((m) => /^\d{6,10}$/.test(m) && !skip.has(m)).slice(0, 1500);
-      for (let i = 0; i < pick.length; i += 500) await db.from('icare_queue').insert(pick.slice(i, i + 500).map((m) => ({ ticket: '', member: m, requested_by: 'monthly night read' })));
-      await setState('aml_night', { month, queued: pick.length, at: nowIso() });
-      await log({ direction: 'system', action: 'aml_night_reads', ok: true, detail: { month, queued: pick.length } });
+      const since = new Date(now - 25 * 86400000).toISOString(); const fresh = await allPages(() => db.from('member_icare').select('member').gte('read_at', since).order('member'));   // (24b) in pages: never cut at 1,000
+      const skip = new Set(fresh.map((r) => r.member));
+      const top = await allPages(() => db.from('member_cost').select('member').order('monthly_cost', { ascending: false, nullsFirst: false }).order('member'));
+      if (top.length) {   // (no member costs yet = the history sync has not sent them – tried again later)
+      const done = night.partial === month ? +night.queued || 0 : 0;   // a run that broke off this month
+      // a member already waiting is read anyway: a second line is refused by the database, and with it the whole batch
+      for (const w of await allPages(() => db.from('icare_queue').select('id,member').eq('ticket', '').in('status', ['queued', 'taken']).order('id'))) skip.add(w.member);
+      const pick = top.map((r) => r.member).filter((m) => /^\d{6,10}$/.test(m) && !skip.has(m)).slice(0, Math.max(0, 1500 - done)), line = (m: string) => ({ ticket: '', member: m, requested_by: 'monthly night read' });
+      let added = 0, err = '';
+      for (let i = 0; i < pick.length; i += 100) { const part = pick.slice(i, i + 100), { error } = await db.from('icare_queue').insert(part.map(line)); if (!error) { added += part.length; continue; }
+        for (const m of part) { const { error: e1 } = await db.from('icare_queue').insert(line(m)); if (!e1) added++; else if (!/duplicate key/i.test(e1.message)) err = e1.message; } if (err) break; }
+      await setState('aml_night', err ? { ...night, partial: month, queued: done + added } : { month, queued: done + added, at: nowIso() });   // broken off: the next hour goes on with the rest
+      await log({ direction: 'system', action: 'aml_night_reads', ok: !err, error: err || null, detail: { month, queued: done + added } });
       }
     }
   }
-  if (cfg.to && cfg.lastMonth !== month && day <= 5 && new Date(now).getUTCHours() >= 5) {
+  if (cfg.to && cfg.lastMonth !== month && day <= 5 && cairoHour(now) >= 7) {
     const { data: go } = await db.rpc('portal_try_lock', { p_key: 'aml_report_send', p_secs: 3600 });
     if (go) {
       const th = +cfg.threshold > 0 ? +cfg.threshold : 10; const rows = await amlReportRows(th);
@@ -3109,9 +3121,12 @@ async function docRequestJobs(c: Cfg, now: number) {
   const cfg = await docreqCfg(); if (cfg.mode === 'off') return 0;
   const { data: go } = await db.rpc('portal_try_lock', { p_key: 'lock:docreq', p_secs: 50 }); if (!go) return 0;
   const since = new Date(Math.max(Date.parse(cfg.since), now - 3 * DAY)).toISOString();
-  const { data: cands } = await db.from('events').select('t,ts').eq('type', 'ticket.create').eq('d->intake->>empty', 'true').gte('ts', since).order('ts').limit(40);
+  // (24b) 40 tickets a run, but never spent on tickets already decided or on a suggestion older than 24 h; tickets not looked at yet come first
+  const all = await allPages(() => db.from('events').select('id,t,ts').eq('type', 'ticket.create').eq('d->intake->>empty', 'true').gte('ts', since).order('ts').order('id'));
+  const stage = new Map<string, string>(); for (const e of await allPages(() => db.from('events').select('id,t,ts,d').eq('type', 'docreq').gte('ts', since).order('ts').order('id'))) stage.set(e.t, e.d?.stage || '');
+  const cands = [...all.filter((x) => !stage.get(x.t)), ...all.filter((x) => stage.get(x.t) === 'suggest' && now - Date.parse(x.ts) <= DAY)].slice(0, 40);
   let done = 0;
-  for (const row of (cands || []) as any[]) {
+  for (const row of cands) {
     const no = row.t; const evs = (await ticketEvents([no])).get(no) || []; const cand = ticketBrief(no, evs);
     if (['merged', 'possible', 'skipped', 'sent', 'dismissed'].includes(cand.docreq)) continue;   // decided
     const out0 = evs.find((e) => e.type === 'msg.out' && e.d?.docreq);   // sent, but the run stopped before it was recorded
@@ -3428,24 +3443,24 @@ function smoAvoided(c: any) {
   return 0;
 }
 async function smoReport(from: string, to: string) {
-  const { data: cases } = await db.from('smo_cases').select('*').is('joined_into', null).gte('created_at', '2000-01-01').limit(5000);
-  const rows = ((cases || []) as any[]).filter((c) => { const at = c.sent_at || c.created_at; return at >= from && at < to; }).map((c) => { const days = c.sent_at && c.replied_at ? Math.max(0, Math.round((Date.parse(c.replied_at) - Date.parse(c.sent_at)) / 864e5)) : ''; const av = Math.round(smoAvoided(c));
+  const cases = await allPages(() => db.from('smo_cases').select('*').is('joined_into', null).gte('created_at', '2000-01-01').order('id'));   // (24b) read in pages: never cut at 1,000 rows
+  const rows = cases.filter((c) => { const at = c.sent_at || c.created_at; return at >= from && at < to; }).map((c) => { const days = c.sent_at && c.replied_at ? Math.max(0, Math.round((Date.parse(c.replied_at) - Date.parse(c.sent_at)) / 864e5)) : ''; const av = Math.round(smoAvoided(c));
     const att = (c.attachments || []) as any[];
     return { ...c, history: undefined, days, within_sla: days === '' ? '' : days <= SMO_REMIND_DAYS ? 'yes' : 'no', mismatch: smoMismatch(c), reminder: smoReminderDue(c, Date.now()), avoided: av, net: av ? av - (+c.fee_amount || 0) : 0,
       stage: smoStage(c), linked: (c.linked_tickets || []).join(' '), urgent: c.urgent ? 'yes' : '', files_client: att.filter((a) => a.dir !== 'from SMO').map((a) => a.name).join(' | '), files_smo: att.filter((a) => a.dir === 'from SMO').map((a) => a.name).join(' | ') }; });
-  const { data: ca, error } = await db.rpc('cost_avoided', { p_from: from, p_to: to }); if (error) throw new Error('cost_avoided: ' + error.message);
-  const { data: decs } = await db.from('events').select('t,ts,d').eq('type', 'update').not('d->>decision', 'is', null).gte('ts', from).lt('ts', to).limit(20000);
-  const last = new Map<string, any>(); for (const e of (decs || []) as any[]) { const p = last.get(e.t); if (!p || e.ts > p.ts) last.set(e.t, e); }
+  const ca = await allPages(() => db.rpc('cost_avoided', { p_from: from, p_to: to }).order('ticket').order('code').order('item')).catch((e) => { throw new Error('cost_avoided: ' + errMsg(e)); });
+  const decs = await allPages(() => db.from('events').select('id,t,ts,d').eq('type', 'update').not('d->>decision', 'is', null).gte('ts', from).lt('ts', to).order('ts').order('id'));
+  const last = new Map<string, any>(); for (const e of decs) { const p = last.get(e.t); if (!p || e.ts > p.ts) last.set(e.t, e); }
   const decisions: Record<string, Record<string, number>> = {};
-  for (const e of last.values()) { const m = String(e.ts).slice(0, 7), dd = String(e.d.decision); (decisions[m] = decisions[m] || {})[dd] = (decisions[m][dd] || 0) + 1; }
-  return { smo: rows, costAvoided: (ca || []) as any[], decisions };
+  for (const e of last.values()) { const at = Date.parse(e.ts), m = new Date(at + cairoOffsetMs(at)).toISOString().slice(0, 7), dd = String(e.d.decision); (decisions[m] = decisions[m] || {})[dd] = (decisions[m][dd] || 0) + 1; }
+  return { smo: rows, costAvoided: ca, decisions };
 }
 async function monthlySmoReport(c: Cfg, now: number) {
   const cfg = await getState('smo_report'); if (!cfg.to) return;
-  const cairoNow = new Date(now + 2 * 3600000), month = cairoNow.toISOString().slice(0, 7), day = +cairoNow.toISOString().slice(8, 10);
-  if (cfg.lastMonth === month || day > 5 || new Date(now).getUTCHours() < 5) return;
+  const cairoNow = new Date(now + cairoOffsetMs(now)), month = cairoNow.toISOString().slice(0, 7), day = +cairoNow.toISOString().slice(8, 10);
+  if (cfg.lastMonth === month || day > 5 || cairoHour(now) < 7) return;
   const { data: go } = await db.rpc('portal_try_lock', { p_key: 'smo_report_send', p_secs: 3600 }); if (!go) return;
-  const prev = new Date(Date.UTC(cairoNow.getUTCFullYear(), cairoNow.getUTCMonth() - 1, 1)), from = prev.toISOString(), to = new Date(Date.UTC(cairoNow.getUTCFullYear(), cairoNow.getUTCMonth(), 1)).toISOString(), pm = from.slice(0, 7);
+  const cy = cairoNow.getUTCFullYear(), cm = cairoNow.getUTCMonth(), from = cairoMonthStart(cy, cm - 1), to = cairoMonthStart(cy, cm), pm = new Date(Date.UTC(cy, cm - 1, 1)).toISOString().slice(0, 7);   // (24b) the month in Cairo time
   const R = await smoReport(from, to);
   const csv1 = '﻿' + [SMO_COLS.map((x) => x[1]).join(','), ...R.smo.map((r: any) => SMO_COLS.map(([k]) => csvCell(r[k])).join(','))].join('\r\n');
   const CA: [string, string][] = [['ticket', 'Ticket'], ['decided_at', 'Answered'], ['decision', 'Decision'], ['member', 'Member card'], ['holder', 'Policy holder'], ['item', 'Item'], ['code', 'Code'], ['final', 'Our validation'], ['months', 'Months'], ['monthly_cost', 'Usual monthly cost'], ['amount', 'Estimated cost avoided']];
@@ -3461,13 +3476,15 @@ async function monthlySmoReport(c: Cfg, now: number) {
   await log({ direction: 'system', action: 'smo_report', ok: true, detail: { month: pm, cases: R.smo.length, items: R.costAvoided.length } });
 }
 
+// (24b) every event of one type since a time, read in pages (one request returns at most 1,000 rows)
+const evSince = (type: string, since: string) => allPages(() => db.from('events').select('id,t,ts,actor,d').eq('type', type).gte('ts', since).order('ts').order('id'));
 // pictures of the last 24 h: shown, hidden as a known signature, tiny; and any picture still hidden by the OLD size rule
 // Reply All post-send check of the last 24 h + banners / counters that did not match their list (1 Dec 2026): a reply whose Sent
 // copy had no address at all is NOT a miss (read too early) – counted apart; a mismatch is recorded by the app when a banner said
 // N and the list it opened showed another number
 async function replyAllHealth(now: number) {
   const since = new Date(now - DAY).toISOString(), e3 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
-  const { data } = await db.from('events').select('t,d').eq('type', 'out.status').gte('ts', since).limit(3000);
+  const data = await evSince('out.status', since);
   let checked = 0, unreadable = 0; const missed = new Set<string>();
   for (const e of (data || []) as any[]) { const r = e.d?.recips; if (!Array.isArray(r)) continue; checked++;
     if (!r.some((x: any) => x && x.email)) { unreadable++; continue; }
@@ -3480,13 +3497,10 @@ async function replyAllHealth(now: number) {
 // roles, queue auto-assign, policy tasks, card confirmations (2 Dec 2026) – last 24 h
 async function teamHealth(now: number) {
   const since = new Date(now - DAY).toISOString(), e3 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
-  const { data: tc } = await db.from('events').select('d').eq('type', 'ticket.create').gte('ts', since).limit(3000);
-  const created = (tc || []) as any[], qa = created.filter((x) => x.d?.qAssign?.agent).length, task = created.filter((x) => (x.d?.ruleNames || []).some((r: string) => /^Chronic Task/.test(r))).length;
-  const { data: up } = await db.from('events').select('d').eq('type', 'update').gte('ts', since).limit(5000);
-  const U = (up || []) as any[], qaMove = U.filter((x) => x.d?._qAssign?.agent).length, conf = U.filter((x) => x.d?._memberConfirm?.auto).length, taskNo = U.filter((x) => x.d?._taskDismissed).length;
-  const { data: au } = await db.from('events').select('d').eq('type', 'audit').gte('ts', since).limit(2000);
-  const A = (au || []) as any[], refused = A.filter((x) => /^Refused for role/.test(String(x.d?.what || ''))).length, qset = A.filter((x) => /^Queue settings changed/.test(String(x.d?.what || ''))).map((x) => e3(String(x.d.what).replace('Queue settings changed: ', '')));
-  return `<p>Team queues: ${qa + qaMove} ticket(s) auto-assigned by a queue (${qa} new, ${qaMove} moved in)${qset.length ? ' · settings changed: ' + qset.join(', ') : ''} · policy tasks moved to Chronic Task automatically: ${task}, marked "not a task": ${taskNo} · member cards confirmed automatically (GlobeMed + i-CARE): ${conf} · pages refused for a role: ${refused}</p>`
+  const created = await evSince('ticket.create', since), qa = created.filter((x) => x.d?.qAssign?.agent).length, task = created.filter((x) => (x.d?.ruleNames || []).some((r: string) => /^Chronic Task/.test(r))).length;
+  const U = await evSince('update', since), qaAll = U.filter((x) => x.d?._qAssign?.agent), qaGiven = qaAll.filter((x) => String(x.id).startsWith('aa_')).length, qaMove = qaAll.length - qaGiven, conf = U.filter((x) => x.d?._memberConfirm?.auto).length, taskNo = U.filter((x) => x.d?._taskDismissed).length;
+  const A = await evSince('audit', since), refused = A.filter((x) => /^Refused for role/.test(String(x.d?.what || ''))).length, qset = A.filter((x) => /^Queue settings changed/.test(String(x.d?.what || ''))).map((x) => e3(String(x.d.what).replace('Queue settings changed: ', '')));
+  return `<p>Team queues: ${qa + qaMove} ticket(s) auto-assigned by a queue (${qa} new, ${qaMove} moved in)${qaGiven ? ' · ' + qaGiven + ' waiting or Portal / Info Desk / WhatsApp ticket(s) given out automatically' : ''}${qset.length ? ' · settings changed: ' + qset.join(', ') : ''} · policy tasks moved to Chronic Task automatically: ${task}, marked "not a task": ${taskNo} · member cards confirmed automatically (GlobeMed + i-CARE): ${conf} · pages refused for a role: ${refused}</p>`
     + await presenceHealth(since);
 }
 // Availability & returns (12 Dec 2026): the setting and the status changes of the last 24 h (agent.presence events)
@@ -3494,13 +3508,12 @@ async function presenceHealth(since: string) {
   const { data: cfg } = await db.from('presence_config').select('v').eq('id', 1).maybeSingle();
   if (!cfg) return '<p>Availability & returns: not set up on the database yet.</p>';
   const v = (cfg.v || {}) as any;
-  const { data: pe } = await db.from('events').select('d').eq('type', 'agent.presence').gte('ts', since).limit(3000);
-  const P = (pe || []) as any[], c = (st: string, auto: boolean) => P.filter((x) => x.d?.state === st && !!x.d?.auto === auto).length;
+  const P = await evSince('agent.presence', since), c = (st: string, auto: boolean) => P.filter((x) => x.d?.state === st && !!x.d?.auto === auto).length;
   const people = new Set(P.map((x) => String(x.d?.id || ''))).size;
   return `<p>Availability & returns: ${v.on ? 'on' : '<b>off</b>'} (Away after ${+v.idleMin || 45} min without activity, Offline ${+v.offlineMin || 10} min after the app closes; Away ${v.awayUnassigns === false ? 'does not count' : 'counts'} as not there; new tickets ${v.assignOnlineOnly === false ? 'to anyone with Auto-assign On' : 'only to people who are Online'}) · status changes in 24 h for ${people} person(s): ${c('offline', true)} Offline and ${c('away', true)} Away by themselves, ${c('online', false)} back Online, ${c('away', false) + c('offline', false)} chosen by the person or at sign-out</p>`;
 }
 async function picHealth(now: number) {
-  const { data } = await db.from('events').select('d').eq('type', 'msg.in').gte('ts', new Date(now - DAY).toISOString()).limit(2000);
+  const data = await evSince('msg.in', new Date(now - DAY).toISOString());
   let shown = 0, sig = 0, tiny = 0, old = 0;
   for (const e of (data || []) as any[]) for (const a of (e.d?.atts || [])) { if (!String(a.mime || '').startsWith('image/')) continue;
     if (a.cls !== 'ignore') shown++; else if (String(a.why || '').startsWith('signature / logo')) sig++; else if (a.why === 'tiny icon') tiny++; else if (/small inline picture/.test(String(a.why || ''))) old++; }
@@ -3829,26 +3842,26 @@ async function sweep(c: Cfg, force = false) {
     }
   }
   // 5) daily list (from 07:00 Cairo): every reply not confirmed and not cancelled in the last 7 days
-  if (new Date(now).getUTCHours() >= 5) {
+  if (cairoHour(now) >= 7) {
     const { data: go } = await db.rpc('portal_try_lock', { p_key: 'daily_check:' + new Date(now).toISOString().slice(0, 10), p_secs: 20 * 3600 });   // once per date (new key each day)
     if (go) {
       const { data: open } = await db.from('portal_outbox').select('id,ticket,request_id,status,error,waiting_since,job').in('status', ['queued', 'sending', 'dead', 'error', 'conflict']).gte('created_at', new Date(now - 7 * 86400000).toISOString()).order('waiting_since');
       const list = (open || []) as any[]; out.daily = list.length;
       // duplicate sends of the last 24 h: the same email (same text) to the same people within 30 minutes
-      const { data: outs } = await db.from('events').select('t,ts,actor,d').eq('type', 'msg.out').gte('ts', new Date(now - DAY).toISOString()).limit(5000);
+      let outsErr = ''; const outs = await evSince('msg.out', new Date(now - DAY).toISOString()).catch((e) => { outsErr = errMsg(e); return [] as any[]; });
       const sig = (d: any) => String(d?.to || '').toLowerCase().replace(/\s+/g, '') + '|' + String(d?.html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-      const real = ((outs || []) as any[]).filter((o) => !o.d?.auto && !o.d?.forward);
+      const real = outs.filter((o) => !o.d?.auto && !o.d?.forward);
       const dups: any[] = [];
       for (let i = 0; i < real.length; i++) for (let j = i + 1; j < real.length; j++) {
         const a = real[i], b = real[j];
         if (a.t === b.t && Math.abs(Date.parse(a.ts) - Date.parse(b.ts)) < 1800000 && sig(a.d) === sig(b.d)) dups.push({ t: a.t, to: a.d?.to, t1: a.ts, t2: b.ts, by: b.actor });
       }
       await log({ direction: 'system', action: 'daily_check', ok: list.length === 0 && dups.length === 0, detail: { open: list.map((x) => [x.ticket, x.request_id, x.status]), duplicate_sends: dups.map((x) => [x.t, x.t1, x.t2]) } });
-      const dupHtml = dups.length ? `<p><b>The same email went twice</b> (last 24 h; nothing was sent to anyone about it):</p><ul>${dups.map((x) => `<li><b>${x.t}</b> to ${String(x.to || '').replace(/</g, '&lt;')} - ${String(x.t1).slice(11, 16)} and ${String(x.t2).slice(11, 16)} UTC (${String(x.by || '').replace(/</g, '&lt;')})</li>`).join('')}</ul>` : '';
+      const dupHtml = dups.length ? `<p><b>The same email went twice</b> (last 24 h; nothing was sent to anyone about it):</p><ul>${dups.map((x) => `<li><b>${x.t}</b> to ${String(x.to || '').replace(/</g, '&lt;')} - ${String(x.t1).slice(11, 16)} and ${String(x.t2).slice(11, 16)} UTC (${String(x.by || '').replace(/</g, '&lt;')})</li>`).join('')}</ul>` : outsErr ? '<p><b>Duplicate sends could not be checked</b> (' + outsErr.replace(/</g, '&lt;') + ')</p>' : '';
       const hh = await healthHtml(now);   // error kinds of the last 24 h (new ones marked), portal double sends, failed / stuck emails
       const rcd = await getState('reconcile');
       const rcHtml = hh.html + (c.mode === 'browser' ? `<p><b>Portal vs Sarwa Chronic</b> (last check ${String(rcd.at || 'never').slice(0, 16).replace('T', ' ')} UTC): portal list ${rcd.portal_shown ?? '?'} Pending, read ${rcd.rows_read ?? '?'}, with a ticket ${rcd.with_ticket ?? '?'}, missing ${(rcd.missing || []).length}${(rcd.missing || []).length ? ' (' + rcd.missing.join(', ') + ')' : ''}${rcd.cards && Object.keys(rcd.cards).length ? '. Portal counters: ' + Object.entries(rcd.cards).map(([k, v]) => k + ' ' + v).join(', ') : ''}.</p>` : '');
-      await internalMail(c, '', `[Portal] daily check: ${list.length} not confirmed, ${dups.length} duplicate send(s), ${(rcd.missing || []).length} missing, ${hh.kinds} error kind(s)${hh.fresh ? ' (' + hh.fresh + ' new)' : ''}`, rcHtml + (list.length ? `<p>Replies to the portal that are not confirmed (last 7 days):</p><ul>${list.map((x) => `<li><b>${x.ticket}</b> / request ${x.request_id} - <b>${x.status}</b> since ${String(x.waiting_since).slice(0, 16).replace('T', ' ')} UTC - ${String(x.job?.decision || '')} by ${String(x.job?.agent || '').replace(/</g, '&lt;')}${x.error ? ': ' + String(x.error).slice(0, 300).replace(/</g, '&lt;') : ''}</li>`).join('')}</ul><p>Open each ticket: Try again, or Cancel if it is no longer needed. Refused (conflict) means the request was decided on the portal first.</p>` : '') + dupHtml).catch(() => {});
+      await internalMail(c, '', `[Portal] daily check: ${list.length} not confirmed, ${dups.length} duplicate send(s), ${(rcd.missing || []).length} missing, ${hh.kErr ? 'error list not read' : hh.kinds + ' error kind(s)' + (hh.fresh ? ' (' + hh.fresh + ' new)' : '')}`, rcHtml + (list.length ? `<p>Replies to the portal that are not confirmed (last 7 days):</p><ul>${list.map((x) => `<li><b>${x.ticket}</b> / request ${x.request_id} - <b>${x.status}</b> since ${String(x.waiting_since).slice(0, 16).replace('T', ' ')} UTC - ${String(x.job?.decision || '')} by ${String(x.job?.agent || '').replace(/</g, '&lt;')}${x.error ? ': ' + String(x.error).slice(0, 300).replace(/</g, '&lt;') : ''}</li>`).join('')}</ul><p>Open each ticket: Try again, or Cancel if it is no longer needed. Refused (conflict) means the request was decided on the portal first.</p>` : '') + dupHtml).catch(() => {});
     }
   }
   // 7) limits, monthly: night reads of the top-cost members, and the AML report email (once the internal address is set)
@@ -3863,7 +3876,7 @@ async function sweep(c: Cfg, force = false) {
   await monthlySmoReport(c, now).catch((e) => log({ direction: 'system', action: 'smo_report', ok: false, error: errMsg(e) }));
   // 6) a NEW kind of error (not seen in the 7 days before): one alert at once, per kind, at most once a week (checked every 10 min)
   { const { data: go } = await db.rpc('portal_try_lock', { p_key: 'new_error_scan', p_secs: 600 });
-    if (go) for (const k of await errorKinds(now, 15 * 60000)) if (k.fresh) {
+    if (go) for (const k of await errorKinds(now, 15 * 60000).catch(async (e) => { await log({ direction: 'system', action: 'error_scan', ok: false, error: errMsg(e) }); return []; })) if (k.fresh) {
       // 23 h, not 7 days: portal_try_lock starts a new key "1 day old", so a longer wait would never fire; a kind seen once is
       // no longer "fresh" for the next 7 days anyway
       const { data: once } = await db.rpc('portal_try_lock', { p_key: 'new_error:' + (await sha256(k.kind)).slice(0, 24), p_secs: 23 * 3600 });
@@ -4223,11 +4236,13 @@ async function bridgeHealth(b: any) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
+  let usr = '', act = '';
   try {
     const u = new URL(req.url); if (u.searchParams.get('stage')) return await stageUpload(req, u);   // one large file, raw bytes
     const body = await req.json().catch(() => ({}));
     const who = await caller(req);
     if (!who) return json({ error: 'Please sign in again.' }, 401);
+    act = str(body.action, 40); if (who.kind === 'user') usr = who.name || 'user';
     if (who.kind === 'token' && !who.admin && !tokenMay(String(body.action || ''))) {
       await log({ direction: 'system', action: 'token_refused', ok: false, error: 'bridge token used for ' + String(body.action || 'nothing').slice(0, 40) }).catch(() => null);
       return json({ error: 'The bridge token cannot do this – sign in as an Admin.' }, 403);
@@ -4341,7 +4356,7 @@ Deno.serve(async (req) => {
       case 'health_report': {   // read only: what the daily check would list now (error kinds of 24 h, new ones marked)
         if (!isAdmin(who)) return json({ error: 'Admin only' }, 403);
         const now = Date.now(); const h = await healthHtml(now);
-        return json({ ok: true, ...h, list: (await errorKinds(now, DAY)).map((k) => ({ kind: k.kind, n: k.n, fresh: k.fresh, tickets: k.tickets.slice(0, 10) })) });
+        return json({ ok: true, ...h, list: h.list.map((k) => ({ kind: k.kind, n: k.n, fresh: k.fresh, tickets: k.tickets.slice(0, 10) })) });
       }
 
       // every signed-in app (about every 2 minutes) and the scheduler: send what is queued, take in new requests when due.
@@ -4430,7 +4445,7 @@ Deno.serve(async (req) => {
           const stale = new Date(Date.now() - 10 * 60000).toISOString();
           await db.from('icare_queue').update({ status: 'error', done_at: nowIso(), error: 'no result after 3 tries' }).eq('status', 'taken').lt('taken_at', stale).gte('tries', 3);
           // ticket jobs first, then the PSP plans check; the monthly night reads (no ticket) only 20:00–07:00 Cairo, so the account is free in the day
-          const night = (() => { const h = new Date().getUTCHours(); return h >= 18 || h < 5; })();
+          const night = (() => { const h = cairoHour(Date.now()); return h >= 20 || h < 7; })();
           const pick = (q: any) => q.or(`status.eq.queued,and(status.eq.taken,taken_at.lt.${stale})`).order('requested_at').limit(Math.max(1, Math.min(5, +body.limit || 1)));
           let { data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').neq('ticket', '').neq('ticket', PSP_ICARE));
           if (!data || !data.length) ({ data } = await pick(db.from('icare_queue').select('id,ticket,member,tries,status,taken_at').eq('ticket', PSP_ICARE)));   // PSP › Plans › i-CARE check
@@ -4548,6 +4563,11 @@ Deno.serve(async (req) => {
     }
     return json({ error: 'Unknown action' }, 400);
   } catch (e) {
-    return json({ error: errMsg(e) }, e instanceof HttpErr && e.status >= 400 && e.status < 600 ? 502 : 500);
+    let said = errMsg(e);
+    if (usr && DB_RAW.test(said)) {   // a person gets a plain message; the full text is in the log under the reference (the PCs still get the full text)
+      const ref = 'E-' + rand(6); await log({ direction: 'system', action: 'user_error', ok: false, actor: usr, error: said, detail: { ref, action: act } });
+      said = 'The server could not finish this. Try again in a minute – if it stays, give an Admin this reference: ' + ref;
+    }
+    return json({ error: said }, e instanceof HttpErr && e.status >= 400 && e.status < 600 ? 502 : 500);
   }
 });
