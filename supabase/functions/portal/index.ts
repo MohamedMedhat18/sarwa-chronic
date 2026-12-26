@@ -859,11 +859,14 @@ async function icareLive(member: string, prevMeds: any[], nowMeds: any[] | null)
   const { data: gmRows } = await db.from('member_meds').select('med_code,med_desc,status,last_dist').eq('member', member).gte('last_dist', liveAddDays(cairoDay(), -LIVE_DAYS - 31));
   const gm = ((gmRows || []) as any[]).map((r) => ({ code: String(r.med_code || '').toUpperCase(), desc: r.med_desc || '', status: r.status || '', last: r.last_dist || '' })).filter((g) => g.code);
   if (!gm.length) return;
-  // what our own pulls approved (the case's medicines, by their GlobeMed name)
-  const { data: pulls } = await db.from('icare_pull').select('case_id,items,done_at,status,dry').eq('member', member).eq('status', 'done').eq('dry', false).gte('done_at', new Date(Date.now() - LIVE_DAYS * 86400000).toISOString());
-  const byDesc = new Map(gm.map((g) => [g.desc.trim().toUpperCase(), g.code]));
+  // a case item is a GlobeMed line by its code (26 Dec 2026); only an item without a code by exactly the same name
+  const itemIs = (i: any, g: any) => { const c = String(i.med_code || '').trim().toUpperCase(); return c ? c === g.code : String(i.medicine || '').trim().toUpperCase() === g.desc.trim().toUpperCase(); };
+  // what our own pulls really approved (got, never all that was asked): the code of i-CARE's row, else of the case item
+  const gotCode = (p: any, o: any) => { const has = (L: any) => (Array.isArray(L) ? L : []).find((x: any) => o.n != null && x.n === o.n), it = has(p.items);
+    const c = String(o.code || has(p.rows)?.code || it?.med_code || '').trim().toUpperCase(); return c || (it && gm.find((g) => itemIs(it, g))?.code) || ''; };
+  const { data: pulls } = await db.from('icare_pull').select('case_id,got,items,rows,done_at').eq('member', member).eq('status', 'done').eq('dry', false).is('alert', null).gte('done_at', new Date(Date.now() - LIVE_DAYS * 86400000).toISOString());
   const seen = [...prevMeds.map((m: any) => ({ code: String(m.code || ''), date: String(m.date || ''), prov: m.prov || '', item: m.item || '', why: 'read' })),
-    ...((pulls || []) as any[]).flatMap((p) => (Array.isArray(p.items) ? p.items : []).map((i: any) => ({ code: byDesc.get(String(i.medicine || '').trim().toUpperCase()) || '', date: String(p.done_at || '').slice(0, 10), why: 'pull' })))].filter((x) => x.code && /^\d{4}-\d{2}-\d{2}$/.test(x.date));
+    ...((pulls || []) as any[]).flatMap((p) => (Array.isArray(p.got) ? p.got : []).map((o: any) => ({ code: gotCode(p, o), date: String(p.done_at || '').slice(0, 10), why: 'pull' })))].filter((x) => x.code && /^\d{4}-\d{2}-\d{2}$/.test(x.date));
   const { data: have } = await db.from('member_med_live').select('med_code,live,icare_date,prov,item,why').eq('member', member);
   const { up, drop } = icareLiveDiff(gm, seen, nowMeds, (have || []) as any[], cairoDay());
   if (!up.length && !drop.length) return;
@@ -876,7 +879,8 @@ async function icareLive(member: string, prevMeds: any[], nowMeds: any[] | null)
     const { data: cs } = await db.from('dlv_case').select('id,agent,items,stage').eq('member', member).is('removed_at', null).not('stage', 'in', '(closed,cancelled,delivered,rated,not_needed)');
     for (const c of (cs || []) as any[]) for (const r of gone) {
       const g = gm.find((x) => x.code === r.med_code); if (!g) continue;
-      if (!(Array.isArray(c.items) ? c.items : []).some((i: any) => String(i.medicine || '').trim().toUpperCase() === g.desc.trim().toUpperCase())) continue;
+      if (!(Array.isArray(c.items) ? c.items : []).some((i: any) => itemIs(i, g))
+        && !((pulls || []) as any[]).some((p) => p.case_id === c.id && (Array.isArray(p.got) ? p.got : []).some((o: any) => gotCode(p, o) === g.code))) continue;   // also what a person approved for this case under another code
       const { error } = await db.from('dlv_notice').insert({ audience: 'team', agent: c.agent || null, case_id: c.id, kind: 'icare_cancelled', level: 'warn',
         title: (r.prov === LIVE_NONE ? 'No approval in i-CARE – case #' : 'Approval cancelled in i-CARE – case #') + c.id, body: g.desc + (r.prov === LIVE_NONE ? ': GlobeMed says dispensed ' + r.icare_date.split('-').reverse().join('/') + ', but i-CARE has no approval of it (read ' + cairo(new Date()) + ').' : ': the approval of ' + r.icare_date.split('-').reverse().join('/') + ' is no longer in i-CARE (read ' + cairo(new Date()) + ').') + ' The medicine shows “ready” again – make a new approval before it is dispensed.',
         once_key: 'icx:' + c.id + ':' + r.med_code + ':' + r.icare_date });
@@ -1615,16 +1619,25 @@ async function pullNext(body: any) {
   return error ? { error: error.message } : data;
 }
 const pullItems = (x: any) => (Array.isArray(x) ? x : []) as any[];
+// the case's other medicines: not agreed (others), and those of the case that are not in this withdrawal (withdrawn, or set to 0 by the agent, before)
+async function pullOthers(r: any) {
+  const { data: c } = await db.from('dlv_case').select('items').eq('id', +r.case_id).maybeSingle(); const known = new Set([...pullItems(r.items), ...pullItems(r.others)].map((i) => +i.n));
+  return [...pullItems(r.others), ...pullItems((c as any)?.items).map((i, n) => ({ n, medicine: i.medicine, med_code: i.med_code, taken: 'not in this withdrawal – withdrawn, or set to 0, before' })).filter((i) => !known.has(i.n) && i.med_code)];
+}
 // the Snapshot before a pull: which of the agreed items are approved already (elsewhere = stop, here = attach it, some = pull the rest)
+const PULL_ALIKE = '0 alike approval in the Snapshot';
 async function pullCheck(body: any) {
-  const { data: r } = await db.from('icare_pull').select('id,status,items').eq('id', +body.id).maybeSingle();
+  const { data: r } = await db.from('icare_pull').select('id,case_id,status,items,others,steps').eq('id', +body.id).maybeSingle();
   if (!r || (r as any).status !== 'preparing') return { error: 'not running' };
-  const all = pullItems((r as any).items), have = pullHave(all, pullItems(body.meds).slice(0, 200), pullItems(body.here).slice(0, 200));
+  const all = pullItems((r as any).items), have = pullHave(all, pullItems(body.meds).slice(0, 200), pullItems(body.here).slice(0, 200), await pullOthers(r));
   const full = have.filter((h) => !h.part), left = all.filter((i) => !full.some((h) => h.n === i.n));
+  // an approval of something alike is kept with the pull: if it ends before the medicines screen, a person is told all the same (pullResult)
+  const alike = have.map((h) => h.alike).filter(Boolean), steps = pullItems((r as any).steps);
+  if (alike.length && steps.length < 12) { const { error } = await db.from('icare_pull').update({ steps: [...steps, { step: PULL_ALIKE, at: nowIso(), pic: '', page: { alike, n: have.filter((h) => h.alike).map((h) => h.n) } }] }).eq('id', (r as any).id); if (error) return { error: error.message }; }
   return { ok: true, have: full, part: have.filter((h) => h.part), left: left.length, here: full.length > 0 && full.some((h) => h.here) };
 }
 async function pullStep(body: any) {
-  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,status,steps,dry,mode,items,others').eq('id', id).maybeSingle();
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,steps,dry,mode,items,others').eq('id', id).maybeSingle();
   if (!r || !['preparing', 'approved', 'cancel'].includes((r as any).status)) return { error: 'not running' };
   const steps = Array.isArray((r as any).steps) ? (r as any).steps : []; if (steps.length >= 12) return { error: 'too many steps' };
   let pic = '';
@@ -1638,11 +1651,9 @@ async function pullStep(body: any) {
   let plan: any = null;
   if (Array.isArray(body.rows)) {   // the medicines screen: each row is agreed / other / check (22a); the agent checks, or the PC goes on by the plan (auto)
     const done = pullItems(body.have).map((h: any) => +h.n), its = pullItems((r as any).items);
-    plan = pullMatch(its.filter((i) => !done.includes(+i.n)), [...pullItems((r as any).others), ...its.filter((i) => done.includes(+i.n))],
-      body.rows.slice(0, 40).map((x: any) => ({ name: str(x.name, 120), code: str(x.code, 20), signa: str(x.signa, 60), presc: +x.presc || 0, unit: str(x.unit, 20), claimed: +x.claimed || 0, qty: +x.qty || 0, max: +x.max || 0 })));
-    const part = pullItems(body.part).map((h: any) => +h.n);   // approved before with a smaller quantity: a person looks
-    for (const x of plan.rows) if (x.m === 'agreed' && part.includes(x.n)) { x.m = 'check'; x.want = 0; x.why = 'part of it was approved before'; }
-    plan.want = plan.rows.map((x: any) => x.want); plan.check = plan.rows.some((x: any) => x.m === 'check'); plan.none = !plan.rows.some((x: any) => x.want > 0 || x.m === 'check');
+    plan = pullMatch(its.filter((i) => !done.includes(+i.n)), [...(await pullOthers(r)), ...its.filter((i) => done.includes(+i.n)).map((i) => ({ ...i, taken: 'already approved in this period' }))],
+      body.rows.slice(0, 40).map((x: any) => ({ name: str(x.name, 120), code: str(x.code, 20), signa: str(x.signa, 60), presc: +x.presc || 0, unit: str(x.unit, 20), claimed: +x.claimed || 0, qty: +x.qty || 0, max: +x.max || 0 })),
+      pullItems(body.part));   // approved before with a smaller quantity, or something alike under another code: a person looks
     upd.rows = plan.rows; upd.fp = str(body.fp, 80);
     const st = (r as any).status, auto = (r as any).mode === 'auto' && !plan.check;
     if ((r as any).mode === 'auto' && plan.check) upd.mode = 'assisted';   // never automatic on a row nobody is sure about
@@ -1673,7 +1684,7 @@ async function dlvGroupCheck(r: any): Promise<string> {
   return '';
 }
 async function pullResult(body: any) {
-  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,dry').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,dry,steps').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
   const p: any = r; let path: string | null = null;
   if (!['done', 'failed', 'skipped', 'cancelled', 'queued'].includes(p.status) && !p.dry && typeof body.eob === 'string' && body.eob.length > 100 && body.eob.length < 9_000_000) {
     const bytes = Uint8Array.from(atob(body.eob), (ch) => ch.charCodeAt(0));
@@ -1682,7 +1693,10 @@ async function pullResult(body: any) {
       const { error } = await db.storage.from(BUCKET).upload(to, bytes, { contentType: 'application/pdf', upsert: false }); if (!error) path = to;
     }
   }
-  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: str(body.code, 30) || null, p_error: str(body.error, 300) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
+  // nothing to withdraw on the screen, but the Snapshot had an approval of something alike: not "not posted yet" again and again – a person now ('alike' has no next try)
+  // any other failure keeps its own code and reason; the approval is added to it
+  const none = body.code === 'not_posted', alike = body.status === 'failed' ? pullItems(p.steps).filter((s: any) => s.step === PULL_ALIKE).flatMap((s: any) => pullItems(s.page?.alike)) : [];
+  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: alike.length && none ? 'alike' : str(body.code, 30) || null, p_error: str((none ? [...new Set(alike), body.error] : [body.error, ...new Set(alike)]).filter(Boolean).join(' · '), 1200) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
     p_qty: Array.isArray(body.qty) ? body.qty.slice(0, 40).map((v: any) => +v || 0) : null, p_have: Array.isArray(body.have) ? body.have.slice(0, 40) : null });
   if (error) return { error: error.message };
   await log({ direction: 'system', action: 'icare_pull', ok: (data as any)?.status !== 'failed' && !(data as any)?.error, actor: 'i-CARE pull', detail: { id, case: p.case_id, asked: str(body.status, 20), dry: p.dry, ...(data as any), got: undefined, missing: undefined } });
