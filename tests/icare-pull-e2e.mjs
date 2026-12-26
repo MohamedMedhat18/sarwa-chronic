@@ -41,7 +41,7 @@ async function readSnapshot(page, member) {
     const t = await (await fetch('/cfc/get_snapshot_claims.cfm', { method: 'POST' })).text(); return { rows: JSON.parse(t).aaData };
   }, member);
 }
-const AML = { n: 0, medicine: 'AMLODIPINE 5MG 30 TABS', med_code: null, qty: 30, qty_type: 'Tab' }, MET = { n: 1, medicine: 'METFORMIN 500 MG 50 TAB', med_code: null, qty: 60, qty_type: 'Tab' };
+const AML = { n: 0, medicine: 'AMLODIPINE 5MG 30 TABS', med_code: 'AML5', qty: 30, qty_type: 'Tab' }, MET = { n: 1, medicine: 'METFORMIN 500 MG 50 TAB', med_code: 'MET5', qty: 60, qty_type: 'Tab' };
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 // one i-CARE + one signed-in window. run(job, agent, x): agent(row) answers when the row waits; x.gate / x.snap replace a call
 async function world(fn) {
@@ -73,7 +73,7 @@ await Promise.all([
     let S = await run({ dry: true, items: [AML], others: [{ ...MET }] });
     ok(S.r.status === 'skipped' && /quantities typed and checked \(30, 0\), ✗ pressed, nothing approved/.test(S.r.error) && M.approved.length === 0 && M.cancelled === 1 && S.gates === 0, 'dry run: 30 and 0 typed on the screen and read back, ✗ pressed, nothing approved in i-CARE', S.r);
     ok(S.row.rows.length === 2 && S.row.rows[0].m === 'agreed' && S.row.rows[0].want === 30 && S.row.rows[1].m === 'other' && S.row.rows[1].want === 0, 'ONLY the agreed item is planned: AMLODIPINE × 30, METFORMIN (not agreed) × 0', S.row.rows);
-    ok(S.row.rows[0].name === 'AMLODIPINE 5MG 30 TAB' && S.row.rows[1].presc === 60 && S.row.rows[1].unit === 'Tab' && S.row.rows[0].claimed === 120 && S.row.rows[1].max === 60 && S.row.rows[0].code === 'C1', 'the medicines rows are read (name, code, prescribed + unit, amount, most allowed)');
+    ok(S.row.rows[0].name === 'AMLODIPINE 5MG 30 TAB' && S.row.rows[1].presc === 60 && S.row.rows[1].unit === 'Tab' && S.row.rows[0].claimed === 120 && S.row.rows[1].max === 60 && S.row.rows[0].code === 'AML5', 'the medicines rows are read (name, code, prescribed + unit, amount, most allowed)');
     ok(M.next && M.next.m === '55123456' && M.next.p === 'P123' && M.next.r === '96', 'Enter Claim: the card, the pharmacy picked by its code (one match), Reasons IN Patient- Prior Approval');
     ok(['1 enter claim', '2 already prepared', '3 posted prescription', '4 medicines', '5 quantities typed', '6 dry run – ✗ pressed'].every((s) => S.steps.includes(s)), 'a picture of every screen: ' + S.steps.join(' · '));
     M.refill = true;   // i-CARE puts its own number back
@@ -147,6 +147,22 @@ await Promise.all([
     M.meds = [['AMLODIPINE 10MG 30 TAB', '1 Tabs per day', 30, 'Tab', 150, 'AML10'], M.meds[1]];
     let asked = 0; S = await run({ auto: true }, (row) => { asked++; row.status = 'cancel'; });
     ok(asked >= 1 && S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && M.approved.length === 1, 'another strength on the screen → never automatic: a person is asked', S.row.rows);
+  }),
+  world(async ({ M, run }) => {   // 9. (26 Dec 2026) the same medicine only by its exact code
+    M.meds = [['AMLODIPINE PLUS 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 150, 'AMLP5'], M.meds[1]];
+    let S = await run({ auto: true, items: [AML], others: [MET] }, (row) => { row.status = 'cancel'; });
+    ok(S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && /another code in i-CARE \(AMLP5\)/.test(S.row.rows[0].why) && M.approved.length === 0, 'exact code: a “PLUS” under another code → never automatic, 0, a person is told both codes', S.row.rows);
+    M.meds = [['AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 120, 'AML5'], M.meds[1]];
+    S = await run({ items: [AML], others: [MET] }, say([30, 0])); ok(S.r.status === 'done' && M.approved.length === 1, 'exact code: the right code is withdrawn', S.r);
+    M.meds = [['AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 120, 'AML9'], M.meds[1]];
+    S = await run({ auto: true, items: [{ ...AML, med_code: 'AML9' }], others: [MET] }, (row) => { row.status = 'cancel'; });
+    ok(S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && /already approved in this period: .*another code: AML5/.test(S.row.rows[0].why) && M.approved.length === 1, 'exact code: the same name approved this month under another code → no second one by itself, a person is told', S.row.rows);
+    M.meds = [['AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 120, 'AML5'], M.meds[1]];   // the other code in the Snapshot AND on the screen
+    S = await run({ items: [{ ...AML, med_code: 'AML9' }], others: [MET] }, (row) => { row.status = 'cancel'; });
+    ok(S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && /^already approved in this period: .*AML5.*another code in i-CARE \(AML5\)/.test(S.row.rows[0].why) && M.approved.length === 1, 'exact code: approved already and offered again, both under the other code → the earlier approval is the first thing the person reads', S.row.rows);
+    M.meds = [M.meds[1]];
+    S = await run({ items: [{ ...AML, med_code: 'AML9' }], others: [MET] });
+    ok(S.r.status === 'failed' && S.r.code === 'not_posted' && S.row.steps.some((s) => /alike/.test(s.step) && /AML5/.test(s.page.alike[0])), 'exact code: something alike approved, nothing on the screen → kept with the pull for the person', S.row.steps.map((s) => s.step));
   }),
   world(async ({ M, url, run }) => {   // 7. i-CARE down (the last one ends the session)
     let S = await run({ auto: true }, null, { snap: async () => ({ error: 'HTTP 503' }) });
