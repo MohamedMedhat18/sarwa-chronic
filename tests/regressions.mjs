@@ -4965,6 +4965,10 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
   ok(out[0] === 'save On hold' && !out.includes('draw'), '24b last review: after my own Pending the next choice in the box is saved (' + out.join() + ')');
   ok(/if \(opts\.after\) opts\.after\(\)/.test(grab(app, 'pendingDialog')) && /if \(opts\.after\) opts\.after\(\)/.test(grab(app, 'portalDecisionDialog')), '24b last review: both Pending windows say when it is saved');
 }
+{ // App speed never saved a reading: a variable of the function was written as app_speed_report.pc, which only works for its parameters
+  const dir = path.join(root, 'supabase/migrations'), last = fs.readdirSync(dir).sort().map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).filter((s) => /function public\.app_speed_report\(/.test(s)).pop(), code = last.replace(/--[^\n]*/g, ''), body = code.slice(code.indexOf('as $$'), code.indexOf('end $$'));
+  ok(!/app_speed_report\./.test(body) && /app_speed\.pc = v_pc/.test(body) && /values \(auth\.uid\(\), v_pc,/.test(body), 'App speed: the report compares the PC with its own variable, so a reading is saved');
+}
 // ===== STEP3-REVIEW END =====
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
