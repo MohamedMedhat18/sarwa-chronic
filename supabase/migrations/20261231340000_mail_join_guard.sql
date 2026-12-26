@@ -52,7 +52,8 @@ begin
   if position('@' in coalesce(new.d->>'fromEmail', '')) = 0 then return new; end if;
   -- an automatic mail: fine with our number or headers; by a weak sign only a delivery failure (there is no person to check)
   if coalesce(new.d->>'automated', '') = 'true' and (v_how not in ('Outlook conversation', 'quoted ticket number', 'same subject')
-     or new.d->>'fromEmail' ~* '^\s*(mailer-daemon|postmaster)@' or coalesce(new.d->>'subject', '') ~* '^\s*(undeliver|delivery (status|failure|has failed)|mail delivery|returned mail)') then return new; end if;
+     or new.d->>'fromEmail' ~* '^\s*(mailer-daemon|postmaster)@' or coalesce(new.d->>'subject', '') ~* '^\s*(undeliver|delivery (status|failure|has failed)|mail delivery|returned mail)'
+        and coalesce(new.d->>'subject', '') !~* '^\s*(delivery status\y(?!\s*notification)|undelivered\y(?!\s*((e-?)?mail|message))|delivery failure\s+(of|for|in)\y)') then return new; end if;   -- a person writing about a medicine is no mail server
   begin
     -- the email that opened the ticket is its first person
     if exists (select 1 from events where t = new.t and type = 'ticket.create' and d->>'fromKey' = new.d->>'key') then return new; end if;
@@ -76,7 +77,9 @@ language sql stable security definer set search_path = public as $$
   with m as (select t, ts, d, coalesce(d->'join'->>'how', case when coalesce(d->>'initial', '') = 'true' then 'new' else nullif(d->>'threadBy', '') end, 'ticket number') as how
                from events where type = 'msg.in' and ts >= p_since and coalesce(d->>'fromEmail', '') like '%@%'
                 and coalesce(d->>'portal', '') in ('', 'false') and coalesce(d->>'historical', '') <> 'true'),
-    j as (select * from m where how <> 'new' and coalesce(d->>'initial', '') <> 'true' and coalesce(d->>'automated', '') <> 'true')
+    j as (select * from m where how <> 'new' and coalesce(d->>'initial', '') <> 'true' 
+           and (coalesce(d->>'automated', '') <> 'true' or (coalesce(d->>'subject', '') ~* '^\s*(delivery status\y(?!\s*notification)|undelivered\y(?!\s*((e-?)?mail|message))|delivery failure\s+(of|for|in)\y)'
+                and coalesce(d->>'fromEmail', '') !~* '^\s*(no-?reply|do-?not-?reply|mailer-daemon|postmaster|microsoftexchange[0-9a-f]+)@')))
   select jsonb_build_object(
     'joined', (select coalesce(jsonb_object_agg(how, n), '{}'::jsonb) from (select how, count(*) as n from j group by how) x),
     'apart', (select count(*) from m where d->'join' ? 'near'),

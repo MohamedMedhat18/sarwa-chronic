@@ -5090,6 +5090,7 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
   ok(/create trigger events_mail_join_guard before insert on public\.events/.test(mig) && /raise exception/.test(mig) && /senderNew/.test(mig), 'joining: the database refuses a weak join of a stranger and marks a strong one');
   ok(!/timeout/.test((mig.match(/raise exception '[^']*'/) || ['timeout'])[0]) && /cron\.schedule\('mail_join_retry'/.test(mig) && /interval '2 hours'/.test(mig), 'joining: a refused email waits 10 minutes for an updated PC, not five tries at once in the same tab');
   ok(/'msg\.recips'/.test(mig) && /v_how in \('Outlook conversation', 'same subject'\) and v_level <> 'known'/.test(mig), 'joining: the database knows the late addresses, and the conversation or subject counts only for a person of the ticket');
+  { const js = (app.match(/PERSON_SUBJ = \/(.*)\/i;/) || [])[1]; ok(!!js && mig.split(js.replace(/\\b/g, '\\y')).length === 3, 'joining: a person writing about a delivery is no mail server, in the app and in the database guard and report'); }
   { const js = (app.match(/const SHARED_MAIL = \/\^(.*)\$\/i;/) || [])[1]; ok(!!js && mig.includes(js), 'joining: the list of public mail providers is the same in the app and in the database'); }
   ok(/mail_join_report/.test(mig) && /mailJoinHealth\(now\)/.test(portalSrc), 'joining: the daily health email counts the joins and names a ticket where a stranger got in');
 }
