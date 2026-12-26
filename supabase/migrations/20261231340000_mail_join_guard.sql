@@ -1,11 +1,12 @@
 -- 26 Dec 2026 (CHR-003700: two strangers in one ticket): the app checks the sender before an email joins a ticket. This is the second
 -- lock, for an old browser tab or a mistake in the app. For an email that a signed-in browser adds to an EXISTING ticket:
 --   * sender not on the ticket + only a weak sign (Outlook conversation, a quoted number, the same subject): refused. The email is not
---     lost: the text has "timeout", so the app puts it back in the queue for another PC (5 tries), then it is listed as a failed import.
+--     lost: it is listed as a failed import, and mail_join_retry puts it back in the queue every 10 minutes during its first 2 hours, so
+--     a PC with the new version takes it. After that a person presses "Try again" on it. Apply this only after the new app is live.
 --   * sender not on the ticket + our Message-ID, reference or number: saved, marked senderNew (in no reply until an agent confirms).
 -- The check is a little wider than the one in the app, so it never refuses what the app allows. If the check itself fails, the email is
 -- saved with joinCheck = 'failed' (counted in the daily health email). Server events and old events are not touched.
--- Undo: drop trigger events_mail_join_guard on public.events;   (the functions can stay)
+-- Undo: drop trigger events_mail_join_guard on public.events; select cron.unschedule('mail_join_retry');   (the functions can stay)
 
 -- the same address: lower case, without "+tag"
 create or replace function public.mail_addr(p text) returns text language sql immutable set search_path = public as $$
@@ -17,23 +18,29 @@ create or replace function public.mail_sender_level(p_ticket text, p_from text, 
 returns text language plpgsql stable security invoker set search_path = public as $$
 declare v_from text := mail_addr(p_from); v_dom text := split_part(v_from, '@', 2); v_known boolean; v_company boolean;
 begin
-  if v_from ~ '@(sarwa\.(life|insurance)|globemedegypt\.com|healpath\.care)$' then return 'ours'; end if;
   with recursive up(no) as (
       select p_ticket union select m.d->>'into' from events m join up on m.t = up.no where m.type = 'merge' and m.d->>'into' is not null),
     fam(no) as (select no from up union select m.t from events m join fam on m.d->>'into' = fam.no where m.type = 'merge'),
     seen as (
-      select concat_ws(' ', e.d->'requester'->>'email', e.d->>'fromEmail', e.d->>'to', e.d->>'cc', e.d->>'bcc', (e.d->'recips')::text) as txt
-        from events e where e.t in (select no from fam) and e.type in ('ticket.create', 'msg.in', 'msg.out', 'out.status')
+      select concat_ws(' ', e.d->'requester'->>'email', e.d->>'fromEmail', e.d->>'to', e.d->>'cc', e.d->>'bcc', (e.d->'recips')::text) as txt,
+             mail_addr(e.d->'requester'->>'email') as r, mail_addr(e.d->>'fromEmail') as f
+        from events e where e.t in (select no from fam) and e.type in ('ticket.create', 'msg.in', 'msg.out', 'out.status', 'msg.recips')
          and (p_before is null or e.ts < p_before)
          and not (e.type = 'msg.in' and (coalesce(e.d->>'key', '') = p_key and p_key <> ''
                   or coalesce(e.d->>'automated', '') = 'true'
-                  or coalesce(e.d->>'threadBy', '') = 'Outlook conversation' and not (e.d ? 'join')
-                  or coalesce(e.d->>'senderNew', '') = 'true' and not exists (select 1 from events k where k.t = e.t and k.type = 'sender.check'
-                       and coalesce(k.d->>'ok', '') = 'true' and mail_addr(k.d->>'email') = mail_addr(e.d->>'fromEmail'))))),
-    addr as (select distinct mail_addr(x[1]) as a from seen, regexp_matches(lower(txt), '[a-z0-9_.+''%-]+@[a-z0-9_-]+(?:\.[a-z0-9_-]+)+', 'g') as x)
+                  or (coalesce(e.d->>'senderNew', '') = 'true' or (coalesce(e.d->>'threadBy', '') = 'Outlook conversation' and not (e.d ? 'join')))
+                       and not exists (select 1 from events k where k.t = e.t and k.type = 'sender.check'
+                       and coalesce(k.d->>'ok', '') = 'true' and mail_addr(k.d->>'email') = mail_addr(e.d->>'fromEmail'))))
+         and not (e.type = 'msg.out' and coalesce(e.d->>'outlook', '') = 'true'
+                  and coalesce(e.d->>'threadBy', '') in ('Outlook conversation', 'quoted ticket number', 'same subject'))),
+    addr as (
+      select mail_addr(x[1]) as a from seen, regexp_matches(lower(txt), '[a-z0-9_.+''%-]+@[a-z0-9_-]+(?:\.[a-z0-9_-]+)+', 'g') as x
+      union select r from seen where r like '%@%' union select f from seen where f like '%@%')
   select coalesce(bool_or(a = v_from), false), coalesce(bool_or(split_part(a, '@', 2) = v_dom), false) into v_known, v_company from addr;
   if v_known then return 'known'; end if;
-  if v_company and v_dom !~ '^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail)\.' then return 'company'; end if;
+  if v_from ~ '@(sarwa\.(life|insurance)|globemedegypt\.com|healpath\.care)$' then return 'ours'; end if;
+  if v_company and v_dom !~ '^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail)\.[a-z.]+$'
+     and v_dom !~ '^((rocketmail|yandex|gmx|zoho|zohomail|tutanota)\.[a-z.]+|(mail|mac|pm|hey|qq|163|naver|link|menanet)\.(com|net|me|ru)|(tedata|internetegypt|soficom)\.(net|com)(\.eg)?)$' then return 'company'; end if;
   return 'new';
 end $$;
 
@@ -41,7 +48,11 @@ create or replace function public.events_mail_join_guard() returns trigger langu
 declare v_level text; v_how text;
 begin
   if new.type <> 'msg.in' or auth.uid() is null or current_user <> 'authenticated' then return new; end if;
-  if coalesce(new.d->>'automated', '') = 'true' or position('@' in coalesce(new.d->>'fromEmail', '')) = 0 then return new; end if;
+  v_how := coalesce(new.d->'join'->>'how', new.d->>'threadBy', '');
+  if position('@' in coalesce(new.d->>'fromEmail', '')) = 0 then return new; end if;
+  -- an automatic mail: fine with our number or headers; by a weak sign only a delivery failure (there is no person to check)
+  if coalesce(new.d->>'automated', '') = 'true' and (v_how not in ('Outlook conversation', 'quoted ticket number', 'same subject')
+     or new.d->>'fromEmail' ~* '^\s*(mailer-daemon|postmaster)@' or coalesce(new.d->>'subject', '') ~* '^\s*(undeliver|delivery (status|failure|has failed)|mail delivery|returned mail)') then return new; end if;
   begin
     -- the email that opened the ticket is its first person
     if exists (select 1 from events where t = new.t and type = 'ticket.create' and d->>'fromKey' = new.d->>'key') then return new; end if;
@@ -49,11 +60,10 @@ begin
   exception when others then
     new.d := new.d || jsonb_build_object('joinCheck', 'failed'); return new;
   end;
-  if v_level <> 'new' then return new; end if;
-  v_how := coalesce(new.d->'join'->>'how', new.d->>'threadBy', '');
-  if v_how in ('Outlook conversation', 'quoted ticket number', 'same subject') then
-    raise exception 'Not added to %: the sender is not a person of that ticket (joined only by %). Tried again (timeout) – reload the helpdesk page if this stays', new.t, v_how;
+  if (v_how in ('Outlook conversation', 'same subject') and v_level <> 'known') or (v_how = 'quoted ticket number' and v_level = 'new') then
+    raise exception 'Not added to %: the sender is not a person of that ticket (joined only by %). It is tried again by itself – reload the helpdesk page if this stays', new.t, v_how;
   end if;
+  if v_level <> 'new' then return new; end if;
   new.d := new.d || jsonb_build_object('senderNew', true);
   return new;
 end $$;
@@ -72,11 +82,22 @@ language sql stable security definer set search_path = public as $$
     'apart', (select count(*) from m where d->'join' ? 'near'),
     'waiting', (select coalesce(jsonb_agg(distinct t), '[]'::jsonb) from j where coalesce(d->>'senderNew', '') = 'true'
                  and not exists (select 1 from events k where k.t = j.t and k.type = 'sender.check' and lower(k.d->>'email') = lower(j.d->>'fromEmail'))),
-    'strangers', (select coalesce(jsonb_agg(distinct t), '[]'::jsonb) from j where coalesce(d->>'senderNew', '') <> 'true'
-                 and mail_sender_level(t, d->>'fromEmail', coalesce(d->>'key', ''), ts) = 'new'),
+    'strangers', (select coalesce(jsonb_agg(distinct t), '[]'::jsonb) from
+                 (select t, how, mail_sender_level(t, d->>'fromEmail', coalesce(d->>'key', ''), ts) as lv from j where coalesce(d->>'senderNew', '') <> 'true') x
+                 where lv = 'new' or (how in ('Outlook conversation', 'same subject') and lv <> 'known')),
     'failed', (select count(*) from m where d->>'joinCheck' = 'failed'))
 $$;
 revoke all on function public.mail_join_report(timestamptz) from public, anon, authenticated;
 grant execute on function public.mail_join_report(timestamptz) to service_role;
 revoke all on function public.mail_sender_level(text, text, text, timestamptz) from public, anon;
 grant execute on function public.mail_sender_level(text, text, text, timestamptz) to authenticated, service_role;
+
+-- a refused email goes back in the queue for a PC with the new version (first 2 hours only; then it stays in the list of failed imports)
+create index if not exists events_t_type on public.events (t, type);
+create index if not exists events_merge_into on public.events ((d->>'into')) where type = 'merge';
+do $do$ begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('mail_join_retry', '*/10 * * * *', $c$update public.mail_inbox set status = 'new', error = null, claimed_by = null, claimed_at = null
+      where status = 'error' and error like 'Not added to %' and created_at > now() - interval '2 hours'$c$);
+  end if;
+end $do$;
