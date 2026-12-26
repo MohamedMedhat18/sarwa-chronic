@@ -19,7 +19,7 @@
 //
 //   node mail-web.mjs [--dry-run] [--draft-only] [--no-send] [--send-only] [--mailbox=a@b] [--exclude=gmhis,x] [--host=name]
 //   --dry-run   look only: says what it would save and send, changes nothing anywhere
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync, rmSync, appendFileSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync, rmSync, appendFileSync, statSync, openSync, writeSync, fsyncSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -133,6 +133,30 @@ export function pickFolders(inbox, allFolders, exclude) {
 // 'send' its draft is still in Drafts (it never left) · 'wait' it left Drafts a moment ago · 'lost' it left long ago – never sent again
 export const afterHandOver = (handedAt, draftThere, now = Date.now()) => (draftThere ? 'send' : now - Date.parse(handedAt) < 15 * 60000 ? 'wait' : 'lost');
 export const WEB_DOWN = 'WEBMAIL-DOWN: ';
+export const MBX_LOST = 'MAILBOX-ACCESS-LOST: ';
+// 19 Dec 2026: the PC crashed (fatal hardware error) at 09:05 while state.json was being saved; the file came back filled with
+// blanks and every run then stopped at reading it ("not valid JSON") - no email in or out for 3 hours, shown as "mail server not
+// reachable". Files are now saved crash-safe: written in full and flushed to the disk first, then swapped in, the previous good
+// copy kept as <file>.bak. A damaged file is read from that copy, or started fresh - never a reason to stop.
+export function writeSafe(f, text) {
+  const tmp = `${f}.tmp-${process.pid}`, fd = openSync(tmp, 'w');
+  try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+  if (existsSync(f)) { try { rmSync(f + '.bak', { force: true }); renameSync(f, f + '.bak'); } catch { } }
+  renameSync(tmp, f);
+}
+export function readSafe(f, warn) {
+  for (const p of [f, f + '.bak']) {
+    if (!existsSync(p)) continue;
+    try {
+      const t = readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
+      if (!t.replace(/[\s\0]/g, '')) throw new Error('the file is blank (damaged)');
+      const v = JSON.parse(t); if (!v || typeof v !== 'object') throw new Error('not a data file');
+      if (p !== f && warn) warn(`${f.split(/[\\/]/).pop()} was damaged - the last good copy (.bak) was used`);
+      return v;
+    } catch (e) { if (p === f && warn) warn(`${f.split(/[\\/]/).pop()} cannot be read (${String(e.message).slice(0, 80)})`); }
+  }
+  return {};
+}   // exit 5: this Windows user can no longer open the Chronic mailbox
 
 // ------------------------------------------------------------------ the run ----
 async function main(argv) {
@@ -143,6 +167,7 @@ async function main(argv) {
   // and PowerShell on this PC. Checking of certificates stays ON, and the antivirus goes on inspecting what leaves.
   try { tls.setDefaultCACertificates([...new Set([...tls.getCACertificates('default'), ...tls.getCACertificates('system')])]); } catch { }
   const DRY = flag('dry-run'), DRAFT = flag('draft-only'), NOSEND = flag('no-send'), SENDONLY = flag('send-only');
+  const KNOWN_BEFORE = Date.parse(opt('known-before', '')) || 0;   // by hand only - see the intake loop
   const MAILBOX = opt('mailbox', 'Chronic@sarwa.life'), EXCLUDE = opt('exclude', 'gmhis').split(',').filter(Boolean), HOST = opt('host', 'mail.contact.eg');
   const FIRST_H = 24, OVERLAP_MIN = +opt('overlap', 30), SWEEP_H = 48, SWEEP_EVERY_MIN = 5;
   const HOME = join(process.env.LOCALAPPDATA, 'ChronicIntake'), STATE = join(HOME, 'state.json'), LOGF = join(HOME, 'log.txt'), PENDING = join(HOME, 'pending'), BLOCKED = join(HOME, 'blocked');
@@ -209,7 +234,16 @@ async function main(argv) {
 
   async function getFolders() {
     try { const c = readJson(FOLDERF); if (c.mailbox === MAILBOX && c.exclude === EXCLUDE.join('|') && Date.now() - Date.parse(c.at) < 30 * 60000 && c.list.length) return c.list; } catch { }
-    let x = check(await ews(`<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="folder:DisplayName"/></t:AdditionalProperties></m:FolderShape><m:FolderIds>${DF('inbox')}</m:FolderIds></m:GetFolder>`), 'inbox');
+    let x = await ews(`<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="folder:DisplayName"/></t:AdditionalProperties></m:FolderShape><m:FolderIds>${DF('inbox')}</m:FolderIds></m:GetFolder>`);
+    // 13 Dec 2026, 22:22: the mail server answered "ErrorItemNotFound" for the Chronic inbox, every round, while this Windows user's
+    // OWN inbox opened fine = the user's access to the Chronic mailbox had been removed on the mail server. That was reported as
+    // "mail server not reachable / reports OK". Now it is told apart and reported as exactly that (exit 5), at once.
+    { const e = errOf(x);
+      if (e && /ErrorItemNotFound|ErrorAccessDenied|ErrorNonExistentMailbox|ErrorFolderNotFound|ErrorMailboxMoveInProgress/.test(e)) {
+        const mine = errOf(await ews(`<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id="inbox"/></m:FolderIds></m:GetFolder>`));
+        if (!mine) throw new Error(MBX_LOST + `the mail server no longer lets this Windows user (${process.env.USERNAME || '?'}) open ${MAILBOX} (${e.split(' - ')[0]}); this user's own mailbox opens fine`);
+      }
+      check(x, 'inbox'); }
     const inb = all(x, 'Folder')[0], inbox = { id: kid(inb, 'FolderId').attrs.Id, name: tx(inb, 'DisplayName') };
     x = check(await ews(`<m:FindFolder Traversal="Deep"><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="folder:DisplayName"/><t:FieldURI FieldURI="folder:ParentFolderId"/></t:AdditionalProperties></m:FolderShape><m:ParentFolderIds>${DF('inbox')}</m:ParentFolderIds></m:FindFolder>`), 'folders');
     const list = pickFolders(inbox, kids(all(x, 'Folders')[0]).map((f) => ({ id: kid(f, 'FolderId').attrs.Id, name: tx(f, 'DisplayName'), parent: (kid(f, 'ParentFolderId') || { attrs: {} }).attrs.Id || '' })), EXCLUDE);
@@ -261,14 +295,15 @@ async function main(argv) {
       console.log('TEST SEND accepted by the mail server: this Windows user may send as ' + MAILBOX); return 0;
     }
     // ---- state: the same file as the Outlook version (last run, emails already saved, replies already sent) ----
-    let s = {}; if (existsSync(STATE)) s = readJson(STATE);
+    let s = readSafe(STATE, log);   // damaged -> its last good copy, else a fresh start (look back 24 h, sweep 48 h): never a stop
     // 8 Dec 2026 (b): the Outlook script can be working at the same time (its send waits for a person to answer Outlook's question)
     // and writes the state file from what it read when it started. What THIS link saved is therefore also kept in its own file
     // and read back here, so an email is never taken twice and the look-back never moves backwards.
-    let ws = {}; try { if (existsSync(WEBSAVED)) ws = readJson(WEBSAVED); } catch { }
+    let ws = readSafe(WEBSAVED, log);
     const entry = (v) => typeof v === 'string' ? { t: v, mid: '' } : { t: v.t, mid: String(v.mid || '') };
     const saved = {}; for (const [k, v] of Object.entries({ ...(ws.saved || {}), ...(s.saved || {}) })) saved[k] = entry(v);
     const sentOut = { ...(s.sentOut || {}) }, retry = { ...(s.retry || {}) }, blocked = { ...(ws.blocked || s.blocked || {}) };
+    const untold = { ...(ws.untold || {}) };   // 23b: what the helpdesk could not be told yet: outbox id -> { t, body } (told again until it answers; an email is never sent from here)
     const later = (a, b) => { const x = [a, b].filter(Boolean).map((v) => new Date(v)).filter((d) => !isNaN(d)); return x.length ? new Date(Math.max(...x)) : null; };
     const now = new Date(), lastRun = later(s.lastRunUtc, ws.lastRunUtc), lastSweep = later(s.lastSweepUtc, ws.lastSweepUtc), lastSent = later(s.lastSentUtc, ws.lastSentUtc);
     let since = lastRun ? new Date(lastRun - OVERLAP_MIN * 60000) : new Date(now - FIRST_H * 3600000); const normalSince = since;
@@ -303,17 +338,18 @@ async function main(argv) {
       const cut = now - 120 * 86400000, cut2 = now - 30 * 86400000, keep = {}, keepOut = {};
       for (const [k, v] of Object.entries(saved)) if (Date.parse(v.t) >= cut) keep[k] = v;
       for (const [k, v] of Object.entries(sentOut)) if (Date.parse(v.t) >= cut2) keepOut[k] = v;
+      for (const k of Object.keys(untold)) if (!(Date.parse(untold[k].t) >= cut2)) delete untold[k];
       const out = { lastRunUtc: (SENDONLY && lastRun ? lastRun : now).toISOString(), lastSentUtc: (SENDONLY && lastSent ? lastSent : now).toISOString(), lastSweepUtc: (sweep ? now : lastSweep || now).toISOString(), saved: keep, sentOut: keepOut, retry, blocked };
       // this link's own record first (see the note where the state is read) ...
       const mine = {}; for (const [k, v] of Object.entries(keep)) if (fresh.has(k) || (ws.saved && k in ws.saved)) mine[k] = v;
-      try { writeFileSync(WEBSAVED + '.tmp', JSON.stringify({ lastRunUtc: out.lastRunUtc, lastSentUtc: out.lastSentUtc, lastSweepUtc: out.lastSweepUtc, saved: mine, blocked })); renameSync(WEBSAVED + '.tmp', WEBSAVED); } catch (e) { log('Could not write web-saved.json: ' + String(e.message || e)); }
+      try { writeSafe(WEBSAVED, JSON.stringify({ lastRunUtc: out.lastRunUtc, lastSentUtc: out.lastSentUtc, lastSweepUtc: out.lastSweepUtc, saved: mine, blocked, untold })); } catch (e) { log('Could not write web-saved.json: ' + String(e.message || e)); }
       // ... then the shared state file, read again first: a run of the Outlook script may have ended meanwhile, and what it
       // recorded (replies it sent, emails it saved, its retry counts when this run did not send) must not be written over
-      let f = {}; try { if (existsSync(STATE)) f = readJson(STATE); } catch { }
+      const f = readSafe(STATE);
       for (const [k, v] of Object.entries(f.saved || {})) if (!(k in out.saved) && Date.parse(entry(v).t) >= cut) out.saved[k] = entry(v);
       for (const [k, v] of Object.entries(f.sentOut || {})) if (!(k in out.sentOut) && Date.parse(v && v.t) >= cut2) out.sentOut[k] = v;
       if (NOSEND && f.retry) out.retry = f.retry;
-      for (let n = 0; ; n++) { try { writeFileSync(STATE + '.web-tmp', JSON.stringify(out)); renameSync(STATE + '.web-tmp', STATE); break; } catch (e) { if (n >= 4) throw e; await new Promise((r) => setTimeout(r, 400)); } }
+      for (let n = 0; ; n++) { try { writeSafe(STATE, JSON.stringify(out)); break; } catch (e) { if (n >= 4) throw e; await new Promise((r) => setTimeout(r, 400)); } }
     };
     let count = 0, errors = 0, would = 0, knownN = 0, up = 0;
     const isMail = (n) => n.name === 'Message' && /^IPM\.Note/i.test(tx(n, 'ItemClass'));
@@ -322,6 +358,9 @@ async function main(argv) {
         const n = h.node; if (!isMail(n)) continue;
         const mid = tx(n, 'InternetMessageId'), key = keyOf(mid, kid(n, 'ItemId').attrs.Id);
         if (known(key, mid)) { knownN++; continue; }
+        // --known-before=<time> (run by hand after the record of saved emails was lost, 19 Dec 2026): emails received before that
+        // time already reached the helpdesk - recorded as taken, not downloaded again
+        if (KNOWN_BEFORE && Date.parse(tx(n, 'DateTimeReceived')) < KNOWN_BEFORE) { if (!DRY) remember(key, mid, new Date(tx(n, 'DateTimeReceived')).toISOString()); knownN++; continue; }
         if (DRY) { would++; console.log(`  would save  [${h.folder}]  received ${tx(n, 'DateTimeReceived')}`); continue; }
         try { const r = await saveOne(h, 'in'); remember(r.key, r.mid, r.t); count++;
           if (r.when < normalSince) log(`Late email recovered  [${h.folder}]  received ${stampOf(r.when)} but picked up late: ${r.subject}`);
@@ -334,6 +373,7 @@ async function main(argv) {
           const n = h.node; if (!isMail(n)) continue;
           const mid = tx(n, 'InternetMessageId'), key = keyOf(mid, kid(n, 'ItemId').attrs.Id);
           if (known(key, mid)) { knownN++; continue; }
+          if (KNOWN_BEFORE && Date.parse(tx(n, 'DateTimeSent')) < KNOWN_BEFORE) { if (!DRY) remember(key, mid, new Date(tx(n, 'DateTimeSent')).toISOString()); knownN++; continue; }
           const ours = !!outIdOf(n);
           if (DRY) { if (!ours) { would++; console.log(`  would save  [Sent Items]  sent ${tx(n, 'DateTimeSent')}`); } continue; }
           if (ours) { remember(key, mid, new Date(tx(n, 'DateTimeSent')).toISOString()); continue; }
@@ -378,27 +418,40 @@ async function main(argv) {
     // ================= 2) SEND replies written in the helpdesk =================
     if (!DRY) await persist();
     const jobs = ((await bridge({ action: 'outbox_list' })).jobs || []).filter(Boolean);
+    // 23b: "sent" / "not sent" is kept until the helpdesk answers. A "not sent" it had half recorded is not in its queue any more, so nobody would report it again
+    const tell = async (body) => {
+      const id = String(body.id); untold[id] = { t: (untold[id] || {}).t || new Date().toISOString(), body };
+      try { await bridge(body); delete untold[id]; return true; }
+      catch (e) { if (/^helpdesk 404/.test(String(e.message))) { delete untold[id]; return false; } await persist().catch(() => { }); log(`Could not tell the helpdesk yet (${body.status}), will try again: ${id}`); return false; }   // 404: a reply it does not know
+    };
+    const queued = new Set(jobs.map((j) => String(j.id)));
+    if (!DRY) for (const [id, u] of Object.entries(untold)) {
+      if (u.body.status === 'error' && sentOut[id]) { delete untold[id]; continue; }   // it went out after all
+      // still queued: "not sent" waits for the check of Sent Items below (or Outlook sends it now). 25 = a full list, others may be queued too
+      if (u.body.status !== 'error' || (!queued.has(id) && jobs.length < 25)) await tell(u.body);
+    }
     if (NOSEND) { if (jobs.length) exit = 10; }
     else {
-      let jr = {}; try { jr = readJson(JOURNAL); } catch { }
-      const saveJournal = () => { for (const k of Object.keys(jr)) if (!(Date.now() - Date.parse(jr[k]) < 30 * 86400000)) delete jr[k]; writeFileSync(JOURNAL, JSON.stringify(jr)); };
+      let jr = readSafe(JOURNAL, log);   // the record of replies handed to the mail server (never send twice) - crash-safe too
+      const saveJournal = () => { for (const k of Object.keys(jr)) if (!(Date.now() - Date.parse(jr[k]) < 30 * 86400000)) delete jr[k]; writeSafe(JOURNAL, JSON.stringify(jr)); };
       for (const j of jobs) {
         const job = j.job || {}, id = String(j.id);
         if (DRY) { console.log(`  would send  ${j.ticket}  ${id}  (${job.forward ? 'forward' : job.replyToMid ? 'reply in the thread' : 'new email'})`); continue; }
-        if (sentOut[id]) { await bridge({ action: 'outbox_done', id: j.id, status: sentOut[id].status, threaded: !!sentOut[id].threaded, pc: PC }).catch(() => { }); continue; }   // sent before, the helpdesk was not told – never send twice
+        if (sentOut[id]) { if (!untold[id]) await bridge({ action: 'outbox_done', id: j.id, status: sentOut[id].status, threaded: !!sentOut[id].threaded, pc: PC }).catch(() => { }); continue; }   // sent before, the helpdesk was not told – never send twice
         if (retry[id] && retry[id].next && Date.parse(retry[id].next) > Date.now()) continue;
         const tmp = join(HOME, 'out-tmp', 'chronic_out_' + id);
         try {
           // never send twice: a reply already in Sent Items (sent, but the confirmation was lost) is only confirmed
           let scId = await findOut('sentitems', id);
           if (scId) { const sc = await getFull(scId, false);
-            await bridge({ action: 'outbox_done', id: j.id, status: 'sent', threaded: true, pc: PC, recips: recipsOf(sc), mid: tx(sc, 'InternetMessageId'), conv: convHex(sc) });
-            sentOut[id] = { status: 'sent', threaded: true, t: new Date().toISOString() }; delete retry[id]; log(`Already in Sent Items - confirmed, not sent again  ${j.ticket}  ${id}`); continue; }
+            sentOut[id] = { status: 'sent', threaded: true, t: new Date().toISOString() }; delete retry[id];   // 23b: noted first – a helpdesk that does not answer never turns a sent email into "not sent"
+            await tell({ action: 'outbox_done', id: j.id, status: 'sent', threaded: true, pc: PC, recips: recipsOf(sc), mid: tx(sc, 'InternetMessageId'), conv: convHex(sc) }); log(`Already in Sent Items - confirmed, not sent again  ${j.ticket}  ${id}`); continue; }
+          if (untold[id]) { await tell(untold[id].body); continue; }   // 23b: given up before and not in Sent Items: only said again, never sent again
           let draftId = await findOut('drafts', id);
           if (jr[id]) { const what = afterHandOver(jr[id], !!draftId);
             if (what === 'wait') continue;
             if (what === 'lost') { log(`ERROR ${id} (${j.ticket}): handed to the mail server before, but no copy in Sent Items - NOT sent again`);
-              await bridge({ action: 'outbox_done', id: j.id, status: 'error', error: 'Handed to the mail server, but no copy appeared in Sent Items. Check Sent Items before sending it again.', pc: PC }).catch(() => { }); continue; } }
+              await tell({ action: 'outbox_done', id: j.id, status: 'error', error: 'Handed to the mail server, but no copy appeared in Sent Items. Check Sent Items before sending it again.', pc: PC }); continue; } }
           if (!job.to) throw new Error('Reply has no recipient.');
           const isFwd = !!job.forward; let orig = null;
           if (job.replyToMid) { const oh = (await findItems(folders, restrictMid(String(job.replyToMid))))[0];
@@ -465,7 +518,7 @@ async function main(argv) {
             try { const sc = await getFull(scId, false), l = recipsOf(sc); if (l.some((x) => x.email)) { actual = l; mid1 = tx(sc, 'InternetMessageId'); conv1 = convHex(sc); if (mid1) remember(keyOf(mid1), mid1, new Date().toISOString()); break; } } catch { } }
           const missing = [...missingOf(expected, actual), ...noAddr];
           const done = { action: 'outbox_done', id: j.id, status, threaded: !!orig, pc: PC, recips: actual, expected, missing }; if (mid1) done.mid = mid1; if (conv1) done.conv = conv1;
-          await bridge(done).catch(() => log(`Sent, but could not tell the helpdesk yet: ${id}`));
+          await tell(done);   // 23b: with the recipient check – the second report says the same as the first
           log(`${isFwd ? 'Forward' : 'Reply'} ${status} (web)  ${j.ticket} -> ${job.to}  (${orig ? (isFwd ? 'forwarded original' : 'in thread') : 'new email'}${DRAFT ? ', draft only' : ''})  recipients: ${actual.map((r) => r.type + ':' + r.email).join(' ')}${missing.length ? '  MISSING: ' + missing.map((r) => r.email || r.name).join(', ') : ''}`);
           delete retry[id];
         } catch (e) {
@@ -476,7 +529,7 @@ async function main(argv) {
           // temporary trouble: keep the reply queued and try again – 6 tries over about 30 minutes – before it is reported "not sent"
           const permanent = /no recipient|Attachment missing/.test(msg), n = 1 + (retry[id] ? +retry[id].n || 0 : 0);
           if (!permanent && n < 6) { retry[id] = { n, next: new Date(Date.now() + 2 * n * 60000).toISOString(), err: msg }; log(`Send failed, will try again in ${2 * n} min (try ${n}/6)  ${id} (${j.ticket}): ${msg}`); }
-          else { delete retry[id]; log(`ERROR sending ${id} (${j.ticket}): ${msg}`); await bridge({ action: 'outbox_done', id: j.id, status: 'error', error: n >= 6 ? msg + ' (6 tries)' : msg, pc: PC }).catch(() => { }); }
+          else { delete retry[id]; log(`ERROR sending ${id} (${j.ticket}): ${msg}`); await tell({ action: 'outbox_done', id: j.id, status: 'error', error: n >= 6 ? msg + ' (6 tries)' : msg, pc: PC }); }
         } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch { } }
       }
     }
@@ -487,6 +540,7 @@ async function main(argv) {
   } catch (e) {
     const m = why(e);
     if (m.startsWith(WEB_DOWN)) { log('Web mail not usable now: ' + m.slice(WEB_DOWN.length)); return 3; }
+    if (m.startsWith(MBX_LOST)) { log('MAILBOX ACCESS LOST: ' + m.slice(MBX_LOST.length) + ' - replies and new emails wait safely until access is given back'); return 5; }
     log('FAILED (web): ' + m); return 1;
   } finally { try { unlinkSync(LOCK); } catch { } }
   function stampOf(d) { return `${localDay(d)} ${p2(d.getHours())}:${p2(d.getMinutes())}`; }

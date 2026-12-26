@@ -253,20 +253,36 @@ Deno.serve(async (req) => {
       case 'outbox_done': {
         const id = String(body.id || '');
         const status = ['sent', 'draft', 'error'].includes(body.status) ? body.status : 'error';
-        const { data: row } = await db.from('outbox').select('id,ticket,status').eq('id', id).maybeSingle();
+        const { data: row, error: re } = await db.from('outbox').select('id,ticket,status').eq('id', id).maybeSingle();
+        if (re) return json({ error: re.message }, 500);
         if (!row) return json({ error: 'unknown outbox id' }, 404);
-        if (row.status === 'queued') {
-          await db.from('outbox').update({ status, error: body.error || null, sent_at: new Date().toISOString() }).eq('id', id);
-          const ts = new Date().toISOString();
-          const d: Record<string, unknown> = { outId: id, status, sentAt: ts, threaded: !!body.threaded };
-          if (body.error) d.error = String(body.error).slice(0, 1000);
-          if (body.mid) d.mid = str(body.mid, 1000);
-          if (body.conv) d.conv = str(body.conv, 200);
-          // post-send check: who really received it, who Reply All should have reached, and who is missing
-          if (Array.isArray(body.recips)) d.recips = recipList(body.recips);
-          if (Array.isArray(body.expected)) d.expected = recipList(body.expected);
-          if (Array.isArray(body.missing)) d.missing = recipList(body.missing);
-          await db.from('events').insert({ id: evId(ts), ts, actor: 'Outlook (' + safe(body.pc || 'bridge') + ')', pc: 'outlook-bridge', type: 'out.status', t: row.ticket, d });
+        // 23b: both writes are checked. A failure answers with an error and the row stays queued, so the mail PC reports again (it
+        // never sends again: its own list, the send journal and Sent Items stop that). A second report writes only what is missing.
+        if (row.status === 'queued' || row.status === status) {
+          const { data: ev, error: ee } = await db.from('events').select('id').eq('type', 'out.status').eq('t', row.ticket).eq('d->>outId', id).eq('d->>status', status).limit(1);
+          if (ee) return json({ error: 'not recorded yet: ' + ee.message }, 500);
+          const told = !!(ev && ev.length), close = async () => row.status !== 'queued' ? null : (await db.from('outbox').update({ status, error: body.error || null, sent_at: new Date().toISOString() }).eq('id', id)).error;
+          // "not sent": the row leaves the queue BEFORE the ticket says so – a person may then press Try again, and the PC must not send this one too
+          if (status !== 'sent') { const ce = await close(); if (ce) return json({ error: 'not recorded yet: ' + ce.message }, 500); }
+          if (!told) {
+            const ts = new Date().toISOString();
+            const d: Record<string, unknown> = { outId: id, status, sentAt: ts, threaded: !!body.threaded };
+            if (body.error) d.error = String(body.error).slice(0, 1000);
+            if (body.mid) d.mid = str(body.mid, 1000);
+            if (body.conv) d.conv = str(body.conv, 200);
+            // post-send check: who really received it, who Reply All should have reached, and who is missing
+            if (Array.isArray(body.recips)) d.recips = recipList(body.recips);
+            if (Array.isArray(body.expected)) d.expected = recipList(body.expected);
+            if (Array.isArray(body.missing)) d.missing = recipList(body.missing);
+            const ev1 = { id: evId(ts), ts, actor: 'Outlook (' + safe(body.pc || 'bridge') + ')', pc: 'outlook-bridge', type: 'out.status', t: row.ticket, d };
+            let { error: ie } = await db.from('events').insert(ev1);
+            if (ie) { await new Promise((r) => setTimeout(r, 1000)); ({ error: ie } = await db.from('events').insert(ev1)); if (ie && /duplicate|unique/i.test(ie.message)) ie = null; }   // same id: the first try had arrived after all
+            if (ie) {   // the ticket does not show it. "Not sent" (nothing went out): back in the queue so it is reported again – only when the ticket surely does not say it already
+              if (status !== 'sent' && row.status === 'queued') { const { data: now, error: ne } = await db.from('events').select('id').eq('id', ev1.id).limit(1); if (!ne && now && !now.length) await db.from('outbox').update({ status: 'queued', error: null, sent_at: null }).eq('id', id).eq('status', status); }
+              return json({ error: 'not recorded yet: ' + ie.message }, 500);
+            }
+          }
+          if (status === 'sent') { const ce = await close(); if (ce) return json({ error: 'not recorded yet: ' + ce.message }, 500); }
         }
         return json({ ok: true });
       }

@@ -1304,6 +1304,10 @@ async function emit(type, t, d) {
   if ((type === 'eob.add' || type === 'eob.remove') && !(d && d.auto) && !canEOB()) { toast('Only the assessor can upload or remove the EOB approval'); throw new Error('Assessor only'); }
   // PSP tickets: no Resolve / Close before the EOB approval is uploaded
   if (type === 'update' && d && (d.status === 'Resolved' || d.status === 'Closed') && DB) { const tk = DB.tickets.get(t); if (tk && isPSP(tk) && !(tk.eobs || []).length) { toast('PSP ticket ' + t + ': ' + (canEOB() ? 'upload the EOB approval first (PSP panel on the right)' : 'waiting for the assessor to upload the EOB approval') + ' – then it can be resolved / closed.'); throw new Error('EOB approval required'); } }
+  // (23b) written on the new event itself, so old merges / old pending tickets fold exactly as before:
+  // a merge that brings a client message nobody answered reopens the ticket it goes into; another pending reason starts a new waiting period
+  if (type === 'merge' && d && DB && mergeReopens(DB.tickets.get(t), DB.tickets.get(d.into))) d = { ...d, reopen: true };
+  if (type === 'update' && d && d.pendingReason && DB) d = { ...d, ...pendingRestart(DB.tickets.get(t), d.pendingReason, ts) };
   const e = { id, ts, by: sys ? 'System' : (me() || 'Unknown'), pc: MACHINE, type, t: t || null, d: d || {} };
   const { error } = await SB.from('events').insert({ id, ts, actor: e.by, pc: e.pc, type, t: e.t, d: e.d });
   if (error) { toast('Could not save: ' + error.message); throw new Error(error.message); }
@@ -1388,6 +1392,21 @@ function portalFollowMerge(tickets, t, d) {
     if (d.status === 'sent' && d.statusName && t.portal && x.portal && String(x.portal.requestId) === String(t.portal.requestId)) x.portal = { ...x.portal, statusCode: d.statusCode, statusName: d.statusName };
   }
 }
+// (23b) the ticket a merged ticket finally went into (A → B → C gives C); the ticket itself when it is not merged
+const finalOf = (tickets, t) => { let x = t, g = 0; while (x && x.mergedInto && g++ < 20) { const y = tickets.get(x.mergedInto); if (!y) break; x = y; } return x; };
+// (23b) a client message that sits on a merged ticket: the ticket it was merged into is marked like for any client reply. Only for
+// events that carry the new fields (merge: reopen, msg.in: mergeAware) – older events never come here, so history folds as before
+function reopenFor(S, t, e, why) {
+  const from = t.status; if (!t.lastIn || e.ts > t.lastIn) t.lastIn = e.ts; t.updated = e.ts;
+  if (['Pending', 'Waiting on provider', 'Resolved', 'Closed'].includes(from)) {
+    t.custResp = { at: e.ts, from, reason: t.pendingReason || (from === 'Waiting on provider' ? 'Awaiting third party (GlobeMed / i-CARE / provider)' : '') };
+    if (!(t.tags || []).includes(CR_TAG)) t.tags = [...(t.tags || []), CR_TAG];
+  }
+  if (from !== 'Open') { setStatus(t, 'Open', e.ts, 'System (customer replied)'); t.reopened = { at: e.ts, from, why }; }
+  t.timeline.push({ ts: e.ts, by: 'System', text: why + (from !== 'Open' ? ' (was ' + from + ')' : '') });
+  const away = t.agent ? agentAway(S, t, t.agent) : '';
+  if (away) { t.unassignedFrom = { agent: t.agent, at: e.ts, why: away }; t.timeline.push({ ts: e.ts, by: 'System', text: 'Unassigned: ' + t.agent + ' is ' + away + ' – the reply waits in Unassigned for someone available' }); t.agent = ''; }
+}
 function clearCR(t) { if (!t.custResp) return; t.custResp = null; t.tags = (t.tags || []).filter(x => x !== CR_TAG); }
 function applyEv(S, e) {
   const d = e.d || {}; const t = e.t ? S.tickets.get(e.t) : null;
@@ -1424,6 +1443,12 @@ function applyEv(S, e) {
       // the request arrived with its FIRST email: an older email of the conversation that reaches the helpdesk late (recovered,
       // synced late by Outlook, imported in another order) moves "created" back to it, so SLA and age are counted from the real start
       if (!d.automated && !t.historical && Date.parse(at) < Date.parse(t.created)) { t.created = at; if (t.history[0]) t.history[0].ts = at; }
+      // (23b) it landed on a ticket that was merged a moment earlier: that ticket stays closed, the ticket it went into is marked.
+      // Not for an old email found again (more than 3 days late and older than our last reply there)
+      if (d.mergeAware && t.mergedInto) { const g = finalOf(S.tickets, t); if (g && g !== t) {
+        const rg = reopenKind(d, g, S), seen = Math.max(Date.parse(lastAgentOut(g) || 0) || 0, Date.parse(g.closedAt || g.resolvedAt || 0) || 0);
+        if (rg && !d.automated && !d.historical && !isAutoSubject(d.subject) && (Date.parse(at) > seen || Date.parse(e.ts) - Date.parse(at) < 3 * 864e5)) reopenFor(S, g, e, (REOPEN_TEXT[rg] || REOPEN_TEXT.client) + ' – the message is on ' + t.no + ', merged into this ticket');
+        t.timeline.push({ ts: e.ts, by: 'System', text: 'New message – this ticket is merged, it shows in ' + g.no }); break; } }
       // only an email written AFTER our last reply / the closing is a new customer response. An older email that reaches the helpdesk
       // late (recovered, synced late by Outlook) is added to the conversation but does not reopen a ticket the team already answered.
       // automatic mail (out of office, "No Reply Mail" notifications, delivery reports) joins the conversation but never reopens
@@ -1536,6 +1561,7 @@ function applyEv(S, e) {
       // the portal request goes with it: the merged ticket answers it (portal updates follow the merge on the server too)
       if (t.portal && t.portal.requestId && !tgt.portal) { tgt.portal = { ...t.portal }; tgt.portalLinked = tgt.source !== 'portal'; if (t.portalSync) tgt.portalSync = { ...t.portalSync }; }
       if (t.source !== tgt.source) tgt.channels = [...new Set([...(tgt.channels || [tgt.source]), t.source])];
+      if (d.reopen === true) reopenFor(S, finalOf(S.tickets, tgt), e, 'Reopened: the client message of ' + t.no + ' (merged) had no answer');   // (23b) only on merges written since 23b
       break; }
     case 'portal.link': {   // the same request also on the portal, added to this (email) ticket: one ticket, both channels
       if (!t) return; t.portal = { ...(d.portal || {}), ...(t.portal || {}), requestId: String(d.requestId) }; t.portalLinked = t.source !== 'portal';
@@ -1788,33 +1814,62 @@ function bizBetween(a, b, cal) {
    opened in WhatsApp (nobody knows if it was sent). waiting = true: an email still waiting for the mail PC counts too (so a slow
    mail PC never shows the agent as late). Returns the channel, or ''. */
 // sent from Outlook to somebody else (forwarded, or only to SMO / the Approval team): not an answer to the client
-const outlookAside = m => { const to = String(m.to || '').split(/[;,]/).map(x => x.trim()).filter(Boolean); return /^\s*(fw|fwd|tr|wg)\s*:/i.test(m.subject || '') || (to.length > 0 && to.every(x => isSmoAddr(x) || x.toLowerCase().includes('approval@sarwa.life'))); };
-function replyWay(m, waiting) {
+// (23b) with its ticket: when SMO / the Approval team wrote last and no client was waiting, it is the answer to them
+const outlookAside = (m, t) => {
+  const to = String(m.to || '').split(/[;,]/).map(x => x.trim()).filter(Boolean), side = a => isSmoAddr(a) || String(a || '').toLowerCase().includes('approval@sarwa.life');
+  if (/^\s*(fw|fwd|tr|wg)\s*:/i.test(m.subject || '')) return true; if (!to.length || !to.every(side)) return false; if (!t || !m.at) return true;
+  // Reply All with Approval / SMO in To and the client who wrote in Cc: the client has the answer
+  const cc = String(m.cc || '').toLowerCase(), own = String(((DB.settings || {}).general || {}).mailbox || 'chronic@sarwa.life').toLowerCase();
+  if (cc) for (const y of familyOf(t)) for (const x of y.msgs || []) { const f = String(x.fromEmail || '').toLowerCase(); if (x.kind === 'in' && f && f !== own && !side(f) && (x.at || '') <= m.at && cc.includes(f)) return false; }
+  let l = null; for (const y of familyOf(t)) for (const x of y.msgs || []) if (x.kind === 'in' && !x.automated && (x.at || '') <= m.at && (!l || x.at > l.at)) l = x;
+  return !(l && side(l.fromEmail) && !othersWait(t, m, i => side(i.fromEmail)));
+};
+// (23b) was a client still waiting when m went out? = a message up to m that m does not reach (mine: false), with no reply after it and no reason why
+function othersWait(t, m, mine) {
+  const at = m.at || '', own = String(((DB.settings || {}).general || {}).mailbox || 'chronic@sarwa.life').toLowerCase(), said = x => (x.msgs || []).filter(r => r !== m && (r.at || '') <= at && replyWay(r, true)), ours = said(t);
+  return familyOf(t).some(x => { if (x !== t && (x.historical || isPortal(x) || x.mcc)) return false; const all = x === t ? ours : ours.concat(said(x));
+    return (x.msgs || []).some(i => i.kind === 'in' && (i.at || '') <= at && !mine(i) && !i.automated && !i.historical && !i.noReopen && !isAutoSubject(i.subject) && String(i.fromEmail || '').toLowerCase() !== own
+      && !((x.noReplyAt || '') >= i.at || (t.noReplyAt || '') >= i.at) && !all.some(r => r.at > i.at && (r.kind !== 'sms' || i.wa || x.waThread))); });
+}
+function replyWay(m, waiting, t) {
   if (!m || m.auto || m.docreq || m.bot) return '';
   if (m.kind === 'sms') return /^(sent|delivered|read)$/i.test(m.state || '') || (!m.state && m.via === 'direct') ? (m.channel === 'whatsapp' ? 'whatsapp' : 'sms') : '';
-  if (m.kind !== 'out' || m.forward || m.newEmail || m.exact || (m.outlook && outlookAside(m))) return '';
+  if (m.kind !== 'out' || m.forward || m.newEmail || m.exact || (!m.portal && outlookAside(m.outlook ? m : { to: m.to, cc: m.cc, at: m.at }, t))) return '';   // (23b) also an email from here that goes only to SMO / the Approval team (t = its ticket: unless it answers them)
   if (m.state !== 'sent' && !(waiting && !m.portal && !m.sendAt && !['error', 'cancelled', 'dead'].includes(m.state))) return '';
   return m.outlook ? 'outlook' : m.portal ? 'portal' : 'email';
 }
 const replyTime = m => m.portal || m.sendAt ? m.sentAt || m.at : m.at;
 // a WhatsApp / SMS answers the ticket only when the other side wrote on WhatsApp: a message to the member's mobile is work (it is
 // counted), but the provider who sent an email still waits for an answer
-function answersTicket(t, m) { if (m.kind !== 'sms' || t.waThread) return true; let l = null; for (const x of t.msgs || []) if (x.kind === 'in' && (x.at || '') <= (m.at || '') && (!l || x.at > l.at)) l = x; return !!(l && l.wa); }
+function answersTicket(t, m) {
+  if (m.kind !== 'sms' || t.waThread) return true; const last = L => { let l = null; for (const x of L) if (x.kind === 'in' && (x.at || '') <= (m.at || '') && (!l || x.at > l.at)) l = x; return !!(l && l.wa); };
+  // (23b) also when the member's WhatsApp is on a ticket merged into this one – unless somebody who wrote an email still waits
+  return last(t.msgs || []) || (!!(t.mergedFrom || []).length && last(familyOf(t).flatMap(x => x.msgs || [])) && !othersWait(t, m, i => !!i.wa));
+}
 // the messages of a ticket and of the tickets merged into it: a request answered before the merge was answered
 // (an answer from before this ticket existed belongs to the older request, not to this one)
 function msgsWithMerged(t, seen) {
   const from = t.mergedFrom || []; if (!from.length || !DB.tickets) return t.msgs || []; seen = seen || new Set([t.no]); let r = t.msgs || [];
   for (const n of from) { const x = !seen.has(n) && DB.tickets.get(n); if (x) { seen.add(n); r = r.concat(msgsWithMerged(x, seen).filter(m => m.kind === 'in' || String(replyTime(m) || '') >= String(t.created || ''))); } } return r;
 }
+// (23b) the ticket and every ticket merged into it, also through another merge (A into B, B into C: C has A too)
+const familyOf = t => { const r = [t]; for (const x of r) for (const n of x.mergedFrom || []) { const y = DB.tickets && DB.tickets.get(n); if (y && !r.includes(y)) r.push(y); } return r; };
+// (23b) has the ticket being merged a client message that nobody answered – there, or later in the ticket it goes into?
+function mergeReopens(t, tgt) {
+  if (!t || !tgt || t === tgt || t.mergedInto) return false; const ms = s => Date.parse(s || '') || 0;
+  const said = x => Math.max(0, ...(x.msgs || []).filter(m => (replyWay(m, true, x) && answersTicket(x, m)) || (m.kind === 'out' && m.portal && ['queued', 'sending', 'retrying'].includes(m.state))).map(m => ms(m.at)));
+  const there = Math.max(...familyOf(tgt).map(said), said(t), ms(tgt.noReplyAt));   // the reason written on the target ("answered by phone") counts too, as in noReplySaid
+  return familyOf(t).some(x => !x.historical && !(x.portal && PORTAL_FINAL.includes(+x.portal.statusCode)) && (x.msgs || []).some(m => m.kind === 'in' && !m.automated && !m.historical && !isAutoSubject(m.subject) && reopenKind(m, tgt, DB) && ms(m.at) > Math.max(there, said(x), ms(x.noReplyAt))));
+}
 // the replies of a ticket in time order; one answer that went by email AND portal (same replyId) is one reply. It belongs to who
 // wrote it, also when somebody else pressed "Try again". answers = it answers the ticket (see answersTicket)
 function repliesOf(t, msgs) {
   const by = new Map();
-  for (const m of msgs || t.msgs || []) { const w = replyWay(m); if (!w) continue; const k = m.replyId ? 'r:' + m.replyId : m, at = replyTime(m), r = by.get(k), ans = answersTicket(t, m);
+  for (const m of msgs || t.msgs || []) { const w = replyWay(m, false, t); if (!w) continue; const k = m.replyId ? 'r:' + m.replyId : m, at = replyTime(m), r = by.get(k), ans = answersTicket(t, m);
     if (!r) by.set(k, { at, by: m.writer || m.by || '', ways: [w], answers: ans }); else { if (!r.ways.includes(w)) r.ways.push(w); if (at < r.at) r.at = at; if (ans) r.answers = true; } }
   return [...by.values()].sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 }
-function firstReplyAt(t) { let x = ''; for (const m of msgsWithMerged(t)) if (replyWay(m, true) && answersTicket(t, m)) { const at = replyTime(m); if (at && (!x || at < x)) x = at; } return x; }
+function firstReplyAt(t) { let x = ''; for (const m of msgsWithMerged(t)) if (replyWay(m, true, t) && answersTicket(t, m)) { const at = replyTime(m); if (at && (!x || at < x)) x = at; } return x; }
 // the team wrote first (New email): nobody asked anything yet, so no first reply is owed
 const teamStarted = t => { let f = null; for (const m of t.msgs || []) if ((m.kind === 'in' || m.kind === 'out') && (!f || (m.at || '') < (f.at || ''))) f = m; return !!(f && f.newEmail); };
 const DONE_ST = ['Resolved', 'Closed'];
@@ -2297,7 +2352,7 @@ async function importFile(name, opts) {
   const mid = String(email.messageId || '').toLowerCase();
   const half = opts.dir !== 'out' ? halfTicket(name) : null;
   if (half) {   // finish a half-done import: the email goes into the ticket that was already created for it (no new ticket, no email sent)
-    const d = await buildMsgIn(half.no, name, email, flat, atts, counted, opts.meta || {}); d.initial = true; d.conv = (opts.meta || {}).conv || ''; d.resumed = true;
+    const d = await buildMsgIn(half.no, name, email, flat, atts, counted, opts.meta || {}); d.initial = true; d.mergeAware = true; d.conv = (opts.meta || {}).conv || ''; d.resumed = true;
     cloudAuto(half.no, await emit('msg.in', half.no, d), d); await autoEOB(half.no, atts, d.atts); return;
   }
   if (mid && DB.mids.has(mid) && !opts.force) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'duplicate email', silent: true }); return; }
@@ -2317,7 +2372,10 @@ async function importFile(name, opts) {
   }
   if (th) {
     const d = await buildMsgIn(th.t.no, name, email, flat, atts, counted, meta);
-    { const d2 = { ...d, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutomatedMail(email) ? { automated: true } : {}) }; cloudAuto(th.t.no, await emit('msg.in', th.t.no, d2), d2); } await autoEOB(th.t.no, atts, d.atts);
+    // (23b) somebody may have merged the ticket while the files were being saved: look again, and write to the ticket it went into
+    try { const fresh = await loadEvents(); if (fresh) catchUp(); } catch (e) { console.warn('merge check', e); }
+    const no = (finalOf(DB.tickets, DB.tickets.get(th.t.no)) || th.t).no;
+    { const d2 = { ...d, mergeAware: true, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutomatedMail(email) ? { automated: true } : {}) }; cloudAuto(no, await emit('msg.in', no, d2), d2); } await autoEOB(no, atts, d.atts);
     return;
   }
   // Every real email becomes a ticket – also without attachments (renewals, report requests, follow-ups; e.g. "#Systics Trade
@@ -2350,7 +2408,7 @@ async function importFile(name, opts) {
   const fields = opts.historical ? { ...base, status: 'Closed', tags: ['Historical Import'], ruleNames: [] } : applyRules(base, email, counted.length > 0);
   const { seq, no } = await nextNo();
   await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(opts.fromIgnored ? { fromIgnored: true } : {}), ...(intake ? { intake } : {}) });
-  const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
+  const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.mergeAware = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
   cloudAuto(no, await emit('msg.in', no, d), d); await autoEOB(no, atts, d.atts);
   if (sameAs) {   // a new email with the subject of an open ticket from the same sender: both tickets say so
     await emit('note', no, { auto: true, html: `New email with the same subject and sender as <b>${esc(sameAs)}</b> (still open). It was kept as its own ticket because it is not a reply. If it is the same request, merge this ticket into ${esc(sameAs)}.` }).catch(() => { });
@@ -2432,23 +2490,36 @@ function queueOf(t) {
 }
 // a reply through the portal counts only once the portal confirmed it (a ticket never shows "replied" while the portal is still open)
 // (23a) an email that failed or was cancelled is not a reply; a WhatsApp that went out is, when the other side wrote on WhatsApp
-const lastReplyAt = t => { let x = ''; for (const m of t.msgs) if ((m.kind === 'out' ? !m.auto && !(m.portal && m.state !== 'sent') && !['error', 'cancelled', 'dead'].includes(m.state) : !!replyWay(m) && answersTicket(t, m)) && (m.at || '') > x) x = m.at; return x; };
-const needsReply = t => { const r = lastReplyAt(t); return !r || (!!t.lastIn && t.lastIn > r); };
+// (23b) the same rule as the reply count (replyWay): a forward, a new email to somebody else or an email to SMO is not our answer
+// (23b) an answer kept on a merged ticket counts here only when it was written after that merge: an older one answered only its own ticket
+const lastReplyAt = t => { let x = ''; const see = (L, from) => { for (const m of L || []) if ((m.at || '') > from && (m.at || '') > x && replyWay(m, true, t) && answersTicket(t, m)) x = m.at; };
+  see(t.msgs, ''); if ((t.mergedFrom || []).length) for (const y of familyOf(t).slice(1)) { let j = ''; for (let z = y, g = 0; z && z !== t && g++ < 20; z = DB.tickets.get(z.mergedInto)) for (const l of z.timeline || []) if (/^Merged into /.test(l.text) && l.ts > j) j = l.ts; if (j) see(y.msgs, j); }
+  return x; };
+const needsReply = t => {
+  const r = lastReplyAt(t); if (!t.lastIn || t.lastIn <= r) return !r && !(teamStarted(t) && t.msgs.some(m => m.kind === 'out' && !m.auto && !['error', 'cancelled', 'dead'].includes(m.state)));   // the team wrote first and nobody wrote back: nothing to answer – (23b) but only when an email of it did not fail
+  let s = ''; for (const m of t.msgs) if (m.kind === 'in' && !m.automated && (m.at || '') > r) { if (!isSmoAddr(m.fromEmail)) return true; if (m.at > s) s = m.at; }
+  // only SMO wrote since our reply to the client: an email of ours to SMO answers that
+  return !s || t.lastIn > s || !t.msgs.some(m => m.kind === 'out' && !m.auto && !['error', 'cancelled', 'dead'].includes(m.state) && isSmoAddr(m.to) && (m.at || '') > s);
+};
 // 8 Dec 2026 – "Answered" must mean answered. In 14 days 23 tickets got a decision (→ Answered → closed by itself after 3 working
 // days) with no reply email ever sent. unanswered(t) = the last email on the ticket that has no reply of ours after it (a reply
 // that failed or was cancelled does not count). Not for portal / Call Center requests (answered through the portal), historical
-// imports, automatic mail, our own mailbox, SMO.
-function unanswered(t) {
+// imports, automatic mail, our own mailbox, SMO. (23b) A forward or an email to somebody else is no reply (replyWay); the messages of
+// tickets merged into it count too. was = the rule before 23b (only for tickets finished before NR_FROM)
+const NR_FROM = Date.parse('2026-12-27T00:00:00+02:00');
+function unanswered(t, was) {
   if (!t || t.historical || isPortal(t) || t.mcc || t.source === 'callcenter' || t.source === 'portal') return null;
   const own = String(((DB && DB.settings && DB.settings.general) || {}).mailbox || 'chronic@sarwa.life').toLowerCase();
-  let r = ''; for (const m of t.msgs) if (m.kind === 'out' && !m.auto && m.state !== 'error' && m.state !== 'cancelled' && (m.at || '') > r) r = m.at;
-  let last = null;
-  for (const m of t.msgs) { if (m.kind !== 'in' || m.automated || m.historical || m.noReopen || isAutoSubject(m.subject)) continue; const fe = String(m.fromEmail || '').toLowerCase(); if (fe === own || isSmoAddr(fe)) continue; if ((m.at || '') > r && (!last || m.at > last.at)) last = m; }
+  const said = x => { let r = ''; for (const m of x.msgs) if ((was ? m.kind === 'out' && !m.auto && m.state !== 'error' && m.state !== 'cancelled' : replyWay(m, true, x) && answersTicket(x, m)) && (m.at || '') > r) r = m.at; return r; };
+  const mine = said(t); let last = null;
+  for (const x of was ? [t] : familyOf(t)) { if (x !== t && (x.historical || isPortal(x) || x.mcc)) continue; let r = mine; if (x !== t) for (const y of [said(x), x.noReplyAt || '']) if (y > r) r = y;
+  for (const m of x.msgs) { if (m.kind !== 'in' || m.automated || m.historical || m.noReopen || isAutoSubject(m.subject)) continue; const fe = String(m.fromEmail || '').toLowerCase(); if (fe === own || isSmoAddr(fe)) continue; if ((m.at || '') > r && (!last || m.at > last.at)) last = m; } }
   return last;
 }
 const noReplySaid = (t, u) => !!(t.noReplyAt && u && t.noReplyAt >= u.at);   // somebody already said why this email needs no reply
 // finished (Answered / Closed) in the last 14 days with no reply after the last email, and nobody said why
-const noReplyOpen = t => { if (!t || t.mergedInto || !isDone(t.status) || !(Date.now() - Date.parse(t.closedAt || t.resolvedAt || t.updated) < 14 * 864e5)) return false; const u = unanswered(t); return !!u && !noReplySaid(t, u); };
+const noReplyOpen = t => { if (!t || t.mergedInto || !isDone(t.status) || !(Date.now() - Date.parse(t.closedAt || t.resolvedAt || t.updated) < 14 * 864e5)) return false; const u = unanswered(t);
+  return !!u && !noReplySaid(t, u) && (Date.parse(t.resolvedAt || t.closedAt || t.updated) >= NR_FROM || !!unanswered(t, true)); };   // (23b) a ticket answered before the new rule never comes back into this list, also when it closes by itself later
 const NO_REPLY_REASONS = ['Answered by phone', 'Answered by WhatsApp / SMS', 'Answered from Outlook or on another ticket', 'No answer needed (thanks / information only)', 'Duplicate of another ticket', 'Not for the Chronic team'];
 const noReplyFields = g => g && g.why ? { _noReplyWhy: g.why, _noReplyAt: new Date().toISOString(), _noReplyBy: me() } : {};
 // asked before a ticket is finished: is the last email answered? → null (stop) · {} (it is) · { why } (finished without a reply email, and why)
@@ -2482,7 +2553,7 @@ const VIEW_DEFS = {
   unassigned: { label: 'Unassigned tickets', desc: 'Open requests nobody has taken yet (not Pending / Waiting, not answered)', f: t => !t.agent && t.status === 'Open' && !t.mergedInto },
   overdue: { label: 'Overdue tickets', f: (t, s) => s.overdue },
   today: { label: 'Due today', f: (t, s) => s.dueToday },
-  responded: { label: 'Provider responded', f: t => openT(t) && t.lastIn && (!t.lastOut || t.lastIn > t.lastOut) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
+  responded: { label: 'Provider responded', f: t => openT(t) && !!t.lastIn && needsReply(t) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
   notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook – open the ticket and press Try again', f: t => replyFailed(t) },
   noreply: { label: 'Finished without a reply', desc: 'Answered or closed in the last 14 days although the last email on the ticket has no reply after it, and nobody said why. Open the ticket: reopen it to reply, or say why no reply email was needed', f: t => noReplyOpen(t) },
   recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open, answered or closed tickets. Send it again to them, or mark it reviewed; nothing is re-sent automatically', f: t => recipFlagged(t) },
@@ -2765,6 +2836,14 @@ function noAccessView(what) {
 const stName = s => s === 'Resolved' ? 'Answered' : s;
 const statusChoices = cur => DB.settings.statuses.filter(x => x !== 'Closed' || canClose() || x === cur);
 const CLOSE_REASONS = ['Answered – nothing more to do', 'Duplicate request', 'Not a request / spam', 'Handled outside the helpdesk (Outlook / phone)', 'Client asked to cancel', 'Other'];
+// (23b) one change on many tickets: a refused ticket never stops the others. Returns the ones not changed, and why
+async function bulkEach(nos, fn) { const bad = []; for (const no of nos) { try { await fn(no); } catch (x) { bad.push({ no, why: String((x && x.message) || x || 'not saved') }); } } return bad; }
+function bulkDone(nos, bad, what) {   // the ones not changed stay selected
+  const n = nos.length - bad.length; LIST.sel.clear(); for (const b of bad) LIST.sel.add(b.no);
+  if (!bad.length) return toast(n + ' ticket(s) ' + what);
+  openDialog(bad.length + ' of ' + nos.length + ' tickets not changed', [el('p', { style: 'margin:0' }, n + ' ticket(s) ' + what + '. These were not changed and are still selected:'),
+    el('div', { style: 'max-height:40vh;overflow:auto' }, bad.map(b => el('div', {}, el('a', { href: '#/t/' + b.no, onclick: closeDialog }, b.no), ' – ' + b.why)))], [el('button', { class: 'btn primary', type: 'button', onclick: closeDialog }, 'OK')]);
+}
 function closeTicketDialog(t, nos) {
   if (!canClose()) return toast('Only a Supervisor or Admin can close tickets – send the decision instead (the ticket closes by itself)');
   const list = nos || [t.no]; const r = el('select', { style: 'width:100%' }, CLOSE_REASONS.map(x => opt(x))); const note = el('input', { type: 'text', placeholder: 'Note (optional)', style: 'width:100%' });
@@ -2774,10 +2853,18 @@ function closeTicketDialog(t, nos) {
     el('p', { class: 'small muted' }, 'A closed ticket comes back only when the client sends something new – it reopens with the note "Reopened: client replied".')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       e.target.disabled = true;
-      try { for (const no of list) await emit('update', no, { status: 'Closed', _closeReason: r.value + (note.value.trim() ? ' – ' + note.value.trim() : ''), _closedBy: me(), ...(un.includes(no) ? noReplyFields({ why: 'Closed: ' + r.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }) : {}) }); closeDialog(); toast(list.length + ' ticket(s) closed'); if (list.length === 1) afterDone(list[0]); else { LIST.sel.clear(); scheduleRender(); } }
+      try { const bad = await bulkEach(list, no => emit('update', no, { status: 'Closed', _closeReason: r.value + (note.value.trim() ? ' – ' + note.value.trim() : ''), _closedBy: me(), ...(un.includes(no) ? noReplyFields({ why: 'Closed: ' + r.value + (note.value.trim() ? ' – ' + note.value.trim() : '') }) : {}) })); if (list.length === 1 && bad.length) throw new Error(bad[0].why); closeDialog(); if (list.length === 1) { toast('1 ticket(s) closed'); afterDone(list[0]); } else { bulkDone(list, bad, 'closed'); scheduleRender(); } }
       catch (x) { e.target.disabled = false; toast('Not closed: ' + (x.message || x)); }
     } }, 'Close')]);
 }
+// (23b) the properties box of a ticket: before = the boxes as drawn, now = as they are, base / live = the ticket then / now. Only what the
+// agent changed is saved (ch); a field a colleague changed meanwhile is not overwritten (clash)
+function sideChanges(before, now, base, live) {
+  const ch = {}, clash = [];
+  for (const k of Object.keys(now)) { if (now[k] === before[k] || now[k] === (live[k] || '')) continue; if ((live[k] || '') !== (base[k] || '')) clash.push(k); else ch[k] = now[k]; }
+  return { ch, clash };
+}
+const SIDE_LABEL = { status: 'Status', priority: 'Priority', type: 'Type', group: 'Group', agent: 'Agent', folder: 'Folder', member: 'Member card no.', memberName: 'Member name', lang: 'Reply language' };
 function ticketList(r) {
   const view = r.params.get('view') || 'unresolved', q = r.params.get('q') || ''; const VD = viewDef(view);
   if (!canSeeView(view)) return noAccessView('view ' + view);
@@ -2913,13 +3000,13 @@ function ticketList(r) {
       if (field === 'status' && v === 'Pending') {   // reason is mandatory – one reason for all selected (no emails in bulk)
         const r = el('select', { style: 'width:100%' }, opt('', '— choose the reason —', ''), PENDING_REASONS.map(x => opt(x, 'Pending – ' + x)));
         return openDialog('⏸ Set ' + n + ' ticket(s) Pending', [el('label', {}, 'Pending reason', r), el('div', { class: 'small muted' }, 'No email is sent from here – use the ticket to email the request.')],
-          [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async () => { if (!r.value) return r.focus(); for (const no of sel) await emit('update', no, { status: 'Pending', pendingReason: r.value }); closeDialog(); toast(`${n} ticket(s) Pending – ${r.value}`); LIST.sel.clear(); draw(); } }, 'Set Pending')]);
+          [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { if (!r.value) return r.focus(); e.target.disabled = true; const bad = await bulkEach(sel, no => emit('update', no, { status: 'Pending', pendingReason: r.value })); closeDialog(); bulkDone(sel, bad, 'Pending – ' + r.value); draw(); } }, 'Set Pending')]);
       }
       if (field === 'status' && isDone(v)) {   // never in bulk when an email has no reply after it: each of those is finished from its own ticket
         const un = sel.filter(no => { const x = DB.tickets.get(no), u = x && unanswered(x); return !!u && !noReplySaid(x, u); });
         if (un.length) return toast(un.length + ' of the selected tickets have an email with no reply after it (' + un.slice(0, 4).join(', ') + (un.length > 4 ? '…' : '') + ') – finish those from the ticket itself');
       }
-      for (const no of sel) await emit('update', no, { [field]: v }); toast(`${n} ticket(s) updated`); LIST.sel.clear(); draw();
+      bulkDone(sel, await bulkEach(sel, no => emit('update', no, { [field]: v })), 'updated'); draw();
     };
     return el('div', { class: 'bulk', style: 'flex-basis:100%' },
       el('b', {}, `${n} selected`),
@@ -2927,9 +3014,9 @@ function ticketList(r) {
       el('select', { onchange: e => apply('status', e.target.value) }, opt('', 'Set status…'), statusChoices().map(s => opt(s, stName(s)))),
       el('select', { onchange: e => apply('priority', e.target.value) }, opt('', 'Set priority…'), DB.settings.priorities.map(s => opt(s))),
       el('select', { onchange: e => apply('group', e.target.value) }, opt('', 'Set group…'), DB.settings.groups.map(s => opt(s))),
-      el('select', { onchange: async e => { const v = e.target.value; if (v === '__new') { e.target.value = ''; return folderDialog(); } if (!v) return; const fd = folders().find(x => x.id === v); for (const no of sel) await emit('update', no, { folder: v === '__none' ? '' : v }); if (v !== '__none') await queueAssignAfterMove(sel); toast(`${n} ticket(s) ${v === '__none' ? 'taken out of their folder' : 'moved to ' + (fd ? fd.name : 'folder')}`); LIST.sel.clear(); draw(); } },
+      el('select', { onchange: async e => { const v = e.target.value; if (v === '__new') { e.target.value = ''; return folderDialog(); } if (!v) return; const fd = folders().find(x => x.id === v); const bad = await bulkEach(sel, no => emit('update', no, { folder: v === '__none' ? '' : v })); if (v !== '__none') await queueAssignAfterMove(sel.filter(no => !bad.some(b => b.no === no))); bulkDone(sel, bad, v === '__none' ? 'taken out of their folder' : 'moved to ' + (fd ? fd.name : 'folder')); draw(); } },
         opt('', 'Move to folder…'), folders().map(fd => opt(fd.id, '📁 ' + fd.name)), opt('__none', '— Remove from folder —'), canClose() ? opt('__new', '+ New folder…') : null),
-      el('button', { class: 'btn sm', type: 'button', onclick: async () => { const tg = prompt('Add tag to selected tickets:'); if (!tg) return; for (const no of sel) { const t = DB.tickets.get(no); await emit('update', no, { tags: [...new Set([...t.tags, tg.trim()])] }); } LIST.sel.clear(); draw(); } }, 'Add tag'),
+      el('button', { class: 'btn sm', type: 'button', onclick: async () => { const tg = prompt('Add tag to selected tickets:'); if (!tg) return; bulkDone(sel, await bulkEach(sel, no => emit('update', no, { tags: [...new Set([...DB.tickets.get(no).tags, tg.trim()])] })), 'tagged #' + tg.trim()); draw(); } }, 'Add tag'),
       n > 1 ? el('button', { class: 'btn sm', type: 'button', onclick: () => mergeDialog(sel) }, 'Merge') : null,
       canClose() ? el('button', { class: 'btn sm', type: 'button', onclick: () => closeTicketDialog(null, sel) }, 'Close') : null,
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { LIST.sel.clear(); draw(); } }, 'Clear'));
@@ -3097,7 +3184,7 @@ const visAtts = m => (m.atts || []).filter(a => !a.cid);
 function msgCard(m, t, fromNo) {
   if (m.kind === 'sms') {   // WhatsApp / SMS to the member
     const wa = m.channel === 'whatsapp';
-    const st = m.via === 'manual' ? ['Opened in ' + (wa ? 'WhatsApp' : 'SMS app'), 'p-muted'] : /fail|error/i.test(m.state || '') ? ['Failed', 'p-bad'] : /deliver|read/i.test(m.state || '') ? ['Delivered', 'p-ok'] : m.via === 'team' ? (/^sent/i.test(m.state || '') ? ['Sent', 'p-ok'] : ['Waiting for the Chronic PC', 'p-due']) : m.via === 'direct' ? ['Sent', 'p-ok'] : null;
+    const st = m.via === 'manual' ? ['Opened in ' + (wa ? 'WhatsApp' : 'SMS app'), 'p-muted'] : /fail|error/i.test(m.state || '') ? ['Failed', 'p-bad'] : /deliver|read/i.test(m.state || '') ? ['Delivered', 'p-ok'] : m.via === 'team' ? (/^sent/i.test(m.state || '') ? ['Sent', 'p-ok'] : /cancel/i.test(m.state || '') ? ['Cancelled – not sent', 'p-muted'] : /^not confirmed/i.test(m.state || '') ? ['Not confirmed – not on the server', 'p-due'] : waUnsure(m) ? ['Not confirmed yet – checking', 'p-due'] : ['Waiting for the Chronic PC', 'p-due']) : m.via === 'direct' ? ['Sent', 'p-ok'] : null;
     return el('div', { class: 'msg sms', style: 'border-left:3px solid ' + (wa ? '#25d366' : '#2f6fb0'), title: m.error || '' },
       el('div', { class: 'smh' }, avatar(m.by, true), el('b', {}, m.by), m.bot ? el('span', { class: 'pill', title: 'Sent by the WhatsApp bot by itself (22y) – Admin › WhatsApp & SMS turns it off', style: 'background:#efeafd;color:#5b3fb0' }, '🤖 Bot') : null, el('span', { class: 'pill', style: 'background:' + (wa ? '#e6f9ee;color:#128c4a' : '#e7effa;color:#2f6fb0') }, wa ? '💬 WhatsApp' : '✉ SMS'),
         el('span', {}, 'to ', el('b', {}, m.to), m.toName ? el('span', { class: 'muted' }, ' (' + m.toName + ')') : null),
@@ -3730,7 +3817,7 @@ function smoRemindDialog(t, c) {
       if (!/@/.test(to.value)) return to.focus(); e.target.disabled = true;
       try { const mid = (lastSmo && lastSmo.mid) || (lastOut && lastOut.mid) || '';
         const html = '<div dir="auto" style="font-family:Arial,sans-serif;font-size:11pt">' + textToHtml(body.value) + '<br><br>' + fillPlaceholders(DB.settings.signature.EN || '', t) + '</div>';
-        await queueReply(t, { to: to.value.trim(), cc: '', subject: 'RE: ' + ((lastSmo && lastSmo.subject) || c.subject || 'SMO case').replace(/^\s*(re|fw|fwd)\s*:\s*/i, '') + (DB.settings.general.subjectTag === true && !String((lastSmo && lastSmo.subject) || '').includes(t.no) ? ' [' + t.no + ']' : ''), html, files: [], exact: true, newEmail: !mid, fixedId: 'out_smorem_' + t.no.replace(/\W/g, '') + '_' + Date.now().toString(36) });
+        await queueReply(t, { to: to.value.trim(), cc: '', subject: 'RE: ' + ((lastSmo && lastSmo.subject) || c.subject || 'SMO case').replace(/^\s*(re|fw|fwd)\s*:\s*/i, '') + (DB.settings.general.subjectTag === true && !String((lastSmo && lastSmo.subject) || '').includes(t.no) ? ' [' + t.no + ']' : ''), html, files: [], exact: true, newEmail: !mid, replyMid: mid });   // (23b) in the SMO thread, never the client's; no new id at each press (see pendKey)
         closeDialog(); toast('Reminder queued for Outlook');
       } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); } } }, 'Send')], 'min(720px,calc(100vw - 16px))');
 }
@@ -4235,7 +4322,7 @@ function smoSendDialog(t) {
   }
   const icareLine = t.icare ? null : el('div', { class: 'small', style: 'color:#8a5200' }, 'i-CARE not checked yet for this member – mobile / holder come from the GlobeMed files. ',
     /^\d{6,10}$/.test(String(t.member || '')) ? el('button', { class: 'btn sm ghost', type: 'button', style: 'padding:0 6px', onclick: async e => { e.target.disabled = true; try { await icareAsk(t); toast('Asked the i-CARE reader – the details fill in within about 10 minutes'); } catch (x) { toast(x.message || x); e.target.disabled = false; } } }, 'Check i-CARE now') : null);
-  const prior = smoPriorCases(SMO.all, t.member || c0.member);
+  const prior = smoPriorCases(SMO.all, t.member || c0.member); let smoAgain = false;
   openDialog('🩺 Send to SMO – ' + t.no, [
     prior.length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'This member already has ' + (prior.length > 1 ? prior.length + ' SMO cases' : 'an SMO case') + ' in the last 60 days: '), prior.slice(0, 3).map(smoPriorText).join(' · '), '. Open the case and check the SMO emails before sending the same request again.') : null,
     el('div', { class: 'g2' }, el('label', {}, 'To', to), el('label', {}, 'Cc', cc)),
@@ -4257,7 +4344,7 @@ function smoSendDialog(t) {
       e.target.disabled = true;
       try {
         const html = smoEmailHtml({ member: val('member'), name: val('name'), mobile: val('mobile'), holder: val('holder'), diagnosis: val('diagnosis'), medicines: val('medicines'), required: val('required'), note: note.value, urgent: urgent.checked, ref: t.no }).replace(/<\/div>$/, '') + fillPlaceholders(DB.settings.signature.EN || '', t) + '</div>';
-        const outId = await queueReply(t, { to: T, cc: cc.value.trim(), subject: subj.value.trim(), html, files: extra, reuseAtts: files.filter(a => pick.has(a.path)), exact: true, newEmail: true, fixedId: 'out_smo_' + t.no.replace(/\W/g, '') + '_' + ((SMO.byTicket.get(t.no) || {}).sent_at ? 'r' + Date.now().toString(36) : '1') });
+        const outId = await queueReply(t, { to: T, cc: cc.value.trim(), subject: subj.value.trim(), html, files: extra, reuseAtts: files.filter(a => pick.has(a.path)), exact: true, newEmail: true, fixedId: 'out_smo_' + t.no.replace(/\W/g, '') + '_1', ...(smoAgain || (SMO.byTicket.get(t.no) || {}).sent_at ? { fixedId: '' } : {}) });   // (23b) sent again: one id per composed email (pendKey), not a new one at each press
         const c = SMO.byTicket.get(t.no), conf = { ...((c && c.field_conf) || {}) };
         for (const k of ['diagnosis', 'medicines']) if (!dirty.has(k) && /^· (read from|picture)/.test(chip[k].textContent)) conf[k === 'diagnosis' ? 'condition' : 'request'] = 'review';
         const ch = { status: c && SMO_STATUSES.indexOf(c.status) > 1 ? c.status : 'Sent to SMO', reason: reasonSel.value || null, subject: subj.value.trim(), field_conf: conf, ...(c && c.sent_at ? {} : { sent_at: new Date().toISOString() }), ...(c && c.handler ? {} : { handler: me() }) };
@@ -4265,7 +4352,7 @@ function smoSendDialog(t) {
         if (!(c && c.provider)) ch.provider = /healpath/i.test(T) ? 'HealPath' : 'Other';
         await smoSave(t, ch);
         closeDialog(); toast('Queued for Outlook (' + outId + ')');
-      } catch (x) { e.target.disabled = false; toast('Not sent: ' + (x.message || x)); }
+      } catch (x) { e.target.disabled = false; if (x.earlier) smoAgain = true; toast('Not sent: ' + (x.message || x)); }
     } }, 'Send')], 'min(860px,calc(100vw - 16px))');
   const dlg = $('#dlg'); dlg.addEventListener('paste', onPaste); dlg.addEventListener('close', () => dlg.removeEventListener('paste', onPaste), { once: true });
   drawFiles(); refill();
@@ -4372,7 +4459,8 @@ function smoView() {
 // Salesforce / ServiceNow do, and replies are joined to the ticket by the mail headers first (see findThread).
 // Settings › general.subjectTag = true brings the old " [CHR-…]" back.
 function replySubject(t) {
-  const lastIn = (t.msgs || []).filter(m => m.kind === 'in' && m.subject).sort((a, b) => a.at < b.at ? -1 : 1).pop();
+  // (23b) the subject of the client's newest real EMAIL; a portal / WhatsApp message gives it only when there is no email
+  const lastIn = clientMails(t).filter(m => m.subject).pop() || (t.msgs || []).filter(m => m.kind === 'in' && m.subject && (m.portal || !m.fromEmail)).sort((a, b) => a.at < b.at ? -1 : 1).pop();
   let s = String((lastIn && lastIn.subject) || t.subject || '').trim();
   if (!/^(re|رد)\s*[:：]/i.test(s)) s = 'RE: ' + s;
   if (DB.settings.general.subjectTag === true && !s.includes(t.no)) s += ` [${t.no}]`;
@@ -4395,7 +4483,7 @@ function removedFrom(prop, to, cc) {
 const sameReplySig = (to, html) => String(to || '').toLowerCase().replace(/\s+/g, '') + '|' + htmlToPlain(html || '').replace(/\s+/g, ' ').trim();
 function recentSameReply(t, to, html) {
   const sig = sameReplySig(to, html), now = Date.now();
-  const all = [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs);
+  const all = familyOf(t).flatMap(x => x.msgs);
   return all.find(m => m.kind === 'out' && !m.portal && !m.auto && now - Date.parse(m.at) < 120000 && m.state !== 'error' && sameReplySig(m.to, m.html) === sig) || null;
 }
 // after sending: the same email to the same people twice within 30 min (shown on the ticket; also in the daily portal check)
@@ -4407,7 +4495,35 @@ function dupSendsOf(t) {
   }
   return res;
 }
-async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq, retryOf, writer }) {
+// (23b) one id per composed message: kept on this PC (also after a reload) from the first try until its line is on the ticket. The same
+// message sent again after a lost connection has the same id, so the database refuses a second copy. A changed text has its own id.
+const PEND_KEY = 'hd-pending-sends', PEND_DAYS = 7, PEND_MEM = {};
+function pendAll() { let p = {}; try { p = JSON.parse(lsGet(PEND_KEY, '{}')) || {}; } catch { } p = { ...PEND_MEM, ...p }; for (const k of Object.keys(p)) if (!(Date.now() - p[k].at < PEND_DAYS * 864e5)) delete p[k]; return p; }
+const pendKey = parts => { const s = JSON.stringify([me(), ...parts]); return hashStr(s).toString(36) + '.' + hashStr([...s].reverse().join('')).toString(36) + '.' + s.length; };   // no text of the message is stored
+const pendGet = k => (pendAll()[k] || {}).id || '';
+function pendSet(k, id) { const p = pendAll(); if (id) p[k] = PEND_MEM[k] = { id, at: Date.now() }; else { delete p[k]; delete PEND_MEM[k]; } lsSet(PEND_KEY, JSON.stringify(p)); }
+const pendFile = f => [f.name, f.size, f.lastModified || 0], pendText = s => String(s || '').replace(/\s+/g, ' ').trim();
+const notSavedYet = x => Object.assign(new Error('it is queued, but its line is not on the ticket yet (' + x.message + '). Press Send again without changing the text – it goes out only once'), { queued: true });
+// (23b) what became of the first try that has the kept id? Returns the id to use again (it never reached the queue, or it did a moment ago and
+// only its line is missing) or '' = a new message. A first try that is already on the ticket, failed, or is older than 30 minutes is never
+// taken for this one (a reminder has the same text every time): the agent is told and decides. Never "queued" when nothing was queued.
+const PEND_FRESH = 30 * 60000, pendAt = k => (pendAll()[k] || {}).at || Date.now();
+async function pendResolve(t, pk, table, { auto, asked } = {}) {
+  const id = pendGet(pk); if (!id) return '';
+  const { data: r, error } = await SB.from(table).select('id,status,job').eq('id', id).maybeSingle();
+  if (error) throw new Error('could not check whether the first try went (' + error.message + ') – nothing new was sent, try again in a moment');
+  if (!r) { pendSet(pk, id); return id; }
+  if (auto) return id;
+  if (await loadEvents().catch(() => 0)) catchUp();
+  const all = familyOf(DB.tickets.get(t.no) || t).flatMap(x => x.msgs || []), on = all.some(m => m.kind === 'out' && (m.outId === id || m.jobId === id)), bad = ['error', 'cancelled', 'dead', 'conflict'].includes(r.status);
+  if (!on && !bad && Date.now() - pendAt(pk) < PEND_FRESH) return id;
+  const j = r.job || {}, was = (r.status === 'sent' ? 'went out' : bad ? 'was tried and did not go through (' + r.status + ')' : 'was already queued') + ' – first try ' + fmtDate(new Date(pendAt(pk)).toISOString());
+  // its line was never written: a note keeps it on the ticket (not a reply line: that would be dated now and could hide a newer client message)
+  if (!on && !all.some(m => m.kind === 'note' && String(m.html || '').includes(id))) await emit('note', t.no, { auto: true, html: textToHtml('A message of ' + me() + ' ' + was + ', but its line was not saved on the ticket (' + id + ').' + (j.to ? '\nTo: ' + j.to : '') + '\n\n' + (j.text || htmlToPlain(j.html || ''))) });
+  if (!(asked && on) && !confirm('This exact message ' + was + (on ? ' – it is on the ticket.' : ' – a note about it is on the ticket now.') + (bad ? '\n\nCheck that it really did not arrive. Send it again?' : '\n\nSend it ONE MORE time? They would get the same text twice.'))) throw new Error('not sent again – the first one ' + was);
+  pendSet(pk, ''); return '';
+}
+async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq, retryOf, writer, replyMid }) {
   if (!forward && !hasMailAddr([to, cc, bcc].join(' ')) && !ticketHasEmail(t)) throw new Error('This request has no email address (' + (t.mcc ? 'Call Center / Info Desk' : 'Portal') + ' request) – answer it through the ' + (t.mcc ? 'Call Center' : 'Portal') + ', nothing was emailed');
   html = withRef(t, html);   // 14 Dec 2026: the ticket number inside the email (not in the subject) – see replySubject
   if (!forward) { const dup = recentSameReply(t, to, html); if (dup) throw new Error('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); }
@@ -4415,12 +4531,14 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
   // reply box are left out (job.removed) – "Try again", reminders and the acknowledgement never remove anyone.
   // "exact": only the people typed (e.g. the people an earlier reply missed) – used only when an agent asks for it.
   const prop = forward || exact ? null : replyAllOf(t); removed = forward || exact ? [] : (removed || []);
-  const outId = fixedId || 'out_' + Date.now().toString(36) + rand(4); const atts = [];   // fixedId: New email keeps one id per draft (a retry can never queue it twice)
+  const pk = fixedId ? '' : pendKey(['mail', t.no, ...[to, cc, bcc].map(x => pendText(x).toLowerCase()), pendText(htmlToPlain(html)), forward ? forward.msg.id : '', !!exact, !!newEmail, !!reminder, (files || []).map(pendFile), (inline || []).map(x => pendFile(x.file)), (reuseAtts || []).map(a => a.path)]);
+  const tried = pk ? await pendResolve(t, pk, 'outbox', { auto }) : ''; if (pk) t = DB.tickets.get(t.no) || t;
+  const outId = fixedId || tried || 'out_' + Date.now().toString(36) + rand(4); const atts = []; if (pk && !tried) pendSet(pk, outId);   // fixedId: New email keeps one id per draft (a retry can never queue it twice)
   for (const f of files || []) { const p = `${HD}/outbox/${outId}/${safeName(f.name)}`; await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
   // pictures pasted into the text: inline attachments (Content-ID) that the HTML shows with <img src="cid:…">
   for (const x of inline || []) { const p = `${HD}/outbox/${outId}/${safeName(x.file.name)}`; await FS.write(p, x.file); atts.push({ name: x.file.name, size: x.file.size, mime: x.file.type, path: p, cls: 'readable', inline: true, cid: x.cid }); }
   for (const a of reuseAtts || []) atts.push(a);
-  const lastIn = t.msgs.filter(m => m.kind === 'in').sort((a, b) => a.at < b.at ? -1 : 1).pop();
+  const lastIn = replyMid ? { mid: replyMid } : clientMails(t).pop();   // (23b) the thread of the client's newest real email – the same one replyAllOf answers
   // Forward: Outlook forwards the original email itself (with its attachments); if Outlook cannot find it, a new email carries a
   // copy of the original text (fwdHtml) and its attachments (fwdPaths)
   const fwdAtts = forward ? (forward.msg.atts || []).filter(a => a.path && !a.inline) : [];
@@ -4430,10 +4548,19 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
     // New email (26 Nov 2026): Bcc, and Schedule send (the queue holds it until sendAt) – only on new emails
     ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true } : {}), ...(docreq ? { docreq: true } : {}) };
   const { error } = await SB.from('outbox').insert({ id: outId, ticket: t.no, job, status: 'queued' });
-  const already = !!error && !!fixedId && /duplicate key|already exists/i.test(error.message);   // queued by an earlier try that lost its answer
+  const already = !!error && !!(fixedId || tried) && /duplicate key|already exists/i.test(error.message);   // queued by an earlier try that lost its answer
   if (error && !already) { toast((forward ? 'Forward' : newEmail ? 'Email' : 'Reply') + ' not queued: ' + error.message); throw new Error(error.message); }
-  if (already && t.msgs.some(m => m.kind === 'out' && m.outId === outId)) return outId;
-  await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(docreq ? { docreq: true } : {}), ...(retryOf ? { retryOf } : {}), ...(writer ? { writer } : {}), ...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) });
+  if (already && fixedId && newEmail) {   // (23b) a new email changed after a try that did go into the queue: the ticket shows what really goes, and the change is not called sent
+    const { data: q, error: qe } = await SB.from('outbox').select('job').eq('id', outId).maybeSingle(); if (qe) throw new Error('could not check the first try (' + qe.message + ') – send again in a moment');
+    const j = q && q.job, sg = x => [x.to, x.cc, x.bcc, x.subject, htmlToPlain(x.html), x.sendAt, ...(x.attachmentNames || [])].map(pendText).join('|');
+    if (j && sg(j) !== sg(job)) {
+      if (!t.msgs.some(m => m.kind === 'out' && m.outId === outId)) await emit('msg.out', t.no, { outId, to: j.to, cc: j.cc || '', subject: j.subject, html: j.html, atts: (j.attachments || []).map((p, i) => ({ name: (j.attachmentNames || [])[i] || '', path: p, cls: 'readable', ...((j.attachmentCids || [])[i] ? { inline: true, cid: j.attachmentCids[i] } : {}) })), auto: false, exact: true, ...(j.bcc ? { bcc: j.bcc } : {}), ...(j.sendAt ? { sendAt: j.sendAt } : {}), newEmail: true, from: DB.settings.general.mailbox });
+      throw Object.assign(new Error('the version before your change was already queued (it is on ticket ' + t.no + '). Send again only if the changed one must go too'), { earlier: true });
+    }
+  }
+  if (already && t.msgs.some(m => m.kind === 'out' && m.outId === outId)) { if (pk) pendSet(pk, ''); return outId; }
+  try { await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(replyMid ? { replyMid } : {}), ...(docreq ? { docreq: true } : {}), ...(retryOf ? { retryOf } : {}), ...(writer ? { writer } : {}), ...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) }); } catch (x) { throw notSavedYet(x); }
+  if (pk) pendSet(pk, '');
   if (statusAfter) await emit('update', t.no, { status: statusAfter });
   return outId;
 }
@@ -4441,7 +4568,7 @@ const quoteOf = m => { const head = `<hr><p style="font-size:10pt;color:#555"><b
 // "Try again" on an email that failed (23a): the SAME kind of email again. Before, a failed forward went out as a Reply All to the
 // client, with the words meant for the third party, and a new email was put into the client's thread
 // Never twice: one second try per failed email while it waits or once it went out, on every PC (the second try has one fixed id)
-const retriesOf = (t, m) => { const root = m.retryOf || m.outId; return root ? [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs).filter(x => x.kind === 'out' && x !== m && x.retryOf === root) : []; };
+const retriesOf = (t, m) => { const root = m.retryOf || m.outId; return root ? familyOf(t).flatMap(x => x.msgs).filter(x => x.kind === 'out' && x !== m && x.retryOf === root) : []; };
 const retryLive = (t, m) => retriesOf(t, m).find(x => !['error', 'cancelled', 'dead'].includes(x.state)) || null;
 const RETRYING = new Set();
 async function retryOut(t, m) {
@@ -4454,9 +4581,9 @@ async function retryOut(t, m) {
 async function retryOutNow(t, m, root) {
   const n = new Set([...retriesOf(t, m), ...(m.retryOf ? [m] : [])].map(x => x.outId)).size;
   const o = { ...(root ? { retryOf: root, fixedId: root + '_t' + (n + 1) } : {}), ...((m.writer || m.by) && !m.auto ? { writer: m.writer || m.by } : {}), 
-    to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact, auto: !!m.auto, ...(m.docreq ? { docreq: true } : {}), ...(m.bcc ? { bcc: m.bcc } : {}), ...(m.newEmail ? { newEmail: true } : {}), ...(m.replyId ? { replyId: m.replyId } : {}) };
+    to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact, auto: !!m.auto, ...(m.docreq ? { docreq: true } : {}), ...(m.bcc ? { bcc: m.bcc } : {}), ...(m.newEmail ? { newEmail: true } : {}), ...(m.replyMid ? { replyMid: m.replyMid } : {}), ...(m.replyId ? { replyId: m.replyId } : {}), ...(m.reminder ? { reminder: true } : {}) };   // (23b) a reminder stays a reminder
   if (m.forward) {
-    const src = [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs).find(x => x.id === m.fwdOf);
+    const src = familyOf(t).flatMap(x => x.msgs).find(x => x.id === m.fwdOf);
     if (!src) throw new Error('The email this forward carried is not on the ticket any more – nothing was sent. Use Forward again');
     const own = new Set((src.atts || []).map(a => a.path)); o.reuseAtts = o.reuseAtts.filter(a => !own.has(a.path)); o.forward = { msg: src, html: quoteOf(src) };
   }
@@ -4531,7 +4658,7 @@ function ticketView(r) {
   const layout = () => newestFirst() ? left.replaceChildren(top, edHost, thread) : left.replaceChildren(top, thread, edHost);
   layout();
   let mode = 'reply'; const files = [];
-  let chMail = null, chPortal = true;
+  let chMail = null, chPortal = true, portalWent = null;   // portalWent: (23b) the portal part of this exact text and files is queued, only the email part is still open
   // Info Desk: the decision the portal requires on every Call Center reply (Team Status)
   const mccDec = el('select', { 'aria-label': 'Call Center decision' }, opt('', '— decision (required by the portal) —'), MCC_DECISIONS.map(x => opt(x, x)));   // email + portal ticket: which channels this reply goes to (email: decided on first draw)
   const ce = el('div', { class: 'ce', contenteditable: 'true', 'data-ph': 'Write your reply…', role: 'textbox', 'aria-multiline': 'true', dir: 'auto' });
@@ -4668,12 +4795,14 @@ function ticketView(r) {
     const t = DB.tickets.get(no); drawFiles(); const B = bodyForSend(); const body = B.html;
     if (mode !== 'forward' && !htmlToPlain(body) && !files.length && !B.inline.length) { toast('Write something first.'); ce.focus(); return; }
     if (!me()) { askName(); return; }
-    const after = afterSplit();
+    let after = afterSplit();
     if (mode !== 'note' && !confirmOtherTicketNo(t, htmlToPlain(body))) return;   // text copied from another ticket's letter?
     if (mode !== 'note' && !confirmLimitContradiction(t, htmlToPlain(body), t.mcc ? mccDec.value : '')) return;   // approves while the limit is exhausted?
     sendBtn.disabled = true;
     try {
-      const clearBox = () => { ce.innerHTML = ''; files.length = 0; inlineImgs.clear(); drawFiles(); afterSel.value = ''; fillRecipients(true); };
+      // (23b) the email is already queued: a status that could not be saved is said, and the text does not stay in the box to be sent again
+      const setAfter = () => emit('update', no, after).then(() => true, x => { after = null; setTimeout(() => toast('Sent – but the status was not changed (' + x.message + '). Set it by hand; do not send again'), 50); return false; });
+      const clearBox = () => { portalWent = null; ce.innerHTML = ''; files.length = 0; inlineImgs.clear(); drawFiles(); afterSel.value = ''; fillRecipients(true); };
       if (mode === 'note') {
         const fl = []; for (const f of files) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(f.name)}`; await FS.write(p, f); fl.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
         for (const x of B.inline) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(x.file.name)}`; await FS.write(p, x.file); fl.push({ name: x.file.name, size: x.file.size, mime: x.file.type, path: p, cls: 'readable', inline: true, cid: x.cid }); }
@@ -4687,7 +4816,7 @@ function ticketView(r) {
         const sig = fillPlaceholders(DB.settings.signature[lang] || '', t);
         const html = `<div dir="${lang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${body ? body + '<br><br>' : ''}${sig}</div>`;
         await queueReply(t, { to, cc: ccIn.value.trim(), subject: fwdSubject(m), html, files: files.slice(), inline: B.inline, forward: { msg: m, html: quoteOf(m) } });
-        if (after) await emit('update', no, after);
+        if (after) await setAfter();
         fwdTo.value = ''; toast('Forward queued – Outlook sends it within a minute');
       } else if (t.mcc) {   // Info Desk: Team Status (decision + comment) on the Call Center request
         if (!mccDec.value) { toast('Choose the decision – the portal requires one on every reply'); mccDec.focus(); sendBtn.disabled = false; return; }
@@ -4705,17 +4834,19 @@ function ticketView(r) {
         if (chMail) { const dup = recentSameReply(t, to, mailHtml); if (dup) { toast('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); sendBtn.disabled = false; return; } }   // checked before ANY channel goes
         if (chPortal && after && isDone(after.status) && isPortal(t) && !t.mcc && !PORTAL_FINAL.includes(+t.portal.statusCode || 0) && !portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { toast('Request #' + t.portal.requestId + ' would stay open on the portal – close it with the Decision buttons (Approved / Partial / Rejected), or send without “Answered”.', 9000); sendBtn.disabled = false; return; }   // 22s
         if (chPortal && after && isDone(after.status) && isPortal(t) && !t.mcc && !PORTAL_FINAL.includes(+t.portal.statusCode || 0)) { sendBtn.disabled = false; return; }   // the Decision dialog took over
-        if (chPortal && !B.inline.length && portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { sendBtn.disabled = false; return; }   // the letter is the decision: the Decision dialog took over
-        const sent = []; const replyId = replyIdNew();
-        if (chPortal) {
-          if (await queuePortal(t, { decision: 'Message', text: htmlToPlain(body), files: [...files, ...B.inline.map(x => x.file)], ticketUpdate: chMail ? {} : (after || {}), replyId }).then(r => r === 'dry' || r === 'cancelled')) { sendBtn.disabled = false; return; }
-          sent.push('portal (' + portalRecipient(t) + ')');
+        const all = [...files, ...B.inline.map(x => x.file)], sig = JSON.stringify([mPlain, all.map(pendFile)]), went = chPortal && chMail && portalWent && portalWent.sig === sig ? portalWent : null;
+        if (!went && chPortal && !B.inline.length && portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { sendBtn.disabled = false; return; }   // the letter is the decision: the Decision dialog took over
+        const sent = []; const replyId = went ? went.replyId : replyIdNew();
+        if (went) sent.push('portal (queued the first time – not sent twice)');
+        else if (chPortal) {
+          if (await queuePortal(t, { decision: 'Message', text: htmlToPlain(body), files: all, ticketUpdate: chMail ? {} : (after || {}), replyId }).then(r => r === 'dry' || r === 'cancelled')) { sendBtn.disabled = false; return; }
+          sent.push('portal (' + portalRecipient(t) + ')'); portalWent = { sig, replyId };
         }
         if (chMail) {
           const rem = removedFrom(replyAllOf(t), to, ccIn.value.trim());
           try { await queueReply(t, { to, cc: ccIn.value.trim(), subject: replySubject(t), html: mailHtml, files: files.slice(), inline: B.inline, removed: rem.map(x => x.email || x.name), replyId }); sent.push('email (' + (recipTokens(to).length + recipTokens(ccIn.value).length) + ' recipients)'); }
-          catch (x) { toast((sent.length ? 'Portal: queued. ' : '') + 'Email: not queued – ' + x.message); throw x; }
-          if (after) await emit('update', no, after);
+          catch (x) { toast((sent.length ? 'Portal: queued. ' : '') + 'Email: ' + (x.queued ? '' : 'not queued – ') + x.message); throw x; }
+          if (after) await setAfter();
         }
         toast('Sent to ' + sent.join(' + ') + ' – each shows its status in the conversation');
       } else if (isPortal(t)) {   // portal request: a message through the portal (WhatsApp / broker email); status after the portal confirms
@@ -4731,7 +4862,7 @@ function ticketView(r) {
         const rem = removedFrom(replyAllOf(t), to, ccIn.value.trim());
         if (rem.length && !confirm('These people were on the email and will NOT get this reply:\n\n' + rem.map(recipText).join('\n') + '\n\nSend without them?')) { sendBtn.disabled = false; return; }
         await queueReply(t, { to, cc: ccIn.value.trim(), subject: replySubject(t), html, files: files.slice(), inline: B.inline, removed: rem.map(x => x.email || x.name) });
-        if (after) await emit('update', no, after);
+        if (after) await setAfter();
         toast('Reply queued (Reply All: ' + (recipTokens(to).length + recipTokens(ccIn.value).length) + ' recipients) – Outlook sends it within a few minutes');
       }
       const doneAfter = isDone(after && after.status);
@@ -4774,7 +4905,7 @@ function ticketView(r) {
   }
   function drawThread() {
     const t = DB.tickets.get(no); loadTicketPics(t).catch(e => console.warn('pictures', e)); loadOutlookAtts(t).then(ch => { if (ch) { threadSig = ''; drawThreadIfChanged(); } }).catch(e => console.warn('Outlook list', e)); loadSnaps(t).catch(e => console.warn('snapshots', e)); const all = t.msgs.map(m => ({ m, from: '' }));
-    for (const s of t.mergedFrom) { const st = DB.tickets.get(s); if (st) all.push(...st.msgs.map(m => ({ m, from: s }))); }
+    for (const st of familyOf(t).slice(1)) all.push(...st.msgs.map(m => ({ m, from: st.no })));   // (23b) also a ticket merged into a merged ticket
     const newest = newestFirst(); const dir = newest ? -1 : 1;
     all.sort((a, b) => (a.m.at < b.m.at ? -1 : a.m.at > b.m.at ? 1 : 0) * dir);
     const created = el('div', { class: 'sys' }, `Created ${fmtDate(t.created)}${t.ruleNames && t.ruleNames.length ? ' · rules applied: ' + t.ruleNames.join(', ') : ''}`);
@@ -4791,6 +4922,9 @@ function ticketView(r) {
     const memberIn = el('input', { type: 'text', value: t.member, inputmode: 'numeric' }), memberNameIn = el('input', { type: 'text', value: t.memberName, dir: 'auto' });
     const langSel = el('select', {}, opt('AR', 'العربية', t.lang), opt('EN', 'English', t.lang));
     const tagIn = el('input', { type: 'text', placeholder: 'Add tag + Enter', onkeydown: async e => { if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); await emit('update', no, { tags: [...new Set([...t.tags, e.target.value.trim()])] }); } } });
+    const base = Object.fromEntries(Object.keys(SIDE_LABEL).map(k => [k, t[k] || '']));   // (23b) the ticket as it is drawn now
+    const read = () => ({ ...Object.fromEntries(['status', 'priority', 'type', 'group', 'agent', 'folder'].map(k => [k, f[k].value])), member: normDigits(memberIn.value).trim(), memberName: memberNameIn.value.trim(), lang: langSel.value });
+    let before = null;   // the boxes as drawn (set below, when they all exist)
     const other = [...DB.tickets.values()].filter(x => x.no !== no && ((t.requester.email && x.requester.email === t.requester.email) || (t.member && x.member === t.member))).sort((a, b) => a.created < b.created ? 1 : -1).slice(0, 8);
     const slaLine = (label, due, at, late, pending) => el('div', {}, el('span', { class: 'muted' }, label + ': '), at ? el('span', {}, (late ? '⚠ late · ' : '✓ ') + fmtDate(at)) : pending ? el('span', { style: late ? 'color:var(--bad);font-weight:600' : '' }, (late ? 'overdue · ' : 'due ') + fmtDate(due) + ` (${rel(due)})`) : el('span', {}, '—'));
     side.replaceChildren(
@@ -4805,6 +4939,7 @@ function ticketView(r) {
       decisionPanel(t),
       cyclePanel(t),
       el('h3', {}, 'Properties'),
+      sideNote ? el('div', { class: 'slabox', role: 'alert', style: 'border-color:var(--warn);background:var(--warn-bg)' }, sideNote) : null,
       el('div', { class: 'f' }, el('label', { for: 'f-status' }, 'Status'), sel('status', statusChoices(t.status))),
       el('div', { class: 'f' }, el('label', { for: 'f-priority' }, 'Priority'), sel('priority', S.priorities)),
       el('div', { class: 'f' }, el('label', { for: 'f-type' }, 'Type'), sel('type', S.types, '—')),
@@ -4815,19 +4950,22 @@ function ticketView(r) {
       el('div', { class: 'f' }, el('label', {}, 'Member name'), memberNameIn),
       el('div', { class: 'f' }, el('label', {}, 'Reply language'), langSel),
       el('div', { class: 'f' }, el('label', {}, 'Tags'), el('div', { class: 'tags' }, t.tags.map(x => el('span', { class: 'tag' }, x, el('button', { type: 'button', 'aria-label': 'Remove tag ' + x, onclick: () => emit('update', no, { tags: t.tags.filter(y => y !== x) }) }, '×'))), tagIn)),
-      el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: async () => {
-        const ch = {}; for (const k of ['status', 'priority', 'type', 'group', 'agent', 'folder']) if (f[k].value !== (t[k] || '')) ch[k] = f[k].value;
-        if (normDigits(memberIn.value).trim() !== t.member) ch.member = normDigits(memberIn.value).trim();
-        if (memberNameIn.value.trim() !== t.memberName) ch.memberName = memberNameIn.value.trim();
-        if (langSel.value !== t.lang) ch.lang = langSel.value;
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', 'data-upd': '1', onclick: async () => {
+        const vals = read(), live = () => DB.tickets.get(no) || t; let { ch, clash } = sideChanges(before, vals, base, live()); sideNote = '';
+        const kept = saved => { sideNote = 'Not changed: ' + clash.map(k => { const v = live()[k]; return SIDE_LABEL[k] + ' (a colleague set it to “' + ((k === 'folder' ? (folders().find(x => x.id === v) || {}).name : k === 'status' ? stName(v) : v) || '—') + '”)'; }).join(', ') + '. Choose again if you still want to change it.' + (saved ? ' Your other changes are saved.' : ' Nothing was saved.'); drawSide(); toast(sideNote); };
         // Pending always goes through the reason dialog (mandatory reason → sub-folder, optional request email)
         const toPending = ch.status === 'Pending'; if (toPending) delete ch.status;
-        if (!Object.keys(ch).length && !toPending) { toast('Nothing changed'); return; }
-        if (isDone(ch.status) && !isDone(t.status)) { const g = await replyGate(DB.tickets.get(no) || t, 'Setting it ' + stName(ch.status)); if (!g) return; Object.assign(ch, noReplyFields(g)); }
+        if (!Object.keys(ch).length && !toPending) { if (clash.length) kept(); else toast('Nothing changed'); return; }
+        if (isDone(ch.status) && !isDone(t.status)) { const g = await replyGate(DB.tickets.get(no) || t, 'Setting it ' + stName(ch.status)); if (!g) return;
+          ({ ch, clash } = sideChanges(before, vals, base, live())); if (!clash.includes('status')) Object.assign(ch, noReplyFields(g));   // changed while the question was open: only that field is left out, the rest is saved
+          if (!Object.keys(ch).length) { if (clash.length) kept(); else toast('Nothing changed'); return; } }
         if (Object.keys(ch).length) await emit('update', no, ch);
+        for (const k of Object.keys(ch)) if (k in before) { before[k] = ch[k]; base[k] = ch[k]; }   // (23b) saved: my next change of the same field is compared with this, not with the page as first drawn
         if (ch.folder && !ch.agent) await queueAssignAfterMove([no]);
         if ('member' in ch) { CARDS.cache.delete(no); cardLearn(t, t.member, ch.member).catch(() => { }); }
+        if (clash.length) kept(Object.keys(ch).length > 0);
         if (toPending) return pendingDialog(DB.tickets.get(no));
+        if (clash.length) return;
         if (isDone(ch.status)) afterDone(no); else toast('Ticket updated');
       } }, 'Update'), !t.agent && me() ? el('button', { class: 'btn', type: 'button', onclick: () => takeTicket(no) }, 'Assign to me') : null,
         isPSP(t) ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'Mark as PSP (needs an EOB approval before closing)', onclick: () => emit('update', no, { tags: [...new Set([...t.tags, 'PSP'])] }) }, '+ PSP')),
@@ -4845,17 +4983,18 @@ function ticketView(r) {
       other.length ? el('div', { style: 'margin-top:8px' }, el('div', { class: 'small muted' }, 'Other tickets (same sender or member)'), other.map(x => el('div', { class: 'small' }, el('a', { href: '#/t/' + x.no }, x.no), ' ', el('span', { class: stCls(x.status) }, stName(x.status)), ' ', el('span', { dir: 'auto' }, x.subject.slice(0, 50))))) : null,
       el('h3', {}, 'Activity'),
       el('div', {}, [...t.timeline].reverse().slice(0, 40).map(x => el('div', { class: 'tline' }, el('div', { style: 'color:var(--text)' }, x.text), (x.by || '') + ' · ' + fmtDate(x.ts)))));
+    before = read();
   }
   // keep what the user is doing: don't redraw the properties while they are being edited,
   // and redraw the conversation only when something in it changed
-  let sideDirty = false, threadSig = '';
+  let sideDirty = false, threadSig = '', sideNote = '';
   side.addEventListener('input', () => { sideDirty = true; }); side.addEventListener('change', e => { if (!e.target.closest('.tags')) sideDirty = true; });
   side.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { sideDirty = false; }, 0); });
   // 14 Dec 2026: also when files are added to an email (Google Drive links, Outlook PC recovery, Retry) – the open ticket showed them only after a reload
-  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => m.state || '').join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + t.mergedFrom.join(',') + '|' + t.mergedFrom.map(n => (DB.tickets.get(n) || { msgs: [] }).msgs.length).join(',');
+  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => m.state || '').join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + familyOf(t).slice(1).map(x => x.no + ':' + x.msgs.length).join(',');
   const drawThreadIfChanged = () => { const s = sigOf(DB.tickets.get(no)); if (s !== threadSig) { threadSig = s; drawThread(); } };
   drawTop(); drawThreadIfChanged(); drawEditor(); drawSide();
-  const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawMccCount(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); if (!sideDirty && !side.contains(document.activeElement)) drawSide(); }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
+  const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawMccCount(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); const a = document.activeElement; if (!sideDirty && (!side.contains(a) || a.hasAttribute('data-upd'))) { const f = side.contains(a); drawSide(); if (f) { const b = side.querySelector('[data-upd]'); if (b) b.focus({ preventScroll: true }); } } }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
   return view;
 }
 
@@ -6653,7 +6792,7 @@ function icarePanelBody(t) {
    ===================================================================== */
 const isPortal = t => !!(t && t.portal && t.portal.requestId);   // created from the portal, or a portal request linked / merged into it
 // email AND portal in one ticket (the same request came both ways): one reply can go to the chosen channels
-const isDual = t => isPortal(t) && (t.source !== 'portal' || !!t.portalLinked || (t.mergedFrom || []).some(n => ((DB.tickets.get(n) || {}).source || 'portal') !== 'portal'));
+const isDual = t => isPortal(t) && (t.source !== 'portal' || !!t.portalLinked || familyOf(t).slice(1).some(x => (x.source || 'portal') !== 'portal'));
 const mailTarget = t => { const R = replyAllOf(t); return /@/.test(R.to || '') ? R : null; };
 // the portal already EMAILS this person (a broker request: the portal's Reply mails the broker) - our email would be a 2nd copy
 // 18 Dec 2026 (CHR-002215): a reply to SMO (HealPath) is for SMO only – it never also goes to the member through the portal (pure; tested)
@@ -6701,7 +6840,7 @@ async function portalAckUnposted(btn, t) {   // a supervisor checked: the reques
   } catch (x) { btn.disabled = false; toast(x.message); }
 }
 function portalUnpostedBox(t) {
-  const p = t.portal; const all = [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs || []);
+  const p = t.portal; const all = familyOf(t).flatMap(x => x.msgs || []);
   const last = all.filter(m => m.portal && m.kind === 'out' && m.state === 'sent').sort((a, b) => (a.at < b.at ? 1 : -1))[0];
   return el('div', { style: 'display:grid;gap:4px' },
     el('div', { style: 'color:var(--bad);font-weight:600' }, '⚠ Decision “' + t.decision + '” is saved on this ticket' + (t.decisionBy ? ' (' + t.decisionBy + (t.decisionAt ? ', ' + fmtDate(t.decisionAt) : '') + ')' : '') + ', but request #' + p.requestId + ' is still ' + (p.statusName || 'open') + ' on the portal – the portal did not get the decision' + (last && last.decision === 'Message' ? '. Only a message went there (' + fmtDate(last.sentAt || last.at) + '), and a message keeps a request Pending' : '') + '.'),
@@ -6739,8 +6878,9 @@ function portalRecipient(t) {
 }
 async function portalCall(body) {
   const { data, error } = await SB.functions.invoke('portal', { body });
-  if (error) { let msg = error.message; try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch { } throw new Error(msg); }
-  if (data && data.error) throw new Error(data.error);
+  // (23b) refused = the server really answered "no" (4xx or an error in the answer); a lost answer or a server fault is not a refusal
+  if (error) { let msg = error.message; const st = +((error.context || {}).status) || 0; try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch { } throw Object.assign(new Error(msg), { refused: st >= 400 && st < 500 && st !== 408 }); }
+  if (data && data.error) throw Object.assign(new Error(data.error), { refused: true });
   return data;
 }
 // a person checked a failed reply (portal Timeline / Outlook / phone) and it needs nothing more: a note is required, kept in the history
@@ -7092,6 +7232,15 @@ function portalDryRun(t, { decision, text, files = [], ticketUpdate = {} }) {
   console.info('[portal dry run]', { ticket: t.no, request: p.requestId, decision, status: formCode, lang: t.lang === 'EN' ? 'EN' : 'AR', files: files.map(f => f.name), comment: full });
   return 'dry';
 }
+// (23b) the portal queue has the same rule: one id per composed reply. After a lost answer the row is looked up; if it is there, only its line is written
+async function portalQueueRow(t, pk, row, line) {
+  const { error } = await SB.from('portal_outbox').insert(row);
+  const had = error ? await SB.from('portal_outbox').select('id').eq('id', row.id).maybeSingle().then(r => !!(r && r.data), () => false) : false;
+  if (error && !had) throw error;
+  if (had) { if (await loadEvents().catch(() => 0)) catchUp(); if (((DB.tickets.get(t.no) || t).msgs || []).some(m => m.portal && m.jobId === row.id)) { pendSet(pk, ''); return; } }
+  try { await emit('portal.queued', t.no, line); } catch (x) { throw notSavedYet(x); }
+  pendSet(pk, '');
+}
 // queue one decision / message for the portal (the only way a portal ticket answers the requester)
 async function queuePortal(t, { decision, text, reason = '', missing = [], files = [], ticketUpdate = {}, replyId = '' }) {
   if (!isPortal(t)) throw new Error('Not a portal request');
@@ -7103,16 +7252,15 @@ async function queuePortal(t, { decision, text, reason = '', missing = [], files
     if (!confirm('Request #' + t.portal.requestId + ' is already ' + now + ' on the portal' + portalFinalBy(t) + '.\n\nA decided request takes no new decision, so "' + decision + '" cannot be posted.\n\nSend your text to ' + portalRecipient(t) + ' as a Message instead? (The portal stays ' + now + '; your decision is recorded on this ticket.)')) return 'cancelled';
     decision = 'Message';
   }
-  const same = confirmSameText(t, text, decision); if (!same) return 'cancelled';   // the same text already went in the last 30 min: asked first
+  const asked = !!portalSameText(t, text), same = confirmSameText(t, text, decision); if (!same) return 'cancelled';   // the same text already went in the last 30 min: asked first
   if (same === 'decision-only') text = '';   // the decision is posted without repeating the letter
   if (PORTAL_DRY || !portalLiveOk(t)) return portalDryRun(t, { decision, text, files, ticketUpdate });
-  const id = 'pd_' + Date.now().toString(36) + rand(4); const atts = [];
+  const pk = pendKey(['portal', t.no, t.portal.requestId, decision, pendText(text), reason, missing, files.map(pendFile)]), kept = await pendResolve(t, pk, 'portal_outbox', { asked }), id = kept || 'pd_' + Date.now().toString(36) + rand(4); if (!kept) pendSet(pk, id); const atts = [];
   for (const f of files) { const p = `${HD}/portal/${id}/${safeName(f.name)}`; await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
   const html = textToHtml(text || '');
   const job = { decision, text: text || '', html, reason, missing, lang: t.lang === 'EN' ? 'EN' : 'AR', agent: me(), agentEmail: (ME && ME.email) || '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), ticketUpdate, queuedAt: new Date().toISOString(), ...(replyId ? { replyId } : {}) };
-  const { error } = await SB.from('portal_outbox').insert({ id, ticket: t.no, request_id: t.portal.requestId, job, status: 'queued' });
-  if (error) throw new Error(/portal_outbox_one_open/.test(error.message) ? 'A decision for this ticket is already on its way to the portal' : 'Not queued: ' + error.message);
-  await emit('portal.queued', t.no, { jobId: id, decision, reason, text: text || '', html, atts, to: portalRecipient(t), channel: t.portal.brokerMail ? 'email' : 'whatsapp', ...(replyId ? { replyId } : {}) });
+  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.portal.requestId, job, status: 'queued' }, { jobId: id, decision, reason, text: text || '', html, atts, to: portalRecipient(t), channel: t.portal.brokerMail ? 'email' : 'whatsapp', ...(replyId ? { replyId } : {}) })
+    .catch(error => { throw error instanceof Error && !error.code ? error : new Error(/portal_outbox_one_open/.test(error.message) ? 'A decision for this ticket is already on its way to the portal' : 'Not queued: ' + error.message); });
   portalCall({ action: 'push' }).catch(e => console.warn('portal push', e));   // the server also retries on its own
   return id;
 }
@@ -7174,7 +7322,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
       const dec = { decision: d, _decisionReason: reason.value || '', _decisionNote: note.value.trim(), _decisionAt: at, _decisionBy: me() };
       try {
         if (internal()) { await emit('update', t.no, { status: 'Pending', pendingReason: reason.value, _pendingNote: note.value.trim(), ...dec }); closeDialog(); toast(t.no + ': Pending – ' + reason.value + ' (internal)'); return; }
-        const ticketUpdate = d === 'Pending' ? { status: 'Pending', pendingReason: reason.value, _pendingNote: note.value.trim(), ...dec } : { ...dec, status: D.status };
+        const ticketUpdate = d === 'Pending' ? { status: 'Pending', pendingReason: reason.value, _pendingNote: note.value.trim(), ...pendingRestart(t, reason.value, at), ...dec } : { ...dec, status: D.status };
         // the email carries the agent's OWN text only (a full letter already has its greeting and closing). The portal's
         // template is NOT put in front of it - that made the client read the greeting and the approval twice (CHR-000348,
         // 23/11). Only when the agent wrote nothing does the email use the portal's text, so it is never empty.
@@ -7189,11 +7337,12 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
         const q = await queuePortal(t, { decision: d, text: msg.value.trim(), reason: [reason.value, note.value.trim()].filter(Boolean).join(' – '), missing: missing.value.split('\n').map(x => x.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), files: files.slice(), ticketUpdate, replyId });
         if (q === 'dry') return;   // the dry-run preview replaced this dialog; nothing was sent
         if (q === 'cancelled') { e.target.disabled = false; return; }   // same text already sent: the agent chose not to send it again
+        let mailBad = false;
         if (wantMail) {
           try { await queueReply(t, { to: MT.to, cc: MT.cc, subject: replySubject(t), html: mailHtml, files: files.slice(), replyId }); }
-          catch (x) { toast('Portal: queued. Email: not queued – ' + x.message + ' (send it from the reply box)'); }
+          catch (x) { toast(x.queued ? 'Portal and email: both queued – but the email line is not on the ticket yet. Do not send it again' : 'Portal: queued. Email: not queued – ' + x.message + ' (send it from the reply box)', 9000); mailBad = true; }
         }
-        closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (wantMail ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
+        closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (wantMail && !mailBad ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
         if (opts.after) opts.after();
       } catch (x) { e.target.disabled = false; toast(x.message); }
     } }, (PORTAL_DRY && !internal() ? 'Preview (dry run) – ' : 'Send – ') + d)]);
@@ -7286,15 +7435,14 @@ async function queueMcc(t, { teamStatus, text, after }) {
   if (!t.mcc) throw new Error('Not a Call Center request');
   if (!MCC_DECISIONS.includes(teamStatus)) throw new Error('Choose the decision – the portal requires one');
   const bytes = portalBytes(text); if (bytes > MCC_COMMENT_MAX) throw new Error('Too long for the portal: ' + bytes + ' of ' + MCC_COMMENT_MAX + ' bytes in the Team Comment (an Arabic letter counts as 2). Press "Shorten" above the text, or write a shorter comment.');
-  if (!confirmSameText(t, text, teamStatus)) return 'cancelled';
+  const asked = !!portalSameText(t, text); if (!confirmSameText(t, text, teamStatus)) return 'cancelled';
   if (mccWithCallCenter(t) && !confirm(t.mcc.requestNo + ' is still Open at the Call Center – they are working on it and have not handed it to the Chronic team yet.\n\nSend this reply to the portal anyway?')) return 'cancelled';
   if (portalBusy(t)) throw new Error('A reply for ' + t.no + ' is already on its way to the portal – wait for the confirmation');
-  const id = 'pd_' + Date.now().toString(36) + rand(4); const html = textToHtml(text || '');
+  const pk = pendKey(['mcc', t.no, t.mcc.requestNo, teamStatus, pendText(text)]), kept = await pendResolve(t, pk, 'portal_outbox', { asked }), id = kept || 'pd_' + Date.now().toString(36) + rand(4); if (!kept) pendSet(pk, id); const html = textToHtml(text || '');
   const ticketUpdate = after && isDone(after.status) ? after : { status: 'Pending', pendingReason: 'Awaiting Call Center' };
   const job = { kind: 'mcc', mccKind: t.mcc.kind, decision: teamStatus, teamStatus, text: text || '', html, agent: me(), agentEmail: (ME && ME.email) || '', attachments: [], attachmentNames: [], ticketUpdate, queuedAt: new Date().toISOString() };
-  const { error } = await SB.from('portal_outbox').insert({ id, ticket: t.no, request_id: t.mcc.requestNo, job, status: 'queued' });
-  if (error) throw new Error(/portal_outbox_one_open/.test(error.message) ? 'A reply for this ticket is already on its way' : 'Not queued: ' + error.message);
-  await emit('portal.queued', t.no, { jobId: id, decision: teamStatus, reason: '', text: text || '', html, atts: [], to: 'Call Center request ' + t.mcc.requestNo, channel: 'callcenter' });
+  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.mcc.requestNo, job, status: 'queued' }, { jobId: id, decision: teamStatus, reason: '', text: text || '', html, atts: [], to: 'Call Center request ' + t.mcc.requestNo, channel: 'callcenter' })
+    .catch(error => { throw error instanceof Error && !error.code ? error : new Error(/portal_outbox_one_open/.test(error.message) ? 'A reply for this ticket is already on its way' : 'Not queued: ' + error.message); });
   // an earlier reply of this ticket that was too long leaves "Sync failed": this one replaces it
   for (const old of t.msgs.filter(x => x.portal && x.jobId && x.jobId !== id && ['error', 'dead'].includes(x.state) && /Too long for the portal|ORA-12899/.test(x.error || '')))
     portalCall({ action: 'resolve', id: old.jobId, note: 'Sent again shorter as ' + id }).catch(() => { });
@@ -7617,10 +7765,24 @@ function pendingReasonOf(t) {
 const PR_RULES = () => ({ remind1: 2, remind2: 5, close: 10, ...((DB && DB.settings.pendingRules) || {}) });   // working days
 // working days since a time (by the team's business hours)
 function workDaysSince(ts) { if (!ts) return 0; const cal = DB.settings.hours; const per = Math.max(1, (cal.end || 17) - (cal.start || 9)) * 3600e3; return bizBetween(Date.parse(ts), Date.now(), cal) / per; }
+// (23b) the reminders of this waiting period that really count: one that failed or was cancelled does not (the client never got it).
+// Read from the messages, the saved count of the ticket is not changed. A failed one whose same text went out later counts
+function remindersOf(t) {
+  const msgs = t.msgs || [], all = msgs.filter(m => m.kind === 'out' && m.reminder && (m.at || '') >= (t.pendingSince || '')); let bad = 0, last = all.some(m => m.at === t.lastReminderAt) ? '' : t.lastReminderAt || '';
+  for (const m of all) { let x = m;
+    if (['error', 'cancelled', 'dead'].includes(m.state)) x = msgs.find(o => o !== m && o.kind === 'out' && !o.reminder && o.state === 'sent' && o.html && o.html === m.html && (o.at || '') >= m.at);
+    if (!x) bad++; else if ((x.sentAt || x.at) > last) last = x.sentAt || x.at; }
+  return { n: Math.max(0, (t.remindersSent || 0) - bad), bad, last };
+}
+// (23b) another pending reason = we wait for something else: the reminder clock and count start again (fields on the new event only)
+function pendingRestart(t, reason, at) {
+  if (!t || t.status !== 'Pending' || !reason || pendingReasonOf(t) === (PR_LEGACY[reason] || reason)) return {};
+  return { _pendingSince: at || nowIso(), _remindersSent: 0, _lastReminderAt: null };
+}
 function pendingStage(t) {   // '' | 'remind1' | 'remind2' | 'close'
   if (t.mcc || t.status !== 'Pending' || !PR_CUSTOMER.includes(pendingReasonOf(t))) return '';   // Info Desk: never reminders / auto-close to the member
-  const R = PR_RULES(), n = t.remindersSent || 0, since = workDaysSince(t.pendingSince || t.updated);
-  if (n >= 2 && workDaysSince(t.lastReminderAt) >= R.close - R.remind2) return 'close';
+  const R = PR_RULES(), { n, last } = remindersOf(t), since = workDaysSince(t.pendingSince || t.updated);
+  if (n >= 2 && workDaysSince(last) >= R.close - R.remind2) return 'close';
   if (n === 1 && since >= R.remind2) return 'remind2';
   if (n === 0 && since >= R.remind1) return 'remind1';
   return '';
@@ -7646,12 +7808,22 @@ const isOwnRecip = x => { const mb = ownMailbox(); return x.email ? x.email === 
 // REAL Reply All (like Outlook): To = the sender of the newest incoming email + everyone else in its To; Cc = everyone in its Cc +
 // people added in copy EARLIER in the conversation (by the customer or by us), unless an agent removed them on purpose.
 // Only exact duplicates and our own mailbox are left out. A name without an address stays (Outlook knows who it is).
+// (23b) the client's real emails of the conversation (also of tickets merged into it), oldest first. An out-of-office or a delivery failure
+// is never answered while a real email exists; when only a delivery failure came, the client's own address on the ticket is used
+// a person can write "Delivery status of card …" (medicine delivery): only the real notification, or a robot sender, is automatic here
+const isAutoIn = m => (!!m.automated || isAutomatedMail(m)) && !(/^\s*delivery status\b(?!\s*notification)/i.test(m.subject || '') && !isRobotAddr(m.fromEmail)), isRobotAddr = a => /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster)@/i.test(String(a || '').trim());
+function clientMails(t) {
+  const mails = familyOf(t).flatMap(x => x.msgs || []).filter(m => m.kind === 'in' && !m.portal && m.fromEmail).sort((a, b) => a.at < b.at ? -1 : 1);
+  const real = mails.filter(m => !isAutoIn(m)); if (real.length) return real;
+  // only automatic mail came: the out-of-office of a copied person never takes the client's place (none left: the address on the ticket)
+  const req = String((t.requester || {}).email || '').trim().toLowerCase(); return /@/.test(req) && !isRobotAddr(req) ? mails.filter(m => String(m.fromEmail).trim().toLowerCase() === req) : mails;
+}
 function replyAllOf(t) {
   // the conversation includes tickets merged into this one; "newest email" = the newest real EMAIL (a portal / WhatsApp
   // message has no email thread and no To / Cc) - so a ticket with email + portal still answers the email people
-  const pool = [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs);
-  const allIns = pool.filter(m => m.kind === 'in'); const mails = allIns.filter(m => !m.portal && m.fromEmail);
-  const ins = (mails.length ? mails : allIns).sort((a, b) => a.at < b.at ? -1 : 1); const last = ins[ins.length - 1];
+  const pool = familyOf(t).flatMap(x => x.msgs);
+  const mails = clientMails(t);
+  const ins = (mails.length ? mails : pool.filter(m => m.kind === 'in' && (m.portal || !m.fromEmail))).sort((a, b) => a.at < b.at ? -1 : 1); const last = ins[ins.length - 1];
   const known = new Map();   // display name -> address, from anywhere in the conversation
   const learn = x => { if (x.email && x.name) known.set(x.name.toLowerCase(), x.email); };
   for (const m of pool) { if (m.fromEmail && m.fromName) learn({ email: String(m.fromEmail).toLowerCase(), name: String(m.fromName) }); recipTokens([m.to, m.cc].join(';')).forEach(learn); }
@@ -7699,11 +7871,11 @@ function attProblems(m) {
 }
 const attMissAt = t => t.msgs.filter(m => attProblems(m).length);
 function attProblemBox(m, t) {
-  const P = attProblems(m); if (!P.length) return null;
+  const P = attProblems(m); if (!P.length) return null; const wa = !!m.wa || /^wa:/.test(m.key || '');   // (23b) a WhatsApp file: there is no email to load it from
   return el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 10px 54px' },
     el('b', {}, '⚠ Attachment missing or failed to load: '), P.map(p => p.name + (p.size ? ' (' + fmtSize(p.size) + ')' : '') + ' – ' + p.why).join('; '),
-    el('div', { style: 'margin-top:6px' }, m.key ? el('button', { class: 'btn sm', type: 'button', onclick: e => retryAtts(e.target, t, m) }, '↻ Retry – load it again from the email') : null,
-      el('span', { class: 'small muted', style: 'margin-left:8px' }, 'Nothing is deleted – the email with its files is still in the Chronic mailbox.')));
+    el('div', { style: 'margin-top:6px' }, m.key && !wa ? el('button', { class: 'btn sm', type: 'button', onclick: e => retryAtts(e.target, t, m) }, '↻ Retry – load it again from the email') : null,
+      el('span', { class: 'small muted', style: 'margin-left:8px' }, wa ? 'The Chronic PC sends the file again by itself; otherwise open WhatsApp on the team phone.' : 'Nothing is deleted – the email with its files is still in the Chronic mailbox.')));
 }
 // Retry: the original email (.msg kept in storage) is opened again and the missing files are saved from it
 async function retryAtts(btn, t, m) {
@@ -7752,7 +7924,7 @@ function recipMissPanel() {
   }));
 }
 function sendMissingDialog(t, m, miss) {
-  const list = el('textarea', { rows: 3, style: 'width:100%', dir: 'ltr' }, miss.map(recipText).join('; '));
+  const list = el('textarea', { rows: 3, style: 'width:100%', dir: 'ltr' }, miss.map(recipText).join('; ')); let wentTo = '';   // (23b) sent, only the note failed: not sent twice
   openDialog('✉ Send the reply to the people it missed – ' + t.no, [
     el('div', { class: 'small' }, 'The reply of ' + fmtDate(m.sentAt || m.at) + ' by ' + (m.by || '') + ' did not reach the people below. It goes again, in the same email thread, ', el('b', {}, 'ONLY'), ' to them – the people who already received it do not get it twice.'),
     el('label', {}, 'Send to (only these)', list),
@@ -7760,7 +7932,7 @@ function sendMissingDialog(t, m, miss) {
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       const to = list.value.trim(); if (!/@/.test(to)) return toast('Enter at least one email address');
       e.target.disabled = true;
-      try { await queueReply(t, { to, cc: '', subject: m.subject || replySubject(t), html: m.html, files: [], reuseAtts: m.atts || [], exact: true }); await emit('note', t.no, { html: textToHtml('Reply of ' + fmtDate(m.sentAt || m.at) + ' sent again to the people it missed: ' + to), auto: true, missFixFor: m.outId || '' }); closeDialog(); toast('Queued – only to ' + recipTokens(to).length + ' recipient(s)'); }
+      try { if (wentTo !== to) { await queueReply(t, { to, cc: '', subject: m.subject || replySubject(t), html: m.html, files: [], reuseAtts: m.atts || [], exact: true }); wentTo = to; } await emit('note', t.no, { html: textToHtml('Reply of ' + fmtDate(m.sentAt || m.at) + ' sent again to the people it missed: ' + to), auto: true, missFixFor: m.outId || '' }); closeDialog(); toast('Queued – only to ' + recipTokens(to).length + ' recipient(s)'); }
       catch (x) { e.target.disabled = false; toast(x.message); }
     } }, 'Send to these people')]);
 }
@@ -7822,7 +7994,7 @@ function pendingDialog(t, preset, opts = {}) {
   const list = el('textarea', { rows: 4, dir: 'auto', style: 'width:100%', placeholder: '- HbA1c (≤ 6 months) ← Galvus Met\n- Lipid profile ← Crestor' }, missingFromValidation(t));
   const canMail = ticketHasEmail(t) || hasMailAddr((() => { const r = replyAllOf(t); return r.to + ' ' + r.cc; })());
   if (!canMail) opts = { ...opts, noMail: true };   // no email address (Call Center / Info Desk request): no request email
-  const send = el('input', { type: 'checkbox', checked: !opts.noMail });
+  const send = el('input', { type: 'checkbox', checked: !opts.noMail }); let asked = null;
   const R = replyAllOf(t);
   const mailBox = el('div', { style: 'display:grid;gap:6px' },
     el('label', {}, 'What is missing / needed (one per line – goes into the email)', list),
@@ -7838,7 +8010,7 @@ function pendingDialog(t, preset, opts = {}) {
       if (mail && !list.value.trim() && reason.value === 'Missing documents') { list.focus(); return toast('List what is missing – it goes into the email'); }
       e.target.disabled = true;
       try {
-        if (mail && ['dry', 'cancelled'].includes(await sendPendingMail(t, 'request', list.value.trim()))) { e.target.disabled = false; return; }   // portal dry run: preview only
+        if (mail && asked !== list.value.trim()) { if (['dry', 'cancelled'].includes(await sendPendingMail(t, 'request', list.value.trim()))) { e.target.disabled = false; return; } asked = list.value.trim(); }   // portal dry run: preview only. (23b) already asked, only the status failed: not asked twice
         await emit('update', t.no, { status: 'Pending', pendingReason: reason.value, _pendingNote: note.value.trim(),
           ...(opts.decision ? { decision: 'Pending', _decisionReason: reason.value, _decisionNote: note.value.trim(), _decisionAt: new Date().toISOString(), _decisionBy: me() } : {}) });
         closeDialog(); toast(t.no + ': Pending – ' + reason.value + (mail ? ' · request emailed (Reply All)' : ''));
@@ -7971,7 +8143,7 @@ function cyclePanelMain(t) {
   return el('div', { class: 'slabox', style: 'border-left:3px solid #c98a00;margin:8px 0' },
     el('div', {}, el('b', {}, '⏸ Pending – ' + r), ' ', el('span', { class: 'small muted' }, (t.pendingSince ? 'since ' + fmtDate(t.pendingSince) + ' · ' : '') + days.toFixed(1) + ' working day(s)')),
     t.pendingNote ? el('div', { class: 'small', dir: 'auto' }, '“' + t.pendingNote + '”') : null,
-    cust ? el('div', { class: 'small muted' }, 'Reminders sent: ' + (t.remindersSent || 0) + ' · rule: reminder after ' + R.remind1 + ' and ' + R.remind2 + ' working days, closed automatically ' + (R.close - R.remind2) + ' working days after the 2nd reminder. It reopens by itself when the customer replies.') : null,
+    cust ? el('div', { class: 'small muted' }, 'Reminders sent: ' + remindersOf(t).n + (remindersOf(t).bad ? ' (' + remindersOf(t).bad + ' could not be sent – not counted)' : '') + ' · rule: reminder after ' + R.remind1 + ' and ' + R.remind2 + ' working days, closed automatically ' + (R.close - R.remind2) + ' working days after the 2nd reminder. It reopens by itself when the customer replies.') : null,
     stage === 'remind1' || stage === 'remind2' ? el('div', { class: 'small', style: 'color:#8a5200;font-weight:600' }, '⚠ Reminder ' + (stage === 'remind1' ? 1 : 2) + ' is due') : null,
     el('div', { class: 'row', style: 'gap:6px' },
       cust ? el('button', { class: 'btn sm', type: 'button', onclick: () => reminderDialog(t) }, '🔔 Send reminder') : null,
@@ -8003,7 +8175,7 @@ async function cycleHousekeeping() {
       try {
         try { await emit('update', t.no, { status: 'Closed', _autoClosed: new Date().toISOString() }); }   // first the close; the note only when it was saved
         catch (x) { refused.add(t.no); console.warn('[auto-close refused]', t.no, x && x.message); continue; }
-        await emit('note', t.no, { html: `Closed automatically: pending (${esc(pendingReasonOf(t))}) with no answer after ${t.remindersSent || 0} reminders and ${R.close} working days. The ticket reopens by itself when the customer replies.`, auto: true });
+        await emit('note', t.no, { html: `Closed automatically: pending (${esc(pendingReasonOf(t))}) with no answer after ${remindersOf(t).n} reminders and ${R.close} working days. The ticket reopens by itself when the customer replies.`, auto: true });
       } catch { }
     }
   }
@@ -8347,6 +8519,30 @@ function directSendBox() {
 }
 // (22x, 24 Dec 2026) a ticket the member opened on the team WhatsApp: the reply goes back to that chat – the number stays on the
 // server (the page never holds it); the agent presses Send, nothing goes by itself; test card(s) only until Admin turns it on for all
+// (23b) one WhatsApp message = one reference. A lost answer is looked up in the queue, never called Failed; the same text sent again
+// has the same reference (the server answers "already"), so the member never gets it twice
+const waUnsure = m => /^queued$/i.test(m.state || '') && Object.values(pendAll()).some(x => x.id === m.id);
+async function waRowOf(ref) { try { const { data, error } = await SB.from('wa_outbox').select('id,status').eq('ref', ref).maybeSingle(); return error ? undefined : data || null; } catch { return undefined; } }   // undefined = could not look
+async function waSendOnce(no, to, text, { line, call, refused, checking, waits = [2000, 5000, 10000] }) {
+  const pk = pendKey(['wa', no, to, pendText(text)]); let ref = pendGet(pk);
+  const known = r => { pendSet(pk, ''); scheduleRender(); return { note: r.status === 'sent' ? 'this message already went out – not sent twice' : 'it was already queued by the first try – not sent twice', already: true }; };
+  if (ref) { const r = await waRowOf(ref); if (r && ['failed', 'cancelled'].includes(r.status)) ref = '';   // failed on the Chronic PC / cancelled: a new message
+    else if (r && Date.now() - pendAt(pk) >= PEND_FRESH) {   // an old first try is not this message: asked, never swallowed
+      if (!confirm('This exact text ' + (r.status === 'sent' ? 'already went out' : 'is already queued') + ' on WhatsApp – first try ' + fmtDate(new Date(pendAt(pk)).toISOString()) + '.\n\nSend it ONE MORE time?')) throw new Error('not sent again – the first one ' + (r.status === 'sent' ? 'went out' : 'is queued'));
+      pendSet(pk, ''); ref = ''; }
+    else if (r) return known(r); }
+  const m = ref && ((DB.tickets.get(no) || {}).msgs || []).find(x => x.id === ref);
+  if (!ref) { const ev = await line(); ref = ev.id; pendSet(pk, ref); }
+  else if (m && !/^queued$/i.test(m.state || '')) await emit('msg.sms.state', no, { ref, state: 'Queued' });   // before the call: "Sent" from the Chronic PC always comes later
+  try { const r = await call({ id: ref }); pendSet(pk, ''); return r && r.already && !r.note ? { ...r, note: 'it was already queued by the first try – not sent twice' } : r; }
+  catch (x) {
+    if (x.refused) { try { await refused({ id: ref }, x); } catch { } throw x; }
+    if (checking) checking(); scheduleRender(); let r;
+    for (const w of waits) { await new Promise(ok => setTimeout(ok, w)); r = await waRowOf(ref); if (r && !['failed', 'cancelled'].includes(r.status)) return known(r); if (r) break; }
+    if (r === null) { try { await emit('msg.sms.state', no, { ref, state: 'Not confirmed', error: 'The message did not reach the server (' + x.message + ')' }); } catch { } }
+    throw Object.assign(new Error(r === null ? 'Not confirmed: the message did not reach the server. Press Send again – it can never go twice' : r ? 'WhatsApp could not send it – press Send again' : 'Not confirmed yet – the connection is lost. Press Send again when it is back: it can never go twice'), { unsure: true });
+  }
+}
 function waThreadDialog(no) {
   openDialog('Reply on WhatsApp – ' + no, el('div', { style: 'min-width:min(520px,90vw)' }, waReplyPanel(no, closeDialog)));
 }
@@ -8355,21 +8551,34 @@ function waReplyPanel(no, done) {
   const txt = el('textarea', { rows: 6, dir: 'auto', style: 'width:100%', placeholder: 'اكتب الرد للعميل…' });
   const tpl = el('select', { onchange: e => { const x = (M.templates || [])[+e.target.value]; if (x) txt.value = String(x.text || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (y, k) => ({ 'ticket.no': t.no, 'member.name': t.memberName || '', 'member.no': t.member || '', 'agent.name': me() })[k] ?? y); } },
     opt('', '— template —', ''), (M.templates || []).map((x, i) => opt(String(i), x.title, '')));
-  const how = el('div', { class: 'small muted' }, 'To ' + (t.memberName || 'the member') + (t.waPhone ? ' (' + t.waPhone + ')' : '') + ' – the chat this ticket came from, on the team WhatsApp');
+  const how = el('div', { class: 'small muted' });
+  // (23b) the number the SERVER sends to (after a merge it can be another one than t.waPhone). More than one possible: the agent picks
+  let to = t.waPhone || '', name = t.memberName || '', pick = '', list = [], busy = false;
+  const show = () => { send.disabled = list.length > 1 && !pick;
+    how.replaceChildren(...(list.length > 1 ? [el('b', {}, 'More than one number wrote on this ticket – choose who gets the reply: '), el('select', { 'aria-label': 'Send to', onchange: e => { const c = list.find(x => x.key === e.target.value); pick = c ? c.key : ''; to = c ? c.masked : ''; name = c ? c.name || '' : ''; show(); } }, opt('', '— choose —', pick), list.map(c => opt(c.key, (c.name ? c.name + ' – ' : '') + c.masked, pick)))]
+      : ['To ' + (name || 'the member') + (to ? ' (' + to + ')' : '') + ' – ' + (to === (t.waPhone || '') ? 'the chat this ticket came from' : 'the chat of a ticket merged into this one') + ', on the team WhatsApp'])); };
+  // the server's answer; false = not what the agent sees on the screen: shown now, and Send must be pressed again
+  const take = r => { const c = r && Array.isArray(r.choices) && r.choices.length > 1 ? r.choices : []; if (!r || (!r.to && !c.length)) return true;   // an old server says no number: as before
+    const was = to + '|' + pick; list = c; if (c.length) { const p = c.find(x => x.key === pick); pick = p ? p.key : ''; to = p ? p.masked : ''; name = p ? p.name || '' : ''; } else { pick = ''; to = r.to; name = to === t.waPhone ? t.memberName || '' : ''; }
+    show(); return was === to + '|' + pick && (!c.length || !!pick); };
   const send = el('button', { class: 'btn primary', type: 'button', style: 'background:#25d366;border-color:#25d366' }, 'Send on WhatsApp');
+  show();
   // (22y.3) ask the server first whether this member can be answered now – a refused reply never makes a "Failed" line
-  portalCall({ action: 'wa_thread_reply', ticket: no, check: true }).then(() => {}, x => { send.disabled = true; send.title = x.message; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, '⚠ ' + x.message)); });
+  portalCall({ action: 'wa_thread_reply', ticket: no, check: true }).then(r => { if (!busy) take(r); }, x => { if (busy || !x.refused) return; send.disabled = true; send.title = x.message; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, '⚠ ' + x.message)); });
   send.onclick = async () => {
     if (!txt.value.trim()) { txt.focus(); return; }
-    send.disabled = true; send.textContent = 'Sending…'; let ev = null;
-    try { await portalCall({ action: 'wa_thread_reply', ticket: no, check: true }); } catch (x) { send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, '⚠ ' + x.message)); return; }
+    busy = true; send.disabled = true; send.textContent = 'Sending…';
+    try { if (!take(await portalCall({ action: 'wa_thread_reply', ticket: no, check: true }))) { send.textContent = 'Send on WhatsApp'; toast(list.length ? 'Choose the number first' : 'This reply goes to ' + to + ' – check it, then press Send again'); return; } send.disabled = true; } catch (x) { send.disabled = !!x.refused; send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, '⚠ ' + x.message)); return; }
     try {
-      ev = await emit('msg.sms', no, { channel: 'whatsapp', to: t.waPhone || 'member chat', toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', waReply: true });
-      const r = await portalCall({ action: 'wa_thread_reply', ticket: no, text: txt.value, ref: ev.id });
-      toast('WhatsApp reply: ' + (r.note || 'queued')); txt.value = ''; send.disabled = false; send.textContent = 'Send on WhatsApp'; if (done) done();
+      txt.disabled = true;
+      const r = await waSendOnce(no, pick || to || 'member chat', txt.value, {
+        line: () => emit('msg.sms', no, { channel: 'whatsapp', to: to || 'member chat', toName: name, text: txt.value, via: 'team', state: 'Queued', waReply: true }),
+        call: ev => portalCall({ action: 'wa_thread_reply', ticket: no, text: txt.value, ref: ev.id, ...(pick ? { pick } : {}) }),
+        refused: (ev, x) => emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }),
+        checking: () => { send.textContent = 'Checking…'; how.replaceChildren('Not confirmed yet – checking…'); } });
+      toast('WhatsApp reply: ' + (r.note || 'queued')); txt.value = ''; txt.disabled = false; send.disabled = false; send.textContent = 'Send on WhatsApp'; if (done) done();
     } catch (x) {
-      if (ev) { try { await emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }); } catch { } }
-      send.disabled = false; send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
+      txt.disabled = false; send.disabled = false; send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
     }
   };
   return el('div', { style: 'display:grid;gap:8px;padding:10px 12px' }, how, tpl, txt,
@@ -8398,21 +8607,26 @@ function msgDialog(no, channel, number) {
     const n = check(); if (!n) return;
     sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
     if (wa && TEAM) {   // queued on the server, sent by the Chronic PC from the team number; "Sent" only when WhatsApp accepted it
-      let ev = null;
       try {
-        ev = await emit('msg.sms', no, { channel, to: n, toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', from: TEAM.phone || '' });
-        if (n !== phoneLocal(t.mobile) && !(t.icare && t.icare.admin && phoneLocal(t.icare.admin.mobile) === n)) await emit('update', no, { mobile: n });
-        const r = await portalCall({ action: 'wa_direct', ticket: no, to: n, text: txt.value, ref: ev.id }); WA.at = 0;
+        txt.disabled = to.disabled = true;
+        const r = await waSendOnce(no, n, txt.value, {
+          line: () => emit('msg.sms', no, { channel, to: n, toName: t.memberName || '', text: txt.value, via: 'team', state: 'Queued', from: TEAM.phone || '' }),
+          call: ev => portalCall({ action: 'wa_direct', ticket: no, to: n, text: txt.value, ref: ev.id }),
+          refused: (ev, x) => emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }),
+          checking: () => { sendBtn.textContent = 'Checking…'; how.replaceChildren('Not confirmed yet – checking…'); } }); WA.at = 0;
         toast('WhatsApp to ' + n + ': ' + (r.note || 'queued') ); closeDialog();
+        if (n !== phoneLocal(t.mobile) && !(t.icare && t.icare.admin && phoneLocal(t.icare.admin.mobile) === n)) await emit('update', no, { mobile: n }).catch(() => { });
       } catch (x) {
-        if (ev) { try { await emit('msg.sms.state', no, { ref: ev.id, state: 'Failed', error: x.message }); } catch { } closeDialog(); toast('WhatsApp not sent: ' + x.message); return; }
+        txt.disabled = to.disabled = false;
+        if (x.refused) { closeDialog(); toast('WhatsApp not sent: ' + x.message); return; }
         sendBtn.disabled = false; sendBtn.textContent = 'Send'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
       }
       return;
     }
     try {
       const r = await notifyCall({ action: 'send', channel, to: n, text: txt.value });
-      await log(n, { via: 'direct', state: r.state || 'Sent', pid: r.id || '', from: r.from || M.sender || '', template: !!r.template });
+      try { await log(n, { via: 'direct', state: r.state || 'Sent', pid: r.id || '', from: r.from || M.sender || '', template: !!r.template }); }
+      catch (x) { sendBtn.textContent = 'Sent'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, 'The message went out, but its line was not saved on the ticket (' + x.message + '). Do not send it again – add a note.')); return; }   // (23b) Send stays off
       toast((wa ? 'WhatsApp' : 'SMS') + ' sent to ' + n); closeDialog();
     } catch (x) { sendBtn.disabled = false; sendBtn.textContent = 'Send'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message)); }
   };
@@ -13376,8 +13590,9 @@ async function nmDeliver(v, ids) {
     toast((v.sendAt ? 'Scheduled for ' + fmtDate(v.sendAt) : 'Email queued – Outlook sends it within a few minutes') + ' · ticket ' + no);
     location.hash = '#/t/' + no;
   } catch (x) {
+    if (x.earlier) ids.outId = 'out_' + Date.now().toString(36) + rand(4);   // (23b) the first version is on its way: the changed one is a second email, if the agent sends it
     toast('Not sent: ' + x.message + ' – your draft is kept' + (no ? ' (ticket ' + no + ' is reused when you send again)' : ''));
-    if (no) try { const d = await IDB.get(nmKey()); if (d) await IDB.set(nmKey(), { ...d, ticketNo: no }); } catch { }
+    if (no) try { const d = await IDB.get(nmKey()); if (d) await IDB.set(nmKey(), { ...d, ticketNo: no, outId: ids.outId }); } catch { }
   }
 }
 // a scheduled email can be cancelled until about a minute before its time (it stays on the ticket as "Cancelled – not sent")
@@ -13395,10 +13610,12 @@ function mergeDialog(nos) {
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
       const tn = target.value.trim().toUpperCase(); const tg = DB.tickets.get(tn); if (!tg) return toast('Ticket ' + tn + ' not found');
       if (tg.mergedInto) return toast(tn + ' is already merged into ' + tg.mergedInto + ' – choose ' + tg.mergedInto + ' as the primary ticket');
+      const was = tg.status;
       for (const t of list) if (t.no !== tn && !t.mergedInto) await emit('merge', t.no, { into: tn });
-      closeDialog(); LIST.sel.clear(); toast('Merged'); location.hash = '#/t/' + tn;
+      { const g = DB.tickets.get(tn); closeDialog(); LIST.sel.clear(); toast('Merged' + (g && was !== 'Open' && g.status === 'Open' ? ' – ' + tn + ' is open again: a client message had no answer' : '')); } location.hash = '#/t/' + tn;
       // the merged ticket brought a portal request that is still open there, while this ticket already has its decision: asked at once
-      setTimeout(() => { const g = DB.tickets.get(tn); if (g && portalUnposted(g) && confirm(tn + ' already has the decision “' + g.decision + '”, but portal request #' + g.portal.requestId + ' (just merged in) is still ' + (g.portal.statusName || 'open') + ' on the portal.\n\nPost the decision to the portal now? (You check it before it is sent.)')) portalPostSaved(g); }, 700);
+      setTimeout(() => { const g0 = DB.tickets.get(tn), g = g0 && isDone(was) ? { ...g0, status: was } : g0;   // (23b) also when this merge opened the ticket again
+        if (g && portalUnposted(g) && confirm(tn + ' already has the decision “' + g.decision + '”, but portal request #' + g.portal.requestId + ' (just merged in) is still ' + (g.portal.statusName || 'open') + ' on the portal.\n\nPost the decision to the portal now? (You check it before it is sent.)')) portalPostSaved(g0); }, 700);
     } }, 'Merge')]);
 }
 function askName() { showSetup('Please sign in again.'); }
@@ -13600,7 +13817,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-26a';
+const APP_VERSION = '2026-12-26b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

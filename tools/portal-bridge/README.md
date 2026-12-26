@@ -101,3 +101,22 @@ Checked on the real data: our reply = ours, the member's entry = requester, no f
 **Delivery (confirmed by the requester):** the portal sent the reply on WhatsApp to the request's **Creation User**
 (01069146905 – the number that opened the request in the bot), at 2:52 PM, **with the attached file**. So every file an
 agent attaches to a portal reply reaches the member. The bridge reports `delivered.to` = Creation User.
+
+## WhatsApp sender – update on the team PC (23b)
+
+Lives in `%LOCALAPPDATA%\ChronicPortalBridge\wa`, run by the task **ChronicWhatsApp** (`Start-WaBridge.ps1`, which starts it again 30 s
+after it stops). Deploy the `portal` function first, then:
+
+1. Look at the end of `ChronicPortalBridge\wa.log`: no message is being sent now.
+2. Back up `wa\wa-bridge.mjs`, then copy **both** `wa-journal.mjs` (new) and `wa-bridge.mjs` from this folder to `wa\`.
+3. `node --check wa\wa-bridge.mjs`, then end only the node process that runs `wa-bridge.mjs`, with its own Chrome
+   (`taskkill /T /F /PID <pid>`). The launcher starts the new version; no new QR.
+4. `wa.log` shows "ready as the team number"; `wa-sent.json` appears with the first send, `wa-in.json` with the first message.
+
+`wa-sent.json` / `wa-in.json` (next to the log) are the notes of what was sent / came in and is not confirmed yet: ids and times only,
+WhatsApp ids encrypted, 7 days. Do not delete them: without `wa-sent.json` a message could go out twice.
+
+When only one incoming message gets no answer while Sarwa Chronic answers everything else, it does not hold up its chat: after two such
+failures a picture / voice note goes without its file (the ticket says "could not be uploaded – open WhatsApp on the team phone"), and after
+five the next messages of the chat go first. A file Sarwa Chronic could not save is noted in `wa-in.json` too and sent again, also after a
+restart, a few times; then the ticket keeps showing it as missing.

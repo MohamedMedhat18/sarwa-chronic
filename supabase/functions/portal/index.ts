@@ -277,6 +277,33 @@ async function fileHash(path: string): Promise<string> {
 }
 async function mergedInto(no: string): Promise<string> { const { data } = await db.from('events').select('d').eq('type', 'merge').eq('t', no).limit(1); return (data && data[0]?.d?.into) || ''; }
 async function finalTicket(no: string) { let n = no; for (let i = 0; i < 5; i++) { const nx = await mergedInto(n); if (!nx) break; n = nx; } return n; }   // portal updates follow a merge
+// (23b) every ticket merged into this one, also through another merge
+async function mergedFromAll(no: string): Promise<string[]> {
+  const all: string[] = []; let from = [no];
+  for (let i = 0; i < 5 && from.length; i++) { const { data } = await db.from('events').select('t').eq('type', 'merge').in('d->>into', from).limit(100); from = [...new Set(((data || []) as any[]).map((e) => String(e.t)))].filter((x) => x !== no && !all.includes(x)); all.push(...from); }
+  return all;
+}
+// (23b) a message somebody has to read: not automatic mail, our own mailbox, SMO, a status-only Call Center line or old history (the app's reopen rule) – pure; tested
+const AUTO_SUBJ = /^\s*(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|رد تلقائي|undeliver|delivery (status|failure|has failed)|mail delivery|returned mail|ticket received|read:)|no reply mail/i;
+const clientMsg = (d: any) => { const from = String((d && d.fromEmail) || '').toLowerCase(); return !!d && !d.automated && !d.historical && !d.noReopen && !d.backfill && !AUTO_SUBJ.test(String(d.subject || '')) && from !== 'chronic@sarwa.life' && !from.includes('@healpath.care'); };
+// (23b) the exact same email delivered twice: the same Message-ID, or the same sender, subject, text and files within 10 minutes – pure; tested
+function sameMail(a: any, b: any) {
+  const id = (x: any) => String(x.mid || '').trim().toLowerCase().replace(/^<|>$/g, ''), sq = (x: unknown) => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (id(a) && id(a) === id(b)) return true;
+  const key = (x: any) => JSON.stringify([sq(x.fromEmail || x.fromName), sq(x.subject), sq(x.text), ((x.atts || []) as any[]).filter((f) => !f.hidden).map((f) => sq(f.name) + '|' + (+f.size || 0)).sort()]);
+  return Math.abs(Date.parse(a.date) - Date.parse(b.date)) <= 10 * 60000 && key(a) === key(b);
+}
+// (23b) must the target of an automatic merge open again? Yes when it is not Open (or its decision is still on the way to the portal)
+// and the merged ticket – open, never answered – holds a client message the target does not have already (the same email twice)
+async function mergeReopens(no: string, target: string): Promise<boolean> {
+  let done = 0;   // a person finished it already: only what the client wrote after that counts (server times; the app opened it again by itself)
+  if (['Resolved', 'Closed'].includes(await ticketStatusOf(no))) { const { data: u } = await db.from('events').select('inserted_at').eq('t', no).eq('type', 'update').not('d->>status', 'is', null).order('ts', { ascending: false }).limit(1); done = Date.parse((u && u[0] && (u[0] as any).inserted_at) || '') || 1; }
+  if ((await ticketStatusOf(target)) === 'Open') { const { count } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).eq('ticket', target).in('status', ['queued', 'sending']); if (!count) return false; }
+  const msgs = async (nos: string[], after = 0) => (((await db.from('events').select('d,inserted_at').in('t', nos).eq('type', 'msg.in').limit(500)).data || []) as any[])
+    .filter((e) => !after || (Date.parse(e.inserted_at) > after && !(e.d || {}).initial && !(Date.parse((e.d || {}).date || '') < after - 3 * DAY))).map((e) => e.d || {});
+  const have = await msgs([target, ...(await mergedFromAll(target))]);
+  return (await msgs([no], done)).some((m) => clientMsg(m) && !have.some((h) => sameMail(m, h)));
+}
 async function portalOf(no: string): Promise<string> { const { data } = await db.from('portal_links').select('request_id').eq('ticket', no).limit(1); return (data && data[0]?.request_id) || ''; }
 async function ticketFiles(no: string) {   // the member's own files (no inline logos / signatures, nothing tiny)
   const { data } = await db.from('events').select('d').eq('t', no).eq('type', 'msg.in');
@@ -339,6 +366,7 @@ async function dedupe(now: number) {
     const { data: olds } = await db.from('events').select('t,ts,d').eq('type', 'ticket.create').eq('d->>member', member).lt('ts', n.ts).gte('ts', new Date(Date.parse(n.ts) - 3 * DAY).toISOString()).neq('t', no).order('ts', { ascending: false }).limit(10);
     if (!olds || !olds.length) continue;
     const mine = await ticketFiles(no); if (!mine.length) continue;
+    if ((await waRepliesAt(no)).length) continue;   // (23b) answered with "Reply on WhatsApp": somebody answered it, like an email
     const myPortal = await portalOf(no);
     for (const o of olds as any[]) {
       if (o.d?.source === 'callcenter') continue;
@@ -346,9 +374,11 @@ async function dedupe(now: number) {
       if (myPortal && await portalOf(target)) continue;   // two portal requests: each keeps its own ticket (suggestion only)
       const file = await sameFile(mine, await ticketFiles(target)); if (!file) continue;
       const why = `same member card ${member} and the identical file "${file}"`;
-      await insertEv('Duplicate check', 'merge', no, { into: target, auto: true, why });
-      await insertEv('Duplicate check', 'note', target, { auto: true, html: `<b>${no} was merged into this ticket automatically</b>: ${why.replace(/</g, '&lt;')}. Its messages${myPortal ? ' and portal request #' + myPortal : ''} show here with their original dates; nothing was deleted.` });
-      await log({ direction: 'system', action: 'auto_merge', ticket: target, detail: { from: no, into: target, why, portal: myPortal || null } });
+      const reopen = await mergeReopens(no, target);   // (23b) an unanswered request never disappears inside an answered, closed or pending ticket
+      await insertEv('Duplicate check', 'merge', no, { into: target, auto: true, why, ...(reopen ? { reopen: true } : {}) });
+      if (reopen) await insertEv('System (duplicate check)', 'update', target, { status: 'Open' });   // the server's own status reads (auto-close, Info Desk) see it too
+      await insertEv('Duplicate check', 'note', target, { auto: true, html: `<b>${no} was merged into this ticket automatically</b>: ${why.replace(/</g, '&lt;')}. Its messages${myPortal ? ' and portal request #' + myPortal : ''} show here with their original dates; nothing was deleted.${reopen ? ' The request in it was not answered yet, so this ticket is open again.' : ''}` });
+      await log({ direction: 'system', action: 'auto_merge', ticket: target, detail: { from: no, into: target, why, portal: myPortal || null, reopen } });
       merged++; break;
     }
   }
@@ -437,12 +467,54 @@ async function updateTicket(c: Cfg, q: Req, link: any, hash: string, attFn: AttF
 // the ticket's status after the reply was queued: that later change wins (25 Nov 2026: CHR-000856 closed 15 s after the reply
 // was queued, then set back to Pending by the confirmation). Server times (inserted_at) are compared, not PC clocks.
 const STATUS_KEYS = ['status', 'pendingReason', '_pendingNote'];
+// (23b) the portal showing OUR OWN reply back (its text and / or its files): not a client message – pure; tested
+function ownEcho(d: any, jobs: any[]) {
+  if (!d.portal && !d.mcc) return false;
+  const sq = (x: unknown) => String(x || '').replace(/\s+/g, ' ').trim(); let left = sq(d.text).replace(/^New document\(s\) added on the portal:.*$/, '');
+  const names = jobs.flatMap((x) => ((x || {}).attachmentNames || []).map(sq)), files = (d.atts || []) as any[]; if (files.some((a) => !names.includes(sq(a.name)))) return false;
+  if (!left) return files.length > 0;
+  for (const x of jobs) { const t = sq((x || {}).text); if (!t) continue; if (left.length >= 20 && t.startsWith(left)) return true; left = left.replace(t, '').trim(); }
+  return !left;
+}
+// (23b) the newest client message that reached the ticket after this decision was queued (server time: the agent had not seen it).
+// A copy of an old email saved later (more than 3 days older than the decision) is history, not a new message.
+// "Try again" pressed by a person later than the message: that person decided with the message on the ticket (the automatic send again does not count).
+async function newClientMsg(j: any) {
+  const { data: rq } = await db.from('events').select('actor,d,inserted_at').eq('t', j.ticket).eq('type', 'portal.status').eq('d->>jobId', String(j.id)).eq('d->>status', 'requeued').gt('inserted_at', j.created_at).order('inserted_at', { ascending: false }).limit(20);
+  const again = ((rq || []) as any[]).find((e) => !e.d.auto && e.actor !== 'Portal token'), since = again ? again.inserted_at : j.created_at;
+  const { data } = await db.from('events').select('id,ts,d,inserted_at').eq('t', j.ticket).eq('type', 'msg.in').gt('inserted_at', since).order('inserted_at', { ascending: false }).limit(50);
+  let L = ((data || []) as any[]).filter((e) => e.d && !e.d.initial && clientMsg(e.d) && !(Date.parse(e.d.date || '') < Date.parse(j.created_at) - 3 * DAY));
+  if (L.some((e) => e.d.portal || e.d.mcc)) { const { data: js } = await db.from('portal_outbox').select('job').eq('request_id', j.request_id).order('created_at', { ascending: false }).limit(10); const jobs = [j.job || {}, ...((js || []) as any[]).map((x) => x.job || {})]; L = L.filter((e) => !ownEcho(e.d, jobs)); }
+  if (L.some((e) => e.d.wa)) { const at = await waRepliesAt(j.ticket); L = L.filter((e) => !(e.d.wa && at.some((x) => x > Date.parse(e.inserted_at)))); }   // a WhatsApp already answered on WhatsApp; an email still waits
+  return L[0] || null;
+}
+// (23b) when agents answered from this ticket with "Reply on WhatsApp" (server times). Failed, cancelled or never confirmed = not an answer
+async function waRepliesAt(no: string): Promise<number[]> {
+  const { data: rs } = await db.from('events').select('id,d,inserted_at').eq('t', no).eq('type', 'msg.sms').eq('d->>waReply', 'true').order('inserted_at', { ascending: false }).limit(50); if (!rs || !rs.length) return [];
+  const { data: st } = await db.from('events').select('d').eq('t', no).eq('type', 'msg.sms.state').order('inserted_at', { ascending: false }).limit(500); if (!st) return [];
+  return (rs as any[]).filter((r) => !/fail|cancel|not confirmed/i.test(String(((st as any[]).find((s) => s.d.ref === r.id) || r).d.state || ''))).map((r) => Date.parse(r.inserted_at));
+}
 async function ticketUpdateNow(j: any, tu: Record<string, unknown>) {
   if (!tu || tu.status == null || !j.created_at) return tu;
   const { data } = await db.from('events').select('actor,d,inserted_at').eq('t', j.ticket).eq('type', 'update').gt('inserted_at', j.created_at).order('inserted_at', { ascending: false }).limit(50);
   const later = ((data || []) as any[]).find((e) => e.d && e.d.status != null);
-  if (!later || String(later.d.status) === String(tu.status)) return tu;
   const rest: Record<string, unknown> = {}; for (const [k, v] of Object.entries(tu)) if (!STATUS_KEYS.includes(k)) rest[k] = v;
+  // (23b) the client wrote after the decision was queued and nobody set a status since: the decision is confirmed, but the ticket stays open
+  const msg = String(tu.status) === 'Open' ? null : await newClientMsg(j);
+  if (msg && !(later && Date.parse(later.inserted_at) >= Date.parse(msg.inserted_at))) {
+    const { data: outs } = await db.from('events').select('type,d').eq('t', j.ticket).in('type', ['msg.out', 'portal.queued']).gt('inserted_at', msg.inserted_at).limit(50);
+    const answered = ((outs || []) as any[]).some(({ type, d }) => type === 'portal.queued' ? (d || {}).jobId !== j.id : d && !d.auto && !d.forward && !d.newEmail && (!d.outlook || Date.parse(d.date) > Date.parse(msg.d.date || msg.ts)));
+    const open = !answered && !(await mergedInto(j.ticket));   // answered meanwhile: that answer decides the status
+    await insertEv('Portal sync', 'note', j.ticket, { auto: true, html: `Reply confirmed by the portal. The client wrote after the reply was queued, so the status chosen with it (${String(tu.status).replace(/</g, '&lt;')}) was not applied${open ? ' and the ticket stays <b>Open</b> – read the new message' : ''}.` });
+    if (open) {
+      const { data: tv } = await db.from('events').select('d').eq('t', j.ticket).in('type', ['ticket.create', 'update']).not('d->tags', 'is', null).order('ts', { ascending: false }).limit(1);
+      const tags = (((tv && tv[0] && (tv[0] as any).d.tags) || []) as string[]).filter((x) => x !== 'customer_response');
+      await insertEv('System (portal sync)', 'update', j.ticket, { status: 'Open', _custResp: { at: msg.ts, from: String(tu.status), reason: 'written while our reply was on its way to the portal' }, tags: [...tags, 'customer_response'] });
+    }
+    await log({ direction: 'out', action: 'status_kept', request_id: String(j.request_id), ticket: j.ticket, detail: { job: j.id, kept: open ? 'Open' : 'as it was', skipped: tu.status, by: 'a client message' } });
+    return rest;
+  }
+  if (!later || String(later.d.status) === String(tu.status)) return tu;
   await insertEv('Portal sync', 'note', j.ticket, { auto: true, html: `Reply confirmed by the portal. The ticket stays <b>${String(later.d.status).replace(/</g, '&lt;')}</b> – ${String(later.actor || 'someone').replace(/</g, '&lt;')} set it after the reply was queued, so the status chosen with the reply (${String(tu.status).replace(/</g, '&lt;')}) was not applied.` });
   await log({ direction: 'out', action: 'status_kept', request_id: String(j.request_id), ticket: j.ticket, detail: { job: j.id, kept: later.d.status, skipped: tu.status, by: later.actor || null } });
   return rest;
@@ -2102,14 +2174,63 @@ const wiReplyOk = (c: any, member: unknown, phone: unknown = '', waTest: string[
 const wiSubject = (name: unknown, member: unknown, phoneMasked: string) => 'WhatsApp – ' + (String(name || '').trim() || (member ? 'member ' + member : 'unknown number ' + phoneMasked)) + (member ? ' (' + member + ')' : '');
 const wiMask = (p: string) => p && p.length >= 7 ? p.slice(0, 3) + '•••••' + p.slice(-3) : '';
 async function wiMember(phone: string) {   // the member of a mobile: the newest delivery case first, then the team's fix, then the GlobeMed file
-  const { data: cs } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').or(`mobile.eq.${phone},alt_phone.eq.${phone},receiver_phone.eq.${phone}`).is('removed_at', null).order('id', { ascending: false }).limit(1);
-  let member = cs && cs[0] ? String(cs[0].member) : '', c: any = cs && cs[0] ? cs[0] : null;
-  if (!member) { const { data: fx } = await db.from('member_mobile_fix').select('member').eq('mobile', phone).limit(1); if (fx && fx[0]) member = String(fx[0].member); }
-  if (!member) { const { data: k } = await db.from('member_contact').select('member').eq('mobile', phone).limit(2); if (k && k.length === 1) member = String(k[0].member); }
+  const { data: cs } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle,mobile,alt_phone,receiver_phone').or(`mobile.eq.${phone},alt_phone.eq.${phone},receiver_phone.eq.${phone}`).is('removed_at', null).order('id', { ascending: false }).limit(200);
+  const { data: fx } = await db.from('member_mobile_fix').select('member').eq('mobile', phone).limit(200);
+  const { data: k } = await db.from('member_contact').select('member').eq('mobile', phone).limit(200);
+  const rows = (cs || []) as any[], where = new Map<string, string>();
+  for (const x of rows) if (!where.has(String(x.member))) where.set(String(x.member), 'delivery case #' + x.id + (x.mobile === phone ? '' : x.alt_phone === phone ? ', second number' : ', receiver'));
+  for (const x of (fx || []) as any[]) if (!where.has(String(x.member))) where.set(String(x.member), 'mobile corrected by the team');
+  for (const x of (k || []) as any[]) if (!where.has(String(x.member))) where.set(String(x.member), 'GlobeMed file');
+  let ids = [...where.keys()];
+  if (ids.length > 1) {   // a card whose mobile the team corrected to another number no longer has this one
+    const { data: fixed } = await db.from('member_mobile_fix').select('member,mobile').in('member', ids); const moved = new Set(((fixed || []) as any[]).filter((x) => x.mobile !== phone).map((x) => String(x.member)));
+    const left = ids.filter((m) => !moved.has(m) || rows.some((x) => String(x.member) === m && (x.alt_phone === phone || x.receiver_phone === phone))); if (left.length) ids = left;
+  }
+  if (ids.length > 1) {   // (23b) one mobile, more than one card (a family): never choose – the sender is not verified and the ticket says who it can be
+    const { data: nm } = await db.from('chronic_member').select('member,member_name').in('member', ids.slice(0, 8));
+    return { member: '', name: '', c: null as any, shared: ids.map((m) => ({ member: m, name: String((rows.find((x) => String(x.member) === m && x.member_name) || ((nm || []) as any[]).find((x) => String(x.member) === m) || {}).member_name || ''), why: where.get(m) || '' })) };
+  }
+  const member = ids[0] || ''; let c: any = rows.find((x) => String(x.member) === member) || null;
   if (member && !c) { const { data: c2 } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').eq('member', member).is('removed_at', null).order('id', { ascending: false }).limit(1); c = c2 && c2[0] ? c2[0] : null; }
   let name = c ? String(c.member_name || '') : '';
   if (member && !name) { const { data: cm } = await db.from('chronic_member').select('member_name').eq('member', member).maybeSingle(); name = cm ? String(cm.member_name || '') : ''; }
-  return { member, name, c };
+  return { member, name, c, shared: [] as { member: string; name: string; why: string }[] };
+}
+// (23b) the newest value of a field on the ticket, as people and the server set it
+async function ticketVal(no: string, key: string): Promise<string> {
+  const { data } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->>' + key, 'is', null).order('ts', { ascending: false }).limit(1); return String((data && data[0] && (data[0] as any).d[key]) || '');
+}
+// (23b) the WhatsApp numbers a reply from this ticket may go to, last writer first: the ticket's OWN conversations; those of the tickets merged
+// into it only when it has none. More than one = the agent chooses (key: opaque, never the number). A conversation without a card takes
+// the card set on the ticket, only when this number is really on file for that card.
+async function waReplyTo(ticket: string) {
+  const get = async (nos: string[]) => { const { data, error } = await db.from('wa_thread').select('phone,member,ticket').in('ticket', nos).order('last_at', { ascending: false }).limit(20); if (error) throw new Error('WhatsApp conversation: ' + error.message); return (data || []) as any[]; };
+  let L = await get([ticket]); if (!L.length) { const from = await mergedFromAll(ticket); if (from.length) L = await get(from); }
+  L = L.filter((x) => /^01[0125]\d{8}$/.test(String(x.phone)));
+  for (const x of L) {
+    if (!x.member) { const w = await wiMember(String(x.phone)), on = [w.member, ...w.shared.map((s) => s.member)].filter(Boolean); if (on.length) x.member = [await ticketVal(ticket, 'member'), await ticketVal(x.ticket, 'member')].find((c) => on.includes(c)) || null; }
+    x.key = (await sha256([Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'), ticket, x.phone].join('|'))).slice(0, 16);
+    x.name = L.length > 1 && x.member ? (await wiMemberByCard(String(x.member))).name : '';
+  }
+  return L;
+}
+// (23b) the note on the ticket when the number is on file for several cards: cards and names only, never a full number
+async function wiSharedNote(no: string, shared: { member: string; name: string; why: string }[], masked: string) {
+  const { data: was } = await db.from('events').select('id').eq('t', no).eq('type', 'note').eq('d->>waShared', 'true').limit(1); if (was && was.length) return;
+  await insertEv('Sarwa Chronic bot', 'note', no, { auto: true, waShared: true, html: '<p><b>👥 This WhatsApp number is on file for more than one card</b> (' + esc5(masked) + ') – the sender is not verified. It can be:</p><ul>' + shared.slice(0, 8).map((s) => '<li>' + esc5(s.member) + (s.name ? ' – ' + esc5(s.name) : '') + ' <span style="color:#667">(' + esc5(s.why) + ')</span></li>').join('') + (shared.length > 8 ? '<li>and ' + (shared.length - 8) + ' more</li>' : '') + '</ul><p>Ask for the card number and check the card on this ticket before you give any member details.</p>' });
+}
+// (23b) the member's picture / voice note / file → the ticket's files (tried twice); an error = it could not be saved
+async function wiSaveMedia(no: string, mid: string, kind: string, media: any) {
+  const f = [{ id: 'wa_' + mid.replace(/[^\w]/g, '').slice(-24), file_name: str(media.name, 120) || kind, mime_type: str(media.mime, 80), size: 0, content_base64: String(media.data) } as any];
+  const l = await saveInlineAtts(no, f).catch(async () => { await new Promise((r) => setTimeout(r, 1000)); return await saveInlineAtts(no, f); });
+  return l.map((a) => ({ ...a, via: 'whatsapp' }));
+}
+// the ticket line of this WhatsApp message when its file is still missing (null = nothing is missing)
+async function wiMediaMissing(mid: string, no: string) {
+  const { data: ev } = await db.from('events').select('id,d').eq('t', no).eq('type', 'msg.in').eq('d->>key', 'wa:' + mid).limit(1); const e: any = ev && ev[0];
+  const a = e && ((e.d.atts || []) as any[]).find((x) => x.failed); if (!a) return null;
+  const { data: fx } = await db.from('events').select('id').eq('t', no).eq('type', 'att.fix').eq('d->>msg', e.id).limit(1);
+  return fx && fx.length ? null : { id: String(e.id), name: String(a.name) };
 }
 // ---------- (22y, 24 Dec 2026) the WhatsApp bot: a short Arabic menu, the member's answers on the ticket, the member's details ----------
 // It answers only: the test cards (or the WhatsApp test numbers) until an admin turns it on for every member; never after an agent
@@ -2198,7 +2319,7 @@ async function wiMemberNote(no: string, member: string, verified: boolean, maske
   const x: any = cm || {};
   const html = `<p><b>🪪 Member details – WhatsApp</b> (${esc5(how)})</p><table style="font-size:12.5px">`
     + row('Card', member) + row('Name', x.member_name || (c && '')) + row('Relation / age', [x.relation, x.age ? x.age + ' y' : ''].filter(Boolean).join(' · ')) + row('Policy holder', x.policy_holder) + row('Contract', x.contract)
-    + row('Risk carrier', x.risk_carrier_name || x.risk_carrier) + row('Provider (GlobeMed)', x.provider) + row('WhatsApp number', masked + (verified ? ' – the mobile on file for this card ✓' : ' – NOT the mobile on file (the bot gives no member data)'))
+    + row('Risk carrier', x.risk_carrier_name || x.risk_carrier) + row('Provider (GlobeMed)', x.provider) + row('WhatsApp number', masked + (verified ? ' – the mobile on file for this card ✓' : /more than one card/.test(how) ? ' – on file for more than one card (the bot gives no member data)' : ' – NOT the mobile on file (the bot gives no member data)'))
     + (c ? row('Delivery case', '#' + c.id + ' · ' + String(c.cycle || '').slice(0, 7) + ' · ' + (WI_STAGE[c.stage] ? c.stage : c.stage)) + row('Items', ((c.items || []) as any[]).map((i) => (i.medicine || i.name || i.item || '') + (i.qty ? ' × ' + i.qty : '')).join(' · ')) + row('Pharmacy', ph)
       + row('Delivery', [c.slot_date, c.slot_window, c.destination, c.area].filter(Boolean).join(' · ')) + row('Case agent', c.agent) + row('Member answer', c.decision) + row('Rating', c.rating ? c.rating + ' ★' : '') : row('Delivery case', 'none this month'))
     + row('i-CARE last read', ic && ic.read_at ? new Date(ic.read_at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never')
@@ -2215,7 +2336,7 @@ async function wiLink(no: string, m: any, name: string, masked: string) {   // a
   // the newest tag list of the ticket (an agent's own tags stay) without "wa_unknown"
   const { data: tv } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->tags', 'is', null).order('ts', { ascending: false }).limit(1);
   const tags = (((tv && tv[0] && (tv[0] as any).d && (tv[0] as any).d.tags) || []) as string[]).filter((x) => x !== 'wa_unknown');
-  await insertEv('Team WhatsApp', 'update', no, { member: m.member, memberName: m.name || '', group: 'Chronic review', subject: wiSubject(m.name || name, m.member, masked), tags, waPhone: masked, ...(m.c && m.c.agent ? { agent: String(m.c.agent) } : {}), ...(m.c ? { dlvCase: m.c.id } : {}) });
+  await insertEv('Team WhatsApp', 'update', no, { member: m.member, memberName: m.name || '', ...(m.keep ? {} : { group: 'Chronic review' }), subject: wiSubject(m.name || name, m.member, masked), tags, waPhone: masked, ...(m.c && m.c.agent && !m.keep ? { agent: String(m.c.agent) } : {}), ...(m.c ? { dlvCase: m.c.id } : {}) });
 }
 async function wiBot(x: any) {
   const { wi, no, m, verified, okPhone, phone, chat, key, th, text, masked, name } = x;
@@ -2227,7 +2348,7 @@ async function wiBot(x: any) {
   const upd: Record<string, unknown> = { bot_step: r.next || null, bot_at: nowIso() }; if (r.menu) upd.menu_at = nowIso(); if (r.cardTry) upd.card_tries = ((st && st.card_tries) || 0) + 1;
   if (r.link) {   // the card number the unknown number typed: linked for the team only
     const lm = await wiMemberByCard(r.link);
-    if (lm.member) { upd.member = lm.member; await wiLink(no, lm, name, masked); await wiMemberNote(no, lm.member, false, masked, 'linked by the card number the sender typed – not the mobile on file').catch(() => {}); }
+    if (lm.member) { upd.member = lm.member; await wiLink(no, lm, name, masked); await wiMemberNote(no, lm.member, false, masked, 'linked by the card number the sender typed – ' + (x.shared ? 'the number is on file for more than one card' : 'not the mobile on file')).catch(() => {}); }
     else r.reply = WI_TXT.handoff(no) + '\n(لم نجد رقم الكارت ' + r.link + ' – سيتأكد منه المسؤول)';
   }
   await db.from('wa_thread').update(upd).eq('phone', key);
@@ -2239,6 +2360,10 @@ async function wiBot(x: any) {
 }
 async function wiTeamPhone(phone: string) { const { data } = await db.from('dlv_agent_phone').select('profile_id').eq('mobile', phone).limit(1); return !!(data && data.length); }
 
+// (23b) the ticket's own WhatsApp line gets its end state too (else it says "Waiting for the Chronic PC" for ever)
+async function waTicketState(r: any, state: string, error: string) {
+  if (r.kind === 'ticket' && r.ticket && r.ref) await insertEv('Team WhatsApp', 'msg.sms.state', r.ticket, { ref: r.ref, state, error }).catch((e) => log({ direction: 'out', action: 'wa_state_line', ok: false, ticket: r.ticket, error: str(errMsg(e), 200), detail: { id: r.id, state } }));
+}
 async function waAction(who: any, body: any, isTok: boolean) {
   const cfg = await waCfg(); const actor = who.kind === 'user' ? who.name : 'token';
   const allowedGroups = new Map(Object.values(cfg.groupMap || {}).filter((g: any) => g && g.id).map((g: any) => [String(g.id), String(g.name || '')]));
@@ -2409,6 +2534,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       return { ok: true, cfg: v };
     }
     case 'wa_member_in': {   // (22x) a private message to the team number, from the Chronic PC
+      if (!isTok) return { error: 'Bridge token required', status: 403 };
       const wi = wiCfgOf(await getState('wa_in_config')); if (!wi.on) return { ok: true, off: true };
       const mid = str(body.msg_id, 200).trim(); if (!mid) return { error: 'message id missing', status: 400 };
       const phone = waLocal(body.phone); const at = body.at && !isNaN(Date.parse(body.at)) ? new Date(body.at).toISOString() : nowIso();
@@ -2417,7 +2543,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (!wiUserType(body.type) || (!text && !body.media)) return { ok: true, ignored: 'not a member message (a WhatsApp notice)' };   // (22y.1) live: two empty tickets from WhatsApp's own notices
       // claim the message first: the primary key stops a second delivery (catch-up after a restart, a retry) – no double ticket line
       const { error: ce } = await db.from('wa_inbox').insert({ msg_id: mid, at, phone: phone || null, kind, chars: text.length, media: body.media && body.media.name ? str(body.media.name, 120) : null });
-      if (ce) { if (/duplicate|unique/i.test(ce.message)) { const { data: was } = await db.from('wa_inbox').select('ticket').eq('msg_id', mid).maybeSingle(); if (was && was.ticket) return { ok: true, already: true, ticket: was.ticket }; } else throw new Error(ce.message); }
+      if (ce) { if (/duplicate|unique/i.test(ce.message)) { const { data: was } = await db.from('wa_inbox').select('ticket').eq('msg_id', mid).maybeSingle(); if (was && was.ticket) return { ok: true, already: true, ticket: was.ticket, ...(body.media && body.media.data && await wiMediaMissing(mid, was.ticket) ? { media: 'again' } : {}) }; } else throw new Error(ce.message); }
       // (22y.2) a thank-you to one of our automatic messages (last 24 h, no person sent it) stays out of the tickets
       if (/^01[0125]\d{8}$/.test(phone) && !body.media && wiIsAck(text)) {
         const { count: auto } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('chat_id', waChatOfPhone(phone)).is('created_by', null).in('status', ['sent', 'sending', 'queued']).gte('created_at', new Date(Date.now() - DAY).toISOString());
@@ -2426,7 +2552,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if ((auto || 0) > 0 && !live) { await db.from('wa_inbox').update({ ticket: null, problem: false }).eq('msg_id', mid); await log({ direction: 'in', action: 'wa_member_in', ok: true, detail: { ignored: 'thank-you to an automatic message', kind } }); return { ok: true, ignored: 'a thank-you to an automatic message' }; }
       }
       try {
-        const okPhone = /^01[0125]\d{8}$/.test(phone); let m = okPhone ? await wiMember(phone) : { member: '', name: '', c: null as any };
+        const okPhone = /^01[0125]\d{8}$/.test(phone); let m: { member: string; name: string; c: any; keep?: boolean } = { member: '', name: '', c: null }, shared: { member: string; name: string; why: string }[] = [];
+        if (okPhone) { const w = await wiMember(phone); m = w; shared = w.shared; }
         const verified = !!m.member;   // (22y) found by the mobile itself – only then the bot may tell the order status
         const problem = wiProblem(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
         const name = m.name || from;
@@ -2438,7 +2565,12 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (!m.member && th && th.member) m = await wiMemberByCard(String(th.member));   // (22y) linked earlier by the card number the member typed
         let no = th && Date.now() - Date.parse(th.last_at) < wi.reuseDays * DAY ? await finalTicket(th.ticket) : '', created = false;
         if (no) { const { data: ok } = await db.from('events').select('id').eq('type', 'ticket.create').eq('t', no).maybeSingle(); if (!ok) no = ''; }
+        if (no && shared.length) {   // (23b) a shared number, and a person set one of its cards on the ticket: that card (the sender stays not verified; an agent who has the ticket keeps it)
+          const card = await ticketVal(no, 'member'), s = shared.find((x) => x.member === card);
+          if (s) { m = await wiMemberByCard(card); if (!m.member) m = { member: s.member, name: s.name, c: null }; m.keep = !!(await ticketVal(no, 'agent')); }
+        }
         if (!no) {
+          if (shared.length) m = { member: '', name: '', c: null };   // (23b) a new conversation from a shared number: the card is asked again, not taken from the last one
           const { data: nt, error: e1 } = await db.rpc('portal_next_ticket'); if (e1 || !nt) throw new Error('ticket number: ' + (e1?.message || 'none'));
           no = (nt as any).no as string; created = true;
           await insertEv('Team WhatsApp', 'ticket.create', no, {
@@ -2451,19 +2583,33 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (!created && m.member && th && !th.member) await wiLink(no, m, name, masked);   // now known: the member's ticket
         else if (!created && m.member) { const { data: tv } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->tags', 'is', null).order('ts', { ascending: false }).limit(1);
           if (tv && tv[0] && ((tv[0] as any).d.tags || []).includes('wa_unknown')) await wiLink(no, m, name, masked); }
-        if (m.member && (created || (th && !th.member))) await wiMemberNote(no, m.member, verified, masked, verified ? 'found by the mobile' : 'linked by the card number').catch((e) => log({ direction: 'in', action: 'wa_member_note', ok: false, ticket: no, error: str(errMsg(e), 200) }));
-        const atts = body.media && body.media.data ? await saveInlineAtts(no, [{ id: 'wa_' + mid.replace(/[^\w]/g, '').slice(-24), file_name: str(body.media.name, 120) || kind, mime_type: str(body.media.mime, 80), size: 0, content_base64: String(body.media.data) } as any]).then((l) => l.map((a) => ({ ...a, via: 'whatsapp' }))).catch(() => []) : [];
+        if (m.member && (created || (th && !th.member))) await wiMemberNote(no, m.member, verified, masked, verified ? 'found by the mobile' : shared.length ? 'the card set on this ticket – the number is on file for more than one card' : 'linked by the card number').catch((e) => log({ direction: 'in', action: 'wa_member_note', ok: false, ticket: no, error: str(errMsg(e), 200) }));
+        if (shared.length) await wiSharedNote(no, shared, masked).catch((e) => log({ direction: 'in', action: 'wa_member_note', ok: false, ticket: no, error: str(errMsg(e), 200) }));
+        // (23b) a file that cannot be saved stays on the message as missing (the ticket shows it) and the PC sends it again – never dropped silently
+        let again = false; const atts: any[] = body.media && body.media.data ? await wiSaveMedia(no, mid, kind, body.media).catch(async (e) => { again = true; await log({ direction: 'in', action: 'wa_member_media', ok: false, ticket: no, error: str(errMsg(e), 300) });
+          const name = str(body.media.name, 120) || kind; return [{ name, mime: mimeOf(name, str(body.media.mime, 80)), size: 0, path: '', cls: 'unreadable', via: 'whatsapp', failed: true, why: 'could not be saved – open WhatsApp on the team phone to see it' }]; }) : [];
         const shown = text || (body.media && !body.media.data ? '[' + kind + ' – ' + str(body.media.why || 'not downloaded', 80) + ' – open WhatsApp on the team phone to see it]' : '[' + kind + ']');
         await insertEv('Team WhatsApp', 'msg.in', no, { key: 'wa:' + mid, channel: 'whatsapp', wa: true, fromName: name || masked, fromEmail: '', to: 'team WhatsApp', cc: '', date: at, subject: wiSubject(name, m.member, masked), text: shown, atts, ...(problem ? { waProblem: true } : {}) });
         if (problem && !created) await insertEv('Team WhatsApp', 'update', no, { priority: 'Urgent' }).catch(() => {});
         await db.from('wa_inbox').update({ ticket: no, member: m.member || null, case_id: m.c ? m.c.id : null, problem }).eq('msg_id', mid);
         if (m.c) { const { data: cw } = await db.from('dlv_case_wa').select('n,problem').eq('case_id', m.c.id).maybeSingle();
           await db.from('dlv_case_wa').upsert({ case_id: m.c.id, ticket: no, last_in_at: at, n: ((cw && cw.n) || 0) + 1, problem: problem || !!(cw && cw.problem) }); }
-        await log({ direction: 'in', action: 'wa_member_in', ok: true, ticket: no, detail: { created, known: !!m.member, case: m.c ? m.c.id : null, kind, problem, files: atts.length } });
+        await log({ direction: 'in', action: 'wa_member_in', ok: true, ticket: no, detail: { created, known: !!m.member, case: m.c ? m.c.id : null, kind, problem, files: atts.filter((a) => a.path).length, ...(shared.length ? { shared: shared.length } : {}) } });
         // (22y) the bot – a failure here never loses the message (it is on the ticket already)
-        const bot = await wiBot({ cfg, wi, no, m, verified, okPhone, phone, chat: okPhone ? waChatOfPhone(phone) : str(body.chat_id, 80), key, th, text, masked, name }).catch(async (e) => { await log({ direction: 'out', action: 'wa_bot', ok: false, ticket: no, error: str(errMsg(e), 300) }); return null; });
-        return { ok: true, ticket: no, created, problem, bot: bot ? bot.said : '' };
+        // (23b) a message the PC could only pass on hours later (body.late) is for a person: the bot does not answer it out of the blue
+        const bot = await wiBot({ cfg, wi: body.late === true && Date.now() - Date.parse(at) > WA_LATE_MS ? { ...wi, botOn: false } : wi, no, m, verified, shared: shared.length > 0, okPhone, phone, chat: okPhone ? waChatOfPhone(phone) : str(body.chat_id, 80), key, th, text, masked, name }).catch(async (e) => { await log({ direction: 'out', action: 'wa_bot', ok: false, ticket: no, error: str(errMsg(e), 300) }); return null; });
+        return { ok: true, ticket: no, created, problem, bot: bot ? bot.said : '', ...(again ? { media: 'again' } : {}) };
       } catch (e) { await db.from('wa_inbox').delete().eq('msg_id', mid).is('ticket', null); await log({ direction: 'in', action: 'wa_member_in', ok: false, error: str(errMsg(e), 300) }); throw e; }
+    }
+    case 'wa_member_media': {   // (23b) the PC sends the file of a message again: it fills the missing file, the message is never made twice
+      if (!isTok) return { error: 'Bridge token required', status: 403 };
+      const mid = str(body.msg_id, 200).trim(); if (!mid || !body.media || !body.media.data) return { error: 'message id and file needed', status: 400 };
+      const { data: ib } = await db.from('wa_inbox').select('ticket,kind').eq('msg_id', mid).maybeSingle(); if (!ib || !ib.ticket) return { ok: true, saved: true, ignored: 'unknown message' };
+      const miss = await wiMediaMissing(mid, ib.ticket); if (!miss) return { ok: true, saved: true, already: true };
+      let atts: any[] = []; try { atts = await wiSaveMedia(ib.ticket, mid, ib.kind || 'file', body.media); } catch (e) { await log({ direction: 'in', action: 'wa_member_media', ok: false, ticket: ib.ticket, error: str(errMsg(e), 300) }); return { ok: true, saved: false }; }
+      await insertEv('Team WhatsApp', 'att.fix', ib.ticket, { msg: miss.id, atts: atts.map((a) => ({ ...a, name: miss.name })) });
+      await log({ direction: 'in', action: 'wa_member_media', ok: true, ticket: ib.ticket, detail: { files: atts.length } });
+      return { ok: true, saved: true, ticket: ib.ticket };
     }
     case 'wa_thread_reply': {   // (22x) an agent's reply typed in a WhatsApp ticket → the member, on the team number (never by itself)
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
@@ -2471,10 +2617,15 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const ticket = str(body.ticket, 30).trim(), ref = str(body.ref, 80).trim(), text = str(body.text, 4000).trim();
       if (!/^[A-Z]{2,8}-\d{1,9}$/.test(ticket) || (body.check !== true && (!ref || !text))) return { error: 'Ticket, reference and text are needed', status: 400 };
       if (ref) { const { data: dup } = await db.from('wa_outbox').select('id').eq('ref', ref).maybeSingle(); if (dup) return { ok: true, id: dup.id, already: true }; }
-      const { data: th } = await db.from('wa_thread').select('phone,member,ticket').eq('ticket', ticket).order('last_at', { ascending: false }).limit(1).maybeSingle();
-      if (!th || !/^01[0125]\d{8}$/.test(String(th.phone))) return { error: 'This ticket has no member WhatsApp number to answer', status: 400 };
-      const wi = wiCfgOf(await getState('wa_in_config')); const okR = wiReplyOk(wi, th.member, th.phone, cfg.testNumbers || []); if (!okR.ok) return { error: okR.why, status: 400 };
-      if (body.check === true) return { ok: true, check: true };   // the reply box asks first: no ticket line for a reply that cannot go
+      // (23b) from('wa_thread'): one number = that one; more than one = the agent chose (pick), never the server by itself
+      const L = await waReplyTo(ticket), pick = str(body.pick, 40).trim(); if (!L.length) return { error: 'This ticket has no member WhatsApp number to answer', status: 400 };
+      const wi = wiCfgOf(await getState('wa_in_config')), may = (th: any) => wiReplyOk(wi, th.member, th.phone, cfg.testNumbers || []);
+      const th = pick ? L.find((x) => x.key === pick) : L.length === 1 ? L[0] : null, okR = th ? may(th) : L.map(may).find((x) => x.ok) || may(L[0]);
+      if (pick && !th) return { error: 'The chosen WhatsApp number is not on this ticket any more – open the reply again and choose', status: 400 };
+      if (!okR.ok) return { error: okR.why, status: 400 };
+      // the reply box asks first: no ticket line for a reply that cannot go, and the agent sees the number it really goes to ('' = choose one)
+      if (body.check === true) return { ok: true, check: true, to: th ? wiMask(String(th.phone)) : '', ...(L.length > 1 ? { choices: L.map((x) => ({ key: x.key, masked: wiMask(String(x.phone)), ...(x.name ? { name: x.name } : {}) })) } : {}) };
+      if (!th) return { error: 'This ticket has more than one WhatsApp number (' + L.map((x) => wiMask(String(x.phone))).join(', ') + ') – choose who gets this reply. Nothing was sent', status: 400 };
       if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
       const id = await waPut({ kind: 'ticket', purpose: 'wa_reply', ticket, ref, chat_id: waChatOfPhone(String(th.phone)), chat_name: 'member …' + String(th.phone).slice(-3), text: waWithFooter(text, cfg.footer ?? WA_FOOTER), created_by: who.id, created_by_name: who.name });
       if (!id) return { ok: true, already: true };
@@ -2492,8 +2643,9 @@ async function waAction(who: any, body: any, isTok: boolean) {
     }
     case 'wa_cancel': {
       if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
-      const { data } = await db.from('wa_outbox').update({ status: 'cancelled', error: 'cancelled by ' + who.name }).eq('id', +body.id || 0).eq('status', 'queued').select('id').maybeSingle();
+      const { data } = await db.from('wa_outbox').update({ status: 'cancelled', error: 'cancelled by ' + who.name }).eq('id', +body.id || 0).eq('status', 'queued').select('id,kind,ticket,ref').maybeSingle();
       if (!data) return { error: 'Only a message still waiting can be cancelled', status: 400 };
+      await waTicketState(data, 'Cancelled', 'cancelled by ' + who.name);
       await log({ direction: 'out', action: 'wa_cancel', ok: true, actor, detail: { id: data.id } }); return { ok: true };
     }
   }
@@ -2536,7 +2688,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const fu = await getState('wa_follow'); if (!fu.at || Date.now() - Date.parse(fu.at) > 10 * 60000) { await setState('wa_follow', { at: nowIso() }); await waFollowUps(cfg, allowedGroups).catch((e) => log({ direction: 'out', action: 'wa_followup', ok: false, error: str(errMsg(e), 300) }));
         await dlvReminders(Date.now()).catch((e) => log({ direction: 'out', action: 'dlv_remind', ok: false, error: str(errMsg(e), 300) })); }
       const stale = new Date(Date.now() - 10 * 60000).toISOString();
-      await db.from('wa_outbox').update({ status: 'failed', error: 'no answer from the PC after 3 tries' }).eq('status', 'sending').lt('taken_at', stale).gte('tries', 3);
+      const { data: gaveUp } = await db.from('wa_outbox').update({ status: 'failed', error: 'no answer from the PC after 3 tries – it may have been sent: check the chat' }).eq('status', 'sending').lt('taken_at', stale).gte('tries', 3).select('id,kind,ticket,ref');
+      for (const g of (gaveUp || []) as any[]) await waTicketState(g, 'Failed', 'No answer from the Chronic PC after 3 tries – it may have reached the member: look in WhatsApp on the team phone before you send it again');
       const { count: sentH } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('status', 'sent').gte('sent_at', new Date(Date.now() - 3600000).toISOString());
       // group invite links an admin pasted (PSP › Providers & groups): at most 2 at a time, again after 10 min, 3 tries
       const jl = (((await getState('wa_joins')).list || []) as any[]); const jOld = Date.now() - 10 * 60000;
@@ -2582,6 +2735,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.doc && r.purpose === 'dlv_offer') media = { html: dlvPdfHtml(r.doc), name: r.media_name || 'Sarwa-Life.pdf', mime: 'application/pdf' };
         if (r.doc && r.purpose === 'dlv_pulled') media = { html: dlvNoticeHtml(r.doc), name: r.media_name || 'Sarwa-Life-approval.pdf', mime: 'application/pdf' };
         if (r.media_path) { const { data: s, error: se } = await db.storage.from(BUCKET).createSignedUrl(r.media_path, 600); if (se || !s?.signedUrl) { await fail('the approval PDF could not be read: ' + str(se?.message, 120)); continue; } media = { url: s.signedUrl, name: r.media_name || 'approval.pdf', mime: 'application/pdf' }; }
+        // (23b) a password message the PC already took: a new password would make the one in the pharmacy's chat useless – a person looks
+        if (r.kind === 'pharmacy' && r.status === 'sending') { await fail('no answer from the PC – the password message may have been sent: check the chat, or send a new password'); continue; }
         const q = db.from('wa_outbox').update({ status: 'sending', taken_at: nowIso(), tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
         let text = r.text;
@@ -2669,11 +2824,11 @@ async function waAction(who: any, body: any, isTok: boolean) {
       const text = str(body.text, 1000), quoted = str(body.quoted, 2000); const st = waStatusOfText(text); if (!st) return { ok: true, matched: 0 };
       const c1 = waCodes(text), c2 = waCodes(quoted); const ids = [...new Set([...c1.ids, ...c2.ids])], nos = [...new Set([...c1.nos, ...c2.nos])];
       if (!ids.length && !nos.length) return { ok: true, matched: 0 };
-      let q = db.from('psp_issue').select('id,provider_status').eq('status', 'issued');
+      let q = db.from('psp_issue').select('id,provider_status,provider_status_at').eq('status', 'issued');
       q = ids.length && nos.length ? q.or(`id.in.(${ids.join(',')}),approval_no.in.(${nos.join(',')})`) : ids.length ? q.in('id', ids) : q.in('approval_no', nos);
-      const { data: hit } = await q.limit(20); let n = 0;
+      const { data: hit } = await q.limit(20); let n = 0; const late = body.catchup === true;   // (23b) passed on later: never over a newer answer, no member message after 3 h (as for votes)
       const at = body.at && !isNaN(Date.parse(body.at)) ? new Date(body.at).toISOString() : nowIso();
-      for (const i of (hit || []) as any[]) { if (i.provider_status === st) continue; const x = await waApplyStatus(cfg, i.id, st, 'WhatsApp – ' + (str(body.from, 60) || 'provider') + ' (group "' + allowedGroups.get(chat) + '")', 'in the group: ' + text, at); if (x.ok) n++; }
+      for (const i of (hit || []) as any[]) { if (i.provider_status === st || (late && waVoteKnown('poll', i, at))) continue; const x = await waApplyStatus(cfg, i.id, st, 'WhatsApp – ' + (str(body.from, 60) || 'provider') + ' (group "' + allowedGroups.get(chat) + '")', 'in the group: ' + text, at, undefined, late && Date.now() - Date.parse(at) > WA_LATE_MS ? 'not messaged – the answer was read hours late' : ''); if (x.ok) n++; }
       if (n) await log({ direction: 'in', action: 'wa_confirmed', ok: true, detail: { group: allowedGroups.get(chat), approvals: n, status: st } });
       return { ok: true, matched: n, status: st };
     }
@@ -3873,7 +4028,10 @@ function mccRealLine(l: any) {
 const mccLineText = (l: any) => `${l['Update Date'] || ''} – ${l['From Status'] || '-'} → ${l['To Status'] || '-'}${l['Reason'] ? ': ' + l['Reason'] : ''}${l['Team Action Status'] ? ' · team decision: ' + l['Team Action Status'] : ''}${l['Team Comment'] ? ' · ' + l['Team Comment'] : ''}${l['Reply Mail'] ? ' · reply mail: ' + l['Reply Mail'] : ''}${l['Update by'] ? ' (' + l['Update by'] + ')' : ''}`;
 const cairo = (d = new Date()) => d.toLocaleString('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 async function ticketStatusOf(no: string) {
-  const { data } = await db.from('events').select('d').eq('t', no).eq('type', 'update').not('d->>status', 'is', null).order('ts', { ascending: false }).limit(1);
+  const { data } = await db.from('events').select('d,ts').eq('t', no).eq('type', 'update').not('d->>status', 'is', null).order('ts', { ascending: false }).limit(1);
+  // (23b) a merge that opened this ticket again counts like a status change (else the auto-close would close it)
+  const { data: mg } = await db.from('events').select('ts').eq('type', 'merge').eq('d->>into', no).eq('d->>reopen', 'true').order('ts', { ascending: false }).limit(1);
+  if (mg && mg[0] && !(data && data[0] && Date.parse(data[0].ts) > Date.parse(mg[0].ts))) return 'Open';
   if (data && data[0]) return String(data[0].d.status);
   const { data: c } = await db.from('events').select('d').eq('t', no).eq('type', 'ticket.create').maybeSingle(); return String(c?.d?.status || 'Open');
 }

@@ -1357,7 +1357,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 
 // ---- 8 Dec 2026: "Answered" must mean answered (23 tickets in 14 days got a decision and no reply email) ----
 {
-  const U = load(app, ['isSmoAddr', 'isAutoSubject', 'unanswered', 'noReplySaid', 'isDone', 'noReplyOpen'], "const SMO_DOMAIN = 'healpath.care'; const DB = { settings: { general: { mailbox: 'Chronic@sarwa.life' } } }; const isPortal = (t) => !!(t && t.portal && t.portal.requestId);\n");
+  const U = load(app, ['isSmoAddr', 'outlookAside', 'othersWait', 'answersTicket', 'replyWay', 'familyOf', 'NR_FROM', 'isAutoSubject', 'unanswered', 'noReplySaid', 'isDone', 'noReplyOpen'], "const SMO_DOMAIN = 'healpath.care'; const DB = { settings: { general: { mailbox: 'Chronic@sarwa.life' } } }; const isPortal = (t) => !!(t && t.portal && t.portal.requestId);\n");
   const now = Date.now(), iso = (min) => new Date(now + min * 60000).toISOString();
   const T = (msgs, x = {}) => ({ no: 'CHR-000001', source: 'email', status: 'Resolved', resolvedAt: iso(-10), msgs, ...x });
   const inn = (min, x = {}) => ({ kind: 'in', at: iso(min), fromEmail: 'client@x.example', subject: 'Request', ...x }), out = (min, x = {}) => ({ kind: 'out', at: iso(min), state: 'sent', ...x });
@@ -1392,8 +1392,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if \(\$left -eq 'send'\) \{ if \(-not \$run\.WaitForExit\(15000\)\) \{ Send-Health \$run \} \}/.test(loop) && /if \(\(Use-Web\) -and \(\(Get-Date\) - \$run\.StartTime\)\.TotalSeconds -gt 120\) \{ break \}/.test(loop) && /if \(\$run\.HasExited\) \{ Send-Health \$null \}/.test(loop), 'mail loop: a replies-only Outlook run is not waited for; a hanging full run is left after 2 minutes');
   ok(!/Stop-Process|\.Kill\(\)[^\n]*\$run|taskkill/i.test(loop.replace(/try \{ \$w\.Kill\(\) \} catch \{ \}/, '')), 'mail loop: the Outlook run is never killed – only left to finish');
   ok(/WEBSAVED = join\(HOME, 'web-saved\.json'\)/.test(src) && /Object\.entries\(\{ \.\.\.\(ws\.saved \|\| \{\}\), \.\.\.\(s\.saved \|\| \{\}\) \}\)/.test(src) && /lastRun = later\(s\.lastRunUtc, ws\.lastRunUtc\)/.test(src), 'web link: what it saved is also kept in its own file and read back (the Outlook script may write the state file from an older reading)');
-  ok(/const fresh = new Set\(\), remember = /.test(src) && /if \(fresh\.has\(k\) \|\| \(ws\.saved && k in ws\.saved\)\) mine\[k\] = v;/.test(src) && src.indexOf("renameSync(WEBSAVED + '.tmp', WEBSAVED)") < src.indexOf("renameSync(STATE + '.web-tmp', STATE)"), 'web link: its own record is written before the shared state file');
-  ok(/let f = \{\}; try \{ if \(existsSync\(STATE\)\) f = readJson\(STATE\); \} catch \{ \}/.test(src) && /for \(const \[k, v\] of Object\.entries\(f\.sentOut \|\| \{\}\)\) if \(!\(k in out\.sentOut\)/.test(src) && /if \(NOSEND && f\.retry\) out\.retry = f\.retry;/.test(src), 'web link: the state file is read again before it is written – replies Outlook sent meanwhile stay recorded (no double send)');
+  ok(/const fresh = new Set\(\), remember = /.test(src) && /if \(fresh\.has\(k\) \|\| \(ws\.saved && k in ws\.saved\)\) mine\[k\] = v;/.test(src) && src.indexOf('writeSafe(WEBSAVED, ') > 0 && src.indexOf('writeSafe(WEBSAVED, ') < src.indexOf('writeSafe(STATE, '), 'web link: its own record is written before the shared state file');
+  ok(/const f = readSafe\(STATE\);/.test(src) && src.indexOf('const f = readSafe(STATE);') < src.indexOf('writeSafe(STATE, ') && /for \(const \[k, v\] of Object\.entries\(f\.sentOut \|\| \{\}\)\) if \(!\(k in out\.sentOut\)/.test(src) && /if \(NOSEND && f\.retry\) out\.retry = f\.retry;/.test(src), 'web link: the state file is read again before it is written – replies Outlook sent meanwhile stay recorded (no double send)');
   // the merge itself, on small data: Outlook's later record of a sent reply and of a saved email survives a web round that started earlier
   const later = (a, b) => { const x = [a, b].filter(Boolean).map((v) => new Date(v)).filter((d) => !isNaN(d)); return x.length ? new Date(Math.max(...x)) : null; };
   ok(later('2026-12-08T08:00:00Z', '2026-12-08T09:00:00Z').toISOString() === '2026-12-08T09:00:00.000Z' && later(null, undefined) === null && later('x', '2026-12-08T09:00:00Z').toISOString() === '2026-12-08T09:00:00.000Z' && /const later = \(a, b\) => \{ const x = \[a, b\]\.filter\(Boolean\)\.map\(\(v\) => new Date\(v\)\)\.filter\(\(d\) => !isNaN\(d\)\); return x\.length \? new Date\(Math\.max\(\.\.\.x\)\) : null; \};/.test(src), 'web link: the look-back never moves backwards');
@@ -3443,7 +3443,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(X.wiReplyOk(c, '51037480', '01200000163', T).ok && X.wiBotOk(c, T, '51037480', '01200000163'), '22y.3: a WhatsApp test number can be answered by the agent as well as the bot');
   ok(!X.wiReplyOk(c, '51037480', '01200000999', T).ok && !X.wiBotOk(c, T, '51037480', '01200000999') && X.wiReplyOk(c, '53911657', '', []).ok, '22y.3: other members stay closed for both, the test card stays open for both');
   for (const [m, p] of [['53911657', ''], ['51037480', '01200000163'], ['51037480', '01200000999'], ['', '01200000163'], ['', '']]) ok(X.wiReplyOk(c, m, p, T).ok === X.wiBotOk(c, T, m, p), '22y.3: the bot and the agent follow the same rule – ' + (m || '-') + ' / ' + (p || '-'));
-  ok(/wiReplyOk\(wi, th\.member, th\.phone, cfg\.testNumbers \|\| \[\]\)/.test(S) && /if \(body\.check === true\) return \{ ok: true, check: true \};/.test(S) && S.indexOf('if (body.check === true)') < S.indexOf("purpose: 'wa_reply', ticket, ref"), '22y.3: the server answers a check before anything is queued');
+  ok(/wiReplyOk\(wi, th\.member, th\.phone, cfg\.testNumbers \|\| \[\]\)/.test(S) && /if \(body\.check === true\) return \{ ok: true, check: true, to: /.test(S) && S.indexOf('if (body.check === true)') < S.indexOf("purpose: 'wa_reply', ticket, ref"), '22y.3: the server answers a check before anything is queued');
   const pn = grab(a, 'waReplyPanel'); ok(pn.indexOf("check: true })") < pn.indexOf("emit('msg.sms'") && /send\.disabled = true; send\.title = x\.message/.test(pn), '22y.3 (app): the reply box asks first – a refused reply shows the reason and never makes a "Failed" line');
 }
 // ---- 26 Dec 2026 (23a): help desk audit, step 1 – D1–D6, the false "missing on the portal" alarm, Try again on a forward ----
@@ -3451,7 +3451,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const safe = (f) => { try { return f(); } catch (e) { return { err: e.message }; } };
   const TZF = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'nextStart', 'bizAdd', 'bizBetween'];
-  const RPL = ['SMO_DOMAIN', 'isSmoAddr', 'outlookAside', 'answersTicket', 'msgsWithMerged', 'replyWay', 'replyTime', 'repliesOf', 'firstReplyAt', 'teamStarted'];
+  const RPL = ['SMO_DOMAIN', 'isSmoAddr', 'outlookAside', 'othersWait', 'familyOf', 'isAutoSubject', 'answersTicket', 'msgsWithMerged', 'replyWay', 'replyTime', 'repliesOf', 'firstReplyAt', 'teamStarted'];
   const AG = ['openT', 'WAIT_ST', 'lastReplyAt', 'needsReply', 'AGENT_KINDS', 'agentKind', 'workloadStats'];
   const H = { days: [0, 1, 2, 3, 4], start: 9, end: 17 };
   const env = 'const SS = { hours: ' + JSON.stringify(H) + ', paused: ["Pending", "Waiting on provider"], sla: { Medium: { first: 4, resolve: 16 } } }; const DB = { settings: SS };\n';
@@ -3559,7 +3559,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const RO = safe(() => { const calls = []; const m = load(app, ['retryOut'], 'const quoteOf = (m) => "Q:" + m.id; const DB = { tickets: new Map() }; let calls = []; const queueReply = async (t, o) => { calls.push(o); }; const take = () => calls;\n'); return { m }; });
   if (RO.err) ok(false, '23a: Try again on a forward (' + RO.err + ')');
   else {
-    const R = new Function('const quoteOf = (m) => "Q:" + m.id; const calls = []; const DB = { tickets: new Map() }; const queueReply = async (t, o) => { calls.push(o); await 0; t.msgs.push({ kind: "out", state: "queued", at: new Date().toISOString(), outId: o.fixedId, by: "me", ...o }); };\n' + ['retriesOf', 'retryLive', 'RETRYING', 'retryOut', 'retryOutNow'].map((x) => { try { return grab(app, x); } catch { return ''; } }).join('\n') + '\nreturn { retryOut, calls };')();
+    const R = new Function('const quoteOf = (m) => "Q:" + m.id; const calls = []; const DB = { tickets: new Map() }; const queueReply = async (t, o) => { calls.push(o); await 0; t.msgs.push({ kind: "out", state: "queued", at: new Date().toISOString(), outId: o.fixedId, by: "me", ...o }); };\n' + ['familyOf', 'retriesOf', 'retryLive', 'RETRYING', 'retryOut', 'retryOutNow'].map((x) => { try { return grab(app, x); } catch { return ''; } }).join('\n') + '\nreturn { retryOut, calls };')();
     const src = { kind: 'in', id: 'in1', mid: '<x>', atts: [{ path: 'orig.pdf' }] }, tt = { no: 'T', msgs: [src] };
     await R.retryOut(tt, { to: 'third@x.com', cc: '', subject: 'FW: a', html: 'internal', forward: true, fwdOf: 'in1', atts: [{ path: 'orig.pdf' }, { path: 'mine.pdf' }] });
     ok(R.calls[0].forward && R.calls[0].forward.msg === src && R.calls[0].forward.html === 'Q:in1' && R.calls[0].reuseAtts.map((a) => a.path).join() === 'mine.pdf' && R.calls[0].to === 'third@x.com', '23a: a failed forward is tried again as a forward, to the same person, each file once');
@@ -3583,4 +3583,777 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok((srv.match(/from\('mcc_(links|watch)'\)\.select\('request_no[^']*'\)\.order\('request_no'\)/g) || []).length === 4, '23a: the Info Desk lists are read page by page too');
   ok(/retryOut\(t, m\)/.test(app) && !/onclick: async \(\) => \{ await queueReply\(t, \{ to: m\.to/.test(app), '23a: the Try again button uses it');
 }
+// ===== STEP2-A START =====
+// ---- 26 Dec 2026 (23b), area A: merges, the properties box, reminders, what counts as an answer, bulk changes. The real emit + reducer run here ----
+{
+  const has = (n) => { try { grab(app, n); return true; } catch { return false; } };
+  // the real code with a small world around it; names the old code does not have are left out, so these tests fail by result there
+  const world = () => {
+    const names = ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyOutState', 'finalOf', 'reopenFor', 'applyEv', 'emit',
+      'BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'nextStart', 'bizAdd', 'bizBetween', 'outlookAside', 'othersWait', 'answersTicket', 'replyWay', 'replyTime', 'msgsWithMerged', 'familyOf', 'mergeReopens', 'teamStarted', 'lastReplyAt', 'needsReply', 'NR_FROM', 'unanswered', 'noReplySaid', 'isDone', 'noReplyOpen', 'openT',
+      'PORTAL_FINAL', 'isPortal', 'PENDING_REASONS', 'PR_CUSTOMER', 'PR_LEGACY', 'pendingReasonOf', 'PR_RULES', 'workDaysSince', 'remindersOf', 'pendingRestart', 'pendingStage', 'retriesOf', 'recipTokens', 'recipKey', 'recipText', 'ownMailbox', 'isOwnRecip', 'isAutoSubject', 'isAutomatedMail', 'isAutoIn', 'clientMails', 'replyAllOf'].filter((x, i, a) => has(x) && a.indexOf(x) === i);
+    const W = new Function(`let NOW = ''; const setNow = (x) => { NOW = x; }; const nowIso = () => NOW; let SEQ = 0; const rand = () => String(++SEQ).padStart(6, '0'), me = () => 'Agent A', MACHINE = 'pc', toast = () => {}, canEOB = () => false, isPSP = () => false, scheduleRender = () => {}, FULL_FOLD_TYPES = new Set(), portalFollowMerge = () => {};
+      const LOG = [], SB = { from: () => ({ insert: async (x) => { LOG.push(x); return { error: null }; } }) }, STORE = { events: new Map() };
+      const DB = { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0, settings: { general: { mailbox: 'chronic@sarwa.life' }, presence: { on: false }, agents: [], hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 } } };
+      const dbApply = (e) => applyEv(DB, e);\n` + names.map((n) => grab(app, n)).join('\n') + '\nreturn { DB, LOG, setNow, ' + names.join(', ') + ' };')();
+    let k = 0; W.ev = (type, t, d, ts, by = 'System') => W.applyEv(W.DB, { id: 'e' + (++k), ts, by, type, t, d });
+    W.mk = (no, ts, x = {}) => W.ev('ticket.create', null, { no, subject: 'Request ' + no, status: 'Open', agent: '', requester: { email: 'c@client.example' }, createdAt: ts, ...x }, ts);
+    W.in = (no, ts, x = {}) => W.ev('msg.in', no, { key: no + ts, date: ts, fromName: 'Client', fromEmail: 'c@client.example', to: 'chronic@sarwa.life', subject: 'Request', ...x }, ts);
+    W.out = (no, ts, x = {}) => { const outId = 'o' + (++k); W.ev('msg.out', no, { outId, to: 'c@client.example', subject: 'RE: Request', html: 'answer ' + k, ...x }, ts, 'Agent A'); return outId; };
+    W.st = (no, outId, status, ts) => W.ev('out.status', no, { outId, status, ...(status === 'sent' ? { sentAt: ts } : { error: 'refused' }) }, ts);
+    W.g = (no) => W.DB.tickets.get(no); return W;
+  };
+  const T = (d, h = '10:00') => new Date('2026-12-' + String(d).padStart(2, '0') + 'T' + h + ':00+02:00').toISOString();
+  const FIN = { Resolved: { status: 'Resolved' }, Closed: { status: 'Closed' }, Pending: { status: 'Pending', pendingReason: 'Missing documents' }, 'Waiting on provider': { status: 'Waiting on provider' } };
+  // B: asked, answered and finished on 20 Dec. A: a new request on 21 Dec, nobody answered
+  const two = (fin) => { const w = world(); w.mk('B', T(20)); w.in('B', T(20), { initial: true }); w.st('B', w.out('B', T(20, '11:00')), 'sent', T(20, '11:01')); w.ev('update', 'B', FIN[fin], T(20, '11:05'), 'Agent A'); w.mk('A', T(21)); w.in('A', T(21), { initial: true }); return w; };
+
+  // A1
+  for (const fin of Object.keys(FIN)) {
+    const w = two(fin); w.setNow(T(21, '12:00')); await w.emit('merge', 'A', { into: 'B' }); const b = w.g('B');
+    ok(b.status === 'Open' && b.custResp && b.custResp.from === fin && b.tags.includes('customer_response') && w.needsReply(b) && w.g('A').status === 'Closed', '23b A1: a merge with an unanswered client message reopens a ticket that was ' + fin + ', marked customer_response');
+    const o = two(fin); o.ev('merge', 'A', { into: 'B' }, T(21, '12:00'), 'Agent A'); const c = o.g('B');
+    ok(c.status === fin && !c.custResp && c.lastIn === T(20) && !(c.tags || []).length && c.mergedFrom.join() === 'A', '23b A1: an old merge event (without the new field) into a ' + fin + ' ticket folds as before');
+    const srv = two(fin); srv.ev('merge', 'A', { into: 'B', auto: true, why: 'same file', reopen: true }, T(21, '12:00')); ok(srv.g('B').status === 'Open' && !!srv.g('B').custResp, '23b A1: the automatic merge with reopen: true does the same (' + fin + ')');
+  }
+  { const w = two('Resolved'); w.st('A', w.out('A', T(21, '11:00')), 'sent', T(21, '11:01')); w.setNow(T(21, '12:00')); await w.emit('merge', 'A', { into: 'B' });
+    ok(w.g('B').status === 'Resolved' && !('reopen' in w.LOG[0].d), '23b A1: the merged ticket was answered: the target stays finished');
+    const v = two('Resolved'); v.st('A', v.out('A', T(21, '11:00')), 'error', T(21, '11:01')); v.setNow(T(21, '12:00')); await v.emit('merge', 'A', { into: 'B' }); ok(v.g('B').status === 'Open', '23b A1: its only reply failed: that is no answer, the target opens');
+    const u = two('Resolved'); u.ev('update', 'A', { status: 'Resolved', _noReplyWhy: 'Answered by phone', _noReplyAt: T(21, '11:30') }, T(21, '11:30'), 'Agent A'); u.setNow(T(21, '12:00')); await u.emit('merge', 'A', { into: 'B' }); ok(u.g('B').status === 'Resolved', '23b A1: somebody said why no reply was needed: the target stays finished');
+    const p = two('Resolved'); p.st('B', p.out('B', T(21, '11:00')), 'sent', T(21, '11:01')); p.setNow(T(21, '12:00')); await p.emit('merge', 'A', { into: 'B' }); ok(p.g('B').status === 'Resolved', '23b A1: the target answered after that message: it stays finished'); }
+
+  // A3: the reducer, then the importer
+  { const mkA = () => { const w = two('Resolved'); w.st('A', w.out('A', T(21, '11:00')), 'sent', T(21, '11:01')); w.ev('merge', 'A', { into: 'B' }, T(21, '12:00')); return w; };
+    const w = mkA(); w.in('A', T(21, '13:00'), { mergeAware: true });
+    ok(w.g('A').status === 'Closed' && !w.g('A').custResp && w.g('B').status === 'Open' && !!w.g('B').custResp && w.needsReply(w.g('B')) && !!w.unanswered(w.g('B')), '23b A3: a client message that lands on a merged ticket marks the ticket it was merged into; the merged one stays closed');
+    const a = mkA(); a.in('A', T(21, '13:00'), { mergeAware: true, automated: true }); ok(a.g('B').status === 'Resolved' && a.g('A').status === 'Closed', '23b A3: an automatic message reopens nothing');
+    const o = mkA(); o.in('A', T(21, '13:00')); ok(o.g('A').status === 'Open' && o.g('A').mergedInto === 'B' && o.g('B').status === 'Resolved' && !o.g('B').custResp, '23b A3: an old message event (without the new field) folds as before'); }
+  { const run = async () => { const w = two('Resolved'); w.mk('C', T(19)); const sent = []; let first = true;
+      const f = new Function('w', 'sent', 'onSave', `const DB = w.DB, FS = { file: async () => ({ arrayBuffer: async () => new ArrayBuffer(1) }) }, parseEml = () => ({ subject: 'RE: Request', fromEmail: 'c@client.example', fromName: 'C', date: '${T(21, '13:00')}', messageId: '<n1>' }), flatten = () => ({ atts: [], bodies: ['x'] }), outlookInline = () => {}, classify = () => ({}), halfTicket = () => null, isAutomatedMail = () => false,
+        findThread = () => ({ t: DB.tickets.get('A'), how: 'reply chain' }), buildMsgIn = async () => { onSave(); return { key: 'k', date: '${T(21, '13:00')}' }; }, loadEvents = async () => 1, catchUp = () => {}, cloudAuto = () => {}, autoEOB = async (no) => { sent.push('eob ' + no); }, emit = async (type, no, d) => { sent.push(type + ' ' + no + ' ' + !!d.mergeAware); return {}; };\n` + (has('finalOf') ? grab(app, 'finalOf') + '\n' : '') + grab(app, 'importFile') + '\nreturn importFile;')(w, sent, () => { if (first) { first = false; w.ev('merge', 'A', { into: 'B' }, T(21, '12:59')); w.ev('merge', 'B', { into: 'C' }, T(21, '12:59')); } });
+      await f('inbox/x.eml', { receivedAt: T(21, '13:00'), dir: 'in', meta: {} }); return sent.join(' | '); };
+    const r = await run().catch((e) => e.message); ok(r === 'msg.in C true | eob C', '23b A3: the ticket is merged while the files are saved (A into B into C): the email is stored on C (' + r + ')'); }
+
+  // A4
+  { const w = world(); for (const [no, d] of [['A', 18], ['B', 19], ['C', 20]]) { w.mk(no, T(d)); w.in(no, T(d), { initial: true, cc: 'boss-' + no.toLowerCase() + '@client.example' }); }
+    const oid = w.out('A', T(18, '12:00')); w.ev('merge', 'A', { into: 'B' }, T(20, '12:00')); w.ev('merge', 'B', { into: 'C' }, T(20, '12:01'));
+    ok(/boss-a@/.test(w.replyAllOf(w.g('C')).cc) && /boss-b@/.test(w.replyAllOf(w.g('C')).cc), '23b A4: A into B, B into C: Reply All on C keeps the people of A in copy');
+    w.ev('msg.out', 'B', { outId: oid + '_t1', retryOf: oid, to: 'x@y.example' }, T(20, '13:00')); ok(w.retriesOf(w.g('C'), { outId: 'zz', retryOf: oid }).length === 1 && w.retriesOf(w.g('B'), w.g('A').msgs[1]).length === 1, '23b A4: a second try is found through two merges (never sent twice)');
+    w.g('A').mergedFrom.push('C'); ok(has('familyOf') && w.familyOf(w.g('C')).map((x) => x.no).join() === 'C,B,A', '23b A4: a loop in the data never hangs');
+    ok(/for \(const st of familyOf\(t\)\.slice\(1\)\) all\.push/.test(app) && !/\[t, \.\.\.\(t\.mergedFrom \|\| \[\]\)\.map/.test(app), '23b A4: the conversation, the duplicate check and Forward read every level too'); }
+
+  // A5: reminders that never went out
+  { const day = (n) => new Date(Date.now() - n * 864e5).toISOString();
+    const pend = (s1, s2) => { const w = world(); w.mk('P', day(40)); w.in('P', day(40), { initial: true }); w.ev('update', 'P', FIN.Pending, day(39), 'Agent A'); w.st('P', w.out('P', day(30), { reminder: true }), s1, day(30)); w.st('P', w.out('P', day(22), { reminder: true }), s2, day(22)); return w; };
+    ok(pend('sent', 'sent').pendingStage(pend('sent', 'sent').g('P')) === 'close', '23b A5: two reminders that went out: the ticket may close by itself, as before');
+    for (const [a, b, want] of [['error', 'error', 'remind1'], ['sent', 'error', 'remind2'], ['cancelled', 'sent', 'remind2'], ['dead', 'dead', 'remind1']]) { const w = pend(a, b), g = w.pendingStage(w.g('P')); ok(g === want && w.g('P').status === 'Pending' && w.g('P').remindersSent === 2, '23b A5: reminders ' + a + ' + ' + b + ': never closed, "' + want + '" is due (' + g + ')'); }
+    const calls = []; const R = new Function('calls', 'const DB = { tickets: new Map() }, quoteOf = () => "", queueReply = async (t, o) => { calls.push(o); };\n' + ['familyOf', 'retriesOf', 'retryLive', 'RETRYING', 'retryOut', 'retryOutNow'].filter(has).map((n) => grab(app, n)).join('\n') + '\nreturn retryOut;')(calls);
+    await R({ no: 'P', msgs: [] }, { kind: 'out', outId: 'r1', state: 'error', reminder: true, to: 'a@b.example', html: 'x' }); await R({ no: 'P', msgs: [] }, { kind: 'out', outId: 'r2', state: 'error', to: 'a@b.example', html: 'x' }); ok(calls[0].reminder === true && !('reminder' in calls[1]), '23b A5: Try again on a reminder is a reminder; on a reply it is not');
+
+    // A6
+    const w = world(); w.mk('Q', day(40)); w.in('Q', day(40), { initial: true }); w.ev('update', 'Q', { status: 'Pending', pendingReason: 'Awaiting medical team decision' }, day(39), 'Agent A'); w.setNow(day(1)); await w.emit('update', 'Q', { status: 'Pending', pendingReason: 'Missing documents' });
+    ok(w.g('Q').pendingSince === day(1).slice(0, 10) + w.g('Q').pendingSince.slice(10) && Math.abs(Date.parse(w.g('Q').pendingSince) - Date.now() + 864e5) < 6e4 && w.g('Q').remindersSent === 0 && w.pendingStage(w.g('Q')) === '', '23b A6: another pending reason starts a new waiting period: no reminder is due at once');
+    const s = w.g('Q').pendingSince; w.setNow(new Date().toISOString()); await w.emit('update', 'Q', { status: 'Pending', pendingReason: 'Missing documents', _pendingNote: 'x' }); ok(w.g('Q').pendingSince === s, '23b A6: the same reason saved again changes nothing');
+    const o = world(); o.mk('Q', day(40)); o.ev('update', 'Q', { status: 'Pending', pendingReason: 'Awaiting medical team decision' }, day(39)); o.ev('update', 'Q', { pendingReason: 'Missing documents' }, day(20)); ok(o.g('Q').pendingSince === day(39).slice(0, 10) + o.g('Q').pendingSince.slice(10) && !o.g('Q').remindersSent, '23b A6: an old change of reason folds as before'); }
+  { const sql = fs.readdirSync(path.join(root, 'supabase/migrations')).filter((x) => /failed_replies_do_not_close/.test(x)).map((x) => fs.readFileSync(path.join(root, 'supabase/migrations', x), 'utf8')).join('').replace(/--.*$/gm, ''), bal = (x) => { let d = 0; for (const c of x.replace(/'[^']*'/g, '')) { if (c === '(') d++; if (c === ')' && --d < 0) return false; } return d === 0; };
+    const g = sql.slice(sql.indexOf('events_close_guard'), sql.indexOf('answered_due')), a = sql.slice(sql.indexOf('answered_due'));
+    ok(/in \('error', 'cancelled', 'dead'\)/.test(g) && /v_n < 2/.test(g) && /auth\.uid\(\) is not null/.test(g) && /role in \('admin', 'supervisor'\)/.test(g) && /_pendingSince/.test(g), '23b A5 (database): a failed reminder does not count; who may close is unchanged');
+    ok(/in \('error', 'cancelled', 'dead'\)/.test(a) && /g\.reopen and g\.ts > st\.ts/.test(a) && /mergeAware/.test(a) && /st\.ts < '2026-12-27 00:00:00\+02'/.test(a) && /revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated;/.test(a) && bal(sql) && !/\b(delete|truncate|drop|insert|alter)\b/i.test(sql), '23b A5 (database): an Answered ticket whose reply failed, or that a merge reopened, does not close itself; nothing is deleted'); }
+
+  // A7 / A8
+  { const c = (x, o = {}) => { const w = world(); w.mk('T', T(20), o); w.in('T', T(20), { initial: true }); for (const m of x) typeof m === 'string' ? w.in('T', m, { fromEmail: 'smo@healpath.care' }) : w.out('T', m.at, m); return { w, t: w.g('T') }; };
+    for (const [nm, m] of [['a forward', { at: T(20, '11:00'), forward: true, to: 'third@x.example' }], ['a new email to somebody else', { at: T(20, '11:00'), newEmail: true, exact: true, to: 'third@x.example' }], ['an email only to SMO', { at: T(20, '11:00'), to: 'smo@healpath.care' }]]) { const { w, t } = c([m]); ok(w.needsReply(t) && !!w.unanswered(t), '23b A7: ' + nm + ' is not the answer to the client (Unresolved, and "No reply was sent" is asked)'); }
+    { const { w, t } = c([{ at: T(20, '11:00') }]); ok(!w.needsReply(t) && !w.unanswered(t), '23b A7: a reply to the client is'); }
+    { const { w, t } = c([{ at: T(20, '11:00') }, T(20, '12:00')]); ok(w.needsReply(t), '23b A7: SMO wrote after our reply: something to do'); w.out('T', T(20, '13:00'), { to: 'smo@healpath.care' }); ok(!w.needsReply(t), '23b A7: and our answer to SMO settles that (the client already had a reply)'); }
+    { const w = world(); w.mk('N', T(20), { source: 'outbound' }); w.out('N', T(20), { newEmail: true, exact: true, to: 'p@x.example' }); ok(!w.needsReply(w.g('N')), '23b A7: a ticket the team started waits for the other side, it does not "need our reply"'); w.in('N', T(21), {}); ok(w.needsReply(w.g('N')), '23b A7: until they write back'); }
+    // finished before the new rule: never back in "Finished without a reply"; finished after it: shown
+    const old = c([{ at: T(20, '11:00'), forward: true, to: 'third@x.example' }]), day = 864e5, rd = Date.now; try {
+      Date.now = () => Date.parse(T(29)); old.w.ev('update', 'T', { status: 'Resolved' }, T(24)); ok(!old.w.noReplyOpen(old.t), '23b A7: a ticket answered before 27 Dec does not come back into "Finished without a reply"');
+      old.w.ev('update', 'T', { status: 'Closed' }, T(28)); ok(!old.w.noReplyOpen(old.t), '23b A7: also not when it closes by itself after 27 Dec');
+      const nw = c([{ at: T(20, '11:00'), forward: true, to: 'third@x.example' }]); nw.w.ev('update', 'T', { status: 'Resolved' }, T(28)); ok(nw.w.noReplyOpen(nw.t), '23b A7: one finished from 27 Dec on with only a forward is in the list'); } finally { Date.now = rd; }
+    const line = (app.match(/\n  responded: \{ label: 'Provider responded', f: (t => [^\n]*) \},\n/) || [])[1], q = (t, w) => new Function('openT', 'needsReply', 'return ' + line)(w.openT, w.needsReply)(t);
+    { const { w, t } = c([]); w.in('T', T(20, '12:00')); w.st('T', w.out('T', T(20, '13:00')), 'error', T(20, '13:01')); ok(!!q(t, w), '23b A8: "Provider responded" keeps a ticket whose reply failed');
+      const x = world(); x.mk('W', T(20), { waThread: true }); x.in('W', T(20), { wa: true, initial: true }); x.in('W', T(20, '11:00'), { wa: true }); x.ev('msg.sms', 'W', { to: '0100', channel: 'whatsapp', state: 'Sent', waReply: true, text: 'x' }, T(20, '12:00'), 'Agent A'); ok(!q(x.g('W'), x), '23b A8: and drops one answered by WhatsApp'); } }
+
+  // A2
+  { const S = has('sideChanges') ? load(app, ['sideChanges']).sideChanges : (b, n, base, live) => ({ ch: Object.fromEntries(Object.keys(n).filter((k) => n[k] !== (live[k] || '')).map((k) => [k, n[k]])), clash: [] });   // the old comparison: boxes against the ticket now
+    const drawn = { status: 'Open', agent: '', type: 'Inquiry' }, live = { status: 'Pending', agent: 'Agent B', type: 'Inquiry' };
+    const a = S(drawn, { ...drawn, type: 'Renewal' }, drawn, live); ok(JSON.stringify(a) === '{"ch":{"type":"Renewal"},"clash":[]}', "23b A2: Update saves only what the agent changed – a colleague's status and agent stay");
+    const b = S(drawn, { ...drawn, agent: 'Agent A', type: 'Renewal' }, drawn, live); ok(JSON.stringify(b) === '{"ch":{"type":"Renewal"},"clash":["agent"]}', '23b A2: the same field changed by a colleague is not overwritten, the agent is told');
+    ok(JSON.stringify(S(drawn, { ...drawn, agent: 'Agent B' }, drawn, live)) === '{"ch":{},"clash":[]}', '23b A2: both chose the same: nothing to do');
+    ok(JSON.stringify(S({ agent: '' }, { agent: '' }, { agent: 'Left the team' }, { agent: 'Left the team' })) === '{"ch":{},"clash":[]}', '23b A2: an agent who is not in the list any more is not wiped by Update');
+    ok(/sideChanges\(before, vals, base, live\(\)\)/.test(app) && /before = read\(\);\n  \}/.test(app), '23b A2: the Update button uses it'); }
+
+  // A9: the real Close dialog on three tickets, the second one refused
+  { const tick = async (fnName, refuse) => { const did = [], LIST = { sel: new Set(['1', '2', '3']) }, dlg = []; const el = (tag, a, ...k) => ({ tag, a: a || {}, k, value: 'Other' });
+      const f = new Function('did', 'LIST', 'dlg', 'el', 'refuse', `const canClose = () => true, DB = { tickets: new Map() }, unanswered = () => null, noReplySaid = () => false, opt = (x) => x, toast = (m) => dlg.push({ toast: m }), closeDialog = () => {}, openDialog = (t, b, a) => dlg.push({ t, b, a }), afterDone = () => {}, scheduleRender = () => {}, me = () => 'S', noReplyFields = () => ({}), emit = async (ty, no) => { if (refuse.includes(no)) throw new Error('EOB approval required'); did.push(no); };\n` + ['CLOSE_REASONS', 'bulkEach', 'bulkDone', 'closeTicketDialog'].filter(has).map((n) => grab(app, n)).join('\n') + '\nreturn closeTicketDialog;')(did, LIST, dlg, el, refuse);
+      f(null, ['1', '2', '3']); const btn = dlg[0].a[1]; await btn.a.onclick({ target: {} }); return { did: did.join(), sel: [...LIST.sel].join(), last: dlg[dlg.length - 1] }; };
+    const r = await tick('close', ['2']); ok(r.did === '1,3' && r.sel === '2' && /1 of 3 tickets not changed/.test(r.last.t || '') && /EOB approval required/.test(JSON.stringify(r.last.b)), '23b A9: one refused ticket does not stop the others; it is named with the reason and stays selected');
+    const s = await tick('close', []); ok(s.did === '1,2,3' && s.sel === '' && /3 ticket\(s\) closed/.test(s.last.toast || ''), '23b A9: all changed: one short message');
+    const bb = app.slice(app.indexOf('function bulkBar()'), app.indexOf('function drawFilters()')); ok(!/for \(const no of sel\)/.test(bb) && (bb.match(/bulkEach\(sel, /g) || []).length === 4, '23b A9: status, pending, priority, agent, group, folder and tag in bulk work the same way'); }
+}
+// ===== STEP2-A END =====
+
+// ===== STEP2-B START =====
+{ // 23b (26 Dec 2026): the server side of a reply, a merge and a WhatsApp message – the REAL server code runs against a small in-memory database
+  const { stripTypeScriptTypes } = await import('node:module');
+  // a small stand-in for the database client: filters (also d->>key), insert / update / upsert / delete, unique keys, files; fail(op) makes one write fail
+  const mkDb = (T, H = {}) => {
+    const col = (r, c) => { const p = c.split(/->>?/); let v = r[p[0]]; for (const k of p.slice(1)) v = v == null ? undefined : v[k]; return v == null ? null : c.includes('->>') && typeof v !== 'object' ? String(v) : v; };
+    const cmp = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return typeof a === 'string' && /^\d{4}-/.test(a) && !isNaN(x) && !isNaN(y) ? x - y : a < b ? -1 : a > b ? 1 : 0; };
+    const one = (s) => { const m = /^([^.]+)\.(eq|is|lt|lte|gte|gt)\.(.*)$/.exec(s); return (r) => { const v = col(r, m[1]); if (m[2] === 'eq') return String(v) === m[3]; if (m[2] === 'is') return String(v) === m[3]; if (v == null) return false; const c = cmp(v, m[3]); return m[2] === 'lt' ? c < 0 : m[2] === 'lte' ? c <= 0 : m[2] === 'gt' ? c > 0 : c >= 0; }; };
+    const or = (s) => { const P = []; let d = 0, x = ''; for (const c of s) { if (c === '(') d++; if (c === ')') d--; if (c === ',' && !d) { P.push(x); x = ''; } else x += c; } P.push(x); const F = P.map((p) => /^and\(/.test(p) ? p.slice(4, -1).split(',').map(one) : [one(p)]); return (r) => F.some((L) => L.every((f) => f(r))); };
+    const UK = { events: 'id', wa_inbox: 'msg_id', wa_thread: 'phone', wa_outbox: 'ref', portal_state: 'key', dlv_case_wa: 'case_id' }; let seq = 1000;
+    const from = (t) => {
+      const rows = T[t] || (T[t] = []), F = [], q = {}; let op = 'select', val = null, ord = [], lim = 1e9, mode = '', head = false, sel = false;
+      const add = (f) => { F.push(f); return q; };
+      Object.assign(q, { select: (c, o) => { sel = true; if (o && o.head) head = true; return q; }, insert: (v) => { op = 'insert'; val = v; return q; }, update: (v) => { op = 'update'; val = v; return q; }, upsert: (v) => { op = 'upsert'; val = v; return q; }, delete: () => { op = 'delete'; return q; },
+        eq: (c, v) => add((r) => String(col(r, c)) === String(v)), neq: (c, v) => add((r) => String(col(r, c)) !== String(v)), in: (c, L) => add((r) => L.map(String).includes(String(col(r, c)))), is: (c, v) => add((r) => col(r, c) === v),
+        not: (c, o, v) => add((r) => o === 'is' ? col(r, c) !== v : !v.slice(1, -1).split(',').includes(String(col(r, c)))), or: (s) => add(or(s)), gt: (c, v) => add((r) => col(r, c) != null && cmp(col(r, c), v) > 0), gte: (c, v) => add((r) => col(r, c) != null && cmp(col(r, c), v) >= 0),
+        lt: (c, v) => add((r) => col(r, c) != null && cmp(col(r, c), v) < 0), lte: (c, v) => add((r) => col(r, c) != null && cmp(col(r, c), v) <= 0), order: (c, o) => { ord.push([c, !(o && o.ascending === false)]); return q; }, limit: (n) => { lim = n; return q; },
+        maybeSingle: () => { mode = 'maybe'; return q; }, single: () => { mode = 'one'; return q; } });
+      const run = () => {
+        const why = H.fail && H.fail({ t, op, val }); if (why) return { data: null, error: { message: why } };
+        let out;
+        if (op === 'insert' || op === 'upsert') { out = [];
+          for (const v of [].concat(val)) { const k = UK[t], had = k && v[k] != null && rows.find((r) => r[k] === v[k]); if (had && op === 'insert') return { data: null, error: { message: 'duplicate key value violates unique constraint' } };
+            if (had) { Object.assign(had, structuredClone(v)); out.push(had); } else { const n = { id: ++seq, created_at: new Date().toISOString(), inserted_at: new Date().toISOString(), ...(t === 'wa_outbox' ? { status: 'queued', tries: 0 } : {}), ...structuredClone(v) }; rows.push(n); out.push(n); } } }
+        else { out = rows.filter((r) => F.every((f) => f(r))); if (op === 'update') for (const r of out) Object.assign(r, structuredClone(val)); if (op === 'delete') for (const r of out) rows.splice(rows.indexOf(r), 1);
+          for (const [c, up] of [...ord].reverse()) out = [...out].sort((a, b) => (up ? 1 : -1) * cmp(col(a, c), col(b, c))); }
+        const count = out.length; out = structuredClone(out.slice(0, lim)); if (head) return { data: null, error: null, count };
+        return { data: mode ? out[0] || null : op === 'select' || sel ? out : null, error: null, count };
+      };
+      q.then = (a, b) => Promise.resolve().then(run).then(a, b); q.catch = (b) => q.then((x) => x, b); return q;
+    };
+    let tno = 900; const files = H.files || (H.files = new Map());
+    return { from, rpc: async (n) => n === 'portal_next_ticket' ? { data: { no: 'CHR-' + (++tno), seq: tno }, error: null } : { data: true, error: null },
+      storage: { from: () => ({ upload: async (p, b) => { if (H.noSave && H.noSave()) return { error: { message: 'storage is busy' } }; files.set(p, b); return { error: null }; }, download: async (p) => files.has(p) ? { data: { arrayBuffer: async () => new Uint8Array(files.get(p)).buffer }, error: null } : { data: null, error: { message: 'no file' } }, remove: async () => ({ data: [] }), createSignedUrl: async () => ({ data: { signedUrl: 'x' } }) }) } };
+  };
+  // the whole server file, as it is written, with that database in place of the real one
+  const server = (file, names, T, H = {}) => {
+    let src = fs.readFileSync(path.join(root, 'supabase/functions/' + file + '/index.ts'), 'utf8').replace(/\r\n/g, '\n').replace('constructor(public status: number, msg: string) { super(msg); }', 'constructor(status, msg) { super(msg); this.status = status; }').replace(/^import .*$/gm, '');
+    const js = stripTypeScriptTypes(src).replace(/^export /gm, '');
+    const Deno = { env: { get: () => 'x' }, serve: (f) => { H.serve = f; } };
+    return new Function('createClient', 'Deno', 'pullMatch', 'pullHave', 'setTimeout', 'console', js + '\nreturn {' + names.map((n) => n + ': typeof ' + n + ' === "undefined" ? null : ' + n).join(',') + '};')(() => mkDb(T, H), Deno, null, null, (f) => { f(); return 0; }, { ...console, warn: () => {} });
+  };
+  const Tm = (m) => new Date(Date.parse('2026-12-20T08:00:00.000Z') + m * 60000).toISOString();
+  let n = 0; const E = (type, t, d, at, actor = 'Someone') => ({ id: 'e' + String(++n).padStart(4, '0'), ts: at, inserted_at: at, actor, type, t, d });
+  // the app's own reducer, to see what the ticket really becomes
+  const A = load(app, ['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyOutState', 'finalOf', 'reopenFor', 'DOCREQ_STAGE', 'attKey', 'portalFollowMerge', 'portalApplyStatus', 'applyEv'].filter((x) => { try { grab(app, x); return true; } catch { return false; } }), 'const fmtDate = (x) => String(x), portalWhy = (x) => String(x || "");\n');
+  const fold = (T) => { const S = { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0, settings: { general: { mailbox: 'chronic@sarwa.life' }, presence: {}, agentGroups: {}, agents: [] } };
+    for (const e of [...T.events].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))) A.applyEv(S, { ...e, by: e.actor }); return S.tickets; };
+  const notes = (T, t) => T.events.filter((e) => e.t === t && e.type === 'note').map((e) => e.d.html).join('\n');
+
+  // ---- B1: the portal confirms after the client wrote ----
+  const mail = (o = {}) => ({ key: 'k' + (++n), fromEmail: 'client@example.com', subject: 'Re: request', text: 'here is the missing paper', ...o });
+  const confirm = async ({ msgs = [], more = [], status = 'Resolved', job = {}, other } = {}) => {
+    const T = { events: [E('ticket.create', 'CHR-1', { no: 'CHR-1', source: 'portal', status: 'Open', tags: ['portal'], portal: { requestId: '77' } }, Tm(0)), E('portal.queued', 'CHR-1', { jobId: 'pd_1', decision: 'Approved', text: 'Approved for 3 months, thank you' }, Tm(60), 'Agent A'), ...msgs, ...more], portal_links: [{ request_id: '77', ticket: 'CHR-1' }], portal_outbox: [] };
+    const j = { id: 'pd_1', ticket: 'CHR-1', request_id: '77', created_at: Tm(60), job: { agent: 'Agent A', decision: 'Approved', text: 'Approved for 3 months, thank you', attachmentNames: ['letter.pdf'], ticketUpdate: { decision: 'Approved', status }, ...job } };
+    T.portal_outbox.push(j); if (other) T.portal_outbox.push(other);
+    const P = server('portal', ['recordSent'], T); await P.recordSent(j, T.portal_links[0], { status_code: 4, status_name: 'Approved' }, 200);
+    if (other) await P.recordSent(other, T.portal_links[0], { status_code: 4, status_name: 'Approved' }, 200);
+    const t = fold(T).get('CHR-1'); return { T, t, st: t.status, tag: (t.tags || []).includes('customer_response'), cr: t.custResp, sent: T.events.some((e) => e.type === 'portal.status' && e.d.status === 'sent') };
+  };
+  const wrote = (at, o, saved = at) => ({ ...E('msg.in', 'CHR-1', mail({ date: at, ...o }), saved), inserted_at: saved });
+  const b1 = await confirm({ msgs: [wrote(Tm(70))] });
+  ok(b1.st === 'Open' && b1.tag && b1.cr && b1.sent && b1.t.decision === 'Approved' && (b1.t.tags || []).includes('portal') && /stays <b>Open<\/b>/.test(notes(b1.T, 'CHR-1')), '23b: B1 the client wrote after the decision was queued → the portal confirmation is recorded, the ticket stays Open with customer_response (' + b1.st + ', tag ' + b1.tag + ')');
+  const b1p = await confirm({ msgs: [wrote(Tm(70), { wa: true, fromEmail: '' })], status: 'Pending' });
+  ok(b1p.st === 'Open' && b1p.tag, '23b: B1 the same for a WhatsApp of the member and for a "Pending" decision (' + b1p.st + ')');
+  ok((await confirm({ msgs: [wrote(Tm(40))] })).st === 'Resolved', '23b: B1 a message that was there before the decision → Answered, as before');
+  const late = await confirm({ msgs: [wrote(Tm(55), {}, Tm(70))] });
+  ok(late.st === 'Open' && late.tag, '23b: B1 an email written before the decision but handed over after it (nobody had seen it) keeps the ticket Open');
+  const autoM = await Promise.all([{ automated: true }, { subject: 'Automatic reply: request' }, { subject: 'Undeliverable: request' }, { noReopen: true, mcc: true }, { fromEmail: 'chronic@sarwa.life' }, { historical: true }].map(async (o) => (await confirm({ msgs: [wrote(Tm(70), o)] })).st));
+  ok(autoM.every((x) => x === 'Resolved'), '23b: B1 out-of-office, delivery failure, status-only and own mail do not keep it open (' + autoM.join() + ')');
+  const echo = await confirm({ msgs: [wrote(Tm(70), { portal: true, fromEmail: '', text: 'Approved for 3 months,  thank you', atts: [{ name: 'letter.pdf', path: 'x' }] })] });
+  const echo2 = await confirm({ msgs: [wrote(Tm(70), { portal: true, fromEmail: '', text: 'Approved for 3 months, thank you\n\nbut the dose is wrong' })] });
+  ok(echo.st === 'Resolved' && echo2.st === 'Open', '23b: B1 the portal showing our own reply back is not a client message; with real words after it, it is (' + echo.st + ', ' + echo2.st + ')');
+  const two = await confirm({ msgs: [wrote(Tm(70))], more: [E('portal.queued', 'CHR-1', { jobId: 'pd_2', decision: 'Approved', text: 'Second answer' }, Tm(80), 'Agent A')], other: { id: 'pd_2', ticket: 'CHR-1', request_id: '77', created_at: Tm(80), job: { agent: 'Agent A', decision: 'Approved', text: 'Second answer', ticketUpdate: { status: 'Resolved' } } } });
+  ok(two.st === 'Resolved' && !two.tag && two.T.events.filter((e) => e.type === 'update' && e.d.status).length === 1, '23b: B1 two decisions queued: only the one written after the client\'s message sets Answered');
+  const setAfter = await confirm({ msgs: [wrote(Tm(70))], more: [E('update', 'CHR-1', { status: 'Resolved' }, Tm(75), 'Agent A')] });
+  ok(setAfter.st === 'Resolved' && !setAfter.tag, '23b: B1 a person who set the status after reading the message keeps the last word');
+
+  // ---- B2: the automatic merge into a ticket that is not open ----
+  const FILE = new Uint8Array(30000).fill(7), att = (p) => [{ name: 'rx.pdf', size: 30000, path: p, mime: 'application/pdf' }];
+  const dedupe = async ({ target = 'Resolved', fresh = {}, first = {}, extra = [], outbox = [] } = {}) => {
+    const now = Date.now(), at = (m) => new Date(now + m * 60000).toISOString(), H = { files: new Map([['a', FILE], ['b', FILE]]) };
+    const T = { portal_state: [{ key: 'dedupe', value: { since: at(-5000) } }], portal_outbox: outbox, events: [
+      E('ticket.create', 'CHR-1', { no: 'CHR-1', member: '53911657', status: 'Open', source: 'email', tags: [] }, at(-1500)), E('msg.in', 'CHR-1', mail({ initial: true, mid: '<m1@x>', subject: 'Request', text: 'please approve', date: at(-1500), atts: att('a'), ...first }), at(-1500)),
+      ...(target === 'Open' ? [] : [E('update', 'CHR-1', { status: target }, at(-1400), 'Agent A')]),
+      E('ticket.create', 'CHR-2', { no: 'CHR-2', member: '53911657', status: 'Open', source: 'email', tags: [] }, at(-10)), E('msg.in', 'CHR-2', mail({ initial: true, mid: '<m2@x>', subject: 'Request again', text: 'any news? also add a new item', date: at(-10), atts: att('b'), ...fresh }), at(-10)), ...extra.map((f) => f(at))] };
+    const P = server('portal', ['dedupe', 'ticketStatusOf'], T, H); const merged = await P.dedupe(now); const mg = T.events.find((e) => e.type === 'merge');
+    return { merged, d: mg && mg.d, T, srv: await P.ticketStatusOf('CHR-1'), app: fold(T).get('CHR-1').status, P };
+  };
+  for (const target of ['Resolved', 'Closed', 'Pending']) { const r = await dedupe({ target }); ok(r.merged === 1 && r.d.into === 'CHR-1' && r.d.auto === true && r.d.reopen === true && r.srv === 'Open' && r.app === 'Open' && /open again/.test(notes(r.T, 'CHR-1')), '23b: B2 a new request merged into a ' + target + ' ticket opens it again (reopen on the merge; the server and the app both see Open: ' + r.srv + ', ' + r.app + ')'); }
+  const twice = [await dedupe({ first: { mid: '<same@x>' }, fresh: { mid: '<SAME@x>' } }), await dedupe({ first: { mid: '', date: new Date(Date.now() - 12 * 60000).toISOString() }, fresh: { mid: '', subject: 'Request', text: 'please  approve' } })];
+  ok(twice.every((r) => r.merged === 1 && !('reopen' in r.d) && r.app === 'Resolved' && r.srv === 'Resolved'), '23b: B2 the same email delivered twice (same Message-ID, or same sender, text and files within minutes) does not open it');
+  ok(!('reopen' in (await dedupe({ target: 'Open' })).d) && !('reopen' in (await dedupe({ fresh: { automated: true } })).d) && !('reopen' in (await dedupe({ extra: [(at) => E('update', 'CHR-2', { status: 'Closed' }, at(-5), 'Agent A')] })).d), '23b: B2 an open target, automatic mail, or a ticket a person already closed → a plain merge as before');
+  ok((await dedupe({ target: 'Open', outbox: [{ id: 'pd_9', ticket: 'CHR-1', status: 'queued' }] })).d.reopen === true, '23b: B2 a target whose decision is still on its way to the portal counts as not open (the confirmation would hide the new request)');
+  { const T = { events: [E('ticket.create', 'CHR-1', { status: 'Open' }, Tm(0)), E('update', 'CHR-1', { status: 'Resolved' }, Tm(5)), E('merge', 'CHR-2', { into: 'CHR-1', reopen: true }, Tm(9))] }, P = server('portal', ['ticketStatusOf'], T);
+    const a = await P.ticketStatusOf('CHR-1'); T.events.push(E('update', 'CHR-1', { status: 'Resolved' }, Tm(20))); const b = await P.ticketStatusOf('CHR-1'); T.events = [E('update', 'CHR-1', { status: 'Resolved' }, Tm(5)), E('merge', 'CHR-2', { into: 'CHR-1' }, Tm(9))];
+    ok(a === 'Open' && b === 'Resolved' && (await P.ticketStatusOf('CHR-1')) === 'Resolved', '23b: B2 a person\'s merge that opened the ticket is not closed by the auto-close; a later answer counts; an old merge changes nothing'); }
+
+  // ---- WhatsApp: B3 B4 B5 B6 ----
+  const PH = '01011112222', cfgS = (o = {}) => [{ key: 'wa_config', value: { on: true, perHour: 50, perDay: 200, testNumbers: [], ...o } }, { key: 'wa_in_config', value: { replyAll: false, testCards: ['53911657'], botOn: false } }];
+  const pc = { kind: 'token' }, agent = { kind: 'user', id: 'u1', name: 'Agent A', role: 'agent' };
+  const wa = (T, H = {}) => { const P = server('portal', ['waAction'], T, H); return (body, who = pc) => P.waAction(who, body, who === pc); };
+  const inMsg = (id, o = {}) => ({ action: 'wa_member_in', msg_id: id, chat_id: '201011112222@c.us', phone: PH, from: 'Sender', type: 'chat', text: 'where is my medicine', at: new Date().toISOString(), ...o });
+  const pic = { name: 'rx.jpg', mime: 'image/jpeg', data: Buffer.from('picture').toString('base64') };
+  {
+    let down = true; const T = { events: [], portal_state: cfgS(), dlv_case: [{ id: 5, member: '53911657', member_name: 'Omar Test', mobile: PH, agent: 'Agent A', stage: 'offered', removed_at: null }] }, H = { noSave: () => down }, go = wa(T, H);
+    const r = await go(inMsg('false_1@c.us_AA', { type: 'image', text: '', media: pic })), m = T.events.find((e) => e.type === 'msg.in');
+    const p1 = load(app, ['attKey', 'attProblems']).attProblems({ kind: 'in', ...m.d });
+    ok(r.ticket && r.media === 'again' && m.d.atts.length === 1 && m.d.atts[0].failed === true && !m.d.atts[0].path && p1.length === 1 && /open WhatsApp on the team phone/.test(p1[0].why), '23b: B3 a picture that could not be saved is shown on the ticket as missing, and the PC is asked for it again');
+    const again = await go(inMsg('false_1@c.us_AA', { type: 'image', text: '', media: pic })); const r2 = await go({ action: 'wa_member_media', msg_id: 'false_1@c.us_AA', media: pic }).catch((e) => ({ error: e.message })) || {};
+    ok(again.already && again.media === 'again' && r2.saved === false && T.events.filter((e) => e.type === 'msg.in').length === 1, '23b: B3 the same message handed over again: no second ticket line, the file is still asked for');
+    down = false; const r3 = await go({ action: 'wa_member_media', msg_id: 'false_1@c.us_AA', media: pic }) || {}, r4 = await go({ action: 'wa_member_media', msg_id: 'false_1@c.us_AA', media: pic }) || {};
+    const tm = fold(T).get(r.ticket).msgs.filter((x) => x.kind === 'in');
+    ok(r3.saved && r4.already && T.events.filter((e) => e.type === 'att.fix').length === 1 && tm.length === 1 && tm[0].atts.length === 1 && tm[0].atts[0].path && !tm[0].atts[0].failed, '23b: B3 the file sent again fills the missing one, once; still one message');
+    ok(!('media' in (await go(inMsg('false_1@c.us_BB', { type: 'image', text: '', media: pic })))) && !T.events.filter((e) => e.type === 'msg.in').pop().d.atts[0].failed, '23b: B3 a picture that is saved works as before');
+    const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8'); let calls = [], left = 1;
+    const again1 = (() => { try { return new Function('call', 'sleep', 'log', 'safe', grab(wb, 'memberMediaAgain') + '\nreturn memberMediaAgain;')(async (a, b) => { calls.push([a, b.msg_id]); return left-- > 0 ? { ok: true, saved: false } : { ok: true, saved: true, ticket: 'CHR-1' }; }, async () => {}, () => {}, String); } catch { return null; } })();
+    ok(!!again1 && await again1('ID1', pic) === true && calls.length === 2 && calls.every(([a, i]) => a === 'wa_member_media' && i === 'ID1') && /if \(r\.media === 'again' && media && media\.data\) memberMediaAgain\(/.test(wb), '23b: B3 (PC) only the file is sent again, until it is saved, at most 3 times');
+  }
+  {
+    const old = new Date(Date.now() - 20 * 60000).toISOString(), row = (id, o) => ({ id, kind: 'ticket', purpose: 'wa_reply', ticket: 'CHR-1', ref: 'e_' + id, chat_id: '201011112222@c.us', text: 'hello', status: 'queued', tries: 0, taken_at: null, created_at: old, ...o });
+    const line = (id) => E('msg.sms', 'CHR-1', { channel: 'whatsapp', via: 'team', to: '010•••••222', text: 'hello', state: 'Queued' }, old, 'Agent A');
+    const T = { events: [E('ticket.create', 'CHR-1', { no: 'CHR-1', status: 'Open' }, old), { ...line(1), id: 'e_1' }, { ...line(2), id: 'e_2' }], portal_state: [...cfgS(), { key: 'wa_follow', value: { at: new Date().toISOString() } }], wa_outbox: [row(1, { status: 'sending', tries: 3, taken_at: old }), row(2)] }, go = wa(T);
+    await go({ action: 'wa_cancel', id: 2 }, agent); await go({ action: 'wa_cancel', id: 2 }, agent); const nx = await go({ action: 'wa_next' }); await go({ action: 'wa_next' });
+    const st = T.events.filter((e) => e.type === 'msg.sms.state').map((e) => e.d), F = fold(T).get('CHR-1').msgs.filter((x) => x.kind === 'sms');
+    ok(st.length === 2 && st.filter((x) => x.ref === 'e_2' && x.state === 'Cancelled').length === 1 && st.filter((x) => x.ref === 'e_1' && x.state === 'Failed' && /may have reached the member/.test(x.error)).length === 1, '23b: B4 a cancelled message and one given up after 3 tries get their end state on the ticket, once each (' + st.map((x) => x.ref + ' ' + x.state).join(', ') + ')');
+    ok(F.every((x) => x.state !== 'Queued') && nx.jobs.length === 0 && T.wa_outbox[0].status === 'failed' && /cancel\/i\.test\(m\.state \|\| ''\) \? \['Cancelled – not sent'/.test(app), '23b: B4 the ticket no longer says "Waiting for the Chronic PC", and the uncertain message is not sent again');
+  }
+  {
+    const old = new Date(Date.now() - 3600000).toISOString(), mk = (member = '53911657') => ({ portal_state: cfgS(), dlv_case: [], events: ['CHR-1', 'CHR-2', 'CHR-3'].map((no) => E('ticket.create', no, { no, status: 'Open', tags: [] }, old)).concat([E('merge', 'CHR-1', { into: 'CHR-2' }, old), E('merge', 'CHR-2', { into: 'CHR-3' }, old)]), wa_thread: [{ phone: PH, ticket: 'CHR-1', member, last_at: old }], wa_outbox: [] });
+    const T = mk(), go = wa(T), say = { action: 'wa_thread_reply', ticket: 'CHR-3', ref: 'e_r1', text: 'hello' }; const r = await go(say, agent), dup = await go(say, agent);
+    ok(r.ok && r.to === '010•••••222' && T.wa_outbox.length === 1 && T.wa_outbox[0].ticket === 'CHR-3' && T.wa_outbox[0].chat_id === '201011112222@c.us' && dup.already, '23b: B5 the member is answered from the ticket the WhatsApp ticket was merged into (also through two merges), once per reference (' + (r.error || 'ok') + ')');
+    const T2 = mk('54044325'), no2 = await wa(T2)(say, agent); const T3 = mk(); T3.events = T3.events.filter((e) => e.type !== 'merge'); const no3 = await wa(T3)(say, agent);
+    ok(/test card/.test(no2.error || '') && !T2.wa_outbox.length && /no member WhatsApp number/.test(no3.error || '') && !T3.wa_outbox.length, '23b: B5 the test-card limit still holds after a merge; a ticket without a WhatsApp conversation still cannot answer');
+    const m = await go(inMsg('false_1@c.us_CC')); ok(m.ticket === 'CHR-3' && !m.created && T.wa_thread[0].ticket === 'CHR-3', '23b: B5 the member\'s next message goes to the target ticket');
+  }
+  {
+    const fam = () => [{ id: 9, member: '50000002', member_name: 'Mona Test', mobile: PH, agent: 'Agent B', stage: 'offered', removed_at: null }, { id: 5, member: '50000001', member_name: 'Omar Test', mobile: '01099998888', receiver_phone: PH, agent: 'Agent A', stage: 'offered', removed_at: null }];
+    const T = { events: [], portal_state: cfgS(), dlv_case: fam(), wa_outbox: [] }, go = wa(T), r = await go(inMsg('false_1@c.us_D1')), c = T.events.find((e) => e.type === 'ticket.create').d, nt = notes(T, r.ticket);
+    ok(!c.member && !c.agent && !c.dlvCase && c.group === 'Supervisors' && c.tags.includes('wa_unknown') && !(T.dlv_case_wa || []).length && !T.wa_thread[0].member, '23b: B6 a mobile on file for two cards: the ticket is linked to neither (was: the newest case, ' + (c.member || 'none now') + ')');
+    ok(/50000001/.test(nt) && /50000002/.test(nt) && /Omar Test/.test(nt) && /Mona Test/.test(nt) && !/01011112222|01099998888|201011112222/.test(JSON.stringify(T.events)), '23b: B6 the ticket names both possibilities, without a full number anywhere');
+    await go(inMsg('false_1@c.us_D2')); ok(T.events.filter((e) => e.type === 'note' && e.d.waShared).length === 1 && T.events.filter((e) => e.type === 'ticket.create').length === 1, '23b: B6 the note is written once per ticket');
+    // the bot asks for the card (test number), links the typed card for the team only, and tells nothing about the order
+    const B = { events: [], portal_state: cfgS({ testNumbers: [PH] }), dlv_case: fam(), wa_outbox: [] }; B.portal_state[1].value.botOn = true; const gb = wa(B); await gb(inMsg('false_1@c.us_E1')); const ask = B.wa_outbox.map((x) => x.text).join(); await gb(inMsg('false_1@c.us_E2', { text: '50000001' })); await gb(inMsg('false_1@c.us_E3', { text: '1' }));
+    const no = B.events.find((e) => e.type === 'ticket.create').t, tk = fold(B).get(no);
+    ok(/رقم الكارت/.test(ask) && !/50000001|Omar/.test(ask) && tk.member === '50000001' && B.wa_thread[0].member === '50000001' && !/حالة طلبك/.test(B.wa_outbox.map((x) => x.text).join()) && /on file for more than one card/.test(notes(B, no)), '23b: B6 the bot asks for the card number and links the typed card; the sender stays not verified (no order status)');
+    B.wa_thread[0].last_at = new Date(Date.now() - 40 * 86400000).toISOString(); await gb(inMsg('false_1@c.us_E4')); ok(!B.events.filter((e) => e.type === 'ticket.create').pop().d.member, '23b: B6 a new conversation weeks later asks again – the card of the last one is not taken over');
+    const one = async (extra) => { const X = { events: [], portal_state: cfgS(), wa_outbox: [], ...extra }; await wa(X)(inMsg('false_1@c.us_F1')); return X.events.find((e) => e.type === 'ticket.create').d; };
+    const u1 = await one({ dlv_case: [{ ...fam()[0] }, { ...fam()[0], id: 4 }], member_contact: [{ member: '50000002', mobile: PH }] }), u2 = await one({ dlv_case: [], member_contact: [{ member: '50000003', mobile: PH }] }), u3 = await one({ dlv_case: [fam()[0]], member_contact: [{ member: '50000004', mobile: PH }], member_mobile_fix: [{ member: '50000004', mobile: '01055556666' }] });
+    ok(u1.member === '50000002' && u1.dlvCase === 9 && u1.agent === 'Agent B' && u1.group === 'Chronic review' && u2.member === '50000003' && u3.member === '50000002', '23b: B6 one card with the number → linked as before; a card whose mobile the team corrected to another number does not count');
+  }
+
+  // ---- B7: the mail PC reports a reply as sent ----
+  {
+    const run = (H, status = 'queued') => { const T = { events: [], bridge_tokens: [{ id: 1, label: 'x' }], outbox: [{ id: 'out_1', ticket: 'CHR-1', status }] }; server('bridge', [], T, H); T.bridge_tokens[0].token_hash = crypto.createHash('sha256').update('chb_test').digest('hex');
+      return { T, tell: async (o = {}) => { const r = await H.serve(new Request('http://x/', { method: 'POST', headers: { 'x-bridge-token': 'chb_test' }, body: JSON.stringify({ action: 'outbox_done', id: 'out_1', status: 'sent', ...o }) })); return r.status; }, ev: () => T.events.filter((e) => e.type === 'out.status') }; };
+    let bad = true; const a = run({ fail: ({ t, op }) => bad && t === 'events' && op === 'insert' ? 'database is busy' : '' }); const s1 = await a.tell(), q1 = a.T.outbox[0].status; bad = false; const s2 = await a.tell(), s3 = await a.tell();
+    ok(s1 >= 500 && q1 === 'queued' && s2 === 200 && s3 === 200 && a.ev().length === 1 && a.ev()[0].d.status === 'sent' && a.T.outbox[0].status === 'sent', '23b: B7 the "sent" line could not be written → an error, the reply stays reportable; the next report writes it, once (' + [s1, q1, s2, a.ev().length].join() + ')');
+    let bad2 = true; const b = run({ fail: ({ t, op }) => bad2 && t === 'outbox' && op === 'update' ? 'database is busy' : '' }); const t1 = await b.tell(); bad2 = false; const t2 = await b.tell();
+    ok(t1 >= 500 && t2 === 200 && b.ev().length === 1 && b.T.outbox[0].status === 'sent', '23b: B7 the queue row could not be written → an error; the next report closes it without a second line');
+    const c = run({}, 'sent'); await c.tell(); await c.tell(); ok(c.ev().length === 1, '23b: B7 a row already "sent" whose ticket line is missing gets it from a second report, once');
+    let bad3 = true; const d = run({ fail: ({ t, op }) => bad3 && t === 'events' && op === 'insert' ? 'database is busy' : '' }); const d1 = await d.tell({ status: 'error', error: 'no recipient' }), dq = d.T.outbox[0].status; bad3 = false; const d2 = await d.tell({ status: 'error', error: 'no recipient' });
+    ok(d1 >= 500 && dq === 'queued' && d2 === 200 && d.T.outbox[0].status === 'error' && d.ev().length === 1, '23b: B7 the same for a reply that could not be sent');
+    let first = true; const e = run({ fail: ({ t, op }) => { if (t === 'events' && op === 'insert' && first) { first = false; return 'time-out'; } return ''; } }); ok(await e.tell({ status: 'error', error: 'x' }) === 200 && e.ev().length === 1 && e.T.outbox[0].status === 'error', '23b: B7 a short database hiccup is tried again at once');
+  }
+}
+// ===== STEP2-B END =====
+
+// ===== STEP2-C START =====
+// ---- 26 Dec 2026 (23b, area C): the WhatsApp sender – no second copy when only the report fails, no lost incoming message ----
+// The WHOLE wa-bridge.mjs runs here with a make-believe WhatsApp, server and clock (nothing leaves this PC); a restart = a second run on the same folder.
+{
+  const os = await import('node:os'), nodeFs = fs, rd = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
+  const imp = async (f) => { try { return await import(new URL('../tools/portal-bridge/' + f, import.meta.url)); } catch { return null; } };
+  const JM = await imp('wa-journal.mjs'), START = await imp('wa-start.mjs'), KEEPM = await imp('wa-keep.mjs'), src = rd('tools/portal-bridge/wa-bridge.mjs'), AsyncFn = (async () => { }).constructor;
+  const MIN = 60000, TOK = 'chp_test', me = '201000000009@c.us', mem = '201000000001@c.us', grp = '1203630000001@g.us';
+  function world() {
+    const dir = nodeFs.mkdtempSync(path.join(os.tmpdir(), 'wa-23b-'));
+    const w = { dir, now: Date.now(), up: true, refuse: new Set(), rows: [], chats: new Map(), got: [], seen: new Set(), votes: new Map(), calls: [], logs: [], n: 0, send: null, run: null, noReply: null };
+    w.chat = (id) => { if (!w.chats.has(id)) w.chats.set(id, []); return w.chats.get(id); };
+    w.mk = (chat, body, o = {}) => { const fromMe = !!o.fromMe, id = `${fromMe}_${chat}_M${++w.n}`; const m = { id: { _serialized: id, fromMe }, from: fromMe ? me : chat, fromMe, type: 'chat', body, ack: 1, timestamp: Math.floor((o.at || w.now) / 1000), hasMedia: false, getContact: async () => ({ number: '201000000001', pushname: 'TEST' }), ...o.x }; w.chat(chat).push(m); return m; };
+    w.job = (o = {}) => { const r = { id: w.rows.length + 1, chat_id: mem, text: 'TEST MESSAGE ' + (w.rows.length + 1), status: 'queued', tries: 0, ...o }; w.rows.push(r); return r; };
+    w.sent = (chat) => w.chat(chat).filter((m) => m.fromMe).length;
+    // the server's own rules (wa_next / wa_result / wa_member_in), as in the portal function
+    w.server = (b) => {
+      const A = b.action; w.calls.push(b); if (w.refuse.has(A)) return [500, { error: 'refused' }];
+      if (A === 'wa_next') { const st = (r) => r.status === 'sending' && w.now - r.taken > 10 * MIN; for (const r of w.rows) if (st(r) && r.tries >= 3) Object.assign(r, { status: 'failed', error: 'no answer from the PC after 3 tries' });
+        const r = w.rows.find((x) => x.status === 'queued' || st(x)); if (!r) return [200, { ok: true, jobs: [] }]; Object.assign(r, { status: 'sending', taken: w.now, tries: r.tries + 1 }); return [200, { ok: true, jobs: [{ id: r.id, chat_id: r.chat_id, text: r.text, media: r.media || null, card: r.card || null, poll: r.poll || null }] }]; }
+      if (A === 'wa_result') { const r = w.rows.find((x) => x.id === b.id); if (!r) return [404, { error: 'Unknown job' }]; if (r.status !== 'sending') return [200, { ok: true, ignored: r.status }]; if (b.ok) Object.assign(r, { status: 'sent', msg: b.msg_id, warn: b.warn || '' }); else Object.assign(r, { status: b.retry && r.tries < 3 ? 'queued' : 'failed', error: b.error }); return [200, { ok: true }]; }
+      if (A === 'wa_member_in') { if (w.seen.has(b.msg_id)) return [200, { ok: true, already: true, ticket: 'T1' }]; w.seen.add(b.msg_id); w.got.push(b.text); return [200, { ok: true, ticket: 'T1' }]; }
+      if (A === 'wa_inbound') { w.got.push(b.text); return [200, { ok: true, matched: 1 }]; }
+      if (A === 'wa_vote') { w.got.push('vote:' + b.option); return [200, { ok: true, matched: 1 }]; }
+      return [200, { ok: true, polls: [] }];
+    };
+    w.start = async () => {
+      const g = { dead: false, timers: [], h: {}, seq: 0 }; w.run = g; const never = new Promise(() => { });
+      class Client { constructor() { g.client = this; this.info = { wid: { user: '201000000009' } }; } on(e, f) { (g.h[e] ||= []).push(f); } async attachEventListeners() { } async initialize() { } async destroy() { } async getState() { return 'CONNECTED'; }
+        async getNumberId(n) { return { _serialized: n + '@c.us' }; } async getChats() { return [{ isGroup: true, id: { _serialized: grp }, name: 'G' }]; } async getContactById() { return { pushname: 'P' }; }
+        async getChatById(id) { return { id: { _serialized: id }, sendStateTyping: async () => { }, fetchMessages: async ({ limit }) => w.chat(id).slice(-limit) }; }
+        async getMessageById(id) { return [...w.chats.values()].flat().find((m) => m.id._serialized === id) || null; } async getPollVotes(id) { return w.votes.get(id) || []; }
+        async sendMessage(chat, c, o = {}) { const body = c && c.pollName ? c.pollName : c && c.mimetype ? o.caption || '' : String(c); const put = () => { const m = w.mk(chat, body, { fromMe: true }); for (const f of g.h.message_create || []) f(m); return m; }; if (w.send) return w.send(put, g, never); return put(); } }
+      const D = { 'whatsapp-web.js': { default: { Client, LocalAuth: class { }, MessageMedia: class { constructor(m, d, f) { Object.assign(this, { mimetype: m, data: d, filename: f }); } }, Poll: class { constructor(q, op) { this.pollName = q; this.pollOptions = op; } } } },
+        'node:path': path, 'node:fs': nodeFs, 'node:url': { fileURLToPath }, 'node:child_process': { execFile: (a, b, c, cb) => cb(null, 'AC=1;PCT=90') }, './wa-start.mjs': START, './wa-keep.mjs': KEEPM,
+        './wa-journal.mjs': JM && { ...JM, openJobs: (f, o) => JM.openJobs(f, { ...o, now: () => w.now }), openInbox: (f, o) => JM.openInbox(f, { ...o, now: () => w.now }) } };
+      const code = src.replace(/^import (.+?) from '(.+?)';$/gm, (m, n, f) => n.startsWith('{') ? `const ${n} = D[${JSON.stringify(f)}];` : `const ${n} = D[${JSON.stringify(f)}].default;`).replace(/import\.meta\.url/g, JSON.stringify(new URL('../tools/portal-bridge/wa-bridge.mjs', import.meta.url).href));
+      class VDate extends Date { constructor(...a) { a.length ? super(...a) : super(w.now); } static now() { return w.now; } }
+      const st = (f, ms) => { if (!g.dead) g.timers.push({ at: w.now + (ms || 0), f, k: g.seq++ }); };
+      const fetchV = async (u, o) => { if (g.dead) return never; const b = JSON.parse((o && o.body) || 'null'); if (!b) return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('%PDF').buffer };   // the PDF link
+        if (!w.up) throw new Error('fetch failed'); const [s, j] = w.server(b); if (w.noReply && w.noReply(b)) throw new Error('fetch failed'); return { ok: s < 400, status: s, json: async () => j }; };
+      const proc = { env: { SUPABASE_URL: 'http://test.invalid', PORTAL_TOKEN: TOK, BRIDGE_DIR: dir, CHROME_PATH: process.execPath, COMPUTERNAME: 'T' }, exit: (c) => { g.dead = true; g.exit = c; g.timers = []; throw new Error('exit ' + c); } };
+      new AsyncFn('D', 'process', 'fetch', 'setTimeout', 'setInterval', 'Date', 'console', 'AbortSignal', code)(D, proc, fetchV, st, () => 0, VDate, { log: (...a) => w.logs.push(a.slice(1).join(' ')) }, { timeout: () => null }).catch((e) => { if (!g.dead) w.logs.push('CRASH ' + e.stack); });
+      await w.go(1000); g.emit = (e, x) => { for (const f of g.h[e] || []) Promise.resolve(f(x)).catch(() => { }); }; g.emit('ready'); await w.go(1000);
+    };
+    const idle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+    w.go = async (ms) => { const end = w.now + ms, g = w.run; await idle(); for (let i = 0; i < 20000 && !g.dead; i++) { g.timers.sort((a, b) => a.at - b.at || a.k - b.k); if (!g.timers.length || g.timers[0].at > end) break; const t = g.timers.shift(); w.now = Math.max(w.now, t.at); t.f(); await idle(); } w.now = Math.max(w.now, end); };
+    w.kill = () => { w.run.dead = true; w.run.timers = []; };
+    w.end = () => { w.kill(); nodeFs.rmSync(dir, { recursive: true, force: true }); };
+    return w;
+  }
+  const crashed = (w) => w.logs.filter((l) => /^CRASH/.test(l)).join('|').slice(0, 300);
+
+  // C1: WhatsApp took it, the internet drops before the report – every kind of message
+  const kinds = { text: {}, 'approval PDF': { media: { url: 'x', name: 'a.pdf' } }, 'group poll': { chat_id: grp, text: 'Q?', poll: { q: 'Q?', options: ['a', 'b'] } }, 'card with a PDF': { card: 'general', media: { url: 'x', name: 'a.pdf' } } };
+  for (const [name, o] of Object.entries(kinds)) {
+    const w = world(); await w.start(); const j = w.job(o), one = name === 'card with a PDF' ? 2 : 1; w.send = (put) => { const m = put(); w.up = w.sent(j.chat_id) < one; return m; };
+    await w.go(3 * MIN); w.send = null; w.up = true; await w.go(30 * MIN);
+    ok(w.sent(j.chat_id) === one && j.status === 'sent' && /_M/.test(j.msg || ''), `23b: ${name}: sent, the report failed for 3 min – one copy, then reported as sent (copies ${w.sent(j.chat_id) / one}, ${j.status}) ${crashed(w)}`); w.end();
+  }
+  {   // … and the PC restarts before the report
+    const w = world(); await w.start(); const j = w.job(); w.send = (put) => { const m = put(); w.up = false; return m; };
+    await w.go(MIN); w.kill(); w.send = null; w.now += 20 * MIN; w.up = true; await w.start(); await w.go(30 * MIN);
+    ok(w.sent(mem) === 1 && j.status === 'sent', `23b: the report is repeated from the disk after a restart (copies ${w.sent(mem)}, ${j.status}) ${crashed(w)}`);
+    const f = path.join(w.dir, 'wa-sent.json'), txt = nodeFs.existsSync(f) ? nodeFs.readFileSync(f, 'utf8') : ''; ok(txt && !/TEST MESSAGE|2010000/.test(txt) && !nodeFs.existsSync(f + '.tmp'), '23b: the send journal holds no text and no phone number'); w.end();
+  }
+  for (const went of [true, false]) {   // the link stops in the middle of a send; the same text went to this chat an hour before
+    const w = world(); w.mk(mem, 'TEST MESSAGE 1', { fromMe: true, at: w.now - 60 * MIN }); await w.start(); const j = w.job(); w.send = (put, g, never) => { if (went) put(); w.kill(); return never; };
+    await w.go(MIN); w.send = null; await w.start(); await w.go(40 * MIN);
+    ok(w.sent(mem) === (went ? 2 : 1) && (went ? j.status === 'sent' : j.status === 'failed' && /may have been sent/.test(j.error)), `23b: cut off in the middle of a send, ${went ? 'found in the chat → reported as sent' : 'not found → a person is told'}, never sent again (${w.sent(mem) - 1}, ${j.status}: ${j.error || ''}) ${crashed(w)}`); w.end();
+  }
+  for (const [name, fn, st, n] of [['WhatsApp made the message', (put) => { put(); throw new Error('x is undefined'); }, 'sent', 1], ['no answer from the page', () => { throw new Error('Runtime.callFunctionOn timed out'); }, 'failed', 0]]) {
+    const w = world(); await w.start(); const j = w.job(); w.send = fn; await w.go(MIN); w.send = null; await w.go(40 * MIN);
+    ok(w.sent(mem) === n && j.status === st && (st === 'sent' || /^no answer from the PC.*may have been sent/.test(j.error)), `23b: the send stops with an error, ${name}: not sent again (${w.sent(mem)}, ${j.status}) ${crashed(w)}`); w.end();
+  }
+  {   // surely nothing went out: still tried again, as before
+    const w = world(); w.chat(mem); await w.start(); const j = w.job(); w.send = () => { throw new Error('upload refused'); }; await w.go(15000); w.send = null; await w.go(5 * MIN);
+    ok(w.sent(mem) === 1 && j.status === 'sent', `23b: an error before anything went out is still tried again (${w.sent(mem)}, ${j.status}) ${crashed(w)}`); w.end();
+  }
+  {   // a damaged journal: put aside; what is already in the chat is not sent again, a new message is
+    const w = world(); nodeFs.writeFileSync(path.join(w.dir, 'wa-sent.json'), '{"since":1,"jo'); nodeFs.writeFileSync(path.join(w.dir, 'wa-in.json'), '\0\0\0'); w.mk(mem, 'TEST MESSAGE 1', { fromMe: true, at: w.now - 2 * MIN });
+    const a = w.job(), b = w.job(); await w.start(); await w.go(10 * MIN);
+    ok(w.sent(mem) === 2 && a.status === 'failed' && b.status === 'sent' && w.logs.some((l) => /wa-sent\.json was damaged/.test(l)) && w.logs.some((l) => /wa-in\.json was damaged/.test(l)) && nodeFs.existsSync(path.join(w.dir, 'wa-sent.json.bad')), `23b: damaged files are put aside and the link goes on (${w.sent(mem)}, ${a.status}, ${b.status}) ${crashed(w)}`); w.end();
+  }
+
+  // C2: the server cannot be reached when members, a provider group and a poll answer
+  for (const restart of [false, true]) {
+    const w = world(); await w.start(); w.up = false;
+    w.run.emit('message', w.mk(mem, 'one')); await w.go(5000); w.run.emit('message', w.mk(mem, 'two')); w.run.emit('message', w.mk(grp, 'تم التواصل PSP-12'));
+    const pid = 'true_' + grp + '_P1', v = { voter: 'x', selectedOptions: [{ name: 'opt' }], interractedAtTs: w.now, parentMessage: { id: { _serialized: pid }, fromMe: true } }; w.votes.set(pid, [v]); w.run.emit('vote_update', v);
+    await w.go(4 * MIN); const f = path.join(w.dir, 'wa-in.json'), txt = nodeFs.existsSync(f) ? nodeFs.readFileSync(f, 'utf8') : '';
+    if (restart) { w.kill(); w.now += 60 * MIN; await w.start(); }
+    w.up = true; await w.go(1000); w.run.emit('message', w.mk(mem, 'three')); await w.go(15 * MIN);
+    const mm = w.got.filter((x) => /^(one|two|three)$/.test(x)).join();
+    ok(mm === 'one,two,three', `23b: member messages of an outage${restart ? ' (with a restart)' : ''} arrive later, once and in order (${mm}) ${crashed(w)}`);
+    ok(w.got.filter((x) => /PSP-12/.test(x)).length === 1 && w.got.filter((x) => x === 'vote:opt').length === 1, `23b: a provider's group answer and a poll answer of an outage${restart ? ' (with a restart)' : ''} arrive later`);
+    ok(txt && !/one|two|تم|2010000|120363/.test(txt) && JSON.parse(txt).list.length === 4 && JSON.parse(nodeFs.readFileSync(f, 'utf8')).list.length === 0, '23b: the waiting list holds no text and no number, and is empty at the end'); w.end();
+  }
+  {   // the server took it but its answer was lost: the server knows the id
+    const w = world(); await w.start(); w.noReply = (b) => b.action === 'wa_member_in'; w.run.emit('message', w.mk(mem, 'one')); await w.go(MIN); w.noReply = null; await w.go(10 * MIN);
+    ok(w.got.join() === 'one' && w.calls.filter((b) => b.action === 'wa_member_in' && b.late === true).length >= 1, `23b: an answer that got lost: passed on again, kept once (${w.got.join()})`); w.end();
+  }
+  {   // C3: a message the server keeps refusing holds up nothing: jobs go out, and later the rest of its chat too
+    const w = world(); await w.start(); w.refuse.add('wa_member_in'); w.run.emit('message', w.mk(mem, 'one')); await w.go(1000); const t = w.now, j = w.job({ chat_id: '201000000002@c.us' }); await w.go(MIN);
+    ok(j.status === 'sent' && w.now - t <= MIN, `23b: sending goes on while an incoming message waits (${j.status})`);
+    w.now += 8 * 24 * 60 * MIN; await w.go(MIN); ok(JM && JSON.parse(nodeFs.readFileSync(path.join(w.dir, 'wa-in.json'), 'utf8')).list.length === 0 && w.logs.some((l) => /could not be delivered in 7 days – dropped/.test(l)), '23b: a message that could not be delivered in 7 days is dropped, with a line in the log'); w.end();
+  }
+  if (JM) {
+    const dir = nodeFs.mkdtempSync(path.join(os.tmpdir(), 'wa-23bj-')), f = path.join(dir, 'a.json'), L = []; let t = 1e12; const o = { token: TOK, now: () => t, log: (...a) => L.push(a.join(' ')) };
+    const J = JM.openJobs(f, o); J.start(1); J.sent(1, 'true_201000000001@c.us_X', 'w'); J.reported(1); J.start(2); J.sent(2, 'b');
+    ok(JM.openJobs(f, o).get(1).msg === 'true_201000000001@c.us_X' && JM.openJobs(f, { ...o, token: 'other' }).get(1).s === 'sent' && JM.openJobs(f, { ...o, token: 'other' }).get(1).msg === '', '23b: with a new bridge token a sent job is still known as sent');
+    t += 8 * 864e5; J.start(3); ok(J.size() === 1 && L.some((x) => /1 send report\(s\) older than 7 days/.test(x)), '23b: the send journal drops lines older than 7 days and says so when a report was lost');
+    const B = JM.openJobs(path.join(dir, 'no', 'such', 'b.json'), o); let e1 = ''; try { B.start(9); } catch (e) { e1 = e.message; } ok(/nothing was sent/.test(e1) && B.get(9) === null, '23b: when the journal cannot be written the message is not sent');
+    const q = path.join(dir, 'q.json'), I = JM.openInbox(q, o); I.add('msg', 'm1', 'A'); I.add('msg', 'm2', 'A'); for (let i = 0; i < 5; i++) I.fail('msg', 'm1', 'A', false); t += 6 * MIN; ok(!I.waits('msg', 'm2') && I.due().some((e) => e.id === 'm2'), '23b: a message the server refuses 5 times no longer holds up the rest of its chat');
+    const D2 = JM.openInbox(q, o); D2.fail('msg', 'm1', 'A', true); ok(D2.size() === 2, '23b: the waiting list is read again after a restart'); nodeFs.rmSync(dir, { recursive: true, force: true });
+  } else ok(false, '23b: the journal file exists');
+
+  // the words must keep the database from sending it once more by itself (dlv_watch)
+  const watch = fs.readdirSync(path.join(root, 'supabase/migrations')).sort().map((f) => rd('supabase/migrations/' + f)).filter((x) => /function public\.dlv_watch/.test(x)).pop(), rx = new RegExp(/!~\* '(\^\([^']+\))'/.exec(watch)[1], 'i');
+  const srv3 = (/error: '(no answer from the PC after 3 tries[^']*)'/.exec(srv) || [])[1] || '';
+  ok(JM && rx.test(JM.MAYBE) && rx.test(srv3) && /may have been sent/.test(srv3), '23b: "may have been sent" is never sent again by the database');
+  // the server: a group answer that is passed on later never goes over a newer one, and no member is messaged hours later
+  const { stripTypeScriptTypes } = await import('node:module');
+  const S = srv.replace(/\r\n/g, '\n'), i0 = S.indexOf("case 'wa_inbound': {") + "case 'wa_inbound': {".length, body = S.slice(i0, S.indexOf('\n    }\n', i0));
+  const cons = S.match(/const WA_SILENT_MS[^\n]*/)[0], run = async (b, row) => {
+    const applied = [], q = { select: () => q, eq: () => q, or: () => q, in: () => q, limit: async () => ({ data: [row] }) };
+    const js = stripTypeScriptTypes('async function f() {' + body + '\n}'); await new AsyncFn('body', 'db', 'allowedGroups', 'waApplyStatus', 'waStatusOfText', 'waCodes', 'str', 'nowIso', 'log', 'cfg', cons + '\n' + stripTypeScriptTypes(grab(S, 'waVoteKnown')) + '\n' + js + '\nreturn f();')(b, { from: () => q }, new Map([[grp, 'P']]), async (...a) => { applied.push(a); return { ok: true }; }, () => 'contacted', () => ({ ids: [1], nos: [] }), (x) => String(x ?? ''), () => new Date().toISOString(), async () => { }, {}); return applied; };
+  const ago = (h) => new Date(Date.now() - h * 36e5).toISOString(), msg = (h, x = {}) => ({ chat_id: grp, text: 'تم التواصل PSP-1', at: ago(h), ...x });
+  ok((await run(msg(5, { catchup: true }), { id: 1, provider_status: 'delivered', provider_status_at: ago(1) })).length === 0, '23b (server): an old group answer passed on later does not undo a newer status');
+  const l5 = await run(msg(5, { catchup: true }), { id: 1, provider_status: null, provider_status_at: null }), l0 = await run(msg(0), { id: 1, provider_status: 'postponed', provider_status_at: ago(1) });
+  ok(l5.length === 1 && !!l5[0][7] && l0.length === 1 && !l0[0][7], '23b (server): an answer read 5 h late is recorded without a member message; a normal one works as before');
+  ok(/wi: body\.late === true && Date\.now\(\) - Date\.parse\(at\) > WA_LATE_MS \? \{ \.\.\.wi, botOn: false \} : wi/.test(S), '23b (server): the bot does not answer a message that was passed on more than 3 h late');
+  ok(/'wa-journal\.mjs'/.test(rd('tools/portal-bridge/Install-WaBridgeTask.ps1')), '23b: the installer copies the new file');
+}
+// ===== STEP2-C END =====
+
+// ===== STEP2-D START =====
+{
+  const D = '23b D', env = `
+    const lsD = globalThis.__D23 = { store: {}, rows: new Map(), prows: new Map(), wa: new Map(), files: [], evs: [], failEmit: 0, failIns: 0, lostIns: 0, offline: false, toasts: [], n: 0 };
+    const lsGet = (k, d) => k in lsD.store ? lsD.store[k] : d, lsSet = (k, v) => { lsD.store[k] = v; };
+    const me = () => 'A', HD = 'hd', rand = () => String(++lsD.n), safeName = x => x, FS = { write: async p => { lsD.files.push(p); } }, rel = () => 'just now', toast = m => lsD.toasts.push(m), nowIso = () => new Date().toISOString();
+    const htmlToPlain = h => String(h || '').replace(/<[^>]+>/g, ' ').trim(), withRef = (t, h) => h, textToHtml = x => x, portalCall = async () => ({}), scheduleRender = () => {}, loadEvents = async () => 0, catchUp = () => {};
+    const isPortal = t => !!t.portal, portalBusy = () => false, PORTAL_FINAL = [], confirmSameText = () => true, PORTAL_DRY = false, portalLiveOk = () => true, portalRecipient = () => 'member', portalBytes = () => 1, MCC_DECISIONS = ['Approved'], MCC_COMMENT_MAX = 1000, mccWithCallCenter = () => false, isDone = () => false, ME = {};
+    const DB = { tickets: new Map(), settings: { general: { mailbox: 'chronic@sarwa.life' } } };
+    const q = m => ({ insert: async r => { if (lsD.failIns) { lsD.failIns--; return { error: { message: 'Failed to fetch' } }; } if (m.has(r.id)) return { error: { message: 'duplicate key value violates unique constraint' } }; m.set(r.id, r); if (lsD.lostIns) { lsD.lostIns--; return { error: { message: 'Failed to fetch' } }; } return { error: null }; },
+      select: () => ({ eq: (c, v) => ({ maybeSingle: async () => lsD.offline ? { data: null, error: { message: 'offline' } } : { data: m.get(v) || null, error: null } }) }) });
+    const SB = { from: n => q(n === 'outbox' ? lsD.rows : n === 'portal_outbox' ? lsD.prows : lsD.wa) };
+    const emit = async (type, no, d) => { if (lsD.failEmit) { lsD.failEmit--; throw new Error('Failed to fetch'); } const id = 'ev' + (++lsD.n), e = { id, type, no, d }; lsD.evs.push(e); const t = DB.tickets.get(no);
+      if (type === 'msg.out') t.msgs.push({ kind: 'out', id, at: new Date(0).toISOString(), state: 'queued', ...d }); if (type === 'portal.queued') t.msgs.push({ kind: 'out', portal: true, id, state: 'queued', ...d });
+      if (type === 'msg.sms') t.msgs.push({ kind: 'sms', id, ...d }); if (type === 'msg.sms.state') t.msgs.find(m => m.id === d.ref).state = d.state; return e; };
+  `;
+  const names = ['familyOf', 'hashStr', 'isAutoSubject', 'isAutomatedMail', 'recipTokens', 'recipKey', 'recipText', 'ownMailbox', 'isOwnRecip', 'hasMailAddr', 'ticketHasEmail', 'isAutoIn', 'clientMails', 'replyAllOf', 'replySubject', 'sameReplySig', 'recentSameReply', 'PEND_KEY', 'pendAll', 'pendKey', 'pendGet', 'pendSet', 'pendFile', 'PEND_FRESH', 'pendResolve', 'normTxt', 'portalSameText', 'notSavedYet', 'queueReply', 'quoteOf', 'portalQueueRow', 'queuePortal', 'queueMcc', 'waUnsure', 'waRowOf', 'waSendOnce'];
+  const mk = () => { const src = names.map((n) => { try { return grab(app, n); } catch { return ''; } }), have = names.filter((n, i) => src[i]); const X = new Function(env + src.join('\n') + '\nreturn { DB, S: lsD, emit, ' + have.join(',') + ' };')(); return X; };
+  const tk = (o) => ({ no: 'CHR-000001', requester: { name: 'Client', email: 'client@co.com' }, subject: 'Request', msgs: [], mergedFrom: [], ...o });
+  const inn = (at, o) => ({ kind: 'in', id: 'i' + at, at: '2026-12-0' + at + 'T10:00:00Z', fromName: 'Client', fromEmail: 'client@co.com', to: 'chronic@sarwa.life', cc: 'boss@co.com', subject: 'Medicines', mid: '<m' + at + '>', ...o });
+  const run = async (f, m) => { try { ok(await f(), m); } catch (e) { ok(false, m + ' (' + e.message + ')'); } };
+  const put = (X, t) => { X.DB.tickets.set(t.no, t); return t; };
+  const last = (X) => [...X.S.rows.values()].pop().job;
+  const say = async (p) => { try { await p; return ''; } catch (e) { return e.message; } };
+  const base = { to: 'client@co.com', cc: '', subject: 'RE: x', html: '<p>Approved</p>', files: [] };
+
+  // D1: automatic mail is never answered while a real email exists
+  for (const [nm, bad] of [['delivery failure', inn(3, { fromEmail: 'postmaster@co.com', subject: 'Undeliverable: Medicines', automated: true, cc: '' })], ['out of office (saved before the mark existed)', inn(3, { fromEmail: 'other@co.com', subject: 'Automatic reply: Medicines', cc: '' })]]) {
+    await run(async () => { const X = mk(), t = put(X, tk({ msgs: [inn(1), bad] })); const R = X.replyAllOf(t); await X.queueReply(t, { ...base, to: R.to, cc: R.cc, subject: X.replySubject(t) }); const j = last(X);
+      return /client@co\.com/.test(R.to) && !/postmaster|other@/.test(R.to + R.cc) && /boss@co\.com/.test(R.cc) && j.replyToMid === '<m1>' && j.subject === 'RE: Medicines'; }, D + '1: ' + nm + ' – the reply, its subject and its thread stay with the client');
+  }
+  await run(async () => { const X = mk(); put(X, tk({ no: 'CHR-000002', mergedInto: 'CHR-000001', msgs: [inn(2, { mid: '<real>', fromEmail: 'second@co.com' }), inn(4, { fromEmail: 'mailer-daemon@co.com', subject: 'x' })] })); const t = put(X, tk({ mergedFrom: ['CHR-000002'], msgs: [inn(1)] })); const R = X.replyAllOf(t); await X.queueReply(t, base); return /^\S* ?<?second@co\.com|second@co\.com/.test(R.to) && !/mailer/.test(R.to) && last(X).replyToMid === '<real>'; }, D + '1: in merged tickets the newest real email is answered, in its own thread');
+  await run(async () => { const X = mk(), a = put(X, tk({ msgs: [inn(1, { fromEmail: 'postmaster@co.com', subject: 'Undeliverable' })] })); const only = put(X, tk({ no: 'CHR-000003', requester: { name: '', email: 'noreply@x.com' }, msgs: [inn(1, { fromEmail: 'noreply@x.com', automated: true })] })); return X.replyAllOf(a).toList[0].email === 'client@co.com' && X.replyAllOf(only).toList[0].email === 'noreply@x.com'; }, D + '1: only a delivery failure came – the address on the ticket is used; a ticket with nothing else keeps its sender');
+  // D2
+  await run(async () => { const X = mk(), t = put(X, tk({ portal: { requestId: '9' }, msgs: [inn(1), inn(3, { portal: true, mid: undefined, fromEmail: '', subject: 'Chronic Attach #9 - answer' })] })); await X.queueReply(t, { ...base, subject: X.replySubject(t) }); const j = last(X); return j.replyToMid === '<m1>' && j.subject === 'RE: Medicines'; }, D + '2: email + portal ticket – the email reply stays in the email thread with its subject');
+  await run(async () => { const X = mk(), t = tk({ msgs: [inn(3, { portal: true, fromEmail: '', mid: '', subject: 'Chronic Attach #9' })] }); return X.replySubject(t) === 'RE: Chronic Attach #9' && X.replyAllOf(t).toList[0].name === 'Client'; }, D + '2: a ticket with no email keeps its behaviour');
+  // D3
+  for (const [nm, reload] of [['same page', false], ['page reloaded', true]]) await run(async () => {
+    let X = mk(), t = put(X, tk({ msgs: [inn(1)] })); X.S.failEmit = 1; const w = await say(X.queueReply(t, base)); if (reload) { const o = X.S; X = mk(); X.S.store = o.store; X.S.n = 500; for (const [k, v] of o.rows) X.S.rows.set(k, v); t = put(X, tk({ msgs: [inn(1)] })); }
+    await X.queueReply(t, base); const one = X.S.rows.size === 1 && t.msgs.filter((m) => m.kind === 'out').length === 1 && t.msgs[1].outId === [...X.S.rows.keys()][0];
+    await X.queueReply(t, base); return !!w && one && X.S.rows.size === 2; }, D + '3: the line was not saved, Send again – one email, the line is written; sent once more on purpose later it goes (' + nm + ')');
+  await run(async () => { const X = mk(), t = put(X, tk({ msgs: [inn(1)] })); X.S.lostIns = 1; await say(X.queueReply(t, base)); await X.queueReply(t, base); return X.S.rows.size === 1 && t.msgs.length === 2; }, D + '3: the answer of the queue itself was lost – still one email');
+  await run(async () => { const X = mk(), t = put(X, tk({ msgs: [inn(1)] })); const f = (n) => ({ name: n, size: 5, lastModified: 1 }); X.S.failEmit = 1; await say(X.queueReply(t, { ...base, files: [f('a.pdf')] })); await X.queueReply(t, { ...base, html: '<p>Rejected</p>', files: [f('a.pdf')] }); await X.queueReply(t, { ...base, files: [f('b.pdf')] }); await X.queueReply(t, { ...base, to: 'x@y.com', files: [f('a.pdf')] }); return X.S.rows.size === 4 && !JSON.stringify(X.S.store).includes('Approved'); }, D + '3: a changed text, file or recipient is a new email; no text is stored');
+  // D5: new email / SMO / portal
+  await run(async () => { const X = mk(), t = put(X, tk({})), o = { ...base, exact: true, newEmail: true, fixedId: 'out_n1' }; X.S.failEmit = 1; await say(X.queueReply(t, o)); const w = await say(X.queueReply(t, { ...o, html: '<p>Changed</p>' })); const m = t.msgs[0]; return X.S.rows.size === 1 && /before your change/.test(w) && m && /Approved/.test(m.html) && !t.msgs.some((x) => /Changed/.test(x.html)) && (await X.queueReply(t, o)) === 'out_n1'; }, D + '5: New email changed after a try that did go – the ticket shows the text really sent and the change is not called sent');
+  await run(async () => { const X = mk(), t = put(X, tk({ msgs: [inn(1, { mid: '<smo>', fromEmail: 'smo@healpath.care' }), inn(3)] })); await X.queueReply(t, { ...base, exact: true, replyMid: '<smo>' }); return last(X).replyToMid === '<smo>' && t.msgs[2].replyMid === '<smo>'; }, D + "5: the SMO reminder goes in the SMO thread, not the client's newer one");
+  for (const [nm, call, o] of [['portal message', 'queuePortal', { decision: 'Message', text: 'hello' }], ['Call Center reply', 'queueMcc', { teamStatus: 'Approved', text: 'hello' }]]) for (const k of ['failEmit', 'lostIns']) await run(async () => { const X = mk(), t = put(X, tk({ portal: { requestId: '9' }, mcc: { requestNo: 'M1' } })); X.S[k] = 1; await say(X[call](t, o)); if (!t.msgs.length) await X[call](t, o); const one = X.S.prows.size === 1 && t.msgs.length === 1; await X[call](t, o); return one && X.S.prows.size === 2; }, D + '5: ' + nm + ' – ' + (k === 'failEmit' ? 'line not saved' : 'answer lost') + ', sent again: one job');
+  await run(async () => { const X = mk(), t = put(X, tk({ portal: { requestId: '9' } })); X.S.failIns = 1; const w = await say(X.queuePortal(t, { decision: 'Message', text: 'hi' })); return /^Not queued: Failed to fetch/.test(w) && !t.msgs.length && !X.S.prows.size; }, D + '5: a portal message that was not queued says so');
+  ok(!/fixedId: 'out_smorem_'/.test(app) && !/'r' \+ Date\.now\(\)/.test(app) && /newEmail: !mid, replyMid: mid/.test(app) && !/if \(after\) await emit\('update', no, after\);\n        (fwdTo|toast\('Reply)/.test(app), D + '5: SMO emails have no new id at each press; a status that fails after the email never leaves the text in the box');
+  // D4
+  const W = (X, t, call, refused) => X.waSendOnce(t.no, '010', 'hi', { waits: [1, 1], line: () => X.emit('msg.sms', t.no, { channel: 'whatsapp', via: 'team', state: 'Queued', text: 'hi' }), call, refused: refused || ((ev, x) => X.emit('msg.sms.state', t.no, { ref: ev.id, state: 'Failed', error: x.message })) });
+  const srvQ = (X, lost) => async (ev) => { X.S.calls = (X.S.calls || 0) + 1; if (!X.S.wa.has(ev.id)) X.S.wa.set(ev.id, { id: ev.id, status: 'queued' }); if (lost.n) { lost.n--; throw new Error('Failed to fetch'); } return { note: 'queued' }; };
+  await run(async () => { const X = mk(), t = put(X, tk({})), r = await W(X, t, srvQ(X, { n: 1 })); return r.already && X.S.wa.size === 1 && t.msgs.length === 1 && t.msgs[0].state === 'Queued' && !X.waUnsure(t.msgs[0]); }, D + '4: the answer was lost but the server has the message – found, not Failed, not sent again');
+  await run(async () => { const X = mk(), t = put(X, tk({})); X.S.offline = true; const lost = { n: 1 }, w = await say(W(X, t, srvQ(X, lost))); const mid = X.waUnsure(t.msgs[0]) && t.msgs[0].state === 'Queued'; await W(X, t, srvQ(X, lost)); return /Not confirmed yet/.test(w) && mid && X.S.wa.size === 1 && t.msgs.length === 1; }, D + '4: no connection – "Not confirmed yet", and the same text again has the same reference');
+  await run(async () => { const X = mk(), t = put(X, tk({})); const w = await say(W(X, t, async () => { throw new Error('Failed to fetch'); })); const st = t.msgs[0].state; const lost = { n: 0 }; await W(X, t, srvQ(X, lost)); return /did not reach/.test(w) && st === 'Not confirmed' && t.msgs.length === 1 && t.msgs[0].state === 'Queued' && X.S.wa.has(t.msgs[0].id); }, D + '4: it never reached the server – said so, and Send again uses the same line');
+  await run(async () => { const X = mk(), t = put(X, tk({})); const w = await say(W(X, t, async () => { throw Object.assign(new Error('Hourly limit'), { refused: true }); })); return w === 'Hourly limit' && t.msgs[0].state === 'Failed'; }, D + '4: a real refusal is Failed');
+  await run(async () => { const X = mk(), t = put(X, tk({})); X.S.offline = true; await say(W(X, t, srvQ(X, { n: 1 }))); X.S.offline = false; [...X.S.wa.values()][0].status = 'failed'; await W(X, t, srvQ(X, { n: 0 })); await W(X, t, srvQ(X, { n: 0 })); return X.S.wa.size === 3; }, D + '4: failed on the Chronic PC, or a confirmed one repeated on purpose, is a new message');
+  await run(async () => { const pc = (r) => new Function('SB', grab(app, 'portalCall') + '\nreturn portalCall;')({ functions: { invoke: async () => r } })({}).then(() => null, (e) => e); const c = (s) => ({ error: { message: 'm', context: { status: s, json: async () => ({ error: 'why' }) } } });
+    const a = await pc(c(400)), b = await pc(c(500)), d = await pc({ error: { message: 'Failed to send a request', context: new Error('x') } }), e = await pc({ data: { error: 'no' } }); return a.refused === true && a.message === 'why' && b.refused === false && d.refused === false && e.refused === true; }, D + '4: only an answer of the server counts as a refusal');
+  for (const f of ['waReplyPanel', 'msgDialog']) ok(/await waSendOnce\(no, /.test(grab(app, f)) && !/if \(ev\) \{ try/.test(grab(app, f)), D + '4: ' + f + ' sends through it');
+  { const srv2 = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'); const part = (a) => srv2.slice(srv2.indexOf("case '" + a + "': {"), srv2.indexOf("case '" + a + "': {") + 3500); ok(['wa_direct', 'wa_thread_reply'].every((a) => part(a).indexOf(".eq('ref', ref)") > 0 && part(a).indexOf(".eq('ref', ref)") < part(a).indexOf('waPut(')), D + '4: the server looks for the reference before it queues'); }
+}
+// ===== STEP2-D END =====
+
+// ===== STEP2-E START =====
+// ---- 26 Dec 2026 (23b), the review of step 2: what answers a ticket, the Update button, the kept id of a send, WhatsApp files and numbers. The real functions run here ----
+{
+  const has = (n) => { try { grab(app, n); return true; } catch { return false; } }, src = (L) => L.filter((x, i, a) => has(x) && a.indexOf(x) === i);
+  const run = async (m, f) => { let r; try { r = await f(); } catch (e) { r = e.message; } ok(r === true, '23b ' + m + (r === true ? '' : ' (' + r + ')')); };
+  const world = () => {
+    const names = src(['PRESENCE_SINCE', 'PRES_STATES', 'CR_TAG', 'SMO_DOMAIN', 'isSmoAddr', 'mccStatusOnly', 'reopenKind', 'REOPEN_TEXT', 'lastAgentOut', 'isAutoSubject', 'normMid', 'threadKeys', 'setStatus', 'clearCR', 'agentGroupsOf', 'presenceOk', 'agentAway', 'applyOutState', 'finalOf', 'reopenFor', 'applyEv', 'emit', 'BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'nextStart', 'bizAdd', 'bizBetween',
+      'outlookAside', 'othersWait', 'answersTicket', 'replyWay', 'replyTime', 'repliesOf', 'msgsWithMerged', 'familyOf', 'mergeReopens', 'firstReplyAt', 'teamStarted', 'DONE_ST', 'slaOf', 'lastReplyAt', 'needsReply', 'NR_FROM', 'unanswered', 'noReplySaid', 'PORTAL_FINAL', 'isPortal', 'recipTokens', 'recipKey', 'recipText', 'ownMailbox', 'isOwnRecip', 'isAutomatedMail', 'isAutoIn', 'clientMails', 'replyAllOf']);
+    const W = new Function(`let NOW = '', SEQ = 0; const setNow = (x) => { NOW = x; }, nowIso = () => NOW, rand = () => String(++SEQ), me = () => 'Agent A', MACHINE = 'pc', toast = () => {}, canEOB = () => false, isPSP = () => false, scheduleRender = () => {}, FULL_FOLD_TYPES = new Set(), portalFollowMerge = () => {};
+      const LOG = [], SB = { from: () => ({ insert: async (x) => { LOG.push(x); return { error: null }; } }) }, STORE = { events: new Map() };
+      const DB = { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map(), maxSeq: 0, settings: { general: { mailbox: 'chronic@sarwa.life' }, presence: { on: false }, agents: [], paused: ['Pending'], sla: { Medium: { first: 4, resolve: 16 } }, hours: { days: [0, 1, 2, 3, 4], start: 9, end: 17 } } };
+      const dbApply = (e) => applyEv(DB, e);\n` + names.map((n) => grab(app, n)).join('\n') + '\nreturn { DB, LOG, setNow, ' + names.join(', ') + ' };')();
+    let k = 0; W.ev = (type, t, d, ts, by = 'System') => W.applyEv(W.DB, { id: 'e' + (++k), ts, by, type, t, d });
+    W.mk = (no, ts, x = {}) => W.ev('ticket.create', null, { no, subject: 'Request ' + no, status: 'Open', agent: '', priority: 'Medium', requester: { email: 'c@client.example' }, createdAt: ts, ...x }, ts);
+    W.in = (no, ts, x = {}) => W.ev('msg.in', no, { key: no + ts, date: ts, fromName: 'Client', fromEmail: 'c@client.example', to: 'chronic@sarwa.life', subject: 'Request', ...x }, ts);
+    W.out = (no, ts, x = {}, st = 'sent') => { const outId = 'o' + (++k); W.ev('msg.out', no, { outId, to: 'c@client.example', subject: 'RE: Request', html: 'answer ' + k, ...x }, ts, 'Agent A'); if (st) W.ev('out.status', no, { outId, status: st, sentAt: ts }, ts); };
+    W.wa = (no, ts) => W.ev('msg.sms', no, { to: '010…', channel: 'whatsapp', state: 'Sent', waReply: true, text: 'x' }, ts, 'Agent A');
+    W.g = (no) => W.DB.tickets.get(no); return W;
+  };
+  const T = (d, h = '10:00') => new Date('2026-12-' + d + 'T' + h + ':00+02:00').toISOString(), AP = { fromEmail: 'approval@sarwa.life' }, toAP = { to: 'Approval@sarwa.life' }, SMO = { fromEmail: 'x@healpath.care' };
+
+  // A7: a reply to the Approval team / SMO
+  await run('E A7: the Approval team opened the ticket: the reply to them answers it, in time', () => { const w = world(); w.mk('T', T(20), { requester: { email: AP.fromEmail } }); w.in('T', T(20), { ...AP, initial: true }); const open = w.needsReply(w.g('T')); w.out('T', T(20, '11:00'), toAP); const t = w.g('T'), s = w.slaOf(t); return open && !w.needsReply(t) && !w.unanswered(t) && !s.frPending && !s.frLate; });
+  await run('E A7: the client is answered, the Approval team writes, we answer them: nothing left to answer', () => { const w = world(); w.mk('T', T(20)); w.in('T', T(20), { initial: true }); w.out('T', T(20, '11:00')); w.in('T', T(20, '12:00'), AP); const open = w.needsReply(w.g('T')) && !!w.unanswered(w.g('T')); w.out('T', T(20, '13:00'), toAP); return open && !w.needsReply(w.g('T')) && !w.unanswered(w.g('T')); });
+  await run('E A7: SMO opened the ticket: the first reply is not pending or late after we answered', () => { const w = world(); w.mk('T', T(20), { requester: { email: SMO.fromEmail } }); w.in('T', T(20), { ...SMO, initial: true }); w.out('T', T(20, '11:00'), { to: SMO.fromEmail }); const s = w.slaOf(w.g('T')); return !w.needsReply(w.g('T')) && !s.frPending && !s.frLate && s.frAt === Date.parse(T(20, '11:00')); });
+  await run('E A7: a client who still waits is never hidden by an answer to the Approval team / SMO', () => { for (const [who, to] of [[AP, toAP], [SMO, { to: SMO.fromEmail }]]) { const w = world(); w.mk('T', T(20)); w.in('T', T(20), { initial: true }); w.in('T', T(20, '12:00'), who); w.out('T', T(20, '13:00'), to); const t = w.g('T'); if (!w.needsReply(t) || !w.unanswered(t) || w.firstReplyAt(t)) return 'hidden: ' + who.fromEmail; } return true; });
+  await run('E A7: a new email that failed waits for nobody: not "Replied – awaiting"', () => { const f = (st) => { const w = world(); w.mk('N', T(20), { source: 'outbound' }); w.out('N', T(20), { newEmail: true, exact: true, to: 'p@x.example' }, st); return w.needsReply(w.g('N')); }; return f('error') === true && f('cancelled') === true && f('sent') === false && f('') === false; });
+  { const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261231280100_failed_replies_do_not_close.sql'), 'utf8').replace(/--.*$/gm, ''), a = sql.slice(sql.indexOf('function public.answered_due')).replace(/\s+/g, ' ');
+    ok(/and lower\(coalesce\(m\.d->>'fromEmail', ''\)\) not like '%approval@sarwa\.life%' and coalesce\(o\.d->>'to', ''\) ~ '\[\^;,\\s\]' and not exists \(select 1 from regexp_split_to_table/.test(a) && (() => { let d = 0; for (const c of sql.replace(/'[^']*'/g, '')) { if (c === '(') d++; if (c === ')' && --d < 0) return false; } return d === 0; })(), '23b E A7 (database): an email only to the Approval team answers what the Approval team wrote, never the client'); }
+
+  await run('E A7: Reply All with Approval / SMO in To and the client in Cc answers the client; a Cc to a colleague does not', () => { for (const [who, to] of [[AP, toAP], [SMO, { to: SMO.fromEmail }]]) { const f = (cc) => { const w = world(); w.mk('T', T(20)); w.in('T', T(20), { initial: true }); w.in('T', T(20, '12:00'), who); w.out('T', T(20, '13:00'), { ...to, cc }); return w.g('T'); }, w = world(); const a = f('Client <c@client.example>; chronic@sarwa.life'), b = f('boss@sarwa.life; chronic@sarwa.life'); void w; const chk = (cc) => { const w2 = world(); w2.mk('T', T(20)); w2.in('T', T(20), { initial: true }); w2.in('T', T(20, '12:00'), who); w2.out('T', T(20, '13:00'), { ...to, cc }); return [w2.needsReply(w2.g('T')), !!w2.unanswered(w2.g('T'))].join(); }; if (!a || !b || chk('Client <c@client.example>; chronic@sarwa.life') !== 'false,false' || chk('boss@sarwa.life; chronic@sarwa.life') !== 'true,true') return who.fromEmail; } return true; });
+  { const q = fs.readFileSync(path.join(root, 'supabase/migrations/20261231280100_failed_replies_do_not_close.sql'), 'utf8'); ok(/position\(lower\(m\.d->>'fromEmail'\) in lower\(coalesce\(o\.d->>'cc', ''\)\)\) = 0/.test(q), '23b E A7 (database): the client in Cc has the answer there too'); }
+
+  // A1: WhatsApp after a merge
+  const merged = (x = {}) => { const w = world(); w.mk('B', T(20)); w.in('B', T(20), { initial: true }); if (!x.openMail) { w.out('B', T(20, '11:00')); w.ev('update', 'B', { status: 'Resolved' }, T(20, '11:05'), 'Agent A'); } w.mk('A', T(21), { waThread: true, waPhone: '010…' }); w.in('A', T(21), { wa: true, fromEmail: '', initial: true }); if (x.before) w.wa('A', T(21, '11:00')); w.ev('merge', 'A', { into: 'B', reopen: true }, T(21, '12:00'), 'Agent A'); return w; };
+  for (const on of ['A', 'B']) await run('E A1: a WhatsApp ticket merged into an email ticket, answered on WhatsApp (line kept on ' + (on === 'A' ? 'the merged ticket' : 'the target') + '): nothing left to answer', () => { const w = merged(), open = w.g('B').status === 'Open' && w.needsReply(w.g('B')); w.wa(on, T(21, '13:00')); return open && !w.needsReply(w.g('B')) && !w.unanswered(w.g('B')); });
+  await run('E A1: the sender of an unanswered email still waits after that WhatsApp answer, and an answer from before the merge counts only for its own ticket', () => { const w = merged({ openMail: true }); w.wa('B', T(21, '13:00')); const v = merged({ openMail: true }); v.wa('A', T(21, '13:00')); const u = merged({ openMail: true, before: true }); return w.needsReply(w.g('B')) && !!w.unanswered(w.g('B')) && v.needsReply(v.g('B')) && u.needsReply(u.g('B')); });
+  await run('E A1: a duplicate merged after "Answered by phone" does not reopen the ticket; one that came after the call does', async () => { const f = async (at) => { const w = world(); w.mk('B', T(20)); w.in('B', T(20), { initial: true }); w.mk('A', T(20, at)); w.in('A', T(20, at), { initial: true }); w.ev('update', 'B', { status: 'Resolved', _noReplyWhy: 'Answered by phone', _noReplyAt: T(20, '12:00') }, T(20, '12:00'), 'Agent A'); w.setNow(T(20, '13:00')); await w.emit('merge', 'A', { into: 'B' }); return w.g('B').status; }; return await f('10:30') === 'Resolved' && await f('12:30') === 'Open'; });
+
+  // A2: the real Update button; a colleague changes a field while "No reply was sent" is open
+  { const a = app.indexOf('onclick: async () => {\n        const vals = read(), live = ') + 9, code = app.slice(a, app.indexOf("\n      } }, 'Update')", a) + 8);
+    const press = async (before, now, colleague, why = 'Answered by phone') => { before = { ...before }; const t = { ...before }, out = [], said = []; const f = new Function('t', 'before', 'now', 'colleague', 'out', 'said', 'why', `const no = 'T', DB = { tickets: new Map([['T', t]]) }, base = { ...before }, read = () => now, folders = () => [], stName = (x) => x, isDone = (s) => ['Resolved', 'Closed'].includes(s), replyGate = async () => { Object.assign(t, colleague); return why ? { why } : null; }, noReplyFields = (g) => g && g.why ? { _noReplyWhy: g.why } : {}, emit = async (ty, n, d) => { out.push(d); }, toast = (m) => said.push(m), drawSide = () => {}, queueAssignAfterMove = async () => {}, CARDS = { cache: new Map() }, afterDone = () => said.push('done'), pendingDialog = () => {}; let sideNote = '';\n` + grab(app, 'SIDE_LABEL') + '\n' + grab(app, 'sideChanges') + '\nreturn ' + code + ';')(t, before, now, colleague, out, said, why); await f(); return { out, said: said.join(' | ') }; };
+    { const t = { status: 'Open', agent: '', priority: 'Medium' }, out = [], said = [], now = { ...t }; const go = new Function('t', 'now', 'out', 'said', `const no = 'T', DB = { tickets: new Map([['T', t]]) }, before = { ...t }, base = { ...t }, read = () => ({ ...now }), folders = () => [], stName = (x) => x, isDone = (s) => ['Resolved', 'Closed'].includes(s), replyGate = async () => ({ why: 'x' }), noReplyFields = () => ({}), emit = async (ty, n, d) => { out.push(d); Object.assign(t, d); }, toast = (m) => said.push(m), drawSide = () => {}, queueAssignAfterMove = async () => {}, CARDS = { cache: new Map() }, cardLearn = async () => {}, pendingDialog = () => {}, afterDone = () => {}; let sideNote = '';\n` + grab(app, 'sideChanges') + '\n' + grab(app, 'SIDE_LABEL') + '\nreturn ' + code.replace(/\}\s*$/, '}'))(t, now, out, said);
+      now.agent = 'Sara'; await go(); now.agent = 'Omar'; now.priority = 'High'; await go(); now.priority = 'Medium'; await go();
+      ok(JSON.stringify(out) === '[{"agent":"Sara"},{"agent":"Omar","priority":"High"},{"priority":"Medium"}]' && !said.some((x) => /colleague|Nothing/.test(x)), '23b: E A2 my own second change of the same field is saved, also back to the first value (' + JSON.stringify(out) + ')'); }
+    const D0 = { status: 'Open', priority: 'Medium', type: '' }, N = { status: 'Resolved', priority: 'High', type: 'Renewal' };
+    await run('E A2: only the field the colleague changed is left out; status, type and the reason are saved, and it is said', async () => { const r = await press(D0, N, { priority: 'Low' }); return r.out.length === 1 && JSON.stringify(r.out[0]) === '{"status":"Resolved","type":"Renewal","_noReplyWhy":"Answered by phone"}' && /Priority/.test(r.said) && /other changes are saved/.test(r.said) ? true : JSON.stringify(r); });
+    await run('E A2: the status itself changed meanwhile: no reason is written; nothing left to save is said', async () => { const r = await press(D0, N, { status: 'Pending' }), q = await press(D0, { ...D0, status: 'Resolved' }, { status: 'Pending' }); return JSON.stringify(r.out) === '[{"priority":"High","type":"Renewal"}]' && !q.out.length && /Nothing was saved/.test(q.said) ? true : JSON.stringify([r, q]); });
+    await run('E A2: nobody else changed anything: as before; "I will write the reply" saves nothing', async () => { const r = await press(D0, N, {}), q = await press(D0, N, {}, ''); return r.out.length === 1 && r.out[0].priority === 'High' && r.said === 'done' && !q.out.length; }); }
+
+  // D3 / D5: the kept id. real = the clock the app sees
+  const send = () => { const names = src(['familyOf', 'hashStr', 'isAutoSubject', 'isAutomatedMail', 'recipTokens', 'recipKey', 'recipText', 'ownMailbox', 'isOwnRecip', 'hasMailAddr', 'ticketHasEmail', 'isAutoIn', 'clientMails', 'replyAllOf', 'replySubject', 'sameReplySig', 'recentSameReply', 'PEND_KEY', 'pendAll', 'pendKey', 'pendGet', 'pendSet', 'pendFile', 'PEND_FRESH', 'pendResolve', 'notSavedYet', 'queueReply', 'portalQueueRow', 'queuePortal', 'queueMcc', 'normTxt', 'portalSameText', 'confirmSameText', 'waUnsure', 'waRowOf', 'waSendOnce']);
+    return new Function('RealDate', `const S = { store: {}, rows: new Map(), prows: new Map(), wa: new Map(), late: [], asks: [], yes: true, n: 0, now: RealDate.parse('2026-12-20T10:00:00Z') };
+      class Date extends RealDate { constructor(...a) { if (a.length) super(...a); else super(S.now); } static now() { return S.now; } }
+      const lsGet = (k, d) => k in S.store ? S.store[k] : d, lsSet = (k, v) => { S.store[k] = v; }, me = () => 'A', HD = 'hd', rand = () => String(++S.n), safeName = (x) => x, FS = { write: async () => {} }, rel = () => 'x', fmtDate = (x) => x, toast = () => {}, scheduleRender = () => {}, confirm = (m) => { S.asks.push(m); return S.yes; };
+      const htmlToPlain = (h) => String(h || '').replace(/<[^>]+>/g, ' ').trim(), withRef = (t, h) => h, textToHtml = (x) => x, portalCall = async () => ({}), isPortal = (t) => !!t.portal, portalBusy = () => false, PORTAL_FINAL = [], PORTAL_DRY = false, portalLiveOk = () => true, portalRecipient = () => 'member', portalBytes = () => 1, MCC_DECISIONS = ['Approved'], MCC_COMMENT_MAX = 1000, mccWithCallCenter = () => false, isDone = () => false, ME = {};
+      const DB = { tickets: new Map(), settings: { general: { mailbox: 'chronic@sarwa.life' } } };
+      const q = (m) => ({ insert: async (r) => { if (m.has(r.id)) return { error: { message: 'duplicate key value violates unique constraint' } }; m.set(r.id, { ...r }); return { error: null }; }, select: () => ({ eq: (c, v) => ({ maybeSingle: async () => S.offline ? { data: null, error: { message: 'offline' } } : { data: m.get(v) || null, error: null } }) }) });
+      const SB = { from: (n) => q(n === 'outbox' ? S.rows : n === 'portal_outbox' ? S.prows : S.wa) };
+      const put = (type, no, d, id) => { const t = DB.tickets.get(no), at = new Date().toISOString(); if (type === 'msg.out') t.msgs.push({ kind: 'out', id, at, state: 'queued', ...d }); if (type === 'portal.queued') t.msgs.push({ kind: 'out', portal: true, id, at, state: 'queued', ...d }); if (type === 'msg.sms') t.msgs.push({ kind: 'sms', id, at, ...d }); if (type === 'msg.sms.state') t.msgs.find((m) => m.id === d.ref).state = d.state; if (type === 'note') t.msgs.push({ kind: 'note', id, at, ...d }); };
+      // fail: 'lost' = saved, only the answer is lost (the line arrives with the next loadEvents); 'no' = not saved
+      const emit = async (type, no, d) => { const id = 'ev' + (++S.n), f = S.fail; S.fail = ''; if (f === 'lost') S.late.push([type, no, d, id]); if (f) throw new Error('Failed to fetch'); put(type, no, d, id); return { id, d }; };
+      const loadEvents = async () => S.late.length, catchUp = () => { for (const x of S.late.splice(0)) put(...x); };\n` + names.map((n) => grab(app, n)).join('\n') + '\nreturn { S, DB, emit, catchUp, ' + names.join(', ') + ' };')(Date); };
+  const MAIL = { to: 'client@co.com', cc: '', subject: 'RE: x', html: '<p>Reminder</p>', files: [], reminder: true }, DAY = 864e5;
+  const WAY = [['a reminder by email', (X, t) => X.queueReply(t, MAIL), 'rows', (t) => t.msgs.filter((m) => m.outId)], ['a portal message', (X, t) => X.queuePortal(t, { decision: 'Message', text: 'the same reminder text' }), 'prows', (t) => t.msgs.filter((m) => m.jobId)], ['a Call Center reply', (X, t) => X.queueMcc(t, { teamStatus: 'Approved', text: 'the same comment text' }), 'prows', (t) => t.msgs.filter((m) => m.jobId)]];
+  const start = (o) => { const X = send(), t = { no: 'CHR-000001', requester: { name: 'C', email: 'client@co.com' }, subject: 'x', mergedFrom: [], msgs: [{ kind: 'in', id: 'i', at: '2026-12-19T10:00:00Z', fromEmail: 'client@co.com', subject: 'x', mid: '<m>' }], ...o }; X.DB.tickets.set(t.no, t); return { X, t }; };
+  const say = (p) => p.then(() => '', (e) => e.message || String(e));
+  for (const [nm, go, rows, lines] of WAY) { const P = rows === 'prows' ? { portal: { requestId: '9' }, mcc: nm.includes('Call') ? { requestNo: 'M1' } : undefined } : {};
+    await run('E D3: ' + nm + ' whose line was saved but the answer lost: the same text 3 days later goes (asked once), never "queued" with nothing queued', async () => { const { X, t } = start(P); X.S.fail = 'lost'; const w = await say(go(X, t)); X.catchUp(); for (const r of X.S[rows].values()) r.status = 'sent'; t.msgs.forEach((m) => { if (m.kind === 'out') m.state = 'sent'; }); X.S.now += 3 * DAY; const e = await say(go(X, t)); return !!w && !e && X.S[rows].size === 2 && lines(t).length === 2 && X.S.asks.length === 1 ? true : JSON.stringify([w, e, X.S[rows].size, lines(t).length, X.S.asks]); });
+    await run('E D3: ' + nm + ': the agent says no: nothing goes and it is said', async () => { const { X, t } = start(P); X.S.fail = 'lost'; await say(go(X, t)); X.catchUp(); X.S.now += 3 * DAY; X.S.yes = false; const e = await say(go(X, t)); return /not sent again/.test(e) && X.S[rows].size === 1 && lines(t).length === 1 ? true : e + X.S[rows].size; });
+    await run('E D3: ' + nm + ' whose line was never saved, 3 days later: no reply line dated today – a note tells it, then the new one goes', async () => { const { X, t } = start(P); X.S.fail = 'no'; await say(go(X, t)); X.S.now += 3 * DAY; const e = await say(go(X, t)); const n = t.msgs.filter((m) => m.kind === 'note'); return !e && X.S[rows].size === 2 && lines(t).length === 1 && n.length === 1 && n[0].auto === true && /line was not saved/.test(n[0].html) && X.S.asks.length === 1 ? true : JSON.stringify([e, X.S[rows].size, t.msgs]); });
+    await run('E D3: ' + nm + ' sent again within minutes: one message; sent again later on purpose: two', async () => { const { X, t } = start(P); X.S.fail = 'no'; await say(go(X, t)); X.S.now += 6e5; const e = await say(go(X, t)), one = X.S[rows].size === 1 && lines(t).length === 1 && !X.S.asks.length; X.S.now += DAY; const f = await say(go(X, t)); return !e && !f && one && X.S[rows].size === 2 && lines(t).length === 2; });
+    await run('E D3: ' + nm + ': the first try cannot be checked: nothing new goes', async () => { const { X, t } = start(P); X.S.fail = 'no'; await say(go(X, t)); X.S.offline = true; const e = await say(go(X, t)); return /could not check/.test(e) && X.S[rows].size === 1 && lines(t).length === 0 ? true : e; }); }
+  await run('E D3: the first try is on the ticket and failed on the mail PC ("check Sent Items"): the agent decides, it is not called queued', async () => { const { X, t } = start({}); X.S.fail = 'lost'; await say(X.queueReply(t, MAIL)); X.catchUp(); [...X.S.rows.values()][0].status = 'error'; X.S.now += 6e5; const e = await say(X.queueReply(t, MAIL)); return !e && X.S.rows.size === 2 && /did not go through/.test(X.S.asks[0] || '') && /did not arrive/.test(X.S.asks[0]); });
+  await run('E D3: an automatic email never asks and never goes twice', async () => { const { X, t } = start({}), A = { ...MAIL, auto: true, reminder: false }; X.S.fail = 'no'; await say(X.queueReply(t, A)); X.S.now += 3 * DAY; await say(X.queueReply(t, A)); return X.S.rows.size === 1 && !X.S.asks.length && t.msgs.filter((m) => m.outId).length === 1; });
+  { const wa = (X, t) => X.waSendOnce(t.no, '010', 'hello', { waits: [1], line: () => X.emit('msg.sms', t.no, { channel: 'whatsapp', state: 'Queued', text: 'hello' }), refused: async () => {}, call: async (ev) => { const had = X.S.wa.has(ev.id); if (!had) X.S.wa.set(ev.id, { id: ev.id, status: 'queued' }); if (X.S.cut) { X.S.cut = false; throw new Error('Failed to fetch'); } return had ? { ok: true, already: true } : { ok: true, note: 'queued' }; } });
+    const first = async () => { const o = start({}); o.X.S.cut = true; o.X.S.offline = true; await say(wa(o.X, o.t)); o.X.S.offline = false; return o; };
+    await run('E D3: WhatsApp – the same text days later is a new message (asked once), not swallowed', async () => { const { X, t } = await first(); [...X.S.wa.values()][0].status = 'sent'; X.S.now += 3 * DAY; const r = await wa(X, t); return X.S.wa.size === 2 && !r.already && X.S.asks.length === 1; });
+    await run('E D3: WhatsApp – sent again within minutes stays one message, and nobody reads "queued" for it', async () => { const { X, t } = await first(); X.S.now += 6e5; const r = await wa(X, t); const b = await first(); b.X.S.offline = true; const s = await wa(b.X, b.t); return X.S.wa.size === 1 && b.X.S.wa.size === 1 && /not sent twice/.test(r.note) && /not sent twice/.test(s.note || ''); }); }
+
+  // D3: Portal and Email ticked, the email part failed: Send again does only the email part. The real send() of the reply box
+  { const a = app.indexOf('  async function send() {'), code = app.slice(a, app.indexOf('\n  function drawTop() {', a));
+    const box = () => new Function(`const L = { portal: [], mail: [], said: [], failMail: 0 }, V = { text: 'Hello', mail: true, portal: true }; const no = 'T', t = { no, portal: { requestId: '9' }, msgs: [] }, DB = { tickets: new Map([['T', t]]), settings: { signature: {} } }, files = [], inlineImgs = new Map(), ce = { focus() {}, set innerHTML(x) { V.text = x; } }, sendBtn = {}, afterSel = { value: '' }, toIn = { value: 'c@x.example', focus() {} }, ccIn = { value: '' }, mccDec = {}, mode = 'reply'; let n = 0;
+      let chMail = true, chPortal = true, portalWent = null; const set = (x) => { Object.assign(V, x); chMail = V.mail; chPortal = V.portal; };
+      const drawFiles = () => {}, bodyForSend = () => ({ html: V.text, inline: [] }), htmlToPlain = (x) => String(x).trim(), me = () => 'A', toast = (m) => L.said.push(m), afterSplit = () => null, confirmOtherTicketNo = () => true, confirmLimitContradiction = () => true, fillRecipients = () => {}, isDual = () => true, isPortal = () => true, isDone = () => false, smoPortalBlocked = () => false, portalMailOverlap = () => '', isAr = () => false, fillPlaceholders = () => '', recentSameReply = () => null, PORTAL_FINAL = [], portalLetterAsk = () => false, replyIdNew = () => 'r' + (++n), portalRecipient = () => 'member', removedFrom = () => [], replyAllOf = () => ({}), recipTokens = () => [1], replySubject = () => 'RE', pendFile = (f) => f.name;
+      const queuePortal = async (t, o) => { L.portal.push(o); return 'pd'; }, queueReply = async (t, o) => { if (L.failMail) { L.failMail--; throw Object.assign(new Error('it is queued, but its line is not on the ticket yet'), { queued: true }); } L.mail.push(o); };\n` + code + '\nreturn { L, V, set, send };')();
+    await run('E D3: Portal + Email, the email line failed: Send again queues only the email, with the same reply id', async () => { const b = box(); b.L.failMail = 1; await b.send(); await b.send(); return b.L.portal.length === 1 && b.L.mail.length === 1 && b.L.mail[0].replyId === b.L.portal[0].replyId && /not sent twice/.test(b.L.said.join()) && !/not queued – it is queued/.test(b.L.said.join()) ? true : JSON.stringify(b.L); });
+    await run('E D3: another text, only Portal ticked, or the same text later on purpose: the portal gets it again', async () => { const b = box(); b.L.failMail = 1; await b.send(); b.set({ text: 'Changed' }); await b.send(); const c = box(); c.L.failMail = 1; await c.send(); c.set({ mail: false }); await c.send(); const d = box(); await d.send(); d.set({ text: 'Hello' }); await d.send(); return [b, c, d].every((x) => x.L.portal.length === 2) ? true : [b, c, d].map((x) => x.L.portal.length).join(); }); }
+
+  // D1: who the reply goes to
+  await run('E D1: "Delivery status of card …" from a person is a client email (also one marked automatic before); the real notification is not', () => { const f = (x) => { const w = world(); w.mk('B', T(19)); w.in('B', T(19), { initial: true, fromEmail: 'client@co.com' }); w.in('B', T(20), x); return w.replyAllOf(w.g('B')).toList[0].email; };
+    return f({ fromEmail: 'broker@b.com', subject: 'Delivery status of card 123' }) === 'broker@b.com' && f({ fromEmail: 'broker@b.com', subject: 'Delivery status of card 123', automated: true }) === 'broker@b.com' && f({ fromEmail: 'postmaster@b.com', subject: 'Delivery status of card 123' }) === 'client@co.com' && f({ fromEmail: 'mail@b.com', subject: 'Delivery Status Notification (Failure)' }) === 'client@co.com' && f({ fromEmail: 'broker@b.com', subject: 'Automatic reply: x', automated: true }) === 'client@co.com'; });
+  await run('E D1: only the out-of-office of a copied person came: the reply goes to the client, not into that thread', () => { const w = world(); w.mk('N', T(20), { source: 'outbound', requester: { name: 'Client', email: 'client@co.com' } }); w.out('N', T(20), { newEmail: true, exact: true, to: 'client@co.com', cc: 'boss@co.com' }); w.in('N', T(20, '11:00'), { fromEmail: 'boss@co.com', subject: 'Automatic reply: x', automated: true }); const R = w.replyAllOf(w.g('N')); const own = world(); own.mk('N', T(20), { requester: { email: 'client@co.com' } }); own.in('N', T(20, '11:00'), { fromEmail: 'Client@co.com', subject: 'Automatic reply: x', automated: true });
+    return R.toList.map((x) => x.email).join() === 'client@co.com' && R.ccList.map((x) => x.email).join() === 'boss@co.com' && !w.clientMails(w.g('N')).length && own.clientMails(own.g('N')).length === 1; });
+
+  // B3 / B5: a page of plain objects
+  const E = `const el = (tag, a, ...k) => { const n = { tag, ...(a || {}), kids: k.flat(9), value: (a && a.value) || '', dataset: {}, focus() {}, append(...x) { n.kids.push(...x); }, replaceChildren(...x) { n.kids = x.flat(9); } }; return n; }, opt = (v, l, s) => el('option', { value: v }, l);`;
+  const all = (n) => n && n.kids ? [n, ...n.kids.flatMap(all)] : [n], text = (n) => all(n).filter((x) => typeof x === 'string').join(' ');
+  await run('E B3: a missing WhatsApp file offers no "load it from the email"; an email file still does', () => { const f = new Function(E + 'const attProblems = () => [{ name: "voice.ogg", why: "x" }], fmtSize = () => "", retryAtts = () => {};\n' + grab(app, 'attProblemBox') + '\nreturn attProblemBox;')(); const w = f({ key: 'wa:1', wa: true }, {}), m = f({ key: 'inbox/1.msg' }, {}); return !all(w).some((x) => x && x.tag === 'button') && !/mailbox/.test(text(w)) && /team phone/.test(text(w)) && all(m).some((x) => x && x.tag === 'button') && /mailbox/.test(text(m)); });
+  { const tick = () => new Promise((r) => setTimeout(r, 1)); const panel = async (answers) => { const X = new Function('answers', E + `const L = { lines: [], calls: [], said: [] }, t = { waPhone: '010•••222', memberName: 'Omar', member: '1' }, DB = { tickets: new Map([['T', t]]), settings: { messaging: {} } }, DEFAULTS = {}, me = () => 'A', toast = (m) => L.said.push(m);
+        const portalCall = async (b) => { L.calls.push(b); if (b.check) return answers.length > 1 ? answers.shift() : answers[0]; return { ok: true, note: 'queued' }; }, emit = async (ty, no, d) => { L.lines.push(d); return { id: 'e1' }; }, waSendOnce = async (no, to, text, o) => { L.key = to; return o.call(await o.line()); };\n` + grab(app, 'waReplyPanel') + '\nreturn { L, root: waReplyPanel("T", null) };')(answers); X.nodes = () => all(X.root); X.send = X.nodes().find((x) => x && x.tag === 'button' && /Send on WhatsApp/.test(text(x))); X.nodes().find((x) => x && x.tag === 'textarea').value = 'hi'; X.press = async () => { if (!X.send.disabled) await X.send.onclick(); await tick(); }; await tick(); return X; };
+    await run('E B5: the box shows and saves the number the server sends to', async () => { const X = await panel([{ ok: true, check: true, to: '011•••444' }]); const seen = text(X.root); await X.press(); return /011•••444/.test(seen) && !/010•••222|Omar/.test(seen) && X.L.lines.length === 1 && X.L.lines[0].to === '011•••444' && X.L.lines[0].toName === '' ? true : seen + JSON.stringify(X.L); });
+    await run('E B5: the number changed since it was shown: nothing goes until Send is pressed again', async () => { const X = await panel([{ ok: true, to: '010•••222' }, { ok: true, to: '011•••444' }]); await X.press(); const none = !X.L.lines.length && /011•••444/.test(text(X.root)); await X.press(); return none && X.L.lines.length === 1 && X.L.lines[0].to === '011•••444'; });
+    await run('E B5: two numbers: Send works only after a choice, and the choice is sent and saved', async () => { const X = await panel([{ ok: true, to: '010•••222', choices: [{ key: 'k1', masked: '010•••222', name: 'Omar' }, { key: 'k2', masked: '011•••444', name: 'Mona' }] }]); const off = X.send.disabled === true; await X.press(); const none = !X.L.lines.length; const sel = X.nodes().find((x) => x && x.tag === 'select' && x['aria-label'] === 'Send to'); sel.onchange({ target: { value: 'k2' } }); await X.press(); const c = X.L.calls.find((b) => !b.check); return off && none && c && c.pick === 'k2' && X.L.lines[0].to === '011•••444' && X.L.lines[0].toName === 'Mona' && X.L.key === 'k2'; });
+    await run('E B5: a server that does not say the number: as before', async () => { const X = await panel([{ ok: true, check: true }]); const seen = text(X.root); await X.press(); const c = X.L.calls.find((b) => !b.check); return /To Omar \(010•••222\)/.test(seen) && X.L.lines[0].to === '010•••222' && c && !('pick' in c); }); }
+}
+// ===== STEP2-E END =====
+
+// ===== STEP2-F START =====
+{ // 23b (26 Dec 2026): what the review of step 2 found on the server (B1 B2 B5 B6) and on the mail PC (B7) – the real code runs, against the in-memory database of STEP2-B
+  const { stripTypeScriptTypes } = await import('node:module'); const self = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const { server, Tm, E, fold, notes } = new Function('stripTypeScriptTypes', 'fs', 'path', 'root', 'load', 'grab', 'app', self.slice(self.indexOf('  const mkDb = (T, H = {}) => {'), self.indexOf('  // ---- B1: the portal confirms after')) + '\nreturn { server, Tm, E, fold, notes };')(stripTypeScriptTypes, fs, path, root, load, grab, app);
+  let k = 0; const mail = (o = {}) => ({ key: 'f' + (++k), fromEmail: 'client@example.com', subject: 'Re: request', text: 'please answer', ...o });
+
+  // ---- B1: answered on WhatsApp; Try again pressed after the message ----
+  const confirm = async (more) => {
+    const T = { events: [E('ticket.create', 'CHR-1', { no: 'CHR-1', source: 'portal', status: 'Open', tags: ['portal'], portal: { requestId: '77' } }, Tm(0)), E('portal.queued', 'CHR-1', { jobId: 'pd_1', decision: 'Approved', text: 'Approved' }, Tm(60), 'Agent A'), ...more], portal_links: [{ request_id: '77', ticket: 'CHR-1' }], portal_outbox: [] };
+    const j = { id: 'pd_1', ticket: 'CHR-1', request_id: '77', created_at: Tm(60), job: { agent: 'Agent A', decision: 'Approved', text: 'Approved', ticketUpdate: { decision: 'Approved', status: 'Resolved' } } }; T.portal_outbox.push(j);
+    await server('portal', ['recordSent'], T).recordSent(j, T.portal_links[0], { status_code: 4, status_name: 'Approved' }, 200); return fold(T).get('CHR-1').status;
+  };
+  const inW = (at, o = {}) => E('msg.in', 'CHR-1', mail({ wa: true, fromEmail: '', date: at, ...o }), at), sms = (at, o = {}) => ({ ...E('msg.sms', 'CHR-1', { channel: 'whatsapp', via: 'team', to: '010•••••222', text: 'done', state: 'Queued', waReply: true, ...o }, at, 'Agent A'), id: 'sms_1' }), smsSt = (at, state) => E('msg.sms.state', 'CHR-1', { ref: 'sms_1', state }, at, 'Team WhatsApp');
+  const w1 = [await confirm([inW(Tm(70)), sms(Tm(75))]), await confirm([inW(Tm(70)), sms(Tm(75)), smsSt(Tm(76), 'Failed'), smsSt(Tm(77), 'Sent')])];
+  ok(w1.every((x) => x === 'Resolved'), '23b: F-B1 a WhatsApp the agent answered with "Reply on WhatsApp" no longer forces the ticket Open (' + w1.join() + ')');
+  const w2 = [await confirm([inW(Tm(70))]), await confirm([inW(Tm(70)), sms(Tm(75)), smsSt(Tm(76), 'Failed')]), await confirm([inW(Tm(70)), sms(Tm(75)), smsSt(Tm(76), 'Cancelled')]), await confirm([inW(Tm(70)), sms(Tm(75)), smsSt(Tm(76), 'Not confirmed')]), await confirm([inW(Tm(70)), sms(Tm(75)), inW(Tm(80))]), await confirm([inW(Tm(70)), sms(Tm(75), { waReply: false })]), await confirm([E('msg.in', 'CHR-1', mail({ date: Tm(68) }), Tm(68)), inW(Tm(70)), sms(Tm(75))])];
+  ok(w2.every((x) => x === 'Open'), '23b: F-B1 not answered = still Open: no reply, a failed / cancelled / unconfirmed one, a newer message, another kind of message, an email that waits too (' + w2.join() + ')');
+  const rq = (at, o = {}, by = 'Agent A') => E('portal.status', 'CHR-1', { jobId: 'pd_1', status: 'requeued', ...o }, at, by), msg = (at) => E('msg.in', 'CHR-1', mail({ date: at }), at);
+  ok(await confirm([msg(Tm(70)), rq(Tm(80))]) === 'Resolved', '23b: F-B1 Try again pressed by a person after the client\'s message: the chosen status is applied');
+  const r2 = [await confirm([msg(Tm(70)), rq(Tm(80), { auto: true }, 'Portal sync')]), await confirm([msg(Tm(70)), rq(Tm(80), {}, 'Portal token')]), await confirm([rq(Tm(65)), msg(Tm(70))]), await confirm([msg(Tm(70)), rq(Tm(80), { jobId: 'pd_other' })]), await confirm([msg(Tm(70)), rq(Tm(80)), msg(Tm(90))])];
+  ok(r2.every((x) => x === 'Open'), '23b: F-B1 the automatic send again, another decision, or a message after the Try again: still Open (' + r2.join() + ')');
+
+  // ---- B2 (and B1 in the duplicate check) ----
+  const dedupe = async (extra, { first = {} } = {}) => {
+    const now = Date.now(), at = (m) => new Date(now + m * 60000).toISOString(), FILE = new Uint8Array(30000).fill(7), att = (p) => [{ name: 'rx.pdf', size: 30000, path: p, mime: 'application/pdf' }], H = { files: new Map([['a', FILE], ['b', FILE], ['c', FILE]]) };
+    const T = { portal_state: [{ key: 'dedupe', value: { since: at(-5000) } }], portal_outbox: [], events: [E('ticket.create', 'CHR-1', { no: 'CHR-1', member: '53911657', status: 'Open', source: 'email', tags: [] }, at(-1500)), E('msg.in', 'CHR-1', mail({ initial: true, mid: '<m1@x>', date: at(-1500), atts: att('a'), ...first }), at(-1500)), E('update', 'CHR-1', { status: 'Resolved' }, at(-1400), 'Agent A'),
+      E('ticket.create', 'CHR-2', { no: 'CHR-2', member: '53911657', status: 'Open', source: 'email', tags: [] }, at(-60)), ...extra(at, att)] };
+    const P = server('portal', ['dedupe', 'ticketStatusOf'], T, H); await P.dedupe(now); const mg = T.events.find((e) => e.type === 'merge'); return { mg: mg && mg.d, srv: await P.ticketStatusOf('CHR-1'), app: fold(T).get('CHR-1').status };
+  };
+  const noFile = (at) => E('msg.in', 'CHR-2', mail({ initial: true, mid: '<m2@x>', text: 'hello', date: at(-60) }), at(-60)), closed = (at, st, m = -40) => E('update', 'CHR-2', { status: st }, at(m), 'Agent A'), again = (at, att, m = -20, o = {}) => E('msg.in', 'CHR-2', mail({ mid: '<m3@x>', text: 'still waiting please', date: at(m), atts: att('b'), ...o }), at(m));
+  for (const st of ['Closed', 'Resolved']) { const r = await dedupe((at, att) => [noFile(at), closed(at, st), again(at, att)]); ok(r.mg && r.mg.reopen === true && r.srv === 'Open' && r.app === 'Open', '23b: F-B2 the client wrote again on a ticket set ' + st + ' without a reply: the merge opens the target (' + r.srv + ', ' + r.app + ')'); }
+  const b2 = [await dedupe((at, att) => [noFile(at), again(at, att), closed(at, 'Closed', -10)]), await dedupe((at, att) => [noFile(at), closed(at, 'Closed'), again(at, att, -20, { automated: true })]), await dedupe((at, att) => [noFile(at), closed(at, 'Closed'), again(at, att, -20, { mid: '<M1@x>' })]), await dedupe((at, att) => [noFile(at), closed(at, 'Closed'), { ...again(at, att), d: { ...again(at, att).d, date: at(-6 * 1440) } }])];
+  ok(b2.every((r) => r.mg && !('reopen' in r.mg) && r.app === 'Resolved'), '23b: F-B2 closed after the last message, automatic mail, the same email again, or an old email found late: a plain merge as before');
+  const wa1 = (at, att) => [E('msg.in', 'CHR-2', mail({ initial: true, wa: true, fromEmail: '', date: at(-60), atts: att('b') }), at(-60)), { ...E('msg.sms', 'CHR-2', { channel: 'whatsapp', state: 'Queued', waReply: true }, at(-30), 'Agent A'), id: 'sms_2' }];
+  const d1 = await dedupe(wa1), d2 = await dedupe((at, att) => [...wa1(at, att), E('msg.sms.state', 'CHR-2', { ref: 'sms_2', state: 'Failed' }, at(-29))]);
+  ok(!d1.mg && d1.app === 'Resolved' && d2.mg && d2.mg.reopen === true, '23b: F-B1 a WhatsApp ticket already answered on WhatsApp is left alone by the duplicate check, like one answered by email; a failed reply is no answer');
+
+  // ---- B5: who gets the WhatsApp reply after a merge ----
+  const OM = '01011112222', MO = '01133334444', cfgS = (o = {}) => [{ key: 'wa_config', value: { on: true, perHour: 50, perDay: 200, testNumbers: [] } }, { key: 'wa_in_config', value: { replyAll: true, testCards: ['53911657'], botOn: false, ...o } }];
+  const pc = { kind: 'token' }, agent = { kind: 'user', id: 'u1', name: 'Agent A', role: 'agent' }, wa = (T, H = {}) => { const P = server('portal', ['waAction'], T, H); return (body, who = pc) => P.waAction(who, body, who === pc); };
+  const old = new Date(Date.now() - 3600000).toISOString(), newer = new Date(Date.now() - 600000).toISOString(), world = (th, merges = [['CHR-2', 'CHR-1']], o) => ({ portal_state: cfgS(o), dlv_case: [{ id: 7, member: '50000009', member_name: 'Mona Test', mobile: MO, removed_at: null }], wa_outbox: [], wa_thread: th, events: ['CHR-1', 'CHR-2', 'CHR-3'].map((no) => E('ticket.create', no, { no, status: 'Open', tags: [] }, old)).concat(merges.map(([a, b]) => E('merge', a, { into: b }, old))) });
+  const say = { action: 'wa_thread_reply', ticket: 'CHR-1', ref: 'e_r1', text: 'hello' }, chk = { action: 'wa_thread_reply', ticket: 'CHR-1', check: true };
+  { const T = world([{ phone: OM, ticket: 'CHR-1', member: '53911657', last_at: old }, { phone: MO, ticket: 'CHR-2', member: '50000009', last_at: newer }]), go = wa(T), c = await go(chk, agent), r = await go(say, agent);
+    ok(c.ok && c.check && c.to === '010•••••222' && !c.choices && r.ok && r.to === c.to && T.wa_outbox.length === 1 && T.wa_outbox[0].chat_id === '201011112222@c.us', '23b: F-B5 the ticket\'s own number gets the reply, not the merged ticket\'s newer one, and the check says which (' + c.to + ', ' + (T.wa_outbox[0] || {}).chat_id + ')'); }
+  { const T = world([{ phone: OM, ticket: 'CHR-2', member: '53911657', last_at: old }, { phone: MO, ticket: 'CHR-3', member: '50000009', last_at: newer }], [['CHR-2', 'CHR-1'], ['CHR-3', 'CHR-1']]), go = wa(T), c = await go(chk, agent), no = await go(say, agent), bad = await go({ ...say, pick: 'nope' }, agent), n0 = T.wa_outbox.length;
+    ok(c.ok && c.to === '' && c.choices.length === 2 && c.choices.map((x) => x.masked).sort().join() === '010•••••222,011•••••444' && c.choices.some((x) => x.name === 'Mona Test') && !/01011112222|01133334444|1011112222|1133334444/.test(JSON.stringify(c)) && new Set(c.choices.map((x) => x.key)).size === 2, '23b: F-B5 two numbers and none of its own: the check gives both, masked, with an opaque key');
+    ok(/more than one WhatsApp number/.test(no.error || '') && no.status === 400 && /not on this ticket any more/.test(bad.error || '') && n0 === 0, '23b: F-B5 without a choice, or with an unknown one, nothing is queued');
+    const key = (c.choices.find((x) => x.masked.startsWith('010')) || {}).key, c2 = await go({ ...chk, pick: key }, agent), r = await go({ ...say, pick: key }, agent), dup = await go({ ...say, pick: (c.choices.find((x) => x.key !== key) || {}).key }, agent);
+    ok(c2.to === '010•••••222' && r.ok && r.to === '010•••••222' && T.wa_outbox.length === 1 && T.wa_outbox[0].chat_id === '201011112222@c.us' && dup.already, '23b: F-B5 the chosen number gets it, once per reference (' + (r.error || 'ok') + ')');
+    const L = world(T.wa_thread, [['CHR-2', 'CHR-1'], ['CHR-3', 'CHR-1']], { replyAll: false }), gl = wa(L), cl = await gl(chk, agent), rl = await gl({ ...say, pick: (cl.choices.find((x) => x.masked.startsWith('011')) || {}).key }, agent);
+    ok(cl.choices.length === 2 && /test card/.test(rl.error || '') && !L.wa_outbox.length, '23b: F-B5 the test-card limit holds for the chosen number'); }
+  { const H = { fail: ({ t }) => t === 'wa_thread' ? 'time-out' : '' }, T = world([{ phone: MO, ticket: 'CHR-2', member: '50000009', last_at: newer }]); const r = await wa(T, H)(say, agent).catch((e) => ({ error: e.message })); ok(r.error && !T.wa_outbox.length, '23b: F-B5 the conversations could not be read: nothing is queued (no guess)'); }
+
+  { const T = world([]), go = wa(T), a = await go({ action: 'wa_member_media', msg_id: 'M', media: { data: 'x' } }, agent), b = await go({ action: 'wa_member_in', msg_id: 'M', phone: OM, text: 'x' }, agent); ok(a.status === 403 && b.status === 403 && !T.events.some((e) => e.type === 'att.fix' || e.type === 'msg.in'), '23b: only the Chronic PC hands over a member message or its file'); }
+  { const S = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8'), i = S.indexOf("if (r.kind === 'pharmacy' && r.status === 'sending')"), p = S.indexOf('text = await dlvPwForJob(r)'); ok(i > 0 && i < p && /await fail\('no answer from the PC [^']*'\); continue; \}/.test(S.slice(i, i + 260)), '23b: a pharmacy password message the PC already took never gets a second password (the one in the chat stays valid)'); }
+  { const T = { events: [], portal_state: cfgS({ replyAll: false }), wa_outbox: [], dlv_case: Array.from({ length: 12 }, (_, k) => ({ id: 100 - k, member: k === 11 ? '53911657' : String(60000001 + k), member_name: 'M' + k, mobile: OM, agent: 'Agent B', stage: 'offered', removed_at: null })) }, go = wa(T), m = (id) => ({ action: 'wa_member_in', msg_id: id, chat_id: '201011112222@c.us', phone: OM, from: 'S', type: 'chat', text: 'hello', at: new Date().toISOString() });
+    const a = await go(m('Q1')), note = notes(T, a.ticket); T.events.push(E('update', a.ticket, { member: '53911657' }, new Date(Date.now() + 5).toISOString(), 'Supervisor')); await go(m('Q2')); ok(/and 4 more/.test(note) && T.wa_thread[0].member === '53911657', '23b: a number on more than 8 cards: the note says how many more, and the card set by hand works whichever it is'); }
+
+  // ---- B6: a person set the card on the ticket of a shared number ----
+  { const mk = () => ({ events: [], portal_state: cfgS({ replyAll: false }), wa_outbox: [], dlv_case: [{ id: 9, member: '50000002', member_name: 'Mona Test', mobile: OM, agent: 'Agent B', stage: 'offered', removed_at: null }, { id: 5, member: '53911657', member_name: 'Omar Test', mobile: OM, agent: 'Agent A', stage: 'offered', removed_at: null }] });
+    const inMsg = (id) => ({ action: 'wa_member_in', msg_id: id, chat_id: '201011112222@c.us', phone: OM, from: 'Sender', type: 'chat', text: 'where is my medicine', at: new Date().toISOString() }), set = (T, no, d) => { const at = new Date(Date.now() + 5).toISOString(); T.events.push(E('update', no, d, at, 'Supervisor')); };
+    const T = mk(), go = wa(T), a = await go(inMsg('M1')), re = { ...say, ticket: a.ticket }, r0 = await go(re, agent); set(T, a.ticket, { member: '53911657', agent: 'Agent C' }); const r1 = await go(re, agent); const b = await go(inMsg('M2')), t = fold(T).get(a.ticket);
+    ok(/unknown number/.test(r0.error || '') && r1.ok && T.wa_outbox.length === 1 && T.wa_outbox[0].chat_id === '201011112222@c.us', '23b: F-B6 the card set on the ticket opens the reply (test card), before the member writes again (' + (r1.error || 'ok') + ')');
+    ok(b.ticket === a.ticket && T.wa_thread[0].member === '53911657' && (T.dlv_case_wa || []).length === 1 && T.dlv_case_wa[0].case_id === 5 && t.member === '53911657' && t.agent === 'Agent C' && !(t.tags || []).includes('wa_unknown') && /more than one card \(the bot gives no member data\)/.test(notes(T, a.ticket)), '23b: F-B6 the next message joins that card\'s conversation and delivery case; the sender stays not verified and the agent of the ticket keeps it');
+    const N = mk(), gn = wa(N), c = await gn(inMsg('M3')); set(N, c.ticket, { member: '53900000' }); N.portal_state[1].value.testCards.push('53900000'); await gn(inMsg('M4')); const rn = await gn({ ...say, ticket: c.ticket }, agent);
+    ok(!N.wa_thread[0].member && !(N.dlv_case_wa || []).length && /unknown number/.test(rn.error || '') && !N.wa_outbox.length, '23b: F-B6 a card this number is not on file for changes nothing (the number checks stay)'); }
+
+  // ---- B7: the mail PC (the whole run of mail-web.mjs, with a pretended mail server and helpdesk; nothing leaves this process) ----
+  {
+    const os = await import('node:os'), src = fs.readFileSync(path.join(root, 'tools/mail-bridge/mail-web.mjs'), 'utf8').replace(/\r\n/g, '\n').replace(/^import .*$/gm, '').replace(/^export /gm, '').replace(/^if \(process\.argv\[1\].*$/m, '');
+    const pcRun = (jobs, W = {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chb-')), home = path.join(dir, 'ChronicIntake'); fs.mkdirSync(home); fs.writeFileSync(path.join(home, 'bridge.json'), JSON.stringify({ url: 'http://helpdesk.test/', token: 't' }));
+      const S = { sent: [], drafts: [], sends: 0, told: [], down: false, jobs, dir, home }, wrap = (x) => '<Envelope><Body><R ResponseClass="Success">' + x + '</R></Body></Envelope>', item = (id) => '<Items><Message><ItemId Id="' + id + '" ChangeKey="k"/></Message></Items>';
+      const ews = (q) => {
+        const box = /DistinguishedFolderId Id="(\w+)"/.exec(q), oid = (/Constant Value="(out_\w+)"/.exec(q) || [])[1];
+        if (q.includes('<m:GetFolder>')) return wrap('<Folder><FolderId Id="in"/><DisplayName>Inbox</DisplayName></Folder>'); if (q.includes('<m:FindFolder')) return wrap('<Folders/>');
+        if (q.includes('<m:FindItem')) { const hit = oid && (box[1] === 'sentitems' ? S.sent : S.drafts).includes(oid); return '<Envelope><Body><FindItemResponseMessage ResponseClass="Success"><RootFolder IncludesLastItemInRange="true">' + (hit ? item(oid) : '<Items/>') + '</RootFolder></FindItemResponseMessage></Body></Envelope>'; }
+        if (q.includes('<m:CreateItem')) { const id = /<t:Value>(out_\w+)</.exec(q)[1]; S.drafts.push(id); return wrap(item(id)); }
+        if (q.includes('<m:SendItem')) { const id = /ItemId Id="(out_\w+)"/.exec(q)[1]; S.sends++; S.drafts = S.drafts.filter((x) => x !== id); if (!W.lost) S.sent.push(id); return wrap(''); }
+        if (q.includes('<m:GetItem')) { const id = /<t:ItemId Id="(out_\w+)"/.exec(q)[1]; return wrap('<Items><Message><ItemId Id="' + id + '" ChangeKey="k"/><InternetMessageId>&lt;' + id + '@x&gt;</InternetMessageId><ToRecipients><Mailbox><Name>A</Name><EmailAddress>a@example.com</EmailAddress></Mailbox></ToRecipients></Message></Items>'); }
+        throw new Error('not expected: ' + q.slice(0, 200)); };
+      const execFile = (f, a, o, cb) => { const q = fs.readFileSync(a[a.indexOf('--data-binary') + 1].slice(1), 'utf8').split('<soap:Body>')[1]; fs.writeFileSync(a[a.indexOf('-o') + 1], ews(q)); cb(null, '200'); };
+      const fetch = async (u, o) => { const b = JSON.parse(o.body); if (b.action === 'outbox_list') return new Response(JSON.stringify({ jobs: S.jobs })); if (b.action === 'outbox_done') { S.told.push(b); if (S.down) return new Response('{"error":"not recorded yet"}', { status: 500 }); S.jobs = S.jobs.filter((j) => j.id !== b.id); } return new Response('{"ok":true}'); };
+      const main = new Function('fs', 'path', 'execFile', 'createHash', 'randomBytes', 'Resolver', 'os', 'tls', 'fetch', 'setTimeout', 'console', 'process', 'const { ' + Object.keys(fs).filter((x) => /^[a-z]\w*$/.test(x) && typeof fs[x] === 'function').join(', ') + ' } = fs, { join } = path;\n' + src + '\nreturn main;')(
+        fs, path, execFile, crypto.createHash, crypto.randomBytes, class { setServers() {} async resolve4() { return []; } }, os, { getCACertificates: () => [], setDefaultCACertificates: () => {} }, fetch, (f) => { f(); return 0; }, { log: () => {}, error: () => {} }, { env: { LOCALAPPDATA: dir }, pid: process.pid, kill: () => {} });
+      S.run = async (...a) => { S.told = []; S.code = await main(['--send-only', ...a]); return S.told; }; S.kept = () => { try { return Object.keys(JSON.parse(fs.readFileSync(path.join(home, 'web-saved.json'), 'utf8')).untold || {}); } catch { return []; } }; S.end = () => fs.rmSync(dir, { recursive: true, force: true }); return S;
+    };
+    const job = (id, o = {}) => ({ id, ticket: 'CHR-1', job: { to: 'a@example.com', subject: 's', html: 'h', exact: true, ...o }, files: [] });
+    { const S = pcRun([job('out_1', { to: '' })]); S.down = true; const a = await S.run(); S.jobs = []; /* the row is "error" at the helpdesk: not in the list any more */ const kept = S.kept().join(), b = await S.run(); S.down = false; const c = await S.run(), d = await S.run();
+      ok(a.length === 1 && kept === 'out_1' && b.length === 1 && c.length === 1 && c[0].status === 'error' && c[0].error === 'Reply has no recipient.' && d.length === 0 && !S.kept().length && S.sends === 0, '23b: F-B7 a "not sent" report the helpdesk did not take is said again at every run until it answers, then never (' + [a, b, c, d].map((x) => x.length).join() + ')'); S.end(); }
+    { const S = pcRun([job('out_2', { to: 'a@example.com', cc: 'b@example.com' })]); S.down = true; const a = await S.run(); S.down = false; const b = await S.run(), c = await S.run();
+      ok(S.sends === 1 && a.length === 1 && b.length >= 1 && JSON.stringify(b[0]) === JSON.stringify(a[0]) && b[0].status === 'sent' && b[0].missing.length === 1 && b[0].missing[0].email === 'b@example.com' && b[0].mid === '<out_2@x>' && c.length === 0, '23b: F-B7 the second "sent" report is the same as the first, with the missed recipient; the email went once (' + S.sends + ')'); S.end(); }
+    { const S = pcRun([job('out_3', { to: '' })]); S.down = true; await S.run(); S.down = false; S.jobs = [job('out_3')]; const o = await S.run('--no-send'), oc = S.code, b = await S.run();
+      ok(o.length === 0 && oc === 10 && b.length === 1 && b[0].status === 'error' && S.sends === 0, '23b: F-B7 a reply given up before is never sent later by itself; while Outlook does the sending and still has it, nothing is said'); S.end(); }
+    { const S = pcRun([job('out_4', { to: '' })]); S.down = true; await S.run(); S.sent.push('out_4'); const a = await S.run(); S.down = false; const b = await S.run();
+      ok(a.every((x) => x.status === 'sent') && b.length >= 1 && b.every((x) => x.status === 'sent') && !S.kept().length && S.sends === 0, '23b: F-B7 found in Sent Items after all: "sent" is said, never "not sent"'); S.end(); }
+  }
+}
+// ===== STEP2-F END =====
+
+// ===== STEP2-G START =====
+// ---- 26 Dec 2026 (23b, review of area C): the WhatsApp sender – the whole wa-bridge.mjs in the make-believe world of STEP2-C ----
+{
+  const os = await import('node:os'), rd = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n'), me2 = rd('tests/regressions.mjs'), MIN = 60000;
+  const JM = await import(new URL('../tools/portal-bridge/wa-journal.mjs', import.meta.url)), START = await import(new URL('../tools/portal-bridge/wa-start.mjs', import.meta.url)), KEEPM = await import(new URL('../tools/portal-bridge/wa-keep.mjs', import.meta.url));
+  const mem = '201000000001@c.us', mem2 = '201000000002@c.us', grp = '1203630000001@g.us', a0 = me2.indexOf('\n  function world() {'), a1 = me2.indexOf('\n  }\n', a0) + 5;
+  const world = new Function('os', 'nodeFs', 'path', 'JM', 'START', 'KEEPM', 'src', 'AsyncFn', 'MIN', 'TOK', 'me', 'mem', 'grp', 'fileURLToPath', me2.slice(a0, a1).replace(/import\.meta\.url/g, JSON.stringify(import.meta.url)) + '\nreturn world;')(os, fs, path, JM, START, KEEPM, rd('tools/portal-bridge/wa-bridge.mjs'), (async () => { }).constructor, MIN, 'chp_test', '201000000009@c.us', mem, grp, (await import('node:url')).fileURLToPath);
+  const info = (w) => w.logs.filter((l) => /^CRASH/.test(l)).join('|').slice(0, 300), list = (w) => JSON.parse(fs.readFileSync(path.join(w.dir, 'wa-in.json'), 'utf8')).list;
+  const rule = (w, f) => { const s = w.server; w.server = (b) => { const r = f(b); if (!r) return s(b); w.calls.push(b); return r; }; }, pic = (f) => ({ x: { type: 'image', hasMedia: true, downloadMedia: async () => { if (f) f(); return { data: 'QUJDRA==', mimetype: 'image/jpeg', filename: 'a.jpg' }; } } });
+
+  // C2 HIGH: one picture that never gets through, the server answers everything else
+  for (const how of ['timeout', '504']) for (const restart of [false, true]) {
+    const w = world(); await w.start(); let noFile = null; const stop = () => { if (how === '504') return [504, {}]; throw new Error('The operation was aborted due to timeout'); };
+    rule(w, (b) => { if (b.action !== 'wa_member_in') return null; if (b.media && b.media.data) return stop(); if (b.media) noFile = b.media; return null; });
+    w.run.emit('message', w.mk(mem, 'big', pic())); await w.go(2000); w.run.emit('message', w.mk(mem, 'urgent')); w.run.emit('message', w.mk(mem2, 'other'));
+    if (restart) { await w.go(20000); w.kill(); await w.start(); }
+    await w.go(15 * MIN);
+    ok(w.got.join() === 'other,big,urgent' && noFile && /could not be uploaded/.test(noFile.why) && list(w).length === 0, `23b: a picture that never gets through (${how}${restart ? ', a restart in between' : ''}) goes on without its file, the next message of the chat follows within minutes (${w.got.join()}) ${info(w)}`); w.end();
+  }
+  {   // a text that always times out: after 5 tries it no longer holds up its chat, and it is still kept
+    const w = world(); await w.start(); rule(w, (b) => { if (b.action === 'wa_member_in' && b.text === 'one') throw new Error('timeout'); return null; });
+    w.run.emit('message', w.mk(mem, 'one')); await w.go(2000); w.run.emit('message', w.mk(mem, 'urgent')); await w.go(20 * MIN);
+    ok(w.got.join() === 'urgent' && list(w).length === 1, `23b: one message that always times out no longer holds up its chat, and is not lost (${w.got.join()}, ${list(w).length} waiting) ${info(w)}`); w.end();
+  }
+  {   // a real outage is not the picture's fault: order and file stay
+    const w = world(); await w.start(); const files = []; rule(w, (b) => { if (b.action === 'wa_member_in' && b.media) files.push(!!b.media.data); return null; }); w.up = false;
+    w.run.emit('message', w.mk(mem, 'pic', pic())); await w.go(2000); w.run.emit('message', w.mk(mem, 'two')); await w.go(3 * 60 * MIN); w.up = true; await w.go(15 * MIN);
+    ok(w.got.join() === 'pic,two' && files.join() === 'true', `23b: after an outage of 3 h the picture still goes with its file, in order (${w.got.join()}, ${files.join()}) ${info(w)}`); w.end();
+  }
+
+  // C1: the page of WhatsApp Web is gone just before the send – nothing went out, so it is tried again
+  for (const [name, err, where] of [['is reloading', "Cannot read properties of undefined (reading 'getChat')", 'chat'], ['is reloading (typing)', "Cannot read properties of undefined (reading 'sendChatstate')", 'typing'], ['is detached', 'Attempted to use detached Frame', 'chat']]) {
+    const w = world(); await w.start(); await w.go(40 * MIN); let bad = true; const c = w.run.client, real = c.getChatById.bind(c), boom = () => { throw new Error(err); };
+    c.getChatById = async (id) => { if (bad && where === 'chat') boom(); const x = await real(id); if (bad) x.sendStateTyping = async () => boom(); return x; }; w.send = (put) => { if (bad && w.run.client === c) boom(); return put(); };
+    const j = w.job(); await w.go(7000); bad = false; const dead = w.run.dead; if (dead) { w.kill(); await w.start(); } await w.go(15 * MIN);
+    ok(w.sent(mem) === 1 && j.status === 'sent' && dead === /detached/.test(err), `23b: the page ${name} just before a send: sent afterwards, one copy (${w.sent(mem)}, ${j.status}: ${j.error || ''}) ${info(w)}`); w.end();
+  }
+  {   // another error of the chat list does not stop a send that works
+    const w = world(); await w.start(); await w.go(40 * MIN); w.run.client.getChatById = async () => { throw new Error('chat model error'); }; const j = w.job(); await w.go(MIN);
+    ok(w.sent(mem) === 1 && j.status === 'sent', `23b: the "typing" sign that does not work alone never stops a message (${w.sent(mem)}, ${j.status})`); w.end();
+  }
+
+  // C2: a group answer whose PSP code is only in the message it answers
+  for (const at of ['later', 'live']) {
+    const w = world(); await w.start(); let n = 0; w.up = at === 'live'; const m = w.mk(grp, 'تم التواصل', { x: { hasQuotedMsg: true, getQuotedMessage: async () => { if (++n === (at === 'live' ? 1 : 2)) throw new Error('page still loading'); return { fromMe: true, body: 'PSP-12' }; } } });
+    w.run.emit('message', m); await w.go(2 * MIN); w.up = true; await w.go(20 * MIN); const b = w.calls.filter((x) => x.action === 'wa_inbound').pop();
+    ok(w.got.length === 1 && b && b.quoted === 'PSP-12' && list(w).length === 0, `23b: the message a provider answered could not be read once (${at}): read again, not dropped (${w.got.length}) ${info(w)}`); w.end();
+  }
+  {   // really no code: dropped as before
+    const w = world(); await w.start(); w.run.emit('message', w.mk(grp, 'تم التواصل', { x: { hasQuotedMsg: true, getQuotedMessage: async () => ({ fromMe: true, body: 'hello' }) } })); await w.go(10 * MIN);
+    ok(!w.got.length && !w.calls.some((b) => b.action === 'wa_inbound') && !(fs.existsSync(path.join(w.dir, 'wa-in.json')) && list(w).length), '23b: a group message without a code still never leaves the PC'); w.end();
+  }
+
+  // C2: the server knows a poll only after its "sent" report (its real rule)
+  { let lost = 0, dbl = 0, run = 0; for (let s = 5; s <= 125; s += 8) for (const live of [false, true]) {
+    const w = world(); await w.start(); rule(w, (b) => b.action === 'wa_vote' && !w.rows.some((r) => r.status === 'sent' && r.msg === b.poll_id) ? [200, { ok: true, matched: 0, ignored: 'not one of our polls' }] : null);
+    const j = w.job({ chat_id: grp, text: 'Q?', poll: { q: 'Q?', options: ['a', 'b'] } }); let pm = null; w.send = (put) => { pm = put(); if (live) w.refuse.add('wa_result'); else w.up = false; return pm; }; await w.go(20000); w.send = null;
+    const v = { voter: 'x', selectedOptions: [{ name: 'a' }], interractedAtTs: w.now, parentMessage: { id: pm.id, fromMe: true } }; w.votes.set(pm.id._serialized, [v]); w.run.emit('vote_update', v);
+    await w.go(s * 1000); w.up = true; w.refuse.clear(); await w.go(40 * MIN); run++; const g = w.got.filter((x) => x === 'vote:a').length; if (j.status !== 'sent' || !g) lost++; if (g > 1) dbl++; if (list(w).length) lost++; w.end(); }
+    ok(!lost && !dbl, `23b: a poll answer that comes before the poll's own "sent" report is kept and recorded once (${lost} lost, ${dbl} double of ${run})`); }
+  {   // a poll that is really not ours is dropped at once
+    const w = world(); await w.start(); rule(w, (b) => b.action === 'wa_vote' ? [200, { ok: true, matched: 0, ignored: 'not one of our polls' }] : null); const v = { voter: 'x', selectedOptions: [{ name: 'a' }], parentMessage: { id: { _serialized: 'true_' + grp + '_Z' }, fromMe: true } }; w.run.emit('vote_update', v); await w.go(MIN);
+    ok(w.calls.filter((b) => b.action === 'wa_vote').length === 1 && list(w).length === 0, '23b: a vote on a poll that is not ours is not kept'); w.end();
+  }
+
+  {   // C-server: read after a start = marked late (the server itself leaves younger ones than 3 h to the bot)
+    const w = world(); await w.start(); w.kill(); const m = w.mk(mem, 'old one'); w.now += 5 * 60 * MIN; const s0 = w.start; let p = s0(); for (let i = 0; i < 3; i++) await Promise.resolve(); w.run.client.getChats = async () => [{ isGroup: false, unreadCount: 1, id: { _serialized: mem }, fetchMessages: async () => [m] }]; await p; await w.go(MIN);
+    const b = w.calls.filter((x) => x.action === 'wa_member_in'); ok(b.length === 1 && b[0].catchup === true && b[0].late === true, `23b: a message read again after a start is marked late, so the bot does not answer it hours later (${b.length}, ${b[0] && b[0].late}) ${info(w)}`);
+    w.run.emit('message', w.mk(mem, 'now')); await w.go(5000); ok(!('late' in w.calls.filter((x) => x.action === 'wa_member_in').pop()), '23b: a message that comes in now is not marked late'); w.end();
+  }
+
+  // the file the server could not save (memberMediaAgain) together with the waiting list
+  for (const restart of [false, true]) {
+    const w = world(); await w.start(); let full = true, saved = 0, asked = 0; rule(w, (b) => { if (b.action === 'wa_member_in' && b.media && b.media.data) { if (!w.seen.has(b.msg_id)) { w.seen.add(b.msg_id); w.got.push(b.text); } return [200, { ok: true, ticket: 'T1', ...(saved ? {} : { media: 'again' }) }]; }
+      if (b.action === 'wa_member_media') { asked++; if (!full) saved++; return [200, { ok: true, saved: !full, ticket: 'T1' }]; } return null; });
+    const m = w.mk(mem, 'pic', pic()); w.run.emit('message', m); await w.go(1000); w.run.emit('message', m); w.run.emit('message', w.mk(mem, 'next')); await w.go(5000); const next = w.got.join();
+    if (restart) { w.kill(); w.now += 10 * MIN; full = false; await w.start(); await w.go(5 * MIN); } else { await w.go(20000); const n1 = asked; await w.go(10000); ok(n1 === 0 && asked === 1, `23b: a file asked for twice is sent again only once at a time (${asked})`); full = false; await w.go(5 * MIN); }
+    await w.go(60 * MIN); ok(next === 'pic,next' && saved === 1 && list(w).length === 0, `23b: a file that could not be saved holds up no message and is sent again${restart ? ' also after a restart' : ''}, once (${next}, ${saved}) ${info(w)}`); w.end();
+  }
+  {   // never saved: it stops after a while (the ticket shows it as missing)
+    const w = world(); await w.start(); rule(w, (b) => b.action === 'wa_member_media' ? [200, { ok: true, saved: false }] : b.action === 'wa_member_in' && b.media ? [200, { ok: true, ticket: 'T1', media: 'again' }] : null); w.run.emit('message', w.mk(mem, 'pic', pic())); await w.go(4 * 60 * MIN); const n = w.calls.filter((b) => b.action === 'wa_member_media').length; await w.go(24 * 60 * MIN);
+    ok(n > 3 && w.calls.filter((b) => b.action === 'wa_member_media').length === n && list(w).length === 0, `23b: a file that can never be saved is given up after some tries (${n}) ${info(w)}`); w.end();
+  }
+}
+// ===== STEP2-G END =====
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
