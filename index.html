@@ -1367,8 +1367,22 @@ async function emit(type, t, d) {
    by one – the way our own changes were always added (emit). A team setting / availability / presence change, or an event older
    than the newest one in DB (a late or out-of-order arrival), still rebuilds everything, exactly as before. ---- */
 const evKey = e => e.ts + '|' + e.id;
-const FULL_FOLD_TYPES = new Set(['settings', 'agent.avail', 'agent.presence']);
-function dbApply(e) { applyEv(DB, e); const k = evKey(e); if (!DB.lastKey || k > DB.lastKey) DB.lastKey = k; }
+const FULL_FOLD_TYPES = new Set(['settings', 'agent.avail', 'agent.presence', 'split', 'split.undo']);
+/* ---- 26 Dec 2026: splitting a ticket that holds two people (CHR-003700) ----
+   The database function split_ticket() copies the second person's rows to a new ticket (same time, id = the old id + "s", d.splitOf = the
+   old id, d.split = the split) and adds a "split" event on the old ticket with the ids that are not shown there any more. No row is ever
+   changed or deleted. "split.undo" turns it round: the old rows show again, and the copies and the emptied card (d.blank) do not.
+   The server has the same rule: split_skip() in the database. */
+function splitParts(evs) {
+  const hidden = new Set(), undone = new Set(), splits = [];
+  for (const e of evs) { if (e.type === 'split') splits.push(e); else if (e.type === 'split.undo' && e.d && e.d.ref) undone.add(e.d.ref); }
+  if (!splits.length) return { hidden, undone };
+  for (const e of splits) for (const id of (undone.has(e.id) ? e.d.blank : e.d.ids) || []) hidden.add(id);
+  if (undone.size) for (const e of evs) if (e.d && e.d.splitOf && undone.has(e.d.split)) hidden.add(e.id);
+  return { hidden, undone };
+}
+const splitAway = e => !!(DB && DB.hidden && DB.hidden.has(e.id));   // this row belongs to the other ticket of a split
+function dbApply(e) { if (!splitAway(e)) applyEv(DB, e); const k = evKey(e); if (!DB.lastKey || k > DB.lastKey) DB.lastKey = k; }
 function catchUp() {
   const pend = STORE.pend.splice(0); if (!pend.length && DB) return DB;
   if (!DB) return (DB = fold());
@@ -1602,6 +1616,7 @@ function applyEv(S, e) {
       }
       t.updated = e.ts; break;
     }
+    case 'split': if (t && d.to && !(S.splitUndone && S.splitUndone.has(e.id))) (t.splitTo = t.splitTo || []).push(d.to); return;   // the rows themselves: splitParts
     case 'merge': { const tgt = S.tickets.get(d.into); if (!t || !tgt) return;
       // 12 Dec 2026: a merge that would make a loop (the target is, or is merged into, this ticket) is ignored – both tickets
       // would be closed and merged into each other, and the request would disappear from every list
@@ -1679,7 +1694,8 @@ function fold() {
   const S = newState(); S.team = TEAM; S.offAt = {};
   const evs = [...STORE.events.values()].sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (a.id < b.id ? -1 : 1));
   for (const e of evs) if (e.type === 'agent.presence' && e.d && e.d.off) S.offAt[e.d.id] = e.ts;   // when an account was disabled: an older reply is not judged by it (agentAway)
-  for (const e of evs) { try { applyEv(S, e); } catch (err) { console.warn('event', e, err); } }
+  const sp = splitParts(evs); S.hidden = sp.hidden; S.splitUndone = sp.undone;
+  for (const e of evs) { if (S.hidden.has(e.id)) continue; try { applyEv(S, e); } catch (err) { console.warn('event', e, err); } }
   S.lastKey = evs.length ? evKey(evs[evs.length - 1]) : '';
   SPEED.folds++; SPEED.foldMs = Math.round(performance.now() - t0);
   // agents = the team's sign-in accounts (groups per agent are a team setting; auto-assign is each agent's own switch)
@@ -2404,7 +2420,12 @@ function findThread(email, meta, text, dir, live) {
   // an email the team sent: everybody outside in "To" must be a person of the ticket (one shared person in copy proves nothing)
   const to = out ? emailsIn(email.to || meta.to).map(mailNorm).filter(a => a && !ourMail(a)) : [];
   const level = t => { const P = joinPeople(t), n = (to.length ? to : people).map(a => LV.indexOf(senderLevel(P, a))); return n.length ? LV[to.length ? Math.max(...n) : Math.min(...n)] : 'new'; };
-  const root = no => finalOf(DB.tickets, DB.tickets.get(no)) || null; let near = null;
+  // a ticket that was split: a person who is only on the other part (they still write the old number) goes there
+  // (Sarwa, SMO and GlobeMed write on both parts: their mail stays with the number or the message it names)
+  const root = no => { const t = finalOf(DB.tickets, DB.tickets.get(no)) || null, parts = t ? familyOf(t).flatMap(x => x.splitTo || []) : [];
+    if (!parts.length || !(to.length ? to : people).some(a => !ourMail(a)) || level(t) === 'known') return t;
+    return parts.map(n => finalOf(DB.tickets, DB.tickets.get(n))).find(x => x && x !== t && level(x) === 'known') || t; };
+  let near = null;
   // the ticket to name in the note: one the sender is on, before one where only the number or the conversation fits
   const rank = { person: 0, number: 1 }, apart = (t, why) => { if (!near || (rank[why] ?? 2) > (rank[near.why] ?? 2)) near = { hint: t, why }; };
   const [own, quoted] = splitQuoted('\n' + normDigits(text)), num = s => { const m = s.match(TICKET_RE); return m ? 'CHR-' + m[1] : ''; };
@@ -2551,6 +2572,8 @@ async function importFile(name, opts) {
     const d = await buildMsgIn(th.t.no, name, email, flat, atts, counted, meta);
     // (23b) somebody may have merged the ticket while the files were being saved: look again, and write to the ticket it went into
     try { const fresh = await loadEvents(); if (fresh) catchUp(); } catch (e) { console.warn('merge check', e); }
+    // the ticket was split while the files were being saved: look again who this person belongs to now
+    if (familyOf(finalOf(DB.tickets, DB.tickets.get(th.t.no)) || th.t).some(x => (x.splitTo || []).length)) { const again = findThread(email, meta, text, opts.dir, !opts.historical); if (again && again.t) th = again; }
     const no = (finalOf(DB.tickets, DB.tickets.get(th.t.no)) || th.t).no;
     { const d2 = { ...d, mergeAware: true, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, join: { how: th.how, sender: th.sender, ...(th.id ? { id: th.id } : {}) }, ...(th.sender === 'new' ? { senderNew: true } : {}), internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutoIn(email) ? { automated: true } : {}) }; cloudAuto(no, await emit('msg.in', no, d2), d2); } await autoEOB(no, atts, d.atts);
     return;
@@ -4888,6 +4911,8 @@ function describeEv(e) {
     case 'ai.request': return ['ai', 'Asked the AI reader to read the attachments', ''];
     case 'ai.read': return ['ai', d.error ? 'AI reader: could not read' : 'AI reader read the prescription', d.error || ((d.data && d.data.items || []).length + ' item(s)' + (d.notes ? '\n' + d.notes : ''))];
     case 'ai.learn': return ['ai', 'Taught the AI reader', (d.items || []).length + ' item(s), ' + (d.items || []).filter(x => (x.changed || []).length).length + ' corrected'];
+    case 'split': return ['change', 'Split: another person\'s emails moved to their own ticket', 'To ' + (d.to || '') + ' · ' + (d.ids || []).length + ' records'];
+    case 'split.undo': return ['change', 'Split undone', 'The emails show on this ticket again'];
     case 'merge': return ['change', 'Merged', d.into ? 'Into ' + d.into : (d.from || []).join(', ')];
     case 'icare.noteligible': return ['change', 'i-CARE: not a Sarwa Life member', (d.msg || 'Adherent not eligible') + (d.member ? '\nCard ' + d.member : '')];
     case 'icare.check': return ['change', 'i-CARE check', [(d.admin && d.admin.name), d.verdict].filter(Boolean).join('\n')];
@@ -4901,8 +4926,9 @@ function describeEv(e) {
     default: return ['change', e.type, clip(JSON.stringify(d), 200)];
   }
 }
+const ticketEvs = no => [...STORE.events.values()].filter(e => e.t === no && !splitAway(e));
 function activityDialog(no) {
-  const evs = [...STORE.events.values()].filter(e => e.t === no).sort((a, b) => a.ts < b.ts ? 1 : -1).map(e => ({ e, k: describeEv(e) }));
+  const evs = ticketEvs(no).sort((a, b) => a.ts < b.ts ? 1 : -1).map(e => ({ e, k: describeEv(e) }));
   const F = [['all', 'All'], ['message', 'Messages'], ['change', 'Changes'], ['ai', 'AI'], ['view', 'Views']]; let f = 'all';
   const ICON = { message: '✉', change: '✎', ai: '✨', view: '👁' };
   const body = el('div', { style: 'max-height:62vh;overflow:auto' }); const chips = el('div', { class: 'row', style: 'gap:6px;margin-bottom:8px' });
@@ -5157,7 +5183,7 @@ function ticketView(r) {
         el('button', { class: 'btn sm', type: 'button', onclick: () => { mode = 'note'; drawEditor(); ce.focus(); } }, 'Note ', el('span', { class: 'kbd' }, 'n')),
         el('button', { class: 'btn sm primary', type: 'button', onclick: () => validationDialog(no) }, t.validation ? '✓ Validation' : 'Validate medicines'),
         el('button', { class: 'btn sm', type: 'button', onclick: () => mergeDialog([no]) }, 'Merge'),
-        el('button', { class: 'btn sm', type: 'button', title: 'Every action on this ticket with its details – who did what and when, including who opened it', onclick: () => activityDialog(no) }, '🕘 Activity ', el('span', { class: 'pill p-muted', style: 'font-size:11px;padding:0 6px' }, String([...STORE.events.values()].filter(e => e.t === no).length))),
+        el('button', { class: 'btn sm', type: 'button', title: 'Every action on this ticket with its details – who did what and when, including who opened it', onclick: () => activityDialog(no) }, '🕘 Activity ', el('span', { class: 'pill p-muted', style: 'font-size:11px;padding:0 6px' }, String(ticketEvs(no).length))),
         !canClose() ? (t.status === 'Resolved' ? el('span', { class: 'small muted', title: 'Answered tickets close by themselves after ' + AUTO_CLOSE_DAYS + ' working days without a client reply; a Supervisor or Admin can close earlier' }, 'Answered – closes by itself') : null)
         : t.status !== 'Closed' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => {
           // a portal request stays open on the portal until a decision is sent – closing only here would leave it there
@@ -5376,7 +5402,7 @@ function dashboard() {
     const aiRead = withFiles.filter(t => t.aiRead && t.aiRead.data).length;
     const withMember = open.filter(t => /^\d{6,10}$/.test(memberNo(t))), icared = withMember.filter(t => t.icare).length;
     // live feed
-    const feed = [...STORE.events.values()].filter(e => e.t && !['view', 'icare.raw', 'out.status', 'email.ignored'].includes(e.type)).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, 14);
+    const feed = [...STORE.events.values()].filter(e => e.t && !splitAway(e) && !['view', 'icare.raw', 'out.status', 'email.ignored'].includes(e.type)).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, 14);
     // per policy holder: starting day, members, requests and decisions in the period, top item codes
     const HB = new Map(); const hb = h => { if (!HB.has(h)) HB.set(h, { members: new Set(), req: 0, open: 0, dec: { Approved: 0, 'Partially approved': 0, Pending: 0, Rejected: 0 }, codes: {} }); return HB.get(h); };
     T0.forEach(t => {
@@ -8458,7 +8484,7 @@ function similarPast(name, exceptNo) {
   if (typeof STORE === 'undefined') return [];
   if (SIMIDX_N !== STORE.events.size) {
     SIMIDX = new Map(); SIMIDX_N = STORE.events.size; const last = new Map();
-    for (const e of STORE.events.values()) if (e.type === 'validation' && e.t && (!last.has(e.t) || last.get(e.t).ts < e.ts)) last.set(e.t, e);
+    for (const e of STORE.events.values()) if (e.type === 'validation' && e.t && !splitAway(e) && (!last.has(e.t) || last.get(e.t).ts < e.ts)) last.set(e.t, e);
     for (const e of last.values()) for (const x of (e.d.result || [])) { const k = medKey(x.name).slice(0, 2).join(' '); if (!k || !x.final) continue; if (!SIMIDX.has(k)) SIMIDX.set(k, []); SIMIDX.get(k).push({ no: e.t, final: x.final }); }
   }
   const k = medKey(name).slice(0, 2).join(' '); return ((k && SIMIDX.get(k)) || []).filter(x => x.no !== exceptNo).sort((a, b) => a.no < b.no ? 1 : -1);
@@ -13345,7 +13371,7 @@ function medMemory(name) {
   if (!name || typeof STORE === 'undefined') return null;
   if (MEDMEM_N !== STORE.events.size) {
     MEDMEM = new Map(); MEDMEM_N = STORE.events.size;
-    const evs = [...STORE.events.values()].filter(e => e.type === 'validation').sort((a, b) => a.ts < b.ts ? -1 : 1);
+    const evs = [...STORE.events.values()].filter(e => e.type === 'validation' && !splitAway(e)).sort((a, b) => a.ts < b.ts ? -1 : 1);
     for (const e of evs) for (const x of (e.d.result || [])) { const k = medKey(x.name).slice(0, 2).join(' '); if (!k) continue; if (x.final === 'NOT_COVERED' || (x.final === 'ACUTE' && x.overridden)) MEDMEM.set(k, { final: x.final, reason: x.reason || '', by: e.by, no: e.t, at: e.ts }); else if (x.final === 'APPROVED') MEDMEM.delete(k); }
   }
   const k = medKey(name).slice(0, 2).join(' '); return (k && MEDMEM.get(k)) || null;

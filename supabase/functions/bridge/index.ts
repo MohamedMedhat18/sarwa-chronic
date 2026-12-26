@@ -48,7 +48,7 @@ const outAtts = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 100).filter
   .map((a: Record<string, unknown>) => ({ name: str(a.name, 300), size: Math.max(0, +(a.size as number) || 0), type: +(a.type as number) || 1, hidden: !!a.hidden, inline: !!a.inline }));
 
 type Att = { name?: string; mime?: string; path?: string; cls?: string; size?: number };
-type Ev = { t: string; type: string; ts: string; atts?: Att[]; text?: string; subject?: string; member?: string; memberName?: string; fromEmail?: string; status?: string; items?: { src?: unknown }[] };
+type Ev = { pc?: string; t: string; type: string; ts: string; atts?: Att[]; text?: string; subject?: string; member?: string; memberName?: string; fromEmail?: string; status?: string; items?: { src?: unknown }[] };
 
 async function historyOf(member: string) {
   if (!/^\d{6,10}$/.test(member)) return [];
@@ -61,17 +61,20 @@ async function readerList(limit: number, days: number, only?: string) {
   // read ALL events of the period page by page (a single request stops at 1000 rows and then the newest tickets were never seen)
   // 9 Dec 2026: page by page from where the last page ended (ts, id) – the old "skip the first N rows" made the database sort and
   // walk the whole period again for every page (one of its heaviest queries). Same rows, same order.
+  // 26 Dec 2026: a ticket that held two people was split – the other person's emails, files and card are not read for it
+  const { data: sk, error: se } = await db.rpc('split_skip', { p_tickets: only ? [only] : null }); if (se) throw new Error('split_skip: ' + se.message);
+  const skip = new Set(((Array.isArray(sk) ? sk : []) as { id: string }[]).map((r) => r.id));
   const data: Ev[] = [];
   let after: { ts: string; id: string } | null = null;
   for (let n = 0; n < 100; n++) {
-    let q = db.from('events').select('id,t,type,ts,atts:d->atts,text:d->>text,subject:d->>subject,member:d->>member,memberName:d->>memberName,fromEmail:d->>fromEmail,status:d->>status,items:d->data->items')
+    let q = db.from('events').select('id,t,type,ts,pc,atts:d->atts,text:d->>text,subject:d->>subject,member:d->>member,memberName:d->>memberName,fromEmail:d->>fromEmail,status:d->>status,items:d->data->items')
       .in('type', ['ticket.create', 'msg.in', 'att.add', 'ai.read', 'ai.request', 'validation', 'merge', 'update']).not('t', 'is', null).order('ts').order('id').limit(PAGE);
     if (only) q = q.eq('t', only); else q = q.gte('ts', since);
     if (after) q = q.or(`ts.gt."${after.ts}",and(ts.eq."${after.ts}",id.gt."${after.id}")`);
     const { data: page, error } = await q;
     if (error) throw new Error(error.message);
     const rows = (page || []) as (Ev & { id: string })[];
-    for (const r of rows) { const { id: _id, ...e } = r; data.push(e as Ev); }
+    for (const r of rows) { const { id, ...e } = r; if (!skip.has(id)) data.push(e as Ev); }
     if (rows.length < PAGE) break;
     const last = rows[rows.length - 1]; after = { ts: String(last.ts), id: String(last.id) };
   }
@@ -91,6 +94,7 @@ async function readerList(limit: number, days: number, only?: string) {
     else if (e.type === 'merge') t.closed = true;
     else if (e.type === 'update' && (e.status === 'Closed' || e.status === 'Resolved')) t.closed = true;
     else if (e.type === 'update' && e.status) t.closed = false;
+    else if (e.type === 'update' && e.pc === 'split' && e.member === '') { t.member = ''; t.memberName = ''; }   // a split emptied the card of the other person
     else if (e.type === 'update' && e.member) t.member = e.member;
   }
   const requested = (t: T0) => !!t.lastReq && t.lastReq > t.lastRead;
@@ -291,11 +295,14 @@ Deno.serve(async (req) => {
       case 'att_audit_list': {   // every incoming email of the period with the files its ticket holds (also files recovered later)
         const since = new Date(Date.now() - Math.max(1, Math.min(400, +body.days || 30)) * 86400000).toISOString();
         const rows: Record<string, unknown>[] = [];
+        // an email moved by a split is checked once, on the ticket that shows it
+        const { data: sk, error: se } = await db.rpc('split_skip', { p_tickets: null }); if (se) return json({ error: se.message }, 400);
+        const skip = new Set(((Array.isArray(sk) ? sk : []) as { id: string }[]).map((r) => r.id));
         for (let from = 0; from < 200000; from += PAGE) {
           const { data: page, error } = await db.from('events').select('id,t,ts,type,key:d->>key,mid:d->>mid,msg:d->>msg,atts:d->atts,historical:d->>historical')
             .in('type', ['msg.in', 'att.add']).not('t', 'is', null).gte('ts', since).order('ts').order('id').range(from, from + PAGE - 1);
           if (error) return json({ error: error.message }, 400);
-          rows.push(...(page || [])); if (!page || page.length < PAGE) break;
+          rows.push(...(page || []).filter((r) => !skip.has(String(r.id)))); if (!page || page.length < PAGE) break;
         }
         const msgs = new Map<string, { id: string; t: string; ts: string; key: string; mid: string; historical: boolean; files: { name: string; size: number; hidden: boolean; failed: boolean }[] }>();
         const fl = (a: Record<string, unknown>) => ({ name: str(a.name, 300), size: +(a.size as number) || 0, hidden: !!a.hidden || a.cls === 'ignore', failed: !!a.failed || !a.path });

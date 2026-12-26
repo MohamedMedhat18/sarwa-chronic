@@ -59,6 +59,11 @@ const EXT_MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg'
 const mimeOf = (name: string, m?: string) => { const x = String(m || '').toLowerCase(); if (x && !/octet-stream|unknown|binary/.test(x)) return x; return EXT_MIME[String(name).toLowerCase().split('.').pop() || ''] || 'application/octet-stream'; };
 const readable = (mime: string) => /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(mime);
 function b64(bytes: Uint8Array) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); }
+// 26 Dec 2026: a ticket that held two people was split: these rows belong to its other ticket (the database function split_skip; the app: splitParts)
+async function splitSkip(nos?: string[]): Promise<Set<string>> {
+  const { data, error } = await db.rpc('split_skip', { p_tickets: nos || null }); if (error) throw new Error('split_skip: ' + error.message);
+  return new Set((Array.isArray(data) ? data : []).map((r: any) => String(r.id)));
+}
 const errMsg = (e: unknown) => String((e as Error)?.message || e).slice(0, 500);
 
 // (24b) a raw database error names internal tables and does not say what to do; messages our own code and rules raise are not matched
@@ -309,8 +314,8 @@ async function mergeReopens(no: string, target: string): Promise<boolean> {
 }
 async function portalOf(no: string): Promise<string> { const { data } = await db.from('portal_links').select('request_id').eq('ticket', no).limit(1); return (data && data[0]?.request_id) || ''; }
 async function ticketFiles(no: string) {   // the member's own files (no inline logos / signatures, nothing tiny)
-  const { data } = await db.from('events').select('d').eq('t', no).eq('type', 'msg.in');
-  return ((data || []) as any[]).flatMap((m) => m.d?.atts || []).filter((a: any) => a.path && !a.inline && +a.size > 20000 && a.source !== 'Sarwa');
+  const { data } = await db.from('events').select('id,d').eq('t', no).eq('type', 'msg.in'); const skip = await splitSkip([no]);
+  return ((data || []) as any[]).filter((e) => !skip.has(e.id)).flatMap((m) => m.d?.atts || []).filter((a: any) => a.path && !a.inline && +a.size > 20000 && a.source !== 'Sarwa');
 }
 async function sameFile(a: any[], b: any[]): Promise<string> {
   for (const x of a) for (const y of b) if (+x.size === +y.size && x.path !== y.path) { const [h1, h2] = [await fileHash(x.path), await fileHash(y.path)]; if (h1 && h1 === h2) return x.name || y.name || 'file'; }
@@ -913,9 +918,9 @@ async function icareResult(b: any) {
     await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cover.effective, expiry: cover.expiry }, meds: icareMeds(b.meds), fetchedAt: d.fetchedAt }, read_at: nowIso(), ticket });
     await icareLive(member, prevMeds, icareMeds(b.meds)).catch((e) => log({ direction: 'system', action: 'icare_live', ok: false, error: errMsg(e) }));
     // the member's name and mobile from i-CARE, like the manual check (a name set from i-CARE before is kept up to date)
-    const { data: evs } = await db.from('events').select('type,d').eq('t', ticket).in('type', ['ticket.create', 'update']).order('seq', { ascending: true });
+    const { data: evs } = await db.from('events').select('id,type,d').eq('t', ticket).in('type', ['ticket.create', 'update']).order('seq', { ascending: true }), skip = await splitSkip([ticket]);
     let name = '', nameSrc = '', mobile = '';
-    for (const e of (evs || []) as any[]) { const x = e.d || {}; if ('memberName' in x) name = x.memberName || ''; if ('_memberSrc' in x) nameSrc = x._memberSrc || ''; if ('mobile' in x) mobile = x.mobile || ''; }
+    for (const e of (evs || []) as any[]) { if (skip.has(e.id)) continue; const x = e.d || {}; if ('memberName' in x) name = x.memberName || ''; if ('_memberSrc' in x) nameSrc = x._memberSrc || ''; if ('mobile' in x) mobile = x.mobile || ''; }
     const ch: Record<string, unknown> = {};
     if (admin.name && (!name || nameSrc !== 'i-CARE') && admin.name !== name) { ch.memberName = admin.name; ch._memberSrc = 'i-CARE'; }
     const mob = phoneLocal(admin.mobile); if (/^01[0125]\d{8}$/.test(mob) && phoneLocal(mobile) !== mob) { ch.mobile = mob; ch._mobileSrc = 'i-CARE'; }
@@ -2215,7 +2220,7 @@ async function wiMember(phone: string) {   // the member of a mobile: the newest
 }
 // (23b) the newest value of a field on the ticket, as people and the server set it
 async function ticketVal(no: string, key: string): Promise<string> {
-  const { data } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->>' + key, 'is', null).order('ts', { ascending: false }).limit(1); return String((data && data[0] && (data[0] as any).d[key]) || '');
+  const skip = await splitSkip([no]), { data } = await db.from('events').select('id,d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->>' + key, 'is', null).order('ts', { ascending: false }).limit(1 + skip.size); const e = ((data || []) as any[]).find((x) => !skip.has(x.id)); return String((e && e.d[key]) || '');
 }
 // (23b) the WhatsApp numbers a reply from this ticket may go to, last writer first: the ticket's OWN conversations; those of the tickets merged
 // into it only when it has none. More than one = the agent chooses (key: opaque, never the number). A conversation without a card takes
@@ -3091,7 +3096,7 @@ async function docreqCfg() {
 async function ticketEvents(nos: string[]) {
   if (!nos.length) return new Map<string, any[]>();
   const { data } = await db.from('events').select('id,ts,type,t,d').in('t', nos).in('type', ['ticket.create', 'msg.in', 'msg.out', 'portal.queued', 'update', 'merge', 'portal.link', 'docreq']).order('ts').limit(3000);
-  const m = new Map<string, any[]>(); for (const e of (data || []) as any[]) { if (!m.has(e.t)) m.set(e.t, []); m.get(e.t)!.push(e); } return m;
+  const skip = await splitSkip(nos), m = new Map<string, any[]>(); for (const e of (data || []) as any[]) { if (skip.has(e.id)) continue; if (!m.has(e.t)) m.set(e.t, []); m.get(e.t)!.push(e); } return m;
 }
 async function docreqBriefs(cand: any, cfg: any) {
   const from = new Date(Date.parse(cand.created) - (+cfg.windowH || 72) * 3600000).toISOString();
@@ -3288,9 +3293,11 @@ function smoReminderDue(c: any, now: number) {
   return '';
 }
 async function ticketMember(no: string) {
-  const { data } = await db.from('events').select('type,d').eq('t', no).in('type', ['ticket.create', 'update', 'validation']).order('ts');
+  const { data } = await db.from('events').select('id,type,pc,d').eq('t', no).in('type', ['ticket.create', 'update', 'validation']).order('ts'), skip = await splitSkip([no]);
   const m: any = { member: '', member_name: '', mobile: '', holder: '', contract: '', condition: '', request: '' };
-  for (const e of (data || []) as any[]) { const d = e.d || {}; if ('member' in d && e.type !== 'validation') m.member = d.member || ''; if (d.memberName) m.member_name = d.memberName; if (d.mobile) m.mobile = d.mobile; if (e.type === 'validation') { if (d.holder) m.holder = d.holder; if (d.contract) m.contract = d.contract; if (d.diagnosis) m.condition = d.diagnosis; const it = (d.result || []).map((x: any) => x.name).filter(Boolean); if (it.length) m.request = it.slice(0, 12).join(', '); } }
+  for (const e of (data || []) as any[]) { if (skip.has(e.id)) continue; const d = e.d || {};
+    if (e.type === 'update' && e.pc === 'split' && 'memberName' in d) { m.member = ''; m.member_name = ''; m.mobile = ''; continue; }   // a split emptied the card of the other person
+    if ('member' in d && e.type !== 'validation') m.member = d.member || ''; if (d.memberName) m.member_name = d.memberName; if (d.mobile) m.mobile = d.mobile; if (e.type === 'validation') { if (d.holder) m.holder = d.holder; if (d.contract) m.contract = d.contract; if (d.diagnosis) m.condition = d.diagnosis; const it = (d.result || []).map((x: any) => x.name).filter(Boolean); if (it.length) m.request = it.slice(0, 12).join(', '); } }
   return m;
 }
 // a ticket made by the history import (Outlook "Done" / handled before the helpdesk)
@@ -3314,7 +3321,7 @@ async function smoRebuild(no0: string, banners: Set<number>, opts: { dryRun?: bo
   const { data: mg } = await db.from('events').select('t').eq('type', 'merge').in('d->>into', [no, ...linked]).limit(40);
   const nos = [...new Set([no, ...linked, ...((mg || []) as any[]).map((r) => r.t)])];
   const { data: evs } = await db.from('events').select('id,ts,type,t,actor,d').in('t', nos).in('type', ['msg.in', 'msg.out', 'out.status', 'update', 'portal.status']).order('ts').limit(4000);
-  const c = smoCaseFromEvents((evs || []) as any[], banners);
+  const skip = await splitSkip(nos), c = smoCaseFromEvents(((evs || []) as any[]).filter((e) => !skip.has(e.id)), banners);
   // a ticket holding only HealPath's automatic "received" reply may JOIN the member's case (below) – it never opens one
   if (!c.sent_at && !c.smo_emails && !c.acked_at) return { no, skip: 'no SMO email' };
   let { data: cur } = await db.from('smo_cases').select('*').is('joined_into', null).eq('ticket', no).maybeSingle();
@@ -3461,7 +3468,7 @@ async function smoReport(from: string, to: string) {
       stage: smoStage(c), linked: (c.linked_tickets || []).join(' '), urgent: c.urgent ? 'yes' : '', files_client: att.filter((a) => a.dir !== 'from SMO').map((a) => a.name).join(' | '), files_smo: att.filter((a) => a.dir === 'from SMO').map((a) => a.name).join(' | ') }; });
   const ca = await allPages(() => db.rpc('cost_avoided', { p_from: from, p_to: to }).order('ticket').order('code').order('item')).catch((e) => { throw new Error('cost_avoided: ' + errMsg(e)); });
   const decs = await allPages(() => db.from('events').select('id,t,ts,d').eq('type', 'update').not('d->>decision', 'is', null).gte('ts', from).lt('ts', to).order('ts').order('id'));
-  const last = new Map<string, any>(); for (const e of decs) { const p = last.get(e.t); if (!p || e.ts > p.ts) last.set(e.t, e); }
+  const skip = await splitSkip(), last = new Map<string, any>(); for (const e of decs) { if (skip.has(e.id)) continue; const p = last.get(e.t); if (!p || e.ts > p.ts) last.set(e.t, e); }
   const decisions: Record<string, Record<string, number>> = {};
   for (const e of last.values()) { const at = Date.parse(e.ts), m = new Date(at + cairoOffsetMs(at)).toISOString().slice(0, 7), dd = String(e.d.decision); (decisions[m] = decisions[m] || {})[dd] = (decisions[m][dd] || 0) + 1; }
   return { smo: rows, costAvoided: ca, decisions };
@@ -3488,7 +3495,8 @@ async function monthlySmoReport(c: Cfg, now: number) {
 }
 
 // (24b) every event of one type since a time, read in pages (one request returns at most 1,000 rows)
-const evSince = (type: string, since: string) => allPages(() => db.from('events').select('id,t,ts,actor,d').eq('type', type).gte('ts', since).order('ts').order('id'));
+// a row copied by a split is the same email: it counts once
+const evSince = async (type: string, since: string) => (await allPages(() => db.from('events').select('id,t,ts,actor,d').eq('type', type).gte('ts', since).order('ts').order('id'))).filter((e: any) => !(e.d && e.d.splitOf));
 // pictures of the last 24 h: shown, hidden as a known signature, tiny; and any picture still hidden by the OLD size rule
 // Reply All post-send check of the last 24 h + banners / counters that did not match their list (1 Dec 2026): a reply whose Sent
 // copy had no address at all is NOT a miss (read too early) – counted apart; a mismatch is recorded by the app when a banner said
@@ -4052,7 +4060,9 @@ function mccRealLine(l: any) {
 const mccLineText = (l: any) => `${l['Update Date'] || ''} – ${l['From Status'] || '-'} → ${l['To Status'] || '-'}${l['Reason'] ? ': ' + l['Reason'] : ''}${l['Team Action Status'] ? ' · team decision: ' + l['Team Action Status'] : ''}${l['Team Comment'] ? ' · ' + l['Team Comment'] : ''}${l['Reply Mail'] ? ' · reply mail: ' + l['Reply Mail'] : ''}${l['Update by'] ? ' (' + l['Update by'] + ')' : ''}`;
 const cairo = (d = new Date()) => d.toLocaleString('en-GB', { timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 async function ticketStatusOf(no: string) {
-  const { data } = await db.from('events').select('d,ts').eq('t', no).eq('type', 'update').not('d->>status', 'is', null).order('ts', { ascending: false }).limit(1);
+  const skip = await splitSkip([no]);   // a status set for the other person of a split ticket is not this ticket's status
+  const { data: ups } = await db.from('events').select('id,d,ts').eq('t', no).eq('type', 'update').not('d->>status', 'is', null).order('ts', { ascending: false }).limit(1 + skip.size);
+  const data = ((ups || []) as any[]).filter((e) => !skip.has(e.id));
   // (23b) a merge that opened this ticket again counts like a status change (else the auto-close would close it)
   const { data: mg } = await db.from('events').select('ts').eq('type', 'merge').eq('d->>into', no).eq('d->>reopen', 'true').order('ts', { ascending: false }).limit(1);
   if (mg && mg[0] && !(data && data[0] && Date.parse(data[0].ts) > Date.parse(mg[0].ts))) return 'Open';
