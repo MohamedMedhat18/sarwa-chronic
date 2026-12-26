@@ -1728,7 +1728,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const open = { no: 'CHR-000500', subject: 'Monthly medicines – member card', status: 'Open', created: new Date(T0).toISOString(), requester: { email: 'hr@client.example' }, msgs: [] };
   const db = { tickets: new Map([[open.no, open]]), midTicket: new Map([['<ours@x>'.replace(/^<|>$/g, ''), open.no]]), convTicket: new Map() };
   globalThis.__DB = db;   // findThread reads the global DB
-  const G = load(app, ['normDigits', 'TICKET_RE', 'normMid', 'DAY', 'normSubj', 'emailsIn', 'isReplySubj', 'findThread'], 'const DB = globalThis.__DB;');
+  const G = load(app, ['normDigits', 'TICKET_RE', 'normMid', 'DAY', 'normSubj', 'emailsIn', 'isReplySubj', 'finalOf', 'familyOf', 'splitQuoted', 'FREE_MAIL', 'domainOf', 'isFreeMail', 'SMO_DOMAIN', 'isSmoAddr', 'isAutomatedMail', 'mailNorm', 'ourMail', 'newPerson', 'joinPeople', 'senderLevel', 'otherCard', 'findThread'], 'const DB = globalThis.__DB;');
   const base = { fromEmail: 'hr@client.example', date: new Date(T0 + 2 * 86400000).toISOString() };
   const r1 = G.findThread({ ...base, subject: 'Monthly medicines – member card' }, {}, '', 'in', true);
   ok(r1 && r1.hint && r1.hint.no === 'CHR-000500' && !r1.t, 'a new email (no RE:) with the same subject and sender: not added to the open ticket, only a hint to it');
@@ -1742,7 +1742,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(G.findThread({ fromEmail: 'other@else.example', date: base.date, subject: 'Monthly medicines – member card' }, {}, '', 'in', true) === null, 'another sender with the same subject: a new ticket, no hint');
   const imp = grab(app, 'importFile');
   ok(/let th = findThread\(email, meta, text, opts\.dir, !opts\.historical && opts\.dir !== 'out'\);/.test(imp) && /const sameAs = th && th\.hint \? th\.hint\.no : ''; if \(sameAs\) th = null;/.test(imp), 'the import passes "live" and turns a hint into a new ticket');
-  const cr = app.slice(app.indexOf('if (sameAs) {   // a new email'), app.indexOf('if (sameAs) {   // a new email') + 900);
+  const cr = app.slice(app.indexOf('if (sameAs) {\n'), app.indexOf('if (sameAs) {\n') + 900);
   ok(/emit\('note', no, \{ auto: true/.test(cr) && /emit\('note', sameAs, \{ auto: true/.test(cr) && /merge this ticket into/.test(cr), 'both tickets get an internal note pointing to the other (suggesting a merge)');
   ok(/if \(!sameAs && !opts\.historical && !opts\.noAck && !isAutomatedMail\(email\)\) await maybeAutoAck/.test(imp), 'no automatic acknowledgement email for such a ticket (the sender already has an open one)');
   delete globalThis.__DB;

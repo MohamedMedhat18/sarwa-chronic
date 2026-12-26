@@ -1187,7 +1187,7 @@ function memberVerdict(card, cands, ctx, x) {
 // whole months from → to (inclusive): 01/11 → 31/03 = 5, 18/11 → 17/03 = 4
 function monthsSpan(from, to) { const a = new Date(from + 'T00:00:00'), b = new Date(to + 'T00:00:00'); if (isNaN(a) || isNaN(b) || b < a) return 0; return (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() + (b.getDate() + 1 > a.getDate() ? 1 : 0); }
 function detectLang(text) { const t = String(text || '').slice(0, 4000); const ar = (t.match(/[؀-ۿ]/g) || []).length, en = (t.match(/[A-Za-z]/g) || []).length; if (!ar && !en) return 'AR'; return ar >= en * 0.3 ? 'AR' : 'EN'; }
-const TICKET_RE = /CHR\s*-?\s*(\d{6})/i;
+const TICKET_RE = /CHR\s*-?\s*(\d{6})(?!\d)/i;   // (26 Dec 2026) CHR-0000501 is not CHR-000050
 function splitQuoted(text) {
   const lines = String(text || '').split('\n');
   const re = /^\s*(>|(From|De|Von|من|مِن)\s*:|-{2,}\s*Original Message|_{10,}|On .{4,200}wrote:|في .{4,200}كتب)/i;
@@ -1571,6 +1571,8 @@ function applyEv(S, e) {
       break;
     }
     case 'msg.recips': { if (!t) return; const m = t.msgs.find(x => x.kind === 'in' && ((d.mid && normMid(x.mid) === normMid(d.mid)) || (d.key && x.key === d.key))); if (m) { if (d.to) m.to = d.to; if (d.cc != null) m.cc = d.cc; } break; }
+    // (26 Dec 2026) an agent says whether a new person (joined by the reply headers) belongs to this request
+    case 'sender.check': if (!t) return; for (const m of t.msgs) if (m.kind === 'in' && m.senderNew && String(m.fromEmail || '').trim().toLowerCase() === String(d.email || '').trim().toLowerCase()) m.senderOk = !!d.ok; t.timeline.push({ ts: e.ts, by: e.by, text: (d.ok ? 'Confirmed: this person belongs to the request – ' : 'Not part of this request: ') + (d.email || '') }); t.updated = e.ts; break;
     case 'note': if (!t) return; t.msgs.push({ kind: 'note', id: e.id, at: e.ts, by: e.by, html: d.html, desc: !!d.desc, atts: d.atts || [] }); t.updated = e.ts; if (!d.auto) clearCR(t);
       if (d.missFixFor) { const o = t.msgs.find(x => x.kind === 'out' && x.outId === d.missFixFor); if (o) o.missFixed = e.ts; }
       if (d.missReviewFor) { const o = t.msgs.find(x => x.kind === 'out' && x.outId === d.missReviewFor); if (o) { o.missReviewed = e.ts; o.missReviewBy = e.by; } } break;
@@ -2326,49 +2328,100 @@ async function buildMsgIn(no, key, email, flat, atts, counted, meta) {
   if (email.html && email.html.length < 3e6) { const p = `${HD}/files/${no}/${rand(5)}_original.html`; await FS.write(p, new Blob([email.html], { type: 'text/html' })); d.htmlPath = p; }
   return d;
 }
-/* ---- one conversation per ticket (like Outlook / Freshdesk) ----
-   1) ticket number in subject/text  2) reply chain (In-Reply-To / References = Message-ID of a message in a ticket)
-   3) Outlook conversation ID        4) same subject with the same correspondent (within 45 days) */
+/* ---- one conversation per ticket ----
+   26 Dec 2026 (CHR-003700: two strangers in one ticket): Outlook's conversation ID is made from the subject, so two people who write
+   the same subject share it. Whatever the route, the SENDER is now checked against the people of the ticket. In this order:
+   1) reply headers (In-Reply-To / References = the Message-ID of a message on a ticket)   2) our reference line ("Our reference: CHR-…")
+   3) the ticket number in the subject   4) the ticket number in the sender's own words
+      -> join when the sender is a person of the ticket, of the same company (never gmail & co), Sarwa / SMO / GlobeMed, or an automatic mail.
+         Headers with an unknown sender (our email was forwarded to them): join, marked "new person", in no reply until an agent confirms.
+   5) Outlook conversation   6) a ticket number in quoted text   7) the same subject
+      -> join only for a person of the ticket, a reply (RE / FW), a ticket that is not Closed, at most 45 days old, and no other card number.
+   Anything else: a new ticket, with a note on both. Closed tickets: 1–4 open the old ticket again, 5–7 never do. */
 const normSubj = s => normDigits(String(s || '')).replace(/\[?\s*CHR\s*-?\s*\d{6}\s*\]?/gi, ' ').replace(/^\s*((re|fw|fwd|aw|tr|رد|إعادة توجيه|اعادة توجيه|توجيه)\s*[:：]\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const emailsIn = s => String(s || '').toLowerCase().match(/[\w.+'-]+@[\w-]+(\.[\w-]+)+/g) || [];
 // a reply / forward by its subject ("RE:", "FW:", "Fwd:", "AW:", "WG:", "رد:", "إعادة توجيه:", "تحويل:")
 const isReplySubj = s => /^\s*(re|fw|fwd|aw|wg|sv|vs|tr|رد|إعادة توجيه|تحويل)\s*[:：]/i.test(String(s || ''));
 // live = a new email arriving now (not one the team sent, not the history import)
+// an address to compare: lower case, no spaces, without "+tag"; '' when it is not an address. Never the display name.
+const mailNorm = a => { const m = String(a || '').trim().toLowerCase().match(/^([^\s@<>+]+)(?:\+[^\s@<>]*)?@([^\s@<>]+)$/); return m ? m[1] + '@' + m[2] : ''; };
+// Sarwa, SMO and GlobeMed write on many tickets: with our number or headers they are fine anywhere, the conversation or subject alone says nothing
+const ourMail = a => /@(sarwa\.(life|insurance)|globemedegypt\.com)$/i.test(String(a || '')) || isSmoAddr(a);
+const WEAK_JOIN = ['Outlook conversation', 'quoted ticket number', 'same subject'];
+const newPerson = m => !!m.senderNew && m.senderOk !== true;   // joined by headers, nobody confirmed them yet
+// the people of a ticket and of the tickets merged into it: who opened it, who wrote or was in copy, whom we wrote to
+function joinPeople(t) {
+  const all = new Set(), wrote = new Set(), own = String(((DB.settings || {}).general || {}).mailbox || 'chronic@sarwa.life').toLowerCase();
+  const add = (a, w) => { const x = mailNorm(a); if (!x || x === own) return; all.add(x); if (w) wrote.add(x); };
+  for (const x of familyOf(finalOf(DB.tickets, t) || t)) {
+    add((x.requester || {}).email, true);
+    for (const m of x.msgs || []) {
+      // not a proof: a new person nobody confirmed, an automatic mail, and (before 26 Dec) a mail that came in by the conversation alone
+      if (m.kind === 'in' && !newPerson(m) && !m.automated && !(m.threadBy === 'Outlook conversation' && !m.join)) { add(m.fromEmail, true); emailsIn([m.to, m.cc].join(' ')).forEach(a => add(a)); }
+      if (m.kind === 'out' && !['error', 'cancelled'].includes(m.state)) { emailsIn([m.to, m.cc, m.bcc].join(' ')).forEach(a => add(a)); for (const r of m.recips || []) add(r && r.email); }
+    }
+  }
+  return { all, wrote, domains: new Set([...all].filter(a => !ourMail(a)).map(domainOf).filter(d => !isFreeMail(d))) };
+}
+// how well the ticket knows this address: known · ours · company · new
+function senderLevel(P, addr) {
+  const a = mailNorm(addr); if (!a) return 'new';
+  if (ourMail(a)) return P.wrote.has(a) ? 'known' : 'ours';
+  return P.all.has(a) ? 'known' : P.domains.has(domainOf(a)) ? 'company' : 'new';
+}
+// the email is clearly about another member: it names a card number, and none of its numbers is on the ticket
+function otherCard(t, email, text) {
+  const fam = familyOf(finalOf(DB.tickets, t) || t), cards = new Set(fam.map(x => String(x.member || '')).filter(Boolean)); if (!cards.size) return false;
+  const known = new Map(); for (const [k, v] of CARDS.known) if (v) known.set(k, v);
+  const c = cardCandidates([{ src: 'subject', text: email.subject || '' }, { src: 'body', text: splitQuoted(text)[0] }], { known, notMember: CARDS.notMember, ignore: cardIgnoreFor(email.fromEmail) });
+  if (!c.some(x => x.conf !== 'low') || c.some(x => cards.has(x.no))) return false;
+  const there = normDigits(fam.map(x => [x.subject, ...(x.msgs || []).map(m => [m.subject, m.text].join(' '))].join(' ')).join(' '));   // one request can name several members
+  return !c.some(x => x.conf !== 'low' && there.includes(x.no));
+}
+// live = a new email arriving now (not one the team sent, not the history import).
+// Returns { t, how, sender, id } = join · { hint, why } = a new ticket with a note to that one · null
 function findThread(email, meta, text, dir, live) {
-  const hop = (no, how) => { let t = DB.tickets.get(no), g = 0; while (t && t.mergedInto && g++ < 10) t = DB.tickets.get(t.mergedInto); return t ? { t, how } : null; };
-  // 14 Dec 2026 – the ticket number is no longer added to the subject (see replySubject). In this order:
-  // 1) "[CHR-…]" in the subject (threads started before 14 Dec)  2) our reference line quoted in the email ("Our reference: CHR-…")
-  // 3) the mail headers (In-Reply-To / References = the Message-ID of one of our emails)  4) Outlook's conversation
-  // 5) a ticket number anywhere else in the text (a forwarded chain can quote OTHER tickets, so it comes after the headers)  6) same subject
-  const ms = normDigits(email.subject).match(TICKET_RE);
-  if (ms) { const r = hop('CHR-' + ms[1], 'ticket number'); if (r) return r; }
-  const mr = normDigits(text).match(/(?:our\s+reference|رقم\s+الطلب\s+لدينا)\s*[:：]?\s*CHR\s*-?\s*(\d{6})/i);
-  if (mr) { const r = hop('CHR-' + mr[1], 'ticket reference'); if (r) return r; }
+  const out = dir === 'out', auto = !out && isAutomatedMail(email), when = Date.parse(email.date) || Date.now();
+  const people = out ? emailsIn([meta.to, meta.cc, email.to, email.cc].join(' ')) : [email.fromEmail], LV = ['known', 'company', 'ours', 'new'];
+  const level = t => { const P = joinPeople(t); return LV[Math.min(3, ...people.map(a => LV.indexOf(senderLevel(P, a))))]; };
+  const root = no => finalOf(DB.tickets, DB.tickets.get(no)) || null; let near = null;
+  const apart = (t, why) => { if (!near) near = { hint: t, why }; };
+  const [own, quoted] = splitQuoted(normDigits(text)), num = s => { const m = s.match(TICKET_RE); return m ? 'CHR-' + m[1] : ''; };
+  // 1–4: the ticket is named. An email the team sent, and an automatic mail (delivery failure, out of office), need no check here
+  const strong = [], put = (no, how, id) => { const t = no && root(no); if (t) strong.push({ t, how, ...(id ? { id } : {}) }); return !!t; };
   const chain = [email.inReplyTo, meta.inReplyTo, email.refs, meta.refs].join(' ');
-  const ids = (chain.match(/<[^>\s]+>/g) || chain.split(/\s+/).filter(x => x.includes('@'))).reverse();
-  for (const id of ids) { const no = DB.midTicket.get(normMid(id)); if (no) { const r = hop(no, 'reply chain'); if (r) return r; } }
-  if (meta.conv) { const no = DB.convTicket.get(String(meta.conv).toUpperCase()); if (no) { const r = hop(no, 'Outlook conversation'); if (r) return r; } }
-  const mt = normDigits(text).match(TICKET_RE);
-  if (mt) { const r = hop('CHR-' + mt[1], 'ticket number'); if (r) return r; }
+  for (const id of (chain.match(/<[^>\s]+>/g) || chain.split(/\s+/).filter(x => x.includes('@'))).reverse()) if (put(DB.midTicket.get(normMid(id)), 'reply chain', normMid(id))) break;
+  const mr = normDigits(text).match(/(?:our\s+reference|رقم\s+الطلب\s+لدينا)\s*[:：]?\s*CHR\s*-?\s*(\d{6})(?!\d)/i);
+  if (mr) put('CHR-' + mr[1], 'ticket reference');
+  put(num(normDigits(email.subject)), 'ticket number'); put(num(own), 'ticket number');
+  for (const s of strong) { const sender = out ? 'ours' : auto ? 'auto' : level(s.t); if (sender !== 'new') return { ...s, sender }; }
+  if (strong[0] && strong[0].how === 'reply chain') return { ...strong[0], sender: 'new' };
+  for (const s of strong) apart(s.t, 'number');
+  // 5–7: only a sign
+  const reply = !live || isReplySubj(email.subject), old = t => when - Math.max(Date.parse(t.created) || 0, Date.parse(t.lastIn) || 0, Date.parse(t.lastOut) || 0) > 45 * DAY;
+  const shut = t => t.status === 'Closed' && !(t.historical && meta.folder === 'Done');
+  const weak = (no, how, levels) => { const t = no && root(no); if (!t) return null; const sender = auto ? 'auto' : level(t);
+    if (!auto) { const why = !levels.includes(sender) ? 'person' : shut(t) || old(t) ? 'closed' : !reply ? 'subject' : otherCard(t, email, text) ? 'card' : ''; if (why) { apart(t, why); return null; } }
+    return { t, how, sender }; };
+  const w = weak(meta.conv && DB.convTicket.get(String(meta.conv).toUpperCase()), 'Outlook conversation', out ? ['known', 'company'] : ['known'])
+    || weak(num(normDigits(quoted)), 'quoted ticket number', ['known', 'company', 'ours']);
+  if (w) return w;
   const ns = normSubj(email.subject);
   if (ns.length >= 6) {
-    const people = new Set(dir === 'out' ? emailsIn([meta.to, meta.cc, email.to, email.cc].join(' ')) : [String(email.fromEmail || '').toLowerCase()]);
-    const when = Date.parse(email.date) || Date.now(); let best = null;
+    let best = null, other = null;
     for (const t of DB.tickets.values()) {
       // a closed ticket only for the history import (1 Dec 2026): our first sent email of an old thread joins its history ticket
       if (t.mergedInto || (t.status === 'Closed' && !(t.historical && meta.folder === 'Done')) || normSubj(t.subject) !== ns) continue;
-      const age = when - Date.parse(t.created); if (age < -86400000 || age > 45 * DAY) continue;
-      const theirs = new Set([String(t.requester.email || '').toLowerCase(), ...t.msgs.filter(x => x.kind === 'in').map(x => String(x.fromEmail || '').toLowerCase())]);
-      if (![...people].some(p => theirs.has(p))) continue;
-      if (!best || t.created > best.created) best = t;
+      const age = when - Date.parse(t.created); if (age < -86400000 || age > 45 * DAY || level(t) !== 'known') continue;
+      if (otherCard(t, email, text)) { if (!other || t.created > other.created) other = t; } else if (!best || t.created > best.created) best = t;
     }
     // 12 Dec 2026 (decided with the admin): a NEW email (no RE: / FW:, not a reply to one of our emails) from the same sender
     // with the same subject becomes its own ticket, like Freshdesk – with a note to the open one, so an agent can merge it.
     // Before it was added inside the open ticket: 42 emails in 30 days, 41 with attachments, some of them new requests.
-    if (best && live && !isReplySubj(email.subject)) return { hint: best };
-    if (best) return { t: best, how: 'same subject' };
+    if (best && reply) return { t: best, how: 'same subject', sender: 'known' };
+    if (live && (best || other)) return { hint: best || other, why: best ? 'subject' : 'card' };
   }
-  return null;
+  return near && (live || out) ? near : null;
 }
 // a GlobeMed EOB PDF arriving by email is read and attached to the ticket automatically (PSP approvals)
 async function autoEOB(no, counted, saved) {
@@ -2454,17 +2507,18 @@ async function importFile(name, opts) {
   }
   if (mid && DB.mids.has(mid) && !opts.force) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'duplicate email', silent: true }); return; }
   const text = flat.bodies.join('\n'); const meta = opts.meta || {};
-  let th = findThread(email, meta, text, opts.dir, !opts.historical && opts.dir !== 'out');
+  try { await loadContracts(); } catch (e) { console.warn('contracts', e); }   // a contract number is never taken for another member's card
+  let th = findThread(email, meta, text, opts.dir, !opts.historical && opts.dir !== 'out'); const near = th && th.hint ? { how: 'new', near: th.hint.no, why: th.why || 'subject' } : { how: 'new' };
   const sameAs = th && th.hint ? th.hint.no : ''; if (sameAs) th = null;
   if (opts.dir === 'out') {   // sent from Outlook by the team: join the ticket of its conversation
-    if (!th) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'sent from Outlook – not part of any ticket', silent: true }); return; }
+    if (!th) { await emit('email.ignored', null, { key: name, file: name, mid, ...(sameAs ? { why: 'sent from Outlook – it looks like ' + sameAs + ', but went to nobody on that ticket: not added', subject: email.subject, fromName: email.fromName, fromEmail: email.fromEmail, date: email.date } : { why: 'sent from Outlook – not part of any ticket', silent: true }) }); return; }
     // 12 Dec 2026: it is the helpdesk's own reply only when its Message-ID is that reply's, or (a reply sent before the Message-ID
     // was kept) it was sent within 20 minutes AND starts with that reply's text. Before, ANY Outlook email within 20 minutes of a
     // helpdesk reply on the ticket was dropped – a second, different email typed in Outlook never reached the ticket.
     const dupe = outlookCopyOf(th.t, mid, email.date, text);
     if (dupe) { await emit('email.ignored', null, { key: name, file: name, mid, why: 'helpdesk reply – already in the ticket', silent: true }); return; }
     const d = await buildMsgIn(th.t.no, name, email, flat, atts, counted, meta);
-    await emit('msg.out', th.t.no, { ...d, outlook: true, sender: meta.sender || email.fromName || 'Chronic', conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how });
+    await emit('msg.out', th.t.no, { ...d, outlook: true, sender: meta.sender || email.fromName || 'Chronic', conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, join: { how: th.how, sender: th.sender, ...(th.id ? { id: th.id } : {}) } });
     return;
   }
   if (th) {
@@ -2472,7 +2526,7 @@ async function importFile(name, opts) {
     // (23b) somebody may have merged the ticket while the files were being saved: look again, and write to the ticket it went into
     try { const fresh = await loadEvents(); if (fresh) catchUp(); } catch (e) { console.warn('merge check', e); }
     const no = (finalOf(DB.tickets, DB.tickets.get(th.t.no)) || th.t).no;
-    { const d2 = { ...d, mergeAware: true, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutomatedMail(email) ? { automated: true } : {}) }; cloudAuto(no, await emit('msg.in', no, d2), d2); } await autoEOB(no, atts, d.atts);
+    { const d2 = { ...d, mergeAware: true, conv: meta.conv || '', threadBy: th.how === 'ticket number' ? '' : th.how, join: { how: th.how, sender: th.sender, ...(th.id ? { id: th.id } : {}) }, ...(th.sender === 'new' ? { senderNew: true } : {}), internal: /@sarwa\.life$/i.test(email.fromEmail || ''), historical: !!opts.historical, ...(isAutomatedMail(email) ? { automated: true } : {}) }; cloudAuto(no, await emit('msg.in', no, d2), d2); } await autoEOB(no, atts, d.atts);
     return;
   }
   // Every real email becomes a ticket – also without attachments (renewals, report requests, follow-ups; e.g. "#Systics Trade
@@ -2505,13 +2559,16 @@ async function importFile(name, opts) {
   const fields = opts.historical ? { ...base, status: 'Closed', tags: ['Historical Import'], ruleNames: [] } : applyRules(base, email, counted.length > 0);
   const { seq, no } = await nextNo();
   await emit('ticket.create', no, { no, seq, source: 'email', ...fields, createdAt: email.date, fromKey: name, requestId: opts.requestId || '', historical: !!opts.historical, ...(opts.fromIgnored ? { fromIgnored: true } : {}), ...(intake ? { intake } : {}) });
-  const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.mergeAware = true; d.conv = meta.conv || ''; if (opts.historical) d.historical = true;
+  const d = await buildMsgIn(no, name, email, flat, atts, counted, meta); d.initial = true; d.mergeAware = true; d.conv = meta.conv || ''; d.join = near; if (opts.historical) d.historical = true;
   cloudAuto(no, await emit('msg.in', no, d), d); await autoEOB(no, atts, d.atts);
-  if (sameAs) {   // a new email with the subject of an open ticket from the same sender: both tickets say so
-    await emit('note', no, { auto: true, html: `New email with the same subject and sender as <b>${esc(sameAs)}</b> (still open). It was kept as its own ticket because it is not a reply. If it is the same request, merge this ticket into ${esc(sameAs)}.` }).catch(() => { });
-    await emit('note', sameAs, { auto: true, html: `A new email with the same subject from the same sender became <b>${esc(no)}</b> (it is not a reply, so it was not added here). If it is the same request, merge ${esc(no)} into this ticket.` }).catch(() => { });
+  // a new email that looks like another ticket but was kept apart: both tickets say so and why
+  const why = { subject: ['with the same subject and sender as', 'it is not a reply'], person: ['in the same Outlook conversation as', 'the sender is not a person of that ticket'], number: ['that names the ticket', 'the sender is not a person of that ticket'], card: ['like', 'it names another member card number'], closed: ['like', 'that ticket is closed or old, and the email does not answer one of our emails'] }[near.why] || ['like', 'it is not certain'];
+  const care = ['person', 'number'].includes(near.why) ? ' Check first that both are about the same member.' : '';
+  if (sameAs) {
+    await emit('note', no, { auto: true, html: `New email ${why[0]} <b>${esc(sameAs)}</b>. It was kept as its own ticket because ${why[1]}. If it is the same request, merge this ticket into ${esc(sameAs)}.${care}` }).catch(() => { });
+    await emit('note', sameAs, { auto: true, html: `A new email became <b>${esc(no)}</b> and was not added here: ${why[1]}. If it is the same request, merge ${esc(no)} into this ticket.${care}` }).catch(() => { });
   }
-  // no automatic acknowledgement for it: the sender already has an open ticket on this subject (no extra email to the client)
+  // no automatic acknowledgement for it: it may belong to an open ticket – an agent looks first (no extra email to the client)
   if (!sameAs && !opts.historical && !opts.noAck && !isAutomatedMail(email)) await maybeAutoAck(no, email);
 }
 /* Automatic acknowledgement: tells the sender the ticket number right away (sent by Outlook like any reply) */
@@ -3419,7 +3476,7 @@ function msgCard(m, t, fromNo) {
   const qBox = quoted ? el('details', { class: 'quoted' }, el('summary', { class: 'small' }, 'Show quoted text'), el('div', { dir: 'auto' }, quoted)) : null;
   return el('div', { class: 'msg in' },
     el('div', { class: 'mh' }, avatar(m.fromName || m.fromEmail), el('div', { style: 'min-width:0' },
-      el('div', {}, el('span', { class: 'who', dir: 'auto' }, m.fromName || m.fromEmail), ' ', el('span', { class: 'muted small' }, '<' + (m.fromEmail || '') + '>'), m.initial ? null : el('span', { class: 'pill p-resp', style: 'margin-left:6px' }, m.internal ? 'Sarwa colleague' : 'reply'), m.threadBy ? el('span', { class: 'pill p-muted', title: 'How this email was linked to the ticket', style: 'margin-left:4px' }, 'linked by ' + m.threadBy) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null),
+      el('div', {}, el('span', { class: 'who', dir: 'auto' }, m.fromName || m.fromEmail), ' ', el('span', { class: 'muted small' }, '<' + (m.fromEmail || '') + '>'), m.initial ? null : el('span', { class: 'pill p-resp', style: 'margin-left:6px' }, m.internal ? 'Sarwa colleague' : 'reply'), newPerson(m) ? el('span', { class: 'pill p-over', style: 'margin-left:4px' }, m.senderOk === false ? 'not part of this request' : 'new person') : null, m.threadBy ? el('span', { class: 'pill p-muted', title: 'How this email was linked to the ticket', style: 'margin-left:4px' }, 'linked by ' + m.threadBy) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null),
       el('div', { class: 'small muted', dir: 'auto', title: [m.to ? 'To: ' + m.to : '', m.cc ? 'Cc: ' + m.cc : ''].filter(Boolean).join('\n') }, (m.to ? 'To: ' + rcptShort(m.to) + ' · ' : '') + (m.cc ? 'Cc: ' + rcptShort(m.cc) + ' · ' : '') + fmtDate(m.at) + ' (' + rel(m.at) + ')'),
       el('div', { class: 'small muted', dir: 'auto' }, m.subject))),
     (olFix(m), origOn(m) ? origFrame(m, t) : el('div', { class: 'mb', dir: 'auto' }, main || '(no text)', qBox)),
@@ -4788,6 +4845,7 @@ function describeEv(e) {
   switch (e.type) {
     case 'ticket.create': return ['change', 'Ticket created' + (d.source === 'email' ? ' from email' : d.source === 'manual' ? ' manually' : d.source === 'outbound' ? ' by a new email (✉ New email)' : ''), [d.subject, d.fromEmail || d.requester && d.requester.email].filter(Boolean).join('\n')];
     case 'msg.in': return ['message', d.internal ? 'Email from a Sarwa colleague' : 'Email received', `From: ${d.fromName || ''} <${d.fromEmail || ''}>\nSubject: ${d.subject || ''}${(d.atts || []).length ? `\nAttachments: ${d.atts.length}` : ''}\n${clip(d.text || stripHtml(d.html))}`];
+    case 'sender.check': return ['change', d.ok ? 'New person confirmed' : 'Marked as not part of this request', d.email || ''];
     case 'docreq': return ['change', DOCREQ_STAGE[d.stage] || 'Documents check', [d.why || '', ...(d.with || []).map(x => x.no + ': ' + x.why), ...(d.checked || []).map(x => 'Checked: ' + x), d.hold ? 'Held: ' + d.hold : '', d.into ? 'Merged into ' + d.into : ''].filter(Boolean).join('\n')];
     case 'msg.out': return ['message', d.outlook ? 'Reply sent from Outlook' : d.docreq ? 'Documents request sent (card number + medical attachments)' : d.auto ? 'Auto-acknowledgement sent' : d.forward ? 'Forwarded' : 'Reply sent', `To: ${d.to || ''}${d.cc ? '  Cc: ' + d.cc : ''}\nSubject: ${d.subject || ''}\n${clip(d.text || stripHtml(d.html))}`];
     case 'out.status': return ['message', 'Email ' + (d.status === 'error' ? 'could not be sent' : d.status || 'status'), d.error || (d.sentAt ? 'Sent ' + fmtDate(d.sentAt) : '')];
@@ -4857,16 +4915,22 @@ function ticketView(r) {
   ce.addEventListener('input', () => { if (mode !== 'note' && htmlToPlain(ce.innerHTML).trim()) markTyping(no); });   // the automatic documents request waits while someone writes here
   // To / Cc like Outlook's Reply All: the sender of the newest email + everyone who was in its To / Cc (the agent can remove people)
   const toIn = el('input', { type: 'text', 'aria-label': 'To', placeholder: 'name@company.com; …' }), ccIn = el('input', { type: 'text', 'aria-label': 'Cc', placeholder: 'everyone in copy' });
-  let recipFor = '';   // the newest incoming email the recipients were filled from
-  const fillRecipients = (force) => { const t = DB.tickets.get(no); const last = t.msgs.filter(m => m.kind === 'in').sort((a, b) => a.at < b.at ? 1 : -1)[0]; const key = last ? last.id : 'none';
-    if (!force && recipFor === key) return; recipFor = key; const R = replyAllOf(t); toIn.value = R.to || t.requester.email || ''; ccIn.value = R.cc; drawRecips(); };
+  let recipFor = '', recipLate = '';   // the newest incoming email the recipients were filled from; one that arrived while the agent writes
+  let recipSet = '';   // … and what was filled in: a list the agent changed is never replaced by itself
+  const writing = () => (mode === 'reply' && !!(htmlToPlain(ce.innerHTML).trim() || files.length)) || toIn.value + '|' + ccIn.value !== recipSet;
+  const fillRecipients = (force) => { const t = DB.tickets.get(no); const last = clientMails(t).pop() || t.msgs.filter(m => m.kind === 'in' && !newPerson(m)).sort((a, b) => a.at < b.at ? 1 : -1)[0]; const key = last ? last.id : 'none';
+    if (!force && recipFor === key) return;
+    // (26 Dec 2026) somebody wrote while the agent types: To / Cc stay as they are, and the box says so
+    if (!force && recipFor && writing()) { recipLate = key; drawRecips(); return; }
+    recipFor = key; recipLate = ''; const R = replyAllOf(t); toIn.value = R.to || t.requester.email || ''; ccIn.value = R.cc; recipSet = toIn.value + '|' + ccIn.value; drawRecips(); };
   // the full recipient list, visible BEFORE sending, and a warning for anyone removed from the Reply All list
   const recipLine = el('div', { class: 'small', style: 'padding:4px 12px 0;overflow-wrap:anywhere', 'aria-live': 'polite' });
   const drawRecips = () => { const t = DB.tickets.get(no); if (!t) return;
     const to = recipTokens(toIn.value), cc = recipTokens(ccIn.value), rem = removedFrom(replyAllOf(t), toIn.value, ccIn.value), n = to.length + cc.length;
     const show = l => l.map(x => x.email ? recipText(x) : x.name + ' (address from Outlook)').join('; ') || '—';
     recipLine.replaceChildren(el('div', { class: 'muted' }, el('b', {}, 'Reply All – ' + n + ' recipient' + (n === 1 ? '' : 's') + ': '), 'To: ' + show(to) + ' · Cc: ' + show(cc)),
-      rem.length ? el('div', { style: 'color:var(--bad)' }, '⚠ Removed from Reply All – will NOT get this reply: ' + rem.map(recipText).join('; ')) : null); };
+      rem.length ? el('div', { style: 'color:var(--bad)' }, '⚠ Removed from Reply All – will NOT get this reply: ' + rem.map(recipText).join('; ')) : null,
+      recipLate && recipLate !== recipFor ? el('div', { style: 'color:var(--bad)' }, '⚠ A new email arrived while you were writing. To and Cc were not changed. ', el('button', { class: 'btn sm', type: 'button', onclick: () => fillRecipients(true) }, 'Use the new list')) : null); };
   toIn.addEventListener('input', drawRecips); ccIn.addEventListener('input', drawRecips);
   // attachments of any type; screenshots pasted (Ctrl+V) or dropped into the text go INSIDE the email (inline, like Outlook)
   const MAX_TOTAL = 20 * 1048576;   // Exchange / most mail servers accept about 20–25 MB per email
@@ -5076,7 +5140,7 @@ function ticketView(r) {
       t.mergedInto ? el('div', { class: 'banner', style: 'border-radius:8px' }, 'This ticket was merged into ', el('a', { href: '#/t/' + t.mergedInto }, t.mergedInto), ' – replies, decisions and SMO emails go from there (its conversation shows this ticket too). Here you can only add a private note.') : null,
       recipMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Reply All check: ' + recipMissAt(t).length + ' repl' + (recipMissAt(t).length > 1 ? 'ies' : 'y') + ' did not reach everyone'), ' – not received by ' + [...new Set(recipMissAt(t).flatMap(m => recipMissing(m).map(recipText)))].join('; ') + '. See the reply below (nothing is re-sent automatically).') : null,
       ...dupSendsOf(t).slice(0, 2).map(([a, b]) => el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'The same email went twice'), ' to ' + a.to + ' (' + fmtDate(a.at) + ' and ' + fmtDate(b.at) + '). Nothing is sent automatically – decide whether the client needs a note.')),
-      docreqBanner(t), policyTaskBanner(t),
+      ...newPersonBanners(t), docreqBanner(t), policyTaskBanner(t),
       // not certain enough to merge by itself: shown for the team to confirm (certain ones are merged by the server)
       ...dupHints(t).map(h => el('div', { class: 'banner', style: 'border-radius:8px;background:var(--warn-bg);color:inherit' },
         el('b', {}, h.file ? '⚠ Same request? ' : 'Possible duplicate: '), el('a', { href: '#/t/' + h.o.no }, h.o.no), ' (' + stName(h.o.status) + (isPortal(h.o) ? ' · portal #' + h.o.portal.requestId : '') + ') – ' + h.why + (h.file ? ' and a file of the same size ("' + h.file + '")' : ', within 3 days') + '.',
@@ -5174,10 +5238,10 @@ function ticketView(r) {
   side.addEventListener('input', () => { sideDirty = true; }); side.addEventListener('change', e => { if (!e.target.closest('.tags')) sideDirty = true; });
   side.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { sideDirty = false; }, 0); });
   // 14 Dec 2026: also when files are added to an email (Google Drive links, Outlook PC recovery, Retry) – the open ticket showed them only after a reload
-  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => m.state || '').join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + familyOf(t).slice(1).map(x => x.no + ':' + x.msgs.length).join(',');
+  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => (m.state || '') + (m.senderNew ? '?' + m.senderOk : '')).join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + familyOf(t).slice(1).map(x => x.no + ':' + x.msgs.length).join(',');
   const drawThreadIfChanged = () => { const s = sigOf(DB.tickets.get(no)); if (s !== threadSig) { threadSig = s; drawThread(); } };
   drawTop(); drawThreadIfChanged(); drawEditor(); drawSide();
-  const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawMccCount(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); const a = document.activeElement; if (!sideDirty && (!side.contains(a) || a.hasAttribute('data-upd'))) { const f = side.contains(a); drawSide(); if (f) { const b = side.querySelector('[data-upd]'); if (b) b.focus({ preventScroll: true }); } } }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
+  const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawMccCount(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); fillRecipients(false); const a = document.activeElement; if (!sideDirty && (!side.contains(a) || a.hasAttribute('data-upd'))) { const f = side.contains(a); drawSide(); if (f) { const b = side.querySelector('[data-upd]'); if (b) b.focus({ preventScroll: true }); } } }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
   return view;
 }
 
@@ -8072,7 +8136,7 @@ const isOwnRecip = x => { const mb = ownMailbox(); return x.email ? x.email === 
 // a person can write "Delivery status of card …" (medicine delivery): only the real notification, or a robot sender, is automatic here
 const isAutoIn = m => (!!m.automated || isAutomatedMail(m)) && !(/^\s*delivery status\b(?!\s*notification)/i.test(m.subject || '') && !isRobotAddr(m.fromEmail)), isRobotAddr = a => /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster)@/i.test(String(a || '').trim());
 function clientMails(t) {
-  const mails = familyOf(t).flatMap(x => x.msgs || []).filter(m => m.kind === 'in' && !m.portal && m.fromEmail).sort((a, b) => a.at < b.at ? -1 : 1);
+  const mails = familyOf(t).flatMap(x => x.msgs || []).filter(m => m.kind === 'in' && !m.portal && m.fromEmail && !(m.senderNew && m.senderOk !== true)).sort((a, b) => a.at < b.at ? -1 : 1);   // a new person nobody confirmed is not answered
   const real = mails.filter(m => !isAutoIn(m)); if (real.length) return real;
   // only automatic mail came: the out-of-office of a copied person never takes the client's place (none left: the address on the ticket)
   const req = String((t.requester || {}).email || '').trim().toLowerCase(); return /@/.test(req) && !isRobotAddr(req) ? mails.filter(m => String(m.fromEmail).trim().toLowerCase() === req) : mails;
@@ -8080,7 +8144,7 @@ function clientMails(t) {
 function replyAllOf(t) {
   // the conversation includes tickets merged into this one; "newest email" = the newest real EMAIL (a portal / WhatsApp
   // message has no email thread and no To / Cc) - so a ticket with email + portal still answers the email people
-  const pool = familyOf(t).flatMap(x => x.msgs);
+  const pool = familyOf(t).flatMap(x => x.msgs).filter(m => !(m.senderNew && m.senderOk !== true));   // nor are the people they copied
   const mails = clientMails(t);
   const ins = (mails.length ? mails : pool.filter(m => m.kind === 'in' && (m.portal || !m.fromEmail))).sort((a, b) => a.at < b.at ? -1 : 1); const last = ins[ins.length - 1];
   const known = new Map();   // display name -> address, from anywhere in the conversation
@@ -13863,12 +13927,33 @@ async function cancelScheduled(btn, m) {
   if (error || data !== 'cancelled') { btn.disabled = false; return toast(error ? 'Not cancelled: ' + error.message : data === 'too_late' ? 'Too late – it is being sent now' : 'Not cancelled: the email is ' + data); }
   await emit('out.status', t.no, { outId: m.outId, status: 'cancelled', sentAt: '' }); toast('Scheduled email cancelled');
 }
+// (26 Dec 2026) a merge puts everybody in one conversation, and Reply All writes to all of them: '' or what does not fit
+function newPersonBanners(t) {
+  const seen = new Set(), out = [];
+  for (const x of familyOf(t)) for (const m of x.msgs) if (m.kind === 'in' && newPerson(m)) {
+    const k = x.no + mailNorm(m.fromEmail); if (seen.has(k)) continue; seen.add(k);
+    const say = ok => async e => { e.target.disabled = true; try { await emit('sender.check', x.no, { email: m.fromEmail, ok }); } catch { e.target.disabled = false; } };
+    out.push(el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' },
+      el('div', { style: 'flex:1 1 320px' }, '⚠ ', el('b', {}, m.senderOk === false ? 'Not part of this request: ' : 'New person on this ticket: '), el('bdi', {}, (m.fromName ? m.fromName + ' ' : '') + '<' + (m.fromEmail || 'no address') + '>'),
+        m.senderOk === false ? '. No reply from this ticket goes to them – answer them in a new email.' : '. They answered an email of this ticket but were never on it. Replies do not go to them until you confirm.'),
+      m.senderOk === false ? null : el('div', { style: 'display:flex;gap:6px' }, el('button', { class: 'btn sm', type: 'button', onclick: say(true) }, 'Belongs here'), el('button', { class: 'btn sm', type: 'button', onclick: say(false) }, 'Not this request'))));
+  }
+  return out;
+}
+function mergeStrangers(a, b) {
+  if (!a || !b || a === b) return ''; const mail = x => mailNorm((x.requester || {}).email), ca = String(a.member || ''), cb = String(b.member || '');
+  if (ca && cb) return ca === cb ? '' : a.no + ' is about card ' + ca + ', ' + b.no + ' about card ' + cb;
+  const x = mail(a), y = mail(b); if (!x || !y || x === y || ourMail(x) || ourMail(y) || senderLevel(joinPeople(a), y) !== 'new' || senderLevel(joinPeople(b), x) !== 'new') return '';
+  return a.no + ' is from ' + x + ', ' + b.no + ' from ' + y;
+}
 function mergeDialog(nos) {
   const list = nos.map(n => DB.tickets.get(n)).filter(Boolean); let target = el('input', { type: 'text', placeholder: 'CHR-000123', value: list.length > 1 ? list.slice().sort((a, b) => a.seq - b.seq)[0].no : '' });
   openDialog('Merge tickets', [el('p', { style: 'margin:0' }, 'Merge ', el('b', {}, list.map(t => t.no).join(', ')), ' into the primary ticket. Their messages show inside the primary ticket and they are closed.'), el('label', {}, 'Primary ticket number', target)],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
       const tn = target.value.trim().toUpperCase(); const tg = DB.tickets.get(tn); if (!tg) return toast('Ticket ' + tn + ' not found');
       if (tg.mergedInto) return toast(tn + ' is already merged into ' + tg.mergedInto + ' – choose ' + tg.mergedInto + ' as the primary ticket');
+      const odd = list.filter(t => t.no !== tn && !t.mergedInto).map(t => mergeStrangers(t, tg)).filter(Boolean);
+      if (odd.length && !confirm('These look like different members or senders:\n\n' + odd.join('\n') + '\n\nAfter the merge Reply All writes to all of them. A merge cannot be undone here.\n\nMerge anyway?')) return;
       const was = tg.status;
       for (const t of list) if (t.no !== tn && !t.mergedInto) await emit('merge', t.no, { into: tn });
       { const g = DB.tickets.get(tn); closeDialog(); LIST.sel.clear(); toast('Merged' + (g && was !== 'Open' && g.status === 'Open' ? ' – ' + tn + ' is open again: a client message had no answer' : '')); } location.hash = '#/t/' + tn;

@@ -618,6 +618,16 @@ async function mailHealth() {
   if (!m.at) return mode.intake === 'web' || blocked.length ? { state: 'unknown', stale: true, ageMin: 0, mode, blocked } : null;
   const age = (Date.now() - Date.parse(m.at)) / 60000; return { ...m, stale: age > 3, ageMin: Math.round(age), mode, blocked };
 }
+// (26 Dec 2026) how emails joined tickets, and a loud line when somebody who was not on a ticket got in
+async function mailJoinHealth(now: number) {
+  const { data, error } = await db.rpc('mail_join_report', { p_since: new Date(now - DAY).toISOString() }); if (error) throw new Error(error.message);
+  const r = (data || {}) as any, e = (s: unknown) => String(s ?? '').replace(/</g, '&lt;'), l = (a: any) => (Array.isArray(a) ? a : []) as string[];
+  const by = Object.entries(r.joined || {}).map(([k, n]) => `${n} by ${e(k)}`).join(', '), bad = l(r.strangers), wait = l(r.waiting);
+  return `<p>Emails added to tickets: ${by || 'none'} · ${+r.apart || 0} kept apart as a new ticket with a note`
+    + (wait.length ? ` · <b>${wait.length} ticket(s) with a new person to confirm</b>: ${wait.slice(0, 10).map(e).join(', ')}` : '')
+    + (bad.length ? ` · <b style="color:#b00020">⚠ an email of somebody who was not on the ticket was added to ${bad.slice(0, 20).map(e).join(', ')} – check before any reply</b>` : '')
+    + (+r.failed ? ` · <b>${+r.failed} email(s) saved without the sender check</b>` : '') + '</p>';
+}
 async function healthHtml(now: number) {
   let kErr = ''; const kinds = await errorKinds(now, DAY).catch((e) => { kErr = errMsg(e); return [] as Awaited<ReturnType<typeof errorKinds>>; }); const esc2 = (s: unknown) => String(s ?? '').replace(/</g, '&lt;');
   // the same text sent twice to one portal request within 30 minutes (e.g. Message, then Approved with the same letter)
@@ -638,6 +648,7 @@ async function healthHtml(now: number) {
       + (setAside ? `<p><b>${setAside} email(s) set aside by a supervisor</b> (no ticket – listed under "Emails not turned into tickets" with the name and the reason)</p>` : '')
       + (mh.blocked.length ? `<p><b>${mh.blocked.length} email(s) held back by the antivirus of the mail PC in the last 7 days</b> (no ticket was made – read them in the mailbox): ${mh.blocked.slice(0, 8).map((x: any) => esc2(cairo(new Date(x.received || x.at)))).join(', ')}</p>` : '') : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
+    + await mailJoinHealth(now).catch((e) => '<p>Emails added to tickets: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -2999,7 +3010,7 @@ function ticketBrief(no: string, evs: any[]) {
         b.member = d.member || ''; b.status = d.status || 'Open'; b.agent = d.agent || ''; b.tags = d.tags || []; b.portal = !!(d.portal && d.portal.requestId) || b.source === 'portal';
         b.mcc = !!d.mcc || b.source === 'callcenter'; b.mobile = d.mobile || ''; b.intake = d.intake || null; b.historical = !!d.historical; add(b.email, b.name); break;
       case 'msg.in': { const at = d.date || e.ts, docs = realDocs(d.atts), from = String(d.fromEmail || '').toLowerCase();
-        b.ins.push({ at, initial: !!d.initial, docs, from, automated: !!d.automated }); b.docs += docs; add(from, d.fromName);
+        b.ins.push({ at, initial: !!d.initial, docs, from, automated: !!d.automated }); b.docs += docs; if (!d.senderNew) add(from, d.fromName);   // a new person (joined by headers, not confirmed) is not the sender of this ticket
         if (d.initial) { b.mid = d.mid || ''; b.cc = d.cc || ''; }
         if (!d.initial && !d.automated && !d.historical && at > (b.lastOutAt || '') && ['Pending', 'Waiting on provider', 'Resolved', 'Closed'].includes(b.status)) b.status = 'Open';
         break; }
