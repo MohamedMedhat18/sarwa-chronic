@@ -510,12 +510,12 @@ ok(/mgr \? \[el\('h4', \{\}, 'Management'\)/.test(fpane) && /page\('#\/smo', '�
 const mig2 = fs.readFileSync(path.join(root, 'supabase/migrations/20261202090000_roles_senior_guard.sql'), 'utf8');
 ok(/role in \('admin', 'supervisor', 'senior', 'assessor', 'agent'\)/.test(mig2) && /sec = 'folders' and r in \('admin', 'supervisor'\)/.test(mig2) && /if r = 'admin' then return new/.test(mig2) && /fromIgnored/.test(mig2) && /auth\.uid\(\) is null then return new/.test(mig2) && /'senior'/.test(fs.readFileSync(path.join(root, 'supabase/functions/team/index.ts'), 'utf8')), 'database: Senior role allowed; settings / queues / tickets from ignored emails refused for a role that may not change them (server and bridges unaffected)');
 // Team workload: the number = its list
-const AK = load(app, ['openT', 'AGENT_KINDS', 'agentKind'], 'const needsReply = t => !!t.needs;\n');
+const AK = load(app, ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'openT', 'WAIT_ST', 'AGENT_KINDS', 'agentKind'], 'const needsReply = t => !!t.needs;\n');
 const now0 = Date.parse('2026-12-02T12:00:00Z');
 const tw = [{ agent: 'A', status: 'Open', needs: true }, { agent: 'A', status: 'Open', needs: false }, { agent: 'A', status: 'Pending' }, { agent: 'A', status: 'Resolved', resolvedAt: '2026-12-02T09:00:00Z' }, { agent: 'A', status: 'Closed', resolvedAt: '2026-11-28T09:00:00Z' }, { agent: 'B', status: 'Open' }, { agent: 'A', status: 'Open', mergedInto: 'X' }, { agent: '', status: 'Open' }];
 const kc = (k, n, s) => tw.filter(t => AK.agentKind(k, n, t, s || {}, now0)).length;
 ok(kc('open', 'A') === 3 && kc('waiting', 'A') === 1 && kc('answered', 'A') === 1 && kc('closedtoday', 'A') === 1 && kc('closedweek', 'A') === 2 && kc('overdue', 'A', { overdue: true }) === 3 && kc('open', 'Unassigned') === 1 && kc('open', 'B') === 1, 'Team workload: open / waiting / answered / closed today / closed 7 days / overdue per agent – one rule for the number and its list (merged never counted)');
-ok(/cell\(n, 'open'\)/.test(app) && /const k = 'a:' \+ w \+ ':' \+ n, v = viewTickets\(k\)\.length/.test(app) && /if \(!all\) rows = rows\.filter\(n => n === me\(\)\)/.test(app) && /startsWith\('a:'\)/.test(grab(app, 'viewDef')), 'Team workload links open exactly the counted tickets; an Agent / Senior sees only his own row');
+ok(/agentKind\(k, n, t, s, now\)/.test(grab(app, 'dashboard')) && /id = 'a:' \+ k \+ ':' \+ n/.test(grab(app, 'dashboard')) && /f: \(t, s\) => agentKind\(kind, name, t, s\)/.test(grab(app, 'viewDef')) && /if \(!all\) rows = rows\.filter\(n => n === me\(\)\)/.test(app) && /startsWith\('a:'\)/.test(grab(app, 'viewDef')), 'Team workload links open exactly the counted tickets; an Agent / Senior sees only his own row');
 // queue auto-assign
 const QA = load(app, ['QA_DEFAULT', 'inWorkHours', 'queueAssignee'], '');
 const mkD = (tickets, agents, hours) => ({ settings: { agents, hours: hours || { days: [0, 1, 2, 3, 4, 5, 6], start: 0, end: 24 } }, tickets: new Map(tickets.map((t, i) => ['T' + i, t])) });
@@ -2429,7 +2429,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), (cairoToday\(\)|today), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-2(1[b-z]|2[a-z])'/.test(app), 'app version 2026-12-21b or later');
+  ok(/const APP_VERSION = '2026-12-2(1[b-z]|[2-9][a-z])'/.test(app), 'app version 2026-12-21b or later');
   ok(/el\('header', \{ class: 'dlh' \}/.test(app) && /'aria-label': 'Previous month'/.test(app) && /class: 'pspx-tabs dlh-tabs', role: 'tablist'/.test(app), '20e: the Chronic delivery header and underlined tabs');
   ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
@@ -2734,7 +2734,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const C = { id: 7, member_name: 'TEST Member', items: [{ medicine: 'A' }], slot_date: '2026-12-26', slot_window: '09:00–13:00' }, A = 'متابعة طلبك: Saad Taha – واتساب 01000000000';
   ok(V.dispensedText(C, 'P', true, A).includes(A) && !V.dispensedText(C, 'P', true, A).includes('01011990539') && V.deliveredText(C, 'P', A).includes(A) && V.deliveredText(C, 'P').includes('01011990539'), '21c: dispensed / delivered carry the agent’s line (the team line without one)');
   ok(/rpc\('dlv_contact_line_for', \{ p_case: c\.id \}\)/.test(pv) && /dispensedText\(c, p\.name, !!p\.delivers, contact\)/.test(pv), '21c (pharmacy): the agent’s line is read for every member message');
-  ok(/const APP_VERSION = '2026-12-2(1[c-z]|2[a-z])'/.test(app) && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /(dlvBoss|dlvRmOk)\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
+  ok(/const APP_VERSION = '2026-12-2(1[c-z]|[2-9][a-z])'/.test(app) && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /(dlvBoss|dlvRmOk)\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
   ok(/DLV\.cases = out\.filter\(c => !c\.removed_at\); DLV\.removed = out\.filter\(c => c\.removed_at\)/.test(app) && /is\('removed_at', null\)\.in\('member', part\)/.test(app), '21c (app): removed cases leave every list and never block a new case');
   ok(/dlvBoss\(\) \? dlvMsgBox\(c\) : null/.test(app) && /\.like\('ref', 'dlv:' \+ c\.id \+ ':%'\)/.test(app) && /dlvMaskChat/.test(app) && /i-CARE pull not asked: /.test(app), '21c (app): the case’s WhatsApp messages (masked) for managers; the send says whether the pull was asked');
 }
@@ -2753,7 +2753,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const now = Date.parse('2026-12-21T08:00:00Z');
   ok(/wait for the night upload/.test(G.globemedFresh({ name: '12-2026.xls', saved_at: '2026-12-21T07:05:00Z', waiting: 32084 }, now)) && /sample check 40\/40 ✓/.test(G.globemedFresh({ name: '12-2026.xls', at: '2026-12-21T07:40:00Z', kind: 'day', uploaded: 900, check_n: 40, check_bad: 0 }, now))
     && /2 of 40 lines differ/.test(G.globemedFresh({ name: 'x', at: '2026-12-21T07:40:00Z', check_n: 40, check_bad: 2 }, now)) && /more than 36 h/.test(G.globemedFresh({ name: 'x', at: '2026-12-19T07:40:00Z' }, now)), '21d: the daily report line (waiting, check, stale)');
-  ok(/const APP_VERSION = '2026-12-2(1[d-z]|2[a-z])'/.test(app) && /function chrFreshLine\(\)/.test(app) && /from\('chronic_member_state'\)\.select\('file,last_at'\)/.test(app) && (app.match(/chrFreshLine\(\)/g) || []).length >= 3, '21d (app): the GlobeMed file, its time and the check on All chronic and in the cycle window');
+  ok(/const APP_VERSION = '2026-12-2(1[d-z]|[2-9][a-z])'/.test(app) && /function chrFreshLine\(\)/.test(app) && /from\('chronic_member_state'\)\.select\('file,last_at'\)/.test(app) && (app.match(/chrFreshLine\(\)/g) || []).length >= 3, '21d (app): the GlobeMed file, its time and the check on All chronic and in the cycle window');
 }
 { // 21e (20 Dec 2026): the team corrects a member's area and mobile in the member window – logged; the mobile also goes to the open delivery case
   const { stripTypeScriptTypes } = await import('node:module');
@@ -2770,7 +2770,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/function chrFixArea\(box, m, cur, back\)/.test(app) && /function chrFixMobile\(box, m, back\)/.test(app) && /chrRpc\('member_fix_area'/.test(app) && /chrRpc\('member_fix_mobile'/.test(app) && /'Maadi', 'Mokattam', 'New Cairo'/.test(app) && /✏️ Changes by the team/.test(app), '21e (app): ✏️ Edit on Contact and Where, area list + new, change history');
   const X = load(stripTypeScriptTypes(srv.slice(srv.indexOf('export function memberFixLine'), srv.indexOf('async function chronicHealth'))).replace(/^export /gm, ''), ['memberFixLine']);
   ok(X.memberFixLine([{ field: 'area' }, { field: 'mobile', cases: 1 }, { field: 'mobile' }]) === 'Member corrections in 24 h: 1 area, 2 mobile (1 open delivery case(s) got the new number)' && /member_fix_log/.test(srv), '21e: the daily report counts the corrections');
-  ok(/const APP_VERSION = '2026-12-2(1[e-z]|2[a-z])'/.test(app), '21e: version');
+  ok(/const APP_VERSION = '2026-12-2(1[e-z]|[2-9][a-z])'/.test(app), '21e: version');
 }
 { // 21g (20 Dec 2026): the pharmacy's WhatsApp group – new cases at each send, the pulled approval PDF right after the pull
   const { stripTypeScriptTypes } = await import('node:module');
@@ -2784,7 +2784,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if \(r\.kind === 'pgroup'\) \{ const why = await dlvGroupCheck\(r\)/.test(srv) && /the group is no longer linked to an active pharmacy/.test(srv) && /the case was removed \/ cancelled/.test(srv), '21g: before sending, the group must still be an active pharmacy’s and the case not removed');
   const L = load(stripTypeScriptTypes(srv.slice(srv.indexOf('export function dlvGroupLine'), srv.indexOf('async function dlvPwCheck'))).replace(/^export /gm, ''), ['dlvGroupLine']);
   ok(L.dlvGroupLine(2, [{ status: 'sent', purpose: 'dlv_group_new' }, { status: 'sent', purpose: 'dlv_group_approval' }, { status: 'failed', purpose: 'dlv_group_new' }]) === 'Pharmacy WhatsApp groups: 2 pharmacy(ies) linked · in 24 h 1 new-cases message(s), 1 approval(s) sent · <b>1 not sent</b>', '21g: the daily report line');
-  ok(/wa_group: wgrp\.value \|\| null/.test(app) && /portalCall\(\{ action: 'wa_groups_refresh' \}\)/.test(app) && /pgroup: 'Pharmacy group'/.test(app) && /const APP_VERSION = '2026-12-2(1[g-z]|2[a-z])'/.test(app), '21g (app): the group is chosen in the pharmacy editor');
+  ok(/wa_group: wgrp\.value \|\| null/.test(app) && /portalCall\(\{ action: 'wa_groups_refresh' \}\)/.test(app) && /pgroup: 'Pharmacy group'/.test(app) && /const APP_VERSION = '2026-12-2(1[g-z]|[2-9][a-z])'/.test(app), '21g (app): the group is chosen in the pharmacy editor');
 }
 { // 21h (20 Dec 2026): chosen items only to the pharmacy, full name + card + print, agent NUMBER (no name), today/tomorrow, member's agent, Agents tab
   const { stripTypeScriptTypes } = await import('node:module');
@@ -2815,7 +2815,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(a.members === 1 && a.cases.length === 3 && a.open === 2 && a.by.details === 1 && a.by.pharmacy === 1 && a.by.done === 1 && R[R.length - 1].agent === '' && R.some(r => r.agent === 'B' && r.members === 1), '21h: the Agents tab counts members and cases by where each stands');
   ok(/agreedAll: \['Agreed – open', c => c\.decision === 'agreed' && !dlvDone\(c\)/.test(app) && /go\('agreedAll'\)/.test(app), '21h (22x): the Agreed card opens the agreed cases still open (delivered ones are under Delivered)');
   ok(/Array\.isArray\(r\.groups\) \? r\.groups : \[\]/.test(app), '21h: the pharmacy group list reads the groups the portal returns');
-  ok(/const APP_VERSION = '2026-12-2(1[h-z]|2[a-z])'/.test(app) && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
+  ok(/const APP_VERSION = '2026-12-2(1[h-z]|[2-9][a-z])'/.test(app) && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
   ok(/\/\^للاستفسار: واتساب فريق الأدوية المزمنة 01\[0125\]/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: the offer uses the agent number line');
 }
 
@@ -2828,7 +2828,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(L.dlvNextSend(cfg, at('2026-12-21T05:00:00Z')).text.includes('10:00 today'), '21j: 07:00 – it goes at 10:00 today');
   ok(L.dlvNextSend(cfg, at('2026-12-24T19:00:00Z')).day === '2026-12-26' && L.dlvNextSend(cfg, at('2026-12-25T09:00:00Z')).day === '2026-12-26', '21j: Thursday night and Friday – it goes on Saturday');
   ok(/if \(\/already waiting\/i\.test\(why \|\| ''\)\)/.test(app) && /'Offer queued'/.test(app) && /toast\(dlvQueuedToast\(\), 9000\)/.test(app), '21j: "already queued" explains when it goes; the toast says when');
-  ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && /const APP_VERSION = '2026-12-2(1[j-z]|2[a-z])'/.test(app), '21j: style fixes and version');
+  ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && /const APP_VERSION = '2026-12-2(1[j-z]|[2-9][a-z])'/.test(app), '21j: style fixes and version');
 }
 
 { // 21k (20 Dec 2026): Remove / Restore admin only; 🗑 Delete forever for a removed test case (everything of it, one audit line)
@@ -2837,7 +2837,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if c\.removed_at is null then raise exception 'Remove the case first/.test(mig) && /where id = p_actor and active and role = 'admin'/.test(mig) && /grant execute on function public\.dlv_case_purge\(bigint, text, uuid\) to service_role;/.test(mig) && /from public, anon, authenticated;\ngrant execute on function public\.dlv_case_purge/.test(mig), '21k: delete forever only a removed case, only an admin, only through the portal function');
   ok(['delete from wa_outbox where ref like', 'delete from icare_pull where case_id', 'delete from dlv_link where case_id', 'delete from dlv_event where case_id', 'delete from dlv_case where id = c.id', "'delivery case deleted forever'"].every(x => mig.includes(x)), '21k: the case, its WhatsApp rows, pulls, links and history go; one audit line stays');
   ok(/case 'dlv_purge': \{\n\s*if \(!isAdmin\(who\) \|\| who\.kind !== 'user'\)/.test(srv) && /body\.confirm !== 'DELETE'/.test(srv) && /storage\.from\('chronic'\)\.remove\(paths\)/.test(srv), '21k: the portal checks admin + DELETE and removes the files');
-  ok(/const dlvRmOk = \(\) => roleOf\(\) === 'admin';/.test(app) && /remEl = dlvRmOk\(\) && remN/.test(app) && /function dlvPurgeDialog\(c\)/.test(app) && /k\.value\.trim\(\) !== 'DELETE'/.test(app) && /const APP_VERSION = '2026-12-2(1[k-z]|2[a-z])'/.test(app), '21k (app): admins see Remove, Restore and Delete forever (typed DELETE)');
+  ok(/const dlvRmOk = \(\) => roleOf\(\) === 'admin';/.test(app) && /remEl = dlvRmOk\(\) && remN/.test(app) && /function dlvPurgeDialog\(c\)/.test(app) && /k\.value\.trim\(\) !== 'DELETE'/.test(app) && /const APP_VERSION = '2026-12-2(1[k-z]|[2-9][a-z])'/.test(app), '21k (app): admins see Remove, Restore and Delete forever (typed DELETE)');
 }
 
 { // 21l (21 Dec 2026): every portal action the app calls must reach a handler (Delete forever answered "Unknown action")
@@ -2886,7 +2886,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   x = await run({ ids: [1, 2, 3, 4, 5, 6], now: true }, { hour: 9 }); ok(/at most 5/.test(x.r.error), '21n: send now is for a few offers only');
   ok(/after insert on public\.dlv_case referencing new table as added for each statement/.test(mig) && /after update on public\.dlv_case referencing old table as was_rows new table as now_rows for each statement/.test(mig) && /if new\.agent is distinct from old\.agent then return null;/.test(mig), '21n: the agent is told once per action, also for new cases');
   ok(/p_quiet boolean default false/.test(mig) && /drop function if exists public\.member_assign\(text\[\], text\)/.test(mig) && /not public\.is_psp_mgr\(\)/.test(mig), '21n: member_assign keeps its rule and has one version');
-  ok(/'👤 Assign to agent…'/.test(app) && /dlvMemberAssign\(go\.map\(r => r\.member\), agent, true\)/.test(app) && /each member’s own agent/.test(app) && /'📲 Send it now'/.test(app) && /const APP_VERSION = '2026-12-2(1[n-z]|2[a-z])'/.test(app), '21n (app): assign in All chronic and in New cycle; Send it now');
+  ok(/'👤 Assign to agent…'/.test(app) && /dlvMemberAssign\(go\.map\(r => r\.member\), agent, true\)/.test(app) && /each member’s own agent/.test(app) && /'📲 Send it now'/.test(app) && /const APP_VERSION = '2026-12-2(1[n-z]|[2-9][a-z])'/.test(app), '21n (app): assign in All chronic and in New cycle; Send it now');
 }
 
 { // 21n: two faults found by the full trial of 21 Dec
@@ -3080,7 +3080,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if icare_pull_auto\(cid, 'sent to the pharmacy', who\) then pulls := pulls \+ 1; end if;/.test(m) && !/perform icare_pull_request\(cid\)/.test(m) && /Too late for/.test(m), '22g: Send to pharmacy keeps its checks and does not ask twice');
   ok(/it was real already/.test(sw) && /limit 50/.test(sw) && /d\.pharmacy_id is null and d\.pref_pharmacy is not null/.test(sw) && /stage in \('agreed', 'details_confirmed'\)/.test(sw) && /not p\.dry and p\.status in \('queued', 'preparing', 'waiting', 'approved', 'cancel', 'done'\)/.test(sw) && /never blocks saving/.test(sw), '22g: switching to real asks the waiting cases once, at most 50');
   ok(/dlv_test_card\(c\.member\)/.test(tc) && /new\.purpose is distinct from 'dlv_agent'/.test(tc) && /if d is null then return null/.test(tc) && /array\['53911657'\]/.test(m), '22g: an agent message of the test card goes to the test number, else not at all');
-  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && /APP_VERSION = '2026-12-22[g-z]'/.test(app), '22g: the case says what the next withdrawal will do');
+  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && /APP_VERSION = '2026-12-2(2[g-z]|[3-9][a-z])'/.test(app), '22g: the case says what the next withdrawal will do');
 }
 
 { // 22h (22 Dec 2026): the team corrects a member's name; it is kept for good
@@ -3095,7 +3095,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/not exists \(select 1 from member_name_fix f where f\.member = c\.member\)/.test(ic) && /not public\.member_name_ok\(c\.member_name\) or c\.name_src = 'icare'/.test(ic) && /never blocks the i-CARE read/.test(ic), '22h: an i-CARE read never overwrites a correction or a real GlobeMed name');
   ok(/if auth\.uid\(\) is null or not public\.is_member\(\)/.test(fx) && /insert into member_fix_log/.test(fx) && /'name'/.test(fx) && /update dlv_case set member_name = now_name/.test(fx) && /stage not in \('closed', 'cancelled', 'delivered', 'rated', 'not_needed'\)/.test(fx) && /member_fix_name\(text, text, text\) from public, anon;/.test(m), '22h: only the team, always logged, the open case follows');
   ok(/field in \('area', 'mobile', 'name'\)/.test(m) && /f->>'name', ''\) <> 'missing' or not public\.member_name_ok/.test(mt) && /'name_fix'/.test(cd) && /'area_fix'/.test(cd) && /'fixes'/.test(cd) && /'cycle', ''\) = '' or/.test(mt), '22h: the list filter and the card are the 21j versions plus the name');
-  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && /APP_VERSION = '2026-12-22[h-z]'/.test(app), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
+  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && /APP_VERSION = '2026-12-2(2[h-z]|[3-9][a-z])'/.test(app), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
 }
 
 { // 22i (22 Dec 2026): a member who already has a case this month shows as "Offer on its case", not as a red "Excluded"
@@ -3105,8 +3105,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const t = W(r, { id: 160, stage: 'prepared' }).filter(Boolean).map((x) => x.text()).join(' | ');
   ok(/Case #160 \(To contact\) – the offer goes on this case/.test(t) && !/Already has a case this month/.test(t) && /⚠ Annual limit/.test(t) && /Contract ends/.test(t) && /1 item\(s\): the approval ends/.test(t), '22i: the case, then the other findings as notes – never "Already has a case" as a refusal');
   ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /dlvExistOfferable\(res\.exist\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
-  ok(/APP_VERSION = '2026-12-22[i-z]'/.test(app), '22i: version');
-  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && /APP_VERSION = '2026-12-22[j-z]'/.test(app), '22j: nobody new → the check opens on "Offer on its case"');
+  ok(/APP_VERSION = '2026-12-2(2[i-z]|[3-9][a-z])'/.test(app), '22i: version');
+  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && /APP_VERSION = '2026-12-2(2[j-z]|[3-9][a-z])'/.test(app), '22j: nobody new → the check opens on "Offer on its case"');
 }
 
 { // 22k (22 Dec 2026): an i-CARE read updates the member's mobile at once (list, card, open cases); a correction that cannot be saved says why in its box
@@ -3117,7 +3117,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/revoke all on function public\.member_mobile_sync\(text, text\) from public, anon, authenticated/.test(mig) && /22k catch-up/.test(mig) && /d\.mobile is null/.test(mig), '22k: the sync is server-only; the catch-up covers late reads and open cases without a number');
   ok(/function chrFixErr\(\)/.test(app) && /bad\('Write why the number changes \(required/.test(app) && /return bad\('Not a valid Egyptian mobile/.test(app) && !/return toast\('Write why the number changes'\)/.test(app), '22k: the mobile box shows a missing reason or a wrong number in the box, not in a toast');
   ok((app.match(/const \{ err, bad \} = chrFixErr\(\);/g) || []).length === 3 && (app.match(/bad\('Not saved: ' \+ x\.message\)/g) || []).length === 3 && /inp, why, err,/.test(app) && /inp, dl, why, err,/.test(app), '22k: name, area and mobile boxes all show why a save failed');
-  ok(/APP_VERSION = '2026-12-22[k-z]'/.test(app), '22k: version');
+  ok(/APP_VERSION = '2026-12-2(2[k-z]|[3-9][a-z])'/.test(app), '22k: version');
 }
 
 { // 22l (22 Dec 2026): the portal answered a job before the agent's "queued" event was written (CHR-001479, 2 s) – the answer is kept and applied, never lost
@@ -3134,7 +3134,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const a = run('status'), b = run('queued');
   ok(a.m.state === 'sent' && a.t.portalSync.state === 'sent' && a.m.delivered && a.m.delivered.channel === 'whatsapp' && !a.S.portalEarly.size, '22l: the answer first, then "queued" → the reply shows sent (CHR-001479), nothing left waiting');
   ok(b.m.state === 'sent' && b.t.portalSync.state === 'sent', '22l: the usual order still gives sent');
-  ok(/APP_VERSION = '2026-12-22[l-z]'/.test(app), '22l: version');
+  ok(/APP_VERSION = '2026-12-2(2[l-z]|[3-9][a-z])'/.test(app), '22l: version');
 }
 
 { const { stripTypeScriptTypes } = await import('node:module'); // 22m (22 Dec 2026): the member's page never runs out of days; the dispense day (GlobeMed, else i-CARE) and the day after come first
@@ -3160,7 +3160,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const mh = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
   ok(/V\.due && V\.days\.includes\(V\.due\) \? V\.due : ''/.test(mh) && /'ميعاد صرفك'/.test(mh), '22m: the page chooses the dispense day and marks it');
   ok(/shut >= 7\) return toast\('“Closed days” are the days with NO delivery/.test(app) && /Closed days – no delivery on:/.test(app), '22m: Admin cannot save all seven days closed');
-  ok(/APP_VERSION = '2026-12-22[m-z]'/.test(app), '22m: version');
+  ok(/APP_VERSION = '2026-12-2(2[m-z]|[3-9][a-z])'/.test(app), '22m: version');
 }
 
 { // 22n (22 Dec 2026): pull 124 – a step picture could not reach Sarwa Chronic after the agent's ✓, the PC stopped (nothing approved)
@@ -3170,7 +3170,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8'), br = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
   ok(/if \(extra\.rows\) \{ await flush\(\); return send\(x\); \}/.test(pull) && /catch \(e\) \{ late\.push\(x\);/.test(pull) && /return pressed \? result\('done', \{ code: 'unconfirmed'/.test(pull) && /result\('failed', \{ code: \/not reachable\|fetch failed\|timeout\|aborted\/i\.test\(msg\) \? 'net' : 'icare_down'/.test(pull), '22n: only the medicines screen must reach the server; other pictures are kept for later; "net" only before ✓');
   ok(/async function call\(action, body = \{\}, opts = \{\}\)/.test(br) && /const W = Array\.isArray\(opts\.waits\)/.test(br), '22n: the PC can wait longer between tries');
-  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && /APP_VERSION = '2026-12-22[n-z]'/.test(app), '22n: the case says what happened and that nothing was approved');
+  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && /APP_VERSION = '2026-12-2(2[n-z]|[3-9][a-z])'/.test(app), '22n: the case says what happened and that nothing was approved');
 }
 
 { const { stripTypeScriptTypes } = await import('node:module'); // 22o (22 Dec 2026): a full hour never refuses a password; agents' notices wait and join
@@ -3179,7 +3179,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(W.waReserve(20) === 5 && W.waReserve(8) === 3 && W.waReserve(60) === 15 && W.waLowOk(14, 20) && !W.waLowOk(15, 20) && !W.waLowOk(31, 20), '22o: 20 an hour → the agents’ notices stop at 15, the last 5 are kept for passwords and members');
   ok(/'purpose\.not\.in\.\(' \+ \[\.\.\.DLV_MEMBER_PURPOSES, \.\.\.WA_LOW_PURPOSES,/.test(ps) && /if \(!\(data \|\| \[\]\)\.length && waLowOk\(sentH \|\| 0, cfg\.perHour\)\)/.test(ps) && /\.in\('purpose', WA_LOW_PURPOSES\)\.lt\('created_at', new Date\(Date\.now\(\) - 2 \* 60000\)/.test(ps), '22o: urgent messages first; agent notices after 2 min and only below the reserve');
   ok(!/fail\('WhatsApp hourly limit reached/.test(pv) && !/fail\('WhatsApp daily limit reached/.test(pv) && /const full = await cnt\(1\) >= wa\.perHour \? 'hour'/.test(pv) && /state: wa\.state, full \}/.test(pv), '22o: a password is queued even when the hour is full (never refused)');
-  ok(/r\.full \? 'Queued first in line/.test(app) && /APP_VERSION = '2026-12-22[o-z]'/.test(app), '22o: the screen says the password waits its turn');
+  ok(/r\.full \? 'Queued first in line/.test(app) && /APP_VERSION = '2026-12-2(2[o-z]|[3-9][a-z])'/.test(app), '22o: the screen says the password waits its turn');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231230000_wa_agent_digest.sql'), 'utf8');
   ok(/new\.purpose is distinct from 'dlv_agent' or coalesce\(new\.send_now, false\) or new\.media_path is not null/.test(mig) && /interval '15 minutes'/.test(mig) && /new\.status := 'cancelled'; new\.error := 'joined into message #'/.test(mig) && /create trigger wa_outbox_zz_agent_digest before insert/.test(mig) && /exception when others then/.test(mig) && /if new\.ref is not null and exists \(select 1 from wa_outbox w where w\.ref = new\.ref\) then return new; end if;/.test(mig), '22o: an agent notice joins the waiting one (no file, not "send now", 15 min); its ref is kept; never blocks a notice');
   ok(/const joined = G\.filter\(\(x\) => x\.status === 'cancelled' && \/\^joined into message #\//.test(ps), '22o: the daily report does not count joined notices as "not sent"');
@@ -3231,7 +3231,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/it was on battery \(12 %\), it probably went to sleep/.test(V.waDownWhy({ state: 'offline' }, { power: { ac: false, pct: 12 } })) && V.waDownWhy({ state: 'offline' }, { power: { ac: true } }) === 'the Chronic PC is not reporting – off, asleep or no network', '22q: an offline PC that was on battery is said plainly');
   const A = load(app, ['pcPowerNote']);
   ok(/^🔋 The Chronic PC is running on battery \(45 %\) – plug the charger in/.test(A.pcPowerNote({ link: { power: { ac: false, pct: 45 } } })) && A.pcPowerNote({ link: { power: { ac: true, pct: 45 } } }) === '' && A.pcPowerNote({ link: {} }) === '' && A.pcPowerNote(null) === '', '22q: everyone sees the battery warning');
-  ok(/action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-22[q-z]'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
+  ok(/action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-2(2[q-z]|[3-9][a-z])'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
 }
 
 { // 22r (23 Dec 2026): the member's link shows a Sarwa Life address, not the developer's
@@ -3254,7 +3254,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(A.pcPowerChipView(S, false) === null && A.pcPowerChipView({ link: { power: { ac: true, pct: 46 } } }, true) === null && A.pcPowerChipView(null, true) === null, '22s: only admins see the battery, and only while on battery');
   const v = A.pcPowerChipView(S, true), lo = A.pcPowerChipView({ link: { power: { ac: false, pct: 25 } } }, true);
   ok(v.text === '🔋 PC 46 %' && !v.low && /only admins see this/.test(v.title) && lo.low, '22s: a small chip (red at 25 % or less) with the full text on hover');
-  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && /APP_VERSION = '2026-12-22[s-z]'/.test(app), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
+  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && /APP_VERSION = '2026-12-2(2[s-z]|[3-9][a-z])'/.test(app), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
 }
 
 { // 22t (23 Dec 2026): the medicines' state LIVE from i-CARE (53911657: approvals deleted in i-CARE, the card still said "dispensed")
@@ -3285,7 +3285,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(L.icareLiveDiff(gm, [], [], [{ med_code: 'GONE1', live: 'approved', icare_date: '2026-12-20' }], today).drop.includes('GONE1'), '22t: a live line whose medicine is no longer in the GlobeMed file is dropped');
   const A2 = load(app, ['chrMeds', 'chrLiveNote', 'chrLiveUnseen', 'CHR_LIVE_STALE_MS', 'chrLiveStale'], 'const dmy = (d) => String(d).split("-").reverse().join("/");');
   const Lm = A2.chrMeds({ meds: [{ m: 'LIMITLESS', s: 'Ready to be dispensed', g: 'Totally dispensed', c: 'LIMIT92', d: '2026-12-01', lv: 'cancelled', ld: '2026-12-22' }, { m: 'OMEGAL', s: 'Totally dispensed', c: 'OMEGA89', d: '2026-12-01' }] });
-  ok(A2.chrLiveNote({ live: 'cancelled', live_date: '2026-12-01', live_prov: 'not in i-CARE' }) === '↺ GlobeMed says dispensed 01/12/2026 – no approval in i-CARE, ready again' && /APP_VERSION = '2026-12-22[v-z]'/.test(app), '22v: the card says why the line is ready again');
+  ok(A2.chrLiveNote({ live: 'cancelled', live_date: '2026-12-01', live_prov: 'not in i-CARE' }) === '↺ GlobeMed says dispensed 01/12/2026 – no approval in i-CARE, ready again' && /APP_VERSION = '2026-12-2(2[v-z]|[3-9][a-z])'/.test(app), '22v: the card says why the line is ready again');
   ok(Lm[0].state === 'available' && A2.chrLiveNote(Lm[0]) === '↺ approval of 22/12/2026 cancelled in i-CARE', '22t: the card shows the line ready again, with why');
   ok(A2.chrLiveUnseen(Lm[1], [{ code: 'LIMIT13', date: '2026-11-05' }], '2026-12-23T11:20:30Z') && !A2.chrLiveUnseen(Lm[1], [{ code: 'OMEGA89', date: '2026-12-01' }], '2026-12-23T11:20:30Z') && !A2.chrLiveUnseen(Lm[0], [], '2026-12-23T11:20:30Z'), '22t: "not on the Snapshot" hint only for a GlobeMed-dispensed line i-CARE does not show');
   ok(A2.chrLiveStale('2026-12-23T04:00:00Z', Date.parse('2026-12-23T11:00:00Z')) && !A2.chrLiveStale('2026-12-23T08:00:00Z', Date.parse('2026-12-23T11:00:00Z')) && A2.chrLiveStale(null), '22t: the card reads again by itself when the read is older than 6 h');
@@ -3298,7 +3298,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const prevMeds = await icarePrevMeds\(member\);   \/\/ \(22t\) the read before/.test(srv) && (srv.match(/await icareLive\(member, prevMeds, icareMeds\(b\.meds\)\)/g) || []).length === 2, '22t: both member reads compare with the read before');
   ok(/kind: 'icare_cancelled', level: 'warn'/.test(srv) && /once_key: 'icx:' \+ c\.id/.test(srv), '22t: a cancelled approval on an open case tells its agent once');
   ok(/if \(body\.action === 'live_config'\)/.test(srv) && /if \(!isAdmin\(who\)\) throw new Error\('Only an admin can change the live i-CARE reads'\)/.test(srv) && /action: 'icare_live_config', ok: true, actor: by/.test(srv) && /i-CARE live state: <b>/.test(srv), '22t: the setting has an Admin screen, an audit log and a line in the daily report');
-  ok(/'i-CARE live'/.test(app) && /SB\.rpc\('member_icare_ask'/.test(app) && /liveBox\(r\.live \|\| \{\}\)/.test(app) && /APP_VERSION = '2026-12-22[t-z]'/.test(app), '22t: the card has the live column and 🔄 Read i-CARE now; Admin › i-CARE reader has the live box');
+  ok(/'i-CARE live'/.test(app) && /SB\.rpc\('member_icare_ask'/.test(app) && /liveBox\(r\.live \|\| \{\}\)/.test(app) && /APP_VERSION = '2026-12-2(2[t-z]|[3-9][a-z])'/.test(app), '22t: the card has the live column and 🔄 Read i-CARE now; Admin › i-CARE reader has the live box');
 }
 
 { // 22u (23 Dec 2026): Power BI Desktop's refresh took all the memory of the Chronic PC – the four bridges froze for an hour, the banner said "went to sleep"
@@ -3321,7 +3321,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const v = A.pcPowerChipView({ link: { power: { ac: false, pct: 40 }, mem: { note: 'the Chronic PC is out of memory' } } }, true);
   ok(v.text === '🧠 PC memory full' && v.low === true && A.pcPowerChipView({ link: { mem: { note: 'x' } } }, false) === null && A.pcPowerChipView({ link: { power: { ac: false, pct: 40 }, mem: { note: '' } } }, true).text === '🔋 PC 40 %', '22u: the admins\' chip shows memory first (red), battery otherwise; nobody else sees it');
   ok(/^🧠 Chronic PC memory OK – 12\.5 GB free · biggest: Google Chrome 5\.7 GB/.test(A.pcMemLine({ at: '2026-12-23T14:00:00Z', commitFreeMb: 12836, top: [{ name: 'Google Chrome', mb: 5873 }, { name: 'tiny', mb: 10 }] })) && /has not reported yet/.test(A.pcMemLine(null)), '22u: Admin › WhatsApp & SMS memory line');
-  ok(/if \(m\.stale && PC_MEM_NOTE\) return 'the mail PC \(' \+ pc/.test(app2) && /PC_MEM_NOTE = \(ws\.link && ws\.link\.mem && ws\.link\.mem\.note\) \|\| '';/.test(app2) && /powerRow, memRow,/.test(app2) && /action: 'pc_health_config', watchdog: on\.checked/.test(app2) && /APP_VERSION = '2026-12-22[u-z]'/.test(app2), '22u: the mail-PC banner says memory too; the Admin box saves the settings; version');
+  ok(/if \(m\.stale && PC_MEM_NOTE\) return 'the mail PC \(' \+ pc/.test(app2) && /PC_MEM_NOTE = \(ws\.link && ws\.link\.mem && ws\.link\.mem\.note\) \|\| '';/.test(app2) && /powerRow, memRow,/.test(app2) && /action: 'pc_health_config', watchdog: on\.checked/.test(app2) && /APP_VERSION = '2026-12-2(2[u-z]|[3-9][a-z])'/.test(app2), '22u: the mail-PC banner says memory too; the Admin box saves the settings; version');
   const pc = fs.readFileSync('tools/portal-bridge/Pc-Health.ps1', 'utf8'), inst = fs.readFileSync('tools/portal-bridge/Install-PcHealthTask.ps1', 'utf8');
   ok(/if \(\$low\) \{ Write-Log "\$kind frozen for \$frozenMin min – NOT ended: memory is low/.test(pc) && /elseif \(\$st\.cfg\.watchdog\)/.test(pc) && /taskkill\.exe \/T \/F \/PID \$p\.ProcessId/.test(pc) && /PriorityClass = 'AboveNormal'/.test(pc) && /if \(\$DryRun\) \{ \$body \| ConvertTo-Json -Depth 4; exit 0 \}/.test(pc), '22u: the PC check ends a frozen bridge only while memory is fine and the watchdog is on, raises priority, dry run sends nothing');
   ok(!/MainWindowTitle|CommandLine \}/.test(pc.replace(/-match \[regex\]::Escape/g, '')) && /RepetitionInterval \(New-TimeSpan -Minutes 10\)/.test(inst) && /-Loop" -WorkingDirectory/.test(inst) && !/conhost/.test(inst.replace(/^#.*$/gm, '')) && /-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries/.test(inst) && /TaskName 'ChronicPcHealth'/.test(inst), '22u: no window titles reported; task every 2 min, on battery too');
@@ -3329,7 +3329,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 }
 { // 22w (24 Dec 2026): "mail PC lost the Chronic mailbox" is the admins' business – only the mailbox admin can fix it
   const a = app.replace(/\r\n/g, '\n');
-  ok(/const mbxLost = mailAccessLost\(\), noMbx = mbxLost && !!\(ME && ME\.role === 'admin'\);/.test(a) && /stuck\.length && !mbxLost \? el\('span'/.test(a) && /if \(!noMbx && !\(stuck\.length && !mbxLost\) && !failed\.length/.test(a) && /APP_VERSION = '2026-12-22[w-z]'/.test(a), '22w: the mailbox-lost banner shows to admins only; the team sees no "replies waiting" line for it either');
+  ok(/const mbxLost = mailAccessLost\(\), noMbx = mbxLost && !!\(ME && ME\.role === 'admin'\);/.test(a) && /stuck\.length && !mbxLost \? el\('span'/.test(a) && /if \(!noMbx && !\(stuck\.length && !mbxLost\) && !failed\.length/.test(a) && /APP_VERSION = '2026-12-2(2[w-z]|[3-9][a-z])'/.test(a), '22w: the mailbox-lost banner shows to admins only; the team sees no "replies waiting" line for it either');
 }
 { // 22x (24 Dec 2026): a member's WhatsApp to the team number → a ticket; the Agreed tab; the delivered case's flags
   const { stripTypeScriptTypes } = await import('node:module');
@@ -3445,5 +3445,142 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   for (const [m, p] of [['53911657', ''], ['51037480', '01200000163'], ['51037480', '01200000999'], ['', '01200000163'], ['', '']]) ok(X.wiReplyOk(c, m, p, T).ok === X.wiBotOk(c, T, m, p), '22y.3: the bot and the agent follow the same rule – ' + (m || '-') + ' / ' + (p || '-'));
   ok(/wiReplyOk\(wi, th\.member, th\.phone, cfg\.testNumbers \|\| \[\]\)/.test(S) && /if \(body\.check === true\) return \{ ok: true, check: true \};/.test(S) && S.indexOf('if (body.check === true)') < S.indexOf("purpose: 'wa_reply', ticket, ref"), '22y.3: the server answers a check before anything is queued');
   const pn = grab(a, 'waReplyPanel'); ok(pn.indexOf("check: true })") < pn.indexOf("emit('msg.sms'") && /send\.disabled = true; send\.title = x\.message/.test(pn), '22y.3 (app): the reply box asks first – a refused reply shows the reason and never makes a "Failed" line');
+}
+// ---- 26 Dec 2026 (23a): help desk audit, step 1 – D1–D6, the false "missing on the portal" alarm, Try again on a forward ----
+{
+  const { stripTypeScriptTypes } = await import('node:module');
+  const safe = (f) => { try { return f(); } catch (e) { return { err: e.message }; } };
+  const TZF = ['BIZ_TZ', 'TZ_OFF', 'tzOff', 'bizParts', 'bizAt', 'bizDay0', 'nextStart', 'bizAdd', 'bizBetween'];
+  const RPL = ['SMO_DOMAIN', 'isSmoAddr', 'outlookAside', 'answersTicket', 'msgsWithMerged', 'replyWay', 'replyTime', 'repliesOf', 'firstReplyAt', 'teamStarted'];
+  const AG = ['openT', 'WAIT_ST', 'lastReplyAt', 'needsReply', 'AGENT_KINDS', 'agentKind', 'workloadStats'];
+  const H = { days: [0, 1, 2, 3, 4], start: 9, end: 17 };
+  const env = 'const SS = { hours: ' + JSON.stringify(H) + ', paused: ["Pending", "Waiting on provider"], sla: { Medium: { first: 4, resolve: 16 } } }; const DB = { settings: SS };\n';
+  const W = safe(() => load(app, [...TZF, 'DONE_ST', ...RPL, 'slaOf', ...AG], env));
+  const has = !W.err; ok(has, '23a: the workload functions exist' + (W.err ? ' (' + W.err + ')' : ''));
+  // the old code can still be asked: the SLA of a reopened ticket, and the two "closed" windows (so these fail on the old code by result, not by name)
+  const old = safe(() => load(app, ['nextStart', 'bizAdd', 'bizBetween', 'slaOf'], env)), S1 = has ? W : old;
+  const C = (d, h = '10:00') => new Date(d + 'T' + h + ':00+02:00').toISOString();   // Cairo wall time (winter)
+  const tk = (o) => ({ no: 'T', agent: 'A', status: 'Open', priority: 'Medium', created: C('2026-12-13'), history: [{ ts: C('2026-12-13'), status: 'Open' }], msgs: [], mergedInto: '', ...o });
+  const em = (at, o = {}) => ({ kind: 'out', id: 'e' + at, at, by: 'A', state: 'sent', ...o });
+
+  // D2 / D3: a ticket answered in one hour, closed, reopened a week later and answered in 10 minutes was NOT late
+  const reop = tk({ status: 'Resolved', resolvedAt: C('2026-12-20', '10:10'), history: [{ ts: C('2026-12-13'), status: 'Open' }, { ts: C('2026-12-13', '11:00'), status: 'Resolved' }, { ts: C('2026-12-16', '11:00'), status: 'Closed' }, { ts: C('2026-12-20', '10:00'), status: 'Open' }, { ts: C('2026-12-20', '10:10'), status: 'Resolved' }] });
+  ok(S1.slaOf && S1.slaOf(reop).resLate === false, '23a D3: the time a ticket was Answered / Closed before the client came back is not counted against the SLA');
+  const slow = tk({ status: 'Closed', resolvedAt: C('2026-12-17', '16:00'), closedAt: C('2026-12-22'), history: [{ ts: C('2026-12-13'), status: 'Open' }, { ts: C('2026-12-17', '16:00'), status: 'Resolved' }, { ts: C('2026-12-22'), status: 'Closed' }] });
+  ok(S1.slaOf && S1.slaOf(slow).resLate === true, '23a D3: a ticket really answered late stays late – the days between Answered and Closed do not excuse it');
+  const reopLate = tk({ status: 'Resolved', resolvedAt: C('2026-12-24', '16:00'), history: [{ ts: C('2026-12-13'), status: 'Open' }, { ts: C('2026-12-13', '11:00'), status: 'Resolved' }, { ts: C('2026-12-20', '10:00'), status: 'Open' }, { ts: C('2026-12-24', '16:00'), status: 'Resolved' }] });
+  ok(S1.slaOf && S1.slaOf(reopLate).resLate === true, '23a D3: a reopened ticket that then waited 4 working days IS late');
+
+  // D2: "Closed today" and "Closed 7 days" are the same calendar, in Cairo, whatever the PC's own zone
+  const now = Date.parse(C('2026-12-26', '07:00'));
+  const cl = []; for (let i = 0; i < 9; i++) for (const h of ['00:10', '03:00', '12:00', '23:50']) cl.push(tk({ status: 'Closed', resolvedAt: new Date(Date.parse(C('2026-12-26', h)) - i * 864e5).toISOString() }));
+  const AK0 = has ? W : safe(() => load(app, ['openT', 'AGENT_KINDS', 'agentKind'], 'const needsReply = () => true;\n'));
+  const n = (k, at) => cl.filter((t) => AK0.agentKind(k, 'A', t, {}, at)).length; const eod = Date.parse(C('2026-12-26', '23:59'));
+  const buckets = [...Array(7)].map((_, i) => n('closedtoday', eod - i * 864e5));
+  ok(buckets.every((x) => x === 4) && buckets.reduce((a, b) => a + b, 0) === n('closedweek', eod) && n('closedweek', now) === n('closedweek', eod), '23a D2: the last 7 daily "Closed today" counts add up to "Closed 7 days" (' + buckets.join('+') + ' = ' + n('closedweek', eod) + ', at 07:00 ' + n('closedweek', now) + ')');
+  if (has) {
+    ok(W.BIZ_TZ === 'Africa/Cairo' && W.bizDay0(now) === Date.parse(C('2026-12-26', '00:00')) && W.bizDay0(now, -6) === Date.parse(C('2026-12-20', '00:00')), '23a D2: a day starts at 00:00 Cairo');
+    ok(W.bizDay0(Date.parse('2026-07-10T21:30:00Z')) === Date.parse('2026-07-10T21:00:00Z') && W.bizDay0(Date.parse('2026-01-10T21:30:00Z')) === Date.parse('2026-01-09T22:00:00Z'), '23a D2: summer time (UTC+3) and winter time (UTC+2)');
+    const spring = W.bizAt(2026, 3, 24, 0), fall = W.bizAt(2026, 9, 30, 0);
+    ok(new Date(spring).toISOString() === '2026-04-23T22:00:00.000Z' && new Date(fall).toISOString() === '2026-10-29T22:00:00.000Z', '23a D2: the two clock-change nights (24 Apr has no 00:00; 30 Oct) – ' + new Date(spring).toISOString() + ' / ' + new Date(fall).toISOString());
+    ok(W.bizBetween(Date.parse(C('2026-12-24', '16:30')), Date.parse(C('2026-12-27', '09:30')), H) === 36e5 && W.bizAdd(Date.parse(C('2026-12-24', '16:00')), 2, H) === Date.parse(C('2026-12-27', '10:00')), '23a D2: Thursday 16:30 to Sunday 09:30 = one working hour');
+    ok(!isFinite(W.tzOff(NaN)) || W.tzOff(NaN) === 0, '23a: a bad date never stops the page');
+
+    // D1: every channel, only what was really sent, one answer once
+    const T1 = tk({ msgs: [em(C('2026-12-22', '10:00')), { ...em(C('2026-12-22', '11:00')), id: 'p', portal: true }, { kind: 'sms', id: 'w', at: C('2026-12-22', '12:00'), by: 'A', channel: 'whatsapp', state: 'Sent', waReply: true }, { kind: 'sms', id: 's', at: C('2026-12-22', '12:30'), by: 'A', channel: 'sms', via: 'direct' }, { ...em(C('2026-12-22', '13:00')), id: 'o', by: 'Chronic (Outlook)', outlook: true }] });
+    ok(W.repliesOf(T1).map((r) => r.ways.join('+')).join(',') === 'email,portal,whatsapp,sms,outlook', '23a D1: replies by email, portal, WhatsApp, SMS and Outlook are all counted');
+    const T2 = tk({ msgs: [em(C('2026-12-22'), { state: 'error' }), em(C('2026-12-22'), { state: 'cancelled' }), em(C('2026-12-22'), { state: 'queued' }), em(C('2026-12-22'), { portal: true, state: 'dead' }), em(C('2026-12-22'), { portal: true, state: 'resolved' }), em(C('2026-12-22'), { auto: true }), em(C('2026-12-22'), { docreq: true }), em(C('2026-12-22'), { forward: true }), em(C('2026-12-22'), { newEmail: true }), em(C('2026-12-22'), { exact: true }), { kind: 'sms', at: C('2026-12-22'), by: 'A', channel: 'whatsapp', state: 'Failed' }, { kind: 'sms', at: C('2026-12-22'), by: 'bot', channel: 'whatsapp', state: 'Sent', bot: true }, { kind: 'sms', at: C('2026-12-22'), by: 'A', channel: 'whatsapp', via: 'manual' }, { kind: 'note', at: C('2026-12-22'), by: 'A' }, { kind: 'in', at: C('2026-12-22') }] });
+    ok(W.repliesOf(T2).length === 0, '23a D1: failed, cancelled, waiting, automatic, bot, forwarded, new and unconfirmed messages are not replies');
+    const T3 = tk({ msgs: [em(C('2026-12-22', '10:00'), { replyId: 'r1' }), { ...em(C('2026-12-22', '10:00')), id: 'p1', portal: true, sentAt: C('2026-12-22', '10:03'), replyId: 'r1' }, em(C('2026-12-22', '11:00'))] });
+    ok(W.repliesOf(T3).length === 2 && W.repliesOf(T3)[0].ways.join('+') === 'email+portal', '23a D1: one answer sent by email AND portal is one reply');
+    // the count is of replies, not of tickets: 5 replies on 2 closed tickets = 5
+    const per = { from: W.bizDay0(now, -6), to: now + 1 };
+    const five = [tk({ status: 'Closed', resolvedAt: C('2026-12-22', '15:00'), msgs: ['10:00', '11:00', '12:00'].map((h) => em(C('2026-12-22', h))) }), tk({ status: 'Closed', resolvedAt: C('2026-12-23', '15:00'), msgs: ['10:00', '11:00'].map((h) => em(C('2026-12-23', h))) })];
+    ok(W.workloadStats(five, per).by.get('A').replies === 5, '23a D1: replies are counted, not tickets (5 replies on 2 tickets)');
+    ok(W.workloadStats([tk({ mergedInto: 'X', msgs: [em(C('2026-12-22'))] })], per).by.get('A').replies === 1, '23a D1: a reply on a ticket that was merged later still counts');
+
+    // D4: the person who replied gets it; Unassigned gets nothing and is outside the team line
+    const un = tk({ agent: '', status: 'Closed', created: C('2026-12-22', '09:00'), resolvedAt: C('2026-12-22', '12:00'), history: [{ ts: C('2026-12-22', '09:00'), status: 'Open' }, { ts: C('2026-12-22', '12:00'), status: 'Closed' }], msgs: [em(C('2026-12-22', '10:00'), { by: 'B' })] });
+    const w4 = W.workloadStats([un], per), b4 = w4.by.get('B');
+    ok(b4 && b4.fr.length === 1 && b4.fr[0] === 36e5 && b4.frOk === 1 && b4.slaN === 1 && b4.slaOk === 1 && !w4.by.has('Unassigned') && w4.team.fr.length === 1, '23a D4: first reply and SLA of an unassigned ticket go to who really replied');
+    const none = tk({ agent: '', status: 'Closed', created: C('2026-12-22', '09:00'), resolvedAt: C('2026-12-22', '12:00'), history: [{ ts: C('2026-12-22', '09:00'), status: 'Open' }] });
+    ok(!W.workloadStats([none], per).by.size && W.workloadStats([none], per).team.slaN === 0 && W.workloadStats([none], per).nobody.slaN === 1, '23a D4: nobody replied and nobody owns it: outside every agent and the team line, counted as "nobody"');
+    const mv = tk({ agent: 'B', created: C('2026-12-22', '09:00'), history: [{ ts: C('2026-12-22', '09:00'), status: 'Open' }], msgs: [em(C('2026-12-22', '09:10'))] });
+    ok(W.workloadStats([mv], per).by.get('A').fr.length === 1 && !(W.workloadStats([mv], per).by.get('B') || { fr: [] }).fr.length, '23a D4: a reassigned ticket keeps its first reply with the agent who wrote it');
+
+    // D3: a breached ticket shows in Overdue AND lowers SLA met; a late first reply shows too
+    const late = tk({ created: C('2026-12-13'), msgs: [em(C('2026-12-13', '10:30'))] }), sl = W.slaOf(late), w3 = W.workloadStats([late], { from: 0, to: Date.now() + 1 });
+    ok(sl.overdue === true && W.agentKind('overdue', 'A', late, sl) && w3.by.get('A').slaN === 1 && w3.by.get('A').slaOk === 0, '23a D3: an overdue ticket is in Overdue and counts as a miss in "SLA met"');
+    const quiet = tk({ created: C('2026-12-13') }), sq = W.slaOf(quiet), wq = W.workloadStats([quiet], { from: 0, to: Date.now() + 1 }).by.get('A');
+    ok(sq.frLate && W.agentKind('frlate', 'A', quiet, sq) && wq.frN === 1 && wq.frOk === 0, '23a D3: a ticket nobody answered in time is in "No reply – late" and lowers "On time"');
+    const failFirst = tk({ created: C('2026-12-13'), firstResponseAt: C('2026-12-13', '10:05'), msgs: [em(C('2026-12-13', '10:05'), { state: 'error' })] });
+    ok(W.slaOf(failFirst).frAt === null && W.slaOf(failFirst).frLate === true, '23a D3: an email that failed does not stop the first-reply clock');
+    ok(W.slaOf(tk({ msgs: [em(C('2026-12-13', '10:05'), { state: 'queued' })] })).frAt === Date.parse(C('2026-12-13', '10:05')) && W.slaOf(tk({ msgs: [em(C('2026-12-13', '10:05'), { state: 'queued', sendAt: C('2026-12-30') })] })).frAt === null, '23a D3: a reply waiting for the mail PC is not shown as late; a scheduled one has not been sent');
+    ok(W.slaOf(tk({ msgs: [em(C('2026-12-13'), { newEmail: true })] })).frPending === false, '23a D3: a ticket the team started itself owes no first reply');
+
+    // D5: "Waiting for client" = open, and we wrote last (a failed reply is not an answer; a WhatsApp answer is)
+    const w5 = (msgs) => W.agentKind('answered', 'A', tk({ lastIn: C('2026-12-13'), waThread: true, msgs }), {}, now);
+    ok(w5([em(C('2026-12-14'))]) && !w5([em(C('2026-12-14'), { state: 'error' })]) && !w5([em(C('2026-12-14'), { state: 'cancelled' })]) && w5([{ kind: 'sms', at: C('2026-12-14'), by: 'A', channel: 'whatsapp', state: 'Sent' }]) && !w5([]) && W.AGENT_KINDS.answered === 'waiting for client', '23a D5: "Waiting for client" can be reached, and only by an answer that went out');
+  }
+  if (has) {   // found by the review before the release
+    const inn = (at, o = {}) => ({ kind: 'in', at, ...o }), wa = (at, o = {}) => ({ kind: 'sms', id: 'w' + at, at, by: 'A', channel: 'whatsapp', state: 'Sent', ...o });
+    const outb = tk({ source: 'outbound', msgs: [em(C('2026-12-13'), { newEmail: true }), inn(C('2026-12-22')), em(C('2026-12-22', '11:00'))] });
+    ok(W.slaOf(outb).frLate === false && W.slaOf(outb).frAt > 0, '23a: a ticket the team started never shows a late first reply');
+    const mixed = tk({ lastIn: C('2026-12-13'), msgs: [inn(C('2026-12-13')), wa(C('2026-12-13', '11:00'))] });
+    ok(W.needsReply(mixed) && W.slaOf(mixed).frAt === null && W.repliesOf(mixed).length === 1, "23a: a WhatsApp to the member is counted as a reply sent, but the provider's email still needs an answer");
+    ok(!W.needsReply(tk({ lastIn: C('2026-12-13'), msgs: [inn(C('2026-12-13'), { wa: true }), wa(C('2026-12-13', '11:00'))] })), '23a: a WhatsApp answers a WhatsApp');
+    ok(W.repliesOf(tk({ msgs: [em(C('2026-12-13'), { outlook: true, subject: 'FW: case', to: 'x@y.com' }), em(C('2026-12-13'), { outlook: true, subject: 'RE: case', to: 'doctor@healpath.care' })] })).length === 0 && W.repliesOf(tk({ msgs: [em(C('2026-12-13'), { outlook: true, subject: 'RE: FW: case', to: 'Client' })] })).length === 1, '23a: an Outlook forward or an email to SMO is not a reply to the client');
+    const M1 = load(app, [...TZF, 'DONE_ST', ...RPL, 'slaOf', ...AG], env.replace('hours: ' + JSON.stringify(H) + ', paused', 'hours: ' + JSON.stringify(H) + ', paused').replace('const DB = {', 'const DB = { tickets: new Map([["A1", { no: "A1", mergedInto: "B1", mergedFrom: ["B1"], created: "' + C('2026-12-13') + '", msgs: [{ kind: "out", id: "z", at: "' + C('2026-12-13', '10:30') + '", by: "A", state: "sent" }] }]]),'));
+    const b1 = tk({ no: 'B1', agent: 'B', mergedFrom: ['A1'], msgs: [inn(C('2026-12-13'))] }), wm = M1.workloadStats([b1], { from: 0, to: Date.now() + 1 });
+    ok(M1.slaOf(b1).frLate === false && wm.by.get('A').frOk === 1 && wm.team.frN === 1 && wm.team.replies === 0, '23a: a request answered before its ticket was merged was answered in time, and the reply is not counted twice');
+    const b2 = tk({ no: 'B1', agent: 'B', created: C('2026-12-20'), history: [{ ts: C('2026-12-20'), status: 'Open' }], mergedFrom: ['A1'], msgs: [inn(C('2026-12-20'))] });
+    ok(M1.slaOf(b2).frPending === true && M1.slaOf(b2).frAt === null, '23a: an answer from before the ticket existed does not hide a new request nobody answered');
+    const fwd = tk({ lastIn: C('2026-12-13'), msgs: [inn(C('2026-12-13')), em(C('2026-12-13', '11:00'), { forward: true })] }), sf = W.slaOf(fwd);
+    ok(W.agentKind('frlate', 'A', fwd, sf) && !W.agentKind('answered', 'A', fwd, sf), '23a: only forwarded = nobody answered: never in "Waiting for client" too');
+    ok(W.repliesOf(tk({ msgs: [em(C('2026-12-13'), { by: 'B', writer: 'A' })] }))[0].by === 'A', '23a: a reply belongs to its writer, not to who pressed Try again');
+    const ds = grab(app, 'dashboard'); ok(/pct\(slaOkC, closed\.length\) - pct\(slaOkPrev, closedPrev\.length\)/.test(ds) && /durW\(median\(a\.fr\)\)/.test(ds) && /open: defOpen/.test(ds) && /if \(c\.closedweek\) names\.add\(n\)/.test(ds) && /!names\.has\(n\)/.test(ds), '23a: the arrow compares like with like; working hours stay hours; the definitions stay open; one team total for 7 days');
+  }
+  // D6: every column has its own definition with window and zone
+  const cols = safe(() => load(app, ['BIZ_TZ', 'WL_COLS'], ''));
+  ok(cols.WL_COLS && cols.WL_COLS.length === 11 && cols.WL_COLS.every((c) => c.l && c.g && c.d && c.d.length > 40) && cols.WL_COLS.filter((c) => /period|today|7 days/i.test(c.d)).every((c) => /Cairo/.test(c.d)), '23a D6: a definition per column, with its window and the Cairo clock');
+  ok(/replyId: d\.replyId/.test(app.slice(app.indexOf("case 'portal.queued'"), app.indexOf("case 'portal.status'"))), '23a D1: the portal copy of an answer keeps its reply id');
+
+  // the false alarm: 14 requests "missing" while all had tickets – only 1,000 of 1,279 links were read
+  const srvB = (name, extra) => new Function('db', 'getState', 'setState', 'log', extra + stripTypeScriptTypes(grab(srv, name)) + '\nreturn ' + name + ';');
+  const links = [...Array(1300)].map((_, i) => ({ request_id: String(38000 + i), status_code: i >= 1280 ? 1 : 4 }));
+  const mk = (broken) => { const q = (f) => ({ select: (c, o) => (o && o.head ? Object.assign(Promise.resolve({ count: links.length }), {}) : q(f)), in: (k, v) => q((r) => f(r) && v.map(String).includes(String(r[k]))), limit: () => q(f), order: () => q(f), range: (a, b) => { const p = q(f); p.r = [a, b]; p.then = (res) => res(broken ? { data: null, error: { message: 'down' } } : { data: links.filter(f).slice(a, Math.min(b + 1, a + 1000)), error: null }); return p; }, then: (res) => res(broken ? { data: null, error: { message: 'down' } } : { data: links.filter(f).slice(0, 1000), error: null }) }); return { from: () => q(() => true) }; };
+  const run = async (broken, ids) => { let st = null; try { const pre = ['inChunks', 'allPages'].filter((x) => new RegExp('^async function ' + x + '\\b', 'm').test(srv)).map((x) => stripTypeScriptTypes(grab(srv, x)) + '\n').join(''); const f = srvB('bridgeReconcile', "const db0 = db;\n" + pre)(mk(broken), async () => ({}), async (k, v) => { st = v; }, async () => { }); const r = await f(ids, { portal_shown: ids.length, rows_read: ids.length }); return { r, st }; } catch (e) { return { err: e.message, st }; } };
+  const a1 = await run(false, links.slice(1280).map((l) => l.request_id));
+  ok(a1.r && a1.r.missing_tickets.length === 0 && a1.st.problem_since === null, '23a: portal requests that have a ticket are never "missing", with more than 1,000 links' + (a1.err ? ' – ' + a1.err : a1.r ? ' (' + a1.r.missing_tickets.length + ' missing)' : ''));
+  const a2 = await run(false, ['38000', '99999']); ok(a2.r && a2.r.missing_tickets.join() === '99999', '23a: a request really without a ticket is still reported');
+  const a3 = await run(true, ['38000']); ok(a3.err && !a3.st, '23a: when the links cannot be read, nothing is reported as missing');
+
+  // Try again on a failed forward: goes out as the same forward, never as a Reply All to the client
+  const RO = safe(() => { const calls = []; const m = load(app, ['retryOut'], 'const quoteOf = (m) => "Q:" + m.id; const DB = { tickets: new Map() }; let calls = []; const queueReply = async (t, o) => { calls.push(o); }; const take = () => calls;\n'); return { m }; });
+  if (RO.err) ok(false, '23a: Try again on a forward (' + RO.err + ')');
+  else {
+    const R = new Function('const quoteOf = (m) => "Q:" + m.id; const calls = []; const DB = { tickets: new Map() }; const queueReply = async (t, o) => { calls.push(o); await 0; t.msgs.push({ kind: "out", state: "queued", at: new Date().toISOString(), outId: o.fixedId, by: "me", ...o }); };\n' + ['retriesOf', 'retryLive', 'RETRYING', 'retryOut', 'retryOutNow'].map((x) => { try { return grab(app, x); } catch { return ''; } }).join('\n') + '\nreturn { retryOut, calls };')();
+    const src = { kind: 'in', id: 'in1', mid: '<x>', atts: [{ path: 'orig.pdf' }] }, tt = { no: 'T', msgs: [src] };
+    await R.retryOut(tt, { to: 'third@x.com', cc: '', subject: 'FW: a', html: 'internal', forward: true, fwdOf: 'in1', atts: [{ path: 'orig.pdf' }, { path: 'mine.pdf' }] });
+    ok(R.calls[0].forward && R.calls[0].forward.msg === src && R.calls[0].forward.html === 'Q:in1' && R.calls[0].reuseAtts.map((a) => a.path).join() === 'mine.pdf' && R.calls[0].to === 'third@x.com', '23a: a failed forward is tried again as a forward, to the same person, each file once');
+    let msg = ''; try { await R.retryOut(tt, { to: 'third@x.com', html: 'x', forward: true, fwdOf: 'gone' }); } catch (e) { msg = e.message; } ok(/nothing was sent/.test(msg) && R.calls.length === 1, '23a: the forwarded email is gone: nothing is sent, and it says so');
+    await R.retryOut(tt, { to: 'c@x.com', cc: 'd@x.com', html: 'x', newEmail: true, exact: true, bcc: 'b@x.com', replyId: 'r1', auto: false, removed: ['z@x.com'] });
+    // never twice: a second press, two presses at once, another PC (same fixed id), and again after it failed
+    for (const [nm, x] of [['forward', { forward: true, fwdOf: 'in1' }], ['automatic', { auto: true }], ['documents request', { auto: true, docreq: true }], ['reply', {}]]) {
+      const f = { kind: 'out', state: 'error', outId: 'o1', at: '2026-12-01T00:00:00Z', to: 'q@x.com', html: 'h', by: 'A', ...x }, t9 = { no: 'T', msgs: [src, f] }, c0 = R.calls.length; let said = 0;
+      await Promise.all([1, 2].map(() => R.retryOut(t9, f).catch((e) => { said += /not sent twice/.test(e.message); }))); await R.retryOut(t9, f).catch((e) => { said += /not sent twice/.test(e.message); });
+      const first = R.calls[c0].fixedId; ok(R.calls.length === c0 + 1 && said === 2 && first === 'o1_t1', '23a: Try again pressed three times sends one email – ' + nm);
+      const r1 = t9.msgs[2]; r1.state = 'error'; await R.retryOut(t9, r1); ok(R.calls.length === c0 + 2 && R.calls[c0 + 1].fixedId === 'o1_t2' && R.calls[c0 + 1].retryOf === 'o1', '23a: a second try that failed too can be tried once more – ' + nm);
+      let blocked = ''; await R.retryOut(t9, f).catch((e) => { blocked = e.message; }); ok(/not sent twice/.test(blocked), '23a: and the first failed email cannot start another – ' + nm); R.calls.length = c0;
+    }
+    let mg = ''; await R.retryOut({ no: 'T', mergedInto: 'T2', msgs: [src] }, { kind: 'out', outId: 'o5', to: 'q@x.com' }).catch((e) => { mg = e.message; }); ok(/merged into T2/.test(mg), '23a: a merged ticket sends nothing again – its target does');
+    const tq = { no: 'T', msgs: [src, { kind: 'out', state: 'error', outId: 'o6', to: 'q@x.com', html: 'h' }, { kind: 'out', state: 'error', outId: 'o6_t1', retryOf: 'o6' }, { kind: 'out', state: 'error', outId: 'o6_t1', retryOf: 'o6' }] }, cq = R.calls.length; await R.retryOut(tq, tq.msgs[1]); ok(R.calls[cq].fixedId === 'o6_t2', '23a: the next try has the same id on every PC'); R.calls.length = cq;
+    const mo = app.slice(app.indexOf("case 'msg.out': {"), app.indexOf("case 'out.status': {")); ok(mo.indexOf('x.outId === d.outId)) break;') > 0 && mo.indexOf('x.outId === d.outId)) break;') < mo.indexOf('Documents request ('), '23a: the same email written down by two PCs is one line');
+    const RC = load(app, ['hasMailAddr', 'ticketHasEmail', 'replyCovered'], ''), fa = { kind: 'out', state: 'error', auto: true, at: '2026-12-01T00:00:00Z', to: 'q@x.com', html: 'h' };
+    ok(/went out/.test(RC.replyCovered({ msgs: [fa, { ...fa, state: 'sent', at: '2026-12-02T00:00:00Z' }] }, fa)), '23a: an automatic email that went out on the second try is no longer "Not sent"');
+    ok(R.calls[1].newEmail === true && R.calls[1].exact === true && R.calls[1].bcc === 'b@x.com' && R.calls[1].replyId === 'r1' && R.calls[1].removed.join() === 'z@x.com' && !R.calls[1].forward, '23a: a new email stays a new email on Try again (Bcc and removed people kept)');
+  }
+  ok((srv.match(/from\('mcc_(links|watch)'\)\.select\('request_no[^']*'\)\.order\('request_no'\)/g) || []).length === 4, '23a: the Info Desk lists are read page by page too');
+  ok(/retryOut\(t, m\)/.test(app) && !/onclick: async \(\) => \{ await queueReply\(t, \{ to: m\.to/.test(app), '23a: the Try again button uses it');
 }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

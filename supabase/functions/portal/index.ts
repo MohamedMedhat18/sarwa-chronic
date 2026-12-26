@@ -3987,9 +3987,8 @@ async function bridgeMccIngest(list: any[]) {
 // the Call Center lists as read now (complete): a request that left them was closed by the Call Center
 async function bridgeMccReconcile(openNos: string[], b: any = {}) {
   const set = new Set((openNos || []).map(String));
-  const { data } = await db.from('mcc_links').select('request_no,ticket,in_list,team_status').limit(20000);
-  const links = (data || []) as any[]; const linked = new Set(links.map((l) => l.request_no));
-  const { data: wd } = await db.from('mcc_watch').select('request_no'); const watchedNos = new Set(((wd || []) as any[]).map((w) => w.request_no));
+  const links = await allPages(() => db.from('mcc_links').select('request_no,ticket,in_list,team_status').order('request_no')); const linked = new Set(links.map((l) => l.request_no));
+  const wd = await allPages(() => db.from('mcc_watch').select('request_no').order('request_no')); const watchedNos = new Set((wd as any[]).map((w) => w.request_no));
   const gone = [...watchedNos].filter((x) => !set.has(x)); if (gone.length) await db.from('mcc_watch').delete().in('request_no', gone);   // closed by the Call Center while Open
   const missing = [...set].filter((x) => !linked.has(x) && !watchedNos.has(x)); let closed = 0;
   for (const l of links.filter((x) => x.in_list && !set.has(x.request_no))) {
@@ -4019,21 +4018,33 @@ async function bridgeHistory(rows: any[]) {
   if (error) throw new Error(error.message);
   return { upserted: clean.length };
 }
+// (23a) the database returns at most 1,000 rows per request, whatever the limit says: ask for the ids we need, 200 at a time, or
+// page through. A failed read throws – it must never look like "no rows" (that would report every request as missing)
+async function inChunks(table: string, cols: string, key: string, ids: string[]): Promise<any[]> {
+  const out: any[] = [];
+  for (let i = 0; i < ids.length; i += 200) { const { data, error } = await db.from(table).select(cols).in(key, ids.slice(i, i + 200)); if (error) throw new Error(error.message); out.push(...(data || [])); }
+  return out;
+}
+async function allPages(q: () => any): Promise<any[]> {   // q() must be ordered by a unique column
+  const out: any[] = [];
+  for (let a = 0; a < 200000; a += 1000) { const { data, error } = await q().range(a, a + 999); if (error) throw new Error(error.message); out.push(...(data || [])); if ((data || []).length < 1000) break; }
+  return out;
+}
 async function bridgeReconcile(openIds: string[], b: any = {}) {
   const set = new Set((openIds || []).map(String));
-  const { data } = await db.from('portal_links').select('request_id').limit(10000);
-  const linked = new Set((data || []).map((l: any) => String(l.request_id)));
+  const linked = new Set((await inChunks('portal_links', 'request_id', 'request_id', [...set])).map((l: any) => String(l.request_id)));
+  const { count: linksN } = await db.from('portal_links').select('request_id', { count: 'exact', head: true });
   const missing = [...set].filter((id) => !linked.has(id));
-  const { data: openLinks } = await db.from('portal_links').select('request_id').in('status_code', [1, 2, 3, 6, 9]);
-  const extra = (openLinks || []).map((l: any) => String(l.request_id)).filter((id: string) => !set.has(id));
+  const openLinks = await allPages(() => db.from('portal_links').select('request_id').in('status_code', [1, 2, 3, 6, 9]).order('request_id'));
+  const extra = openLinks.map((l: any) => String(l.request_id)).filter((id: string) => !set.has(id));
   // "Portal vs Sarwa Chronic" counter (Settings > Portal): what the portal shows, what was read, what has a ticket here
   const prev = await getState('reconcile'); const now = new Date().toISOString();
   const shown = Number.isFinite(+b.portal_shown) && b.portal_shown !== null ? +b.portal_shown : null, read = Number.isFinite(+b.rows_read) ? +b.rows_read : set.size;
   const problem = missing.length > 0 || (shown != null && shown !== read);
   await setState('reconcile', { at: now, portal_shown: shown, rows_read: read, portal_open: set.size, with_ticket: set.size - missing.length, missing, ingest_errors: (b.ingest_errors || []).slice(0, 20),
     cards: b.cards && typeof b.cards === 'object' ? b.cards : {}, closed_elsewhere: extra.slice(0, 50), problem_since: problem ? (prev.problem_since || now) : null });
-  await log({ direction: 'system', action: 'reconcile', ok: !problem, detail: { portal_shown: shown, rows_read: read, portal_open: set.size, linked: linked.size, missing: missing.length, missing_ids: missing.slice(0, 20), closed_elsewhere: extra.length } });
-  return { portal_open: set.size, linked: linked.size, missing_tickets: missing, closed_on_portal_still_open_here: extra };
+  await log({ direction: 'system', action: 'reconcile', ok: !problem, detail: { portal_shown: shown, rows_read: read, portal_open: set.size, linked: linksN ?? linked.size, missing: missing.length, missing_ids: missing.slice(0, 20), closed_elsewhere: extra.length } });
+  return { portal_open: set.size, linked: linksN ?? linked.size, missing_tickets: missing, closed_on_portal_still_open_here: extra };
 }
 async function bridgeHealth(b: any) {
   const ok = !!b.ok, now = new Date().toISOString(); const prev = await getState('health');
@@ -4316,8 +4327,8 @@ Deno.serve(async (req) => {
         case 'bridge_mcc_ingest': return json({ ok: true, ...(await bridgeMccIngest(body.requests || [])) });
         case 'bridge_mcc_reconcile': return json({ ok: true, ...(await bridgeMccReconcile(body.open_request_nos || [], body)) });
         case 'bridge_mcc_known': {   // what the bridge compares the lists with: ticketed requests + watched (Open) ones
-          const { data } = await db.from('mcc_links').select('request_no,fp,file_ids,in_list,current_status,tl_read_at'); const { data: w } = await db.from('mcc_watch').select('request_no,fp,current_status');
-          return json({ ok: true, known: data || [], watch: w || [] });
+          const known = await allPages(() => db.from('mcc_links').select('request_no,fp,file_ids,in_list,current_status,tl_read_at').order('request_no')), watch = await allPages(() => db.from('mcc_watch').select('request_no,fp,current_status').order('request_no'));
+          return json({ ok: true, known, watch });
         }
         case 'bridge_health': return json(await bridgeHealth(body));
       }

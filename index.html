@@ -305,7 +305,7 @@ body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="c
 .dgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .dgrid .span2{grid-column:span 2}
 @media (max-width:1100px){.dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.dgrid{grid-template-columns:1fr}.dgrid .span2{grid-column:auto}}
+@media (max-width:720px){.dgrid{grid-template-columns:minmax(0,1fr)}.dgrid .span2{grid-column:auto}}
 .dgrid .phead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px}
 .dgrid h3{margin:0;font-size:14px}
 .hbars{display:grid;gap:7px}
@@ -323,6 +323,24 @@ body:not(.is-mgr) .rail a[data-r="ignored"], body:not(.is-mgr) .rail a[data-r="c
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px}
 .table-wrap{overflow:auto}
 .t.dt td,.t.dt th{padding:7px 10px}
+.dgrid .wl{grid-column:1/-1;min-width:0}
+.wl .t th{vertical-align:bottom;text-transform:none;letter-spacing:0;font-size:12px;line-height:1.3;font-weight:600}
+.wl .t td,.wl .t th{padding:8px}
+.wl .t th:first-child:not(.n),.wl .t td:first-child{position:sticky;left:0;z-index:1;background:var(--surface)}
+.wl .t thead tr.gr th:first-child,.wl .t tfoot td:first-child{background:var(--surface-2)}
+.wl .t th.n,.wl .t td.n{text-align:right}
+.wl .t tr.gr th{text-align:left;color:var(--text);border-bottom:0;padding-bottom:0}
+.wl .t .g1{border-left:1px solid var(--border)}
+.wl .t td:nth-child(7),.wl .t td:nth-child(9),.wl .t td:nth-child(2){border-left:1px solid var(--border)}
+.wl .t td{vertical-align:middle}
+.wl .t td .z,.wl .t tr.un td{color:var(--muted)}
+.wl .t td.late a{color:var(--bad);font-weight:600}
+.wl .t tfoot td{font-weight:650;background:var(--surface-2);border-bottom:0}
+.wl .wi{cursor:help;font-weight:400;font-size:11px}
+.wl .wi:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:50%}
+.wldef{margin-top:10px;font-size:12.5px} .wldef summary{cursor:pointer;color:var(--accent)}
+.wldef dl{display:grid;grid-template-columns:minmax(130px,max-content) 1fr;gap:6px 14px;margin:10px 0 0} .wldef dt{font-weight:600} .wldef dd{margin:0;color:var(--muted);overflow-wrap:anywhere}
+@media (max-width:720px){.wldef dl{grid-template-columns:1fr}.wldef dd{margin-bottom:6px}}
 .feed{display:grid;gap:2px;max-height:340px;overflow:auto}
 .feed .fi{display:flex;gap:9px;align-items:flex-start;padding:6px;border-radius:8px;color:var(--text);text-decoration:none;font-size:12.5px}
 .feed .fi:hover{background:var(--surface-2)}
@@ -1445,6 +1463,7 @@ function applyEv(S, e) {
         if (at > ((t.custResp && t.custResp.at) || '')) clearCR(t);
         break;
       }
+      if (d.outId && t.msgs.some(x => x.kind === 'out' && x.outId === d.outId)) break;   // (23a) one email, written down by two PCs at the same moment: one line (a copy would wait for ever)
       t.msgs.push({ kind: 'out', id: e.id, at: e.ts, by: d.docreq ? 'Documents request (' + e.by + ')' : d.auto ? 'Auto-acknowledgement' : e.by, state: 'queued', ...d }); if (!t.firstResponseAt && !d.auto) t.firstResponseAt = e.ts; t.lastOut = e.ts; t.updated = e.ts;
       { const st = d.outId && S.outState && S.outState.get(d.outId); if (st) applyOutState(t.msgs[t.msgs.length - 1], st); }
       if (d.reminder) { t.remindersSent = (t.remindersSent || 0) + 1; t.lastReminderAt = e.ts; }
@@ -1552,7 +1571,7 @@ function applyEv(S, e) {
     case 'mcc.update': { if (!t) return; t.mcc = { ...(t.mcc || {}), ...(d.mcc || {}) }; break; }   // Info Desk: the Call Center request as read now   // arrival checks + suggested decision (server rules engine)
     case 'portal.queued': {   // an agent sent a decision / message: it is on its way to the portal (shown as "Waiting for the portal")
       if (!t) return;
-      t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '' });
+      t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '', ...(d.replyId ? { replyId: d.replyId } : {}) });
       t.portalSync = { jobId: d.jobId, state: 'queued', decision: d.decision, at: e.ts, by: e.by, error: '' }; t.updated = e.ts;
       t.timeline.push({ ts: e.ts, by: e.by, text: (d.decision === 'Message' ? 'Message' : 'Decision ' + d.decision) + ' sent to the portal – waiting for the portal to confirm' });
       // (22l) the portal answered this job before the agent's “queued” event was written (CHR-001479: confirmed 2 s earlier): apply that answer now
@@ -1730,13 +1749,25 @@ function setSync(cls, txt) { const s = $('#sync'); s.className = 'sync' + (cls =
 /* =====================================================================
    SLA (business hours)
    ===================================================================== */
-function nextStart(t, cal) { const n = new Date(t); n.setDate(n.getDate() + 1); n.setHours(cal.start, 0, 0, 0); return n.getTime(); }
+// (23a) the team's clock: ONE constant. Working hours, SLA, "today" and "7 days" follow it, whatever the zone of the PC.
+const BIZ_TZ = 'Africa/Cairo';
+const TZ_OFF = new Map();   // hour → offset (the clocks change only on a full hour), so a long list never asks twice
+function tzOff(ms) {
+  if (!isFinite(ms)) return 0; const k = Math.floor(ms / 36e5); let o = TZ_OFF.get(k); if (o !== undefined) return o;
+  const p = {}; for (const x of (tzOff.f || (tzOff.f = new Intl.DateTimeFormat('en-US', { timeZone: BIZ_TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }))).formatToParts(new Date(k * 36e5))) p[x.type] = +x.value;
+  o = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - k * 36e5; TZ_OFF.set(k, o); return o;
+}
+const bizParts = ms => { const d = new Date(ms + tzOff(ms)); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), dow: d.getUTCDay(), h: d.getUTCHours() }; };
+// the moment of a wall-clock time (month 0–11; day + 1 is fine). The night without a 00:00 (summer time starts) begins at 01:00
+const bizAt = (y, m, d, h) => { const g = Date.UTC(y, m, d, h || 0); return g - tzOff(g - tzOff(g)); };
+const bizDay0 = (ms, add) => { const p = bizParts(ms); return bizAt(p.y, p.m, p.d + (add || 0), 0); };   // 00:00 of that day, + n days
+function nextStart(t, cal) { const p = bizParts(t); return bizAt(p.y, p.m, p.d + 1, cal.start); }
 function bizAdd(startMs, hours, cal) {
   let t = startMs, rem = hours * 3600e3, g = 0;
   if (!cal.days.length || cal.end <= cal.start) return t + rem;
   while (rem > 0 && g++ < 5000) {
-    const d = new Date(t); const s = new Date(d).setHours(cal.start, 0, 0, 0), e = new Date(d).setHours(cal.end, 0, 0, 0);
-    if (!cal.days.includes(d.getDay()) || t >= e) { t = nextStart(t, cal); continue; }
+    const p = bizParts(t), s = bizAt(p.y, p.m, p.d, cal.start), e = bizAt(p.y, p.m, p.d, cal.end);
+    if (!cal.days.includes(p.dow) || t >= e) { t = nextStart(t, cal); continue; }
     if (t < s) t = s; const avail = e - t; if (rem <= avail) return t + rem; rem -= avail; t = nextStart(t, cal);
   }
   return t;
@@ -1745,27 +1776,66 @@ function bizBetween(a, b, cal) {
   if (b <= a) return 0; if (!cal.days.length || cal.end <= cal.start) return b - a;
   let t = a, tot = 0, g = 0;
   while (t < b && g++ < 5000) {
-    const d = new Date(t); const s = new Date(d).setHours(cal.start, 0, 0, 0), e = new Date(d).setHours(cal.end, 0, 0, 0);
-    if (!cal.days.includes(d.getDay()) || t >= e) { t = nextStart(t, cal); continue; }
+    const p = bizParts(t), s = bizAt(p.y, p.m, p.d, cal.start), e = bizAt(p.y, p.m, p.d, cal.end);
+    if (!cal.days.includes(p.dow) || t >= e) { t = nextStart(t, cal); continue; }
     if (t < s) t = s; if (t >= b) break; tot += Math.max(0, Math.min(e, b) - t); t = nextStart(t, cal);
   }
   return tot;
 }
+/* (23a) What counts as a reply of ours – ONE rule for the reply count, the first reply and the SLA. It really went out (the mail
+   PC / portal / WhatsApp confirmed it) and an agent wrote it to the client. Not: automatic mail, documents requests, the bot, a
+   forward, a new email the team started, a copy for the people an earlier reply missed ("exact"), private notes, a message only
+   opened in WhatsApp (nobody knows if it was sent). waiting = true: an email still waiting for the mail PC counts too (so a slow
+   mail PC never shows the agent as late). Returns the channel, or ''. */
+// sent from Outlook to somebody else (forwarded, or only to SMO / the Approval team): not an answer to the client
+const outlookAside = m => { const to = String(m.to || '').split(/[;,]/).map(x => x.trim()).filter(Boolean); return /^\s*(fw|fwd|tr|wg)\s*:/i.test(m.subject || '') || (to.length > 0 && to.every(x => isSmoAddr(x) || x.toLowerCase().includes('approval@sarwa.life'))); };
+function replyWay(m, waiting) {
+  if (!m || m.auto || m.docreq || m.bot) return '';
+  if (m.kind === 'sms') return /^(sent|delivered|read)$/i.test(m.state || '') || (!m.state && m.via === 'direct') ? (m.channel === 'whatsapp' ? 'whatsapp' : 'sms') : '';
+  if (m.kind !== 'out' || m.forward || m.newEmail || m.exact || (m.outlook && outlookAside(m))) return '';
+  if (m.state !== 'sent' && !(waiting && !m.portal && !m.sendAt && !['error', 'cancelled', 'dead'].includes(m.state))) return '';
+  return m.outlook ? 'outlook' : m.portal ? 'portal' : 'email';
+}
+const replyTime = m => m.portal || m.sendAt ? m.sentAt || m.at : m.at;
+// a WhatsApp / SMS answers the ticket only when the other side wrote on WhatsApp: a message to the member's mobile is work (it is
+// counted), but the provider who sent an email still waits for an answer
+function answersTicket(t, m) { if (m.kind !== 'sms' || t.waThread) return true; let l = null; for (const x of t.msgs || []) if (x.kind === 'in' && (x.at || '') <= (m.at || '') && (!l || x.at > l.at)) l = x; return !!(l && l.wa); }
+// the messages of a ticket and of the tickets merged into it: a request answered before the merge was answered
+// (an answer from before this ticket existed belongs to the older request, not to this one)
+function msgsWithMerged(t, seen) {
+  const from = t.mergedFrom || []; if (!from.length || !DB.tickets) return t.msgs || []; seen = seen || new Set([t.no]); let r = t.msgs || [];
+  for (const n of from) { const x = !seen.has(n) && DB.tickets.get(n); if (x) { seen.add(n); r = r.concat(msgsWithMerged(x, seen).filter(m => m.kind === 'in' || String(replyTime(m) || '') >= String(t.created || ''))); } } return r;
+}
+// the replies of a ticket in time order; one answer that went by email AND portal (same replyId) is one reply. It belongs to who
+// wrote it, also when somebody else pressed "Try again". answers = it answers the ticket (see answersTicket)
+function repliesOf(t, msgs) {
+  const by = new Map();
+  for (const m of msgs || t.msgs || []) { const w = replyWay(m); if (!w) continue; const k = m.replyId ? 'r:' + m.replyId : m, at = replyTime(m), r = by.get(k), ans = answersTicket(t, m);
+    if (!r) by.set(k, { at, by: m.writer || m.by || '', ways: [w], answers: ans }); else { if (!r.ways.includes(w)) r.ways.push(w); if (at < r.at) r.at = at; if (ans) r.answers = true; } }
+  return [...by.values()].sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+}
+function firstReplyAt(t) { let x = ''; for (const m of msgsWithMerged(t)) if (replyWay(m, true) && answersTicket(t, m)) { const at = replyTime(m); if (at && (!x || at < x)) x = at; } return x; }
+// the team wrote first (New email): nobody asked anything yet, so no first reply is owed
+const teamStarted = t => { let f = null; for (const m of t.msgs || []) if ((m.kind === 'in' || m.kind === 'out') && (!f || (m.at || '') < (f.at || ''))) f = m; return !!(f && f.newEmail); };
+const DONE_ST = ['Resolved', 'Closed'];
 function slaOf(t) {
   // historical imports (handled in Outlook before the helpdesk had them): no SLA timers, never late / overdue
   if (t.historical) return { frDue: 0, resDue: 0, done: true, isPaused: false, frAt: null, resAt: null, frLate: false, resLate: false, overdue: false, dueToday: false, frPending: false, exempt: true };
   const S = DB.settings, cal = S.hours, cfg = S.sla[t.priority] || S.sla.Medium || { first: 4, resolve: 16 }, now = Date.now();
-  const created = Date.parse(t.created); let paused = 0;
-  for (let i = 0; i < t.history.length; i++) if (S.paused.includes(t.history[i].status)) { const a = Date.parse(t.history[i].ts), b = i + 1 < t.history.length ? Date.parse(t.history[i + 1].ts) : now; paused += bizBetween(a, b, cal); }
+  const created = Date.parse(t.created), resAt = t.resolvedAt ? Date.parse(t.resolvedAt) : null; let paused = 0;
+  // the timer stands still while we wait for the client (paused statuses) and – (23a) – while the ticket was already answered /
+  // closed before the client came back: that time is not the team's. Nothing after the final answer counts
+  for (let i = 0; i < t.history.length; i++) if (S.paused.includes(t.history[i].status) || DONE_ST.includes(t.history[i].status)) {
+    const a = Date.parse(t.history[i].ts); let b = i + 1 < t.history.length ? Date.parse(t.history[i + 1].ts) : now; if (resAt && b > resAt) b = resAt; paused += bizBetween(a, b, cal); }
   const frDue = bizAdd(created, cfg.first, cal), resDue = bizAdd(created, cfg.resolve + paused / 3600e3, cal);
   const done = t.status === 'Resolved' || t.status === 'Closed', isPaused = S.paused.includes(t.status);
-  const frAt = t.firstResponseAt ? Date.parse(t.firstResponseAt) : null, resAt = t.resolvedAt ? Date.parse(t.resolvedAt) : null;
-  const today = new Date(); today.setHours(23, 59, 59, 999);
+  const fa = firstReplyAt(t), frAt = fa ? Date.parse(fa) : null, ours = teamStarted(t), noFr = !frAt && !done && !ours;
+  const tomorrow = bizDay0(now, 1);
   return {
     frDue, resDue, done, isPaused, frAt, resAt,
-    frLate: frAt ? frAt > frDue : (!done && now > frDue), resLate: resAt ? resAt > resDue : (!done && !isPaused && now > resDue),
-    overdue: !done && !isPaused && now > resDue, dueToday: !done && !isPaused && resDue <= today.getTime() && now <= resDue,
-    frPending: !frAt && !done
+    frLate: ours ? false : frAt ? frAt > frDue : (noFr && now > frDue), resLate: resAt ? resAt > resDue : (!done && !isPaused && now > resDue),
+    overdue: !done && !isPaused && now > resDue, dueToday: !done && !isPaused && resDue < tomorrow && now <= resDue,
+    frPending: noFr
   };
 }
 
@@ -2361,7 +2431,8 @@ function queueOf(t) {
   return null;
 }
 // a reply through the portal counts only once the portal confirmed it (a ticket never shows "replied" while the portal is still open)
-const lastReplyAt = t => { let x = ''; for (const m of t.msgs) if (m.kind === 'out' && !m.auto && !(m.portal && m.state !== 'sent') && (m.at || '') > x) x = m.at; return x; };
+// (23a) an email that failed or was cancelled is not a reply; a WhatsApp that went out is, when the other side wrote on WhatsApp
+const lastReplyAt = t => { let x = ''; for (const m of t.msgs) if ((m.kind === 'out' ? !m.auto && !(m.portal && m.state !== 'sent') && !['error', 'cancelled', 'dead'].includes(m.state) : !!replyWay(m) && answersTicket(t, m)) && (m.at || '') > x) x = m.at; return x; };
 const needsReply = t => { const r = lastReplyAt(t); return !r || (!!t.lastIn && t.lastIn > r); };
 // 8 Dec 2026 – "Answered" must mean answered. In 14 days 23 tickets got a decision (→ Answered → closed by itself after 3 working
 // days) with no reply email ever sent. unanswered(t) = the last email on the ticket that has no reply of ours after it (a reply
@@ -2524,20 +2595,61 @@ function folderDialog(f0) {
 function viewMatch(view, VD, t, s) { return !!VD.f(t, s) && (view === 'all' || view === 'closed' || !t.mergedInto); }
 function viewTickets(view) { const VD = viewDef(view); return [...DB.tickets.values()].filter(t => viewMatch(view, VD, t, slaOf(t))); }
 // one agent's tickets by kind (Team workload): open now, overdue, waiting (Pending / on hold / waiting on provider), answered (we
-// replied, waiting for them), closed today, closed in the last 7 days. "Unassigned" = no agent. Pure on the ticket + its SLA.
-const AGENT_KINDS = { open: 'open', overdue: 'overdue', waiting: 'waiting', answered: 'answered', closedtoday: 'closed today', closedweek: 'closed in the last 7 days' };
+// replied, waiting for them), no first reply and late, closed today, closed in the last 7 days. "Unassigned" = no agent. Pure.
+const AGENT_KINDS = { open: 'open', overdue: 'overdue', frlate: 'no reply yet, late', waiting: 'on hold', answered: 'waiting for client', closedtoday: 'closed today', closedweek: 'closed in the last 7 days' };
+const WAIT_ST = ['Pending', 'On hold', 'Waiting on provider', 'Waiting on customer'];
 function agentKind(kind, name, t, s, now) {
   if (!t || t.mergedInto || (t.agent || 'Unassigned') !== name) return false;
   now = now || Date.now();
+  // (23a) one calendar for both: today, or today and the 6 days before it – so the 7 daily numbers add up to the 7-day number
   if (kind === 'closedtoday' || kind === 'closedweek') { if (openT(t)) return false; const x = Date.parse(t.resolvedAt || t.closedAt || ''); if (!x) return false;
-    return kind === 'closedtoday' ? new Date(x).toDateString() === new Date(now).toDateString() : now - x <= 7 * 864e5; }
+    return x >= bizDay0(now, kind === 'closedtoday' ? 0 : -6) && x < bizDay0(now, 1); }
   if (!openT(t)) return false;
   if (kind === 'open') return true;
   if (kind === 'overdue') return !!(s && s.overdue);
-  if (kind === 'waiting') return ['Pending', 'On hold', 'Waiting on provider', 'Waiting on customer'].includes(t.status);
-  if (kind === 'answered') return !['Pending', 'On hold', 'Waiting on provider', 'Waiting on customer'].includes(t.status) && !needsReply(t);
+  if (kind === 'frlate') return !!(s && s.frPending && s.frLate);
+  if (kind === 'waiting') return WAIT_ST.includes(t.status);
+  if (kind === 'answered') return !WAIT_ST.includes(t.status) && !(s && s.frPending) && !needsReply(t);   // only forwarded, nobody answered yet: not "waiting for client"
   return false;
 }
+/* (23a) Team workload, the figures of a period (from ≤ time < to). Pure: tickets in, numbers out.
+   Replies: every reply that went out (see replyWay), credited to who wrote it – also on tickets merged later.
+   First reply: working hours from the request to the first reply, credited to who wrote it. "On time" also counts the tickets
+   still without a reply after their time (they belong to their agent).
+   SLA met: finished in the period and in time ÷ (finished in the period + overdue now). It belongs to the ticket's agent; when the
+   ticket has none, to who replied last before the end; when nobody replied, to nobody.
+   team = all agents together, without the tickets of nobody. */
+function workloadStats(tickets, { from, to, keep, slaFn }) {
+  const cal = DB.settings.hours, by = new Map(), mk = () => ({ replies: 0, ways: {}, fr: [], frOk: 0, frN: 0, slaOk: 0, slaN: 0 }), team = mk(), nobody = mk();
+  const inR = x => { const v = Date.parse(x || ''); return v >= from && v < to; };
+  const add = (n, f) => { if (!n) return f(nobody); if (!by.has(n)) by.set(n, mk()); f(by.get(n)); f(team); };
+  for (const t of tickets) {
+    if (keep && !keep(t)) continue; const rs = repliesOf(t);
+    for (const r of rs) if (inR(r.at)) add(r.by, a => { a.replies++; for (const w of r.ways) a.ways[w] = (a.ways[w] || 0) + 1; });
+    if (t.mergedInto || t.historical) continue;
+    const s = (slaFn || slaOf)(t), all = t.mergedFrom && t.mergedFrom.length ? repliesOf(t, msgsWithMerged(t)) : rs, fr = all.find(r => r.answers);
+    if (fr && inR(fr.at) && !teamStarted(t)) add(fr.by, a => { a.frN++; a.fr.push(bizBetween(Date.parse(t.created), Date.parse(fr.at), cal)); if (Date.parse(fr.at) <= s.frDue) a.frOk++; });
+    else if (s.frPending && s.frLate) add(t.agent, a => { a.frN++; });
+    const own = () => { if (t.agent) return t.agent; let x = ''; for (const r of all) if (!t.resolvedAt || r.at <= t.resolvedAt) x = r.by; return x; };
+    if (!openT(t)) { if (inR(t.resolvedAt)) add(own(), a => { a.slaN++; if (!s.resLate) a.slaOk++; }); }
+    else if (s.overdue) add(own(), a => { a.slaN++; });
+  }
+  return { by, team, nobody };
+}
+// (23a) the columns of the table: label, group and what the number means (shown on the ⓘ and in the list under the table)
+const WL_COLS = [
+  { k: 'open', g: 'now', l: 'Open', d: 'Tickets of this agent that are not Answered or Closed, right now. Merged tickets are not counted.' },
+  { k: 'overdue', g: 'now', l: 'Overdue', d: 'Open tickets past their resolution time right now, in working hours. Time in Pending or Waiting on provider, and time the ticket was already answered or closed, is not counted.' },
+  { k: 'frlate', g: 'now', l: 'No reply – late', d: 'Open tickets that still have no first reply and are past their first-reply time right now, in working hours.' },
+  { k: 'waiting', g: 'now', l: 'On hold', d: 'Open tickets with status Pending, On hold, Waiting on provider or Waiting on customer, right now.' },
+  { k: 'answered', g: 'now', l: 'Waiting for client', d: 'Open tickets where our reply is the last message, right now. A finished ticket (status Answered) is under Closed, not here.' },
+  { k: 'closedtoday', g: 'closed', l: 'Today', d: 'Tickets answered or closed since 00:00 today (' + BIZ_TZ + '), under the agent the ticket belongs to now. Tickets that closed by themselves are included.' },
+  { k: 'closedweek', g: 'closed', l: '7 days', d: 'The same for today and the 6 days before it, from 00:00 (' + BIZ_TZ + '). It does not change with the period above.' },
+  { k: 'replies', g: 'period', l: 'Replies', d: 'Replies this agent sent in the period above (days start at 00:00 ' + BIZ_TZ + '): email, portal, WhatsApp and SMS that really went out. The same answer by email and portal counts once. Automatic messages, forwards, new emails and private notes are not counted.' },
+  { k: 'fr', g: 'period', l: 'First reply', d: 'Middle value (median) of the working hours from the request to the first reply, for first replies this agent wrote in the period above (' + BIZ_TZ + ' working hours). 0 = answered outside working hours or at once.' },
+  { k: 'frok', g: 'period', l: 'On time', d: 'First replies in the period above sent within the first-reply time, out of all first replies plus tickets still unanswered and late (' + BIZ_TZ + ' working hours).' },
+  { k: 'sla', g: 'period', l: 'SLA met', d: 'Tickets finished in the period above within their resolution time, out of all finished in the period plus those overdue now (' + BIZ_TZ + ' working hours). A ticket without an agent counts for who replied last.' }
+];
 function viewDef(view) {
   if (view && view.startsWith('a:')) { const i = view.indexOf(':', 2), kind = view.slice(2, i), name = view.slice(i + 1);
     return { label: name + ' – ' + (AGENT_KINDS[kind] || kind), desc: 'Team workload: the tickets behind the number (' + (AGENT_KINDS[kind] || kind) + ')', f: (t, s) => agentKind(kind, name, t, s) }; }
@@ -2691,7 +2803,7 @@ function ticketList(r) {
       if (F.status && F.status.length && !F.status.includes(t.status)) continue;
       if (F.priority && F.priority.length && !F.priority.includes(t.priority)) continue;
       if (F.tag && !t.tags.some(x => x.toLowerCase().includes(F.tag.toLowerCase()))) continue;
-      if (F.created) { const age = Date.now() - Date.parse(t.created); if (F.created === 'today' && new Date(t.created).toDateString() !== new Date().toDateString()) continue; if (F.created === '7' && age > 7 * DAY) continue; if (F.created === '30' && age > 30 * DAY) continue; }
+      if (F.created) { const age = Date.now() - Date.parse(t.created); if (F.created === 'today' && Date.parse(t.created) < bizDay0(Date.now())) continue; if (F.created === '7' && age > 7 * DAY) continue; if (F.created === '30' && age > 30 * DAY) continue; }
       if (ql) { const hay = [t.no, t.subject, t.requester.name, t.requester.email, t.member, t.memberName, t.mobile, t.tags.join(' '), t.agent, ...t.msgs.map(m => m.kind === 'in' ? (m.fromEmail + ' ' + (m.text || '').slice(0, 3000)) : '')].join(' ').toLowerCase(); if (!normDigits(hay).includes(ql)) continue; }
       out.push({ t, s });
     }
@@ -3046,7 +3158,7 @@ function msgCard(m, t, fromNo) {
         return miss.length ? el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 12px 54px' },
         el('b', {}, '⚠ Reply All check: NOT received by ' + miss.map(recipText).join('; ')), ' – they were on the email but are not on the reply Outlook sent.',
         el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => sendMissingDialog(t, m, miss) }, 'Send this reply to them only…'), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => recipReviewDialog(t, m, miss) }, '☑ Mark as reviewed…'))) : null; })(),
-      m.state === 'error' && !replyCovered(t, m) ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async () => { await queueReply(t, { to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact }); toast('Queued again'); } }, 'Try again')) : null);
+      m.state === 'error' && !t.mergedInto && !replyCovered(t, m) && !retryLive(t, m) ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await retryOut(t, m); toast('Queued again'); } catch (x) { toast(x.message); b.disabled = false; } } }, 'Try again')) : null);
   }
   const [main, quoted] = splitQuoted(m.text || '');
   const qBox = quoted ? el('details', { class: 'quoted' }, el('summary', { class: 'small' }, 'Show quoted text'), el('div', { dir: 'auto' }, quoted)) : null;
@@ -4295,7 +4407,7 @@ function dupSendsOf(t) {
   }
   return res;
 }
-async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq }) {
+async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseAtts, statusAfter, auto, forward, reminder, exact, removed, replyId, sendAt, newEmail, fixedId, docreq, retryOf, writer }) {
   if (!forward && !hasMailAddr([to, cc, bcc].join(' ')) && !ticketHasEmail(t)) throw new Error('This request has no email address (' + (t.mcc ? 'Call Center / Info Desk' : 'Portal') + ' request) – answer it through the ' + (t.mcc ? 'Call Center' : 'Portal') + ', nothing was emailed');
   html = withRef(t, html);   // 14 Dec 2026: the ticket number inside the email (not in the subject) – see replySubject
   if (!forward) { const dup = recentSameReply(t, to, html); if (dup) throw new Error('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); }
@@ -4321,9 +4433,34 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
   const already = !!error && !!fixedId && /duplicate key|already exists/i.test(error.message);   // queued by an earlier try that lost its answer
   if (error && !already) { toast((forward ? 'Forward' : newEmail ? 'Email' : 'Reply') + ' not queued: ' + error.message); throw new Error(error.message); }
   if (already && t.msgs.some(m => m.kind === 'out' && m.outId === outId)) return outId;
-  await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(docreq ? { docreq: true } : {}),...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) });
+  await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(docreq ? { docreq: true } : {}), ...(retryOf ? { retryOf } : {}), ...(writer ? { writer } : {}), ...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) });
   if (statusAfter) await emit('update', t.no, { status: statusAfter });
   return outId;
+}
+const quoteOf = m => { const head = `<hr><p style="font-size:10pt;color:#555"><b>From:</b> ${esc(m.fromName || m.sender || '')} &lt;${esc(m.fromEmail || '')}&gt;<br><b>Sent:</b> ${esc(fmtDate(m.at))}<br><b>To:</b> ${esc(m.to || DB.settings.general.mailbox)}${m.cc ? '<br><b>Cc:</b> ' + esc(m.cc) : ''}<br><b>Subject:</b> ${esc(m.subject || '')}</p>`; return head + (m.html ? sanitize(m.html) : `<div style="white-space:pre-wrap">${esc(m.text || '')}</div>`); };
+// "Try again" on an email that failed (23a): the SAME kind of email again. Before, a failed forward went out as a Reply All to the
+// client, with the words meant for the third party, and a new email was put into the client's thread
+// Never twice: one second try per failed email while it waits or once it went out, on every PC (the second try has one fixed id)
+const retriesOf = (t, m) => { const root = m.retryOf || m.outId; return root ? [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs).filter(x => x.kind === 'out' && x !== m && x.retryOf === root) : []; };
+const retryLive = (t, m) => retriesOf(t, m).find(x => !['error', 'cancelled', 'dead'].includes(x.state)) || null;
+const RETRYING = new Set();
+async function retryOut(t, m) {
+  if (t.mergedInto) throw new Error('This ticket was merged into ' + t.mergedInto + ' – use Try again there (nothing was sent)');
+  const root = m.retryOf || m.outId || '', live = retryLive(t, m);
+  if (live) throw new Error(live.state === 'sent' ? 'This email already went out on a second try – not sent twice' : 'The second try is already on its way – not sent twice');
+  if (root && RETRYING.has(root)) throw new Error('The second try is already on its way – not sent twice');
+  RETRYING.add(root); try { await retryOutNow(t, m, root); } finally { RETRYING.delete(root); }
+}
+async function retryOutNow(t, m, root) {
+  const n = new Set([...retriesOf(t, m), ...(m.retryOf ? [m] : [])].map(x => x.outId)).size;
+  const o = { ...(root ? { retryOf: root, fixedId: root + '_t' + (n + 1) } : {}), ...((m.writer || m.by) && !m.auto ? { writer: m.writer || m.by } : {}), 
+    to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact, auto: !!m.auto, ...(m.docreq ? { docreq: true } : {}), ...(m.bcc ? { bcc: m.bcc } : {}), ...(m.newEmail ? { newEmail: true } : {}), ...(m.replyId ? { replyId: m.replyId } : {}) };
+  if (m.forward) {
+    const src = [t, ...(t.mergedFrom || []).map(n => DB.tickets.get(n)).filter(Boolean)].flatMap(x => x.msgs).find(x => x.id === m.fwdOf);
+    if (!src) throw new Error('The email this forward carried is not on the ticket any more – nothing was sent. Use Forward again');
+    const own = new Set((src.atts || []).map(a => a.path)); o.reuseAtts = o.reuseAtts.filter(a => !own.has(a.path)); o.forward = { msg: src, html: quoteOf(src) };
+  }
+  await queueReply(t, o);
 }
 /* ---- Activity: every action on a ticket with its details (also who opened it) ---- */
 const VIEWED = new Map();
@@ -4486,7 +4623,6 @@ function ticketView(r) {
   const fwdTo = el('input', { type: 'text', 'aria-label': 'Forward to', placeholder: 'name@company.com; …' });
   const fwdMsgs = () => { const t = DB.tickets.get(no); return t.msgs.filter(m => m.kind === 'in' || (m.kind === 'out' && m.outlook)).sort((a, b) => a.at < b.at ? 1 : -1); };
   const fwdSubject = m => 'FW: ' + String((m && m.subject) || DB.tickets.get(no).subject).replace(/^\s*((RE|FW|FWD|TR)\s*:\s*)+/i, '');
-  const quoteOf = m => { const head = `<hr><p style="font-size:10pt;color:#555"><b>From:</b> ${esc(m.fromName || m.sender || '')} &lt;${esc(m.fromEmail || '')}&gt;<br><b>Sent:</b> ${esc(fmtDate(m.at))}<br><b>To:</b> ${esc(m.to || DB.settings.general.mailbox)}${m.cc ? '<br><b>Cc:</b> ' + esc(m.cc) : ''}<br><b>Subject:</b> ${esc(m.subject || '')}</p>`; return head + (m.html ? sanitize(m.html) : `<div style="white-space:pre-wrap">${esc(m.text || '')}</div>`); };
   function drawEditor() {
     const t = DB.tickets.get(no);
     if (t && t.mergedInto && mode !== 'note') mode = 'note';   // 18 Dec 2026 (CHR-002309): a merged ticket sends nothing – work goes on in the ticket it was merged into
@@ -4739,6 +4875,8 @@ function dashboard() {
   const H = 3600e3, DAYMS = 864e5;
   const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const dur = ms => ms == null ? '—' : ms < H ? Math.round(ms / 60000) + ' min' : ms < 48 * H ? (ms / H).toFixed(1).replace(/\.0$/, '') + ' h' : (ms / DAYMS).toFixed(1).replace(/\.0$/, '') + ' d';
+  const durW = ms => ms == null ? '—' : ms < H ? Math.round(ms / 60000) + ' min' : (ms / H).toFixed(1).replace(/\.0$/, '') + ' h';   // working time stays in hours (a working day is not 24 h)
+  let defOpen = false;   // "What each number means" stays open while the page updates itself
   const pct = (a, b) => b ? Math.round(a / b * 100) : null;
   function kpi({ label, value, href, tone, delta, deltaGood, hint, spark }) {
     const d = delta == null || !isFinite(delta) || delta === 0 ? null : el('span', { class: 'delta ' + ((delta > 0) === (deltaGood !== false) ? 'up' : 'down') }, (delta > 0 ? '▲ ' : '▼ ') + Math.abs(Math.round(delta)) + (typeof delta === 'number' && hint === '%' ? ' pts' : '%'));
@@ -4779,8 +4917,7 @@ function dashboard() {
     return el('div', {}, g, el('div', { class: 'legend' }, series.map(s => el('span', {}, el('i', { style: 'background:' + s.c + (s.kind === 'line' ? ';height:3px;border-radius:2px' : '') }), s.l))));
   }
   function draw() {
-    const now = Date.now(); const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (range - 1));
-    const from = start.getTime(), prevFrom = from - range * DAYMS;
+    const now = Date.now(), from = bizDay0(now, -(range - 1)), prevFrom = bizDay0(now, -(2 * range - 1));   // calendar days, 00:00 Cairo
     const inR = (x, a = from, b = now + 1) => { const v = x ? Date.parse(x) : NaN; return v >= a && v < b; };
     const T0 = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical);   // historical imports: not in volumes / SLA
     // policy holder of every ticket (member card → GlobeMed files); loaded once in the background, then the page redraws
@@ -4791,31 +4928,26 @@ function dashboard() {
     const open = T.filter(openT), sl = new Map(T.map(t => [t.no, slaOf(t)]));
     const created = T.filter(t => inR(t.created)), createdPrev = T.filter(t => inR(t.created, prevFrom, from));
     const closed = T.filter(t => !openT(t) && inR(t.resolvedAt)), closedPrev = T.filter(t => !openT(t) && inR(t.resolvedAt, prevFrom, from));
-    const fr = T.filter(t => t.firstResponseAt && inR(t.firstResponseAt)).map(t => Date.parse(t.firstResponseAt) - Date.parse(t.created));
-    const frPrev = T.filter(t => t.firstResponseAt && inR(t.firstResponseAt, prevFrom, from)).map(t => Date.parse(t.firstResponseAt) - Date.parse(t.created));
+    // (23a) replies, first reply and SLA: one calculation for the cards and the Team workload table
+    const slaFn = t => sl.get(t.no) || slaOf(t), keep = holderF ? t => holderOf(t) === holderF : null;
+    const WS = workloadStats(DB.tickets.values(), { from, to: now + 1, keep, slaFn }), WP = workloadStats(DB.tickets.values(), { from: prevFrom, to: from, keep, slaFn });
+    const fr = [...WS.team.fr, ...WS.nobody.fr], frPrev = [...WP.team.fr, ...WP.nobody.fr];
     const rt = closed.map(t => Date.parse(t.resolvedAt) - Date.parse(t.created)), rtPrev = closedPrev.map(t => Date.parse(t.resolvedAt) - Date.parse(t.created));
-    const slaOk = closed.filter(t => !sl.get(t.no).resLate).length, slaOkPrev = closedPrev.filter(t => !sl.get(t.no).resLate).length;
-    const frOk = T.filter(t => t.firstResponseAt && inR(t.firstResponseAt) && !sl.get(t.no).frLate).length;
+    const slaOk = WS.team.slaOk + WS.nobody.slaOk, slaN = WS.team.slaN + WS.nobody.slaN, slaOkC = closed.filter(t => !sl.get(t.no).resLate).length, slaOkPrev = closedPrev.filter(t => !sl.get(t.no).resLate).length;
+    const frOk = WS.team.frOk + WS.nobody.frOk, frN = WS.team.frN + WS.nobody.frN;
     const chg = (a, b) => b ? (a - b) / b * 100 : null;
     const overdue = open.filter(t => sl.get(t.no).overdue), dueToday = open.filter(t => sl.get(t.no).dueToday);
     // per-day series
-    const days = [...Array(range)].map((_, i) => { const d = new Date(from); d.setDate(d.getDate() + i); return d; });
-    const perDay = f => days.map(d => { const a = d.getTime(), b = a + DAYMS; return T.filter(t => { const x = f(t); return x && inR(x, a, b); }).length; });
+    const days = [...Array(range)].map((_, i) => new Date(bizDay0(now, i - range + 1) + 12 * H));   // noon of each day (labels); its limits are bizDay0
+    const perDay = f => days.map(d => { const a = bizDay0(d.getTime()), b = bizDay0(d.getTime(), 1); return T.filter(t => { const x = f(t); return x && inR(x, a, b); }).length; });
     const cr = perDay(t => t.created), rs = perDay(t => openT(t) ? null : t.resolvedAt);
-    const backlog = days.map(d => { const end = d.getTime() + DAYMS; return T.filter(t => Date.parse(t.created) < end && (openT(t) || Date.parse(t.resolvedAt || t.closedAt || now) >= end)).length; });
+    const backlog = days.map(d => { const end = bizDay0(d.getTime(), 1); return T.filter(t => Date.parse(t.created) < end && (openT(t) || Date.parse(t.resolvedAt || t.closedAt || now) >= end)).length; });
     // decisions (in the period, by decision time) and pending reasons (open now)
     const decIn = T.filter(t => t.decision && inR(t.decisionAt || t.updated));
     const dc = k => decIn.filter(t => t.decision === k).length;
     const pendingNow = open.filter(t => t.decision === 'Pending');
     const reasons = {}; pendingNow.forEach(t => { const r = (t.decisionReason || 'Not given').replace(/\s*\(.*\)$/, ''); reasons[r] = (reasons[r] || 0) + 1; });
     const rejReasons = {}; decIn.filter(t => t.decision === 'Rejected').forEach(t => { const r = t.decisionReason || 'Not given'; rejReasons[r] = (rejReasons[r] || 0) + 1; });
-    // agents
-    const agents = new Map();
-    const ag = n => { if (!agents.has(n)) agents.set(n, { open: 0, overdue: 0, closed: 0, fr: [], replies: 0 }); return agents.get(n); };
-    open.forEach(t => { const a = ag(t.agent || 'Unassigned'); a.open++; if (sl.get(t.no).overdue) a.overdue++; });
-    closed.forEach(t => { ag(t.agent || 'Unassigned').closed++; });
-    T.forEach(t => t.msgs.forEach(m => { if (m.kind === 'out' && !m.auto && !m.outlook && inR(m.at)) ag(m.by || 'Unknown').replies++; }));
-    T.filter(t => t.firstResponseAt && inR(t.firstResponseAt)).forEach(t => ag(t.agent || 'Unassigned').fr.push(Date.parse(t.firstResponseAt) - Date.parse(t.created)));
     // ageing of open tickets
     const age = t => (now - Date.parse(t.created)) / DAYMS;
     const buckets = [['< 1 day', t => age(t) < 1, '#2f8a4f'], ['1–2 days', t => age(t) >= 1 && age(t) < 2, '#7aa83a'], ['2–3 days', t => age(t) >= 2 && age(t) < 3, '#c98a00'], ['3–7 days', t => age(t) >= 3 && age(t) < 7, '#d0662b'], ['> 7 days', t => age(t) >= 7, 'var(--bad)']];
@@ -4869,8 +5001,8 @@ function dashboard() {
         kpi({ label: 'Unassigned', value: open.filter(t => !t.agent).length, href: '#/tickets?view=unassigned', tone: open.some(t => !t.agent) ? 'warn' : '' }),
         kpi({ label: 'Received', value: created.length, href: '#/tickets?view=all', delta: chg(created.length, createdPrev.length), deltaGood: true, spark: spark(cr, 'var(--accent)') }),
         kpi({ label: 'Closed / resolved', value: closed.length, href: '#/tickets?view=closed', delta: chg(closed.length, closedPrev.length), deltaGood: true, spark: spark(rs, '#2f8a4f'), tone: 'ok' }),
-        kpi({ label: 'SLA met (resolution)', value: closed.length ? pct(slaOk, closed.length) + '%' : null, tone: closed.length && pct(slaOk, closed.length) < 85 ? 'warn' : 'ok', hint: '%', delta: closed.length && closedPrev.length ? pct(slaOk, closed.length) - pct(slaOkPrev, closedPrev.length) : null }),
-        kpi({ label: 'First response (median)', value: dur(median(fr)), delta: median(frPrev) ? -chg(median(fr), median(frPrev)) : null, hint: 'Median time from request to first reply in the period' }),
+        kpi({ label: 'SLA met (resolution)', value: slaN ? pct(slaOk, slaN) + '%' : null, tone: slaN && pct(slaOk, slaN) < 85 ? 'warn' : 'ok', hint: '%', delta: closed.length && closedPrev.length ? pct(slaOkC, closed.length) - pct(slaOkPrev, closedPrev.length) : null }),   // the arrow compares finished tickets with finished tickets
+        kpi({ label: 'First reply (median, working hours)', value: durW(median(fr)), delta: median(frPrev) && fr.length ? -chg(median(fr), median(frPrev)) : null, hint: 'Middle value of the working hours from the request to our first reply, for first replies in the period' }),
         kpi({ label: 'Resolution time (median)', value: dur(median(rt)), delta: median(rtPrev) ? -chg(median(rt), median(rtPrev)) : null, hint: 'Median time from request to close in the period' }),
         kpi({ label: 'Waiting for provider reply', value: open.filter(t => VIEW_DEFS.responded.f(t)).length, href: '#/tickets?view=responded', hint: 'Provider wrote back and nobody answered yet' })),
       el('div', { class: 'dgrid' },
@@ -4886,21 +5018,40 @@ function dashboard() {
         // Admin see everyone (filter by team); everyone else sees only his own row
         (() => {
           const all = canClose(), teamSel = lsGet('hd-dash-team', '');
-          const names = new Set(); for (const t of DB.tickets.values()) if (!t.mergedInto && (openT(t) || inR(t.resolvedAt))) names.add(t.agent || 'Unassigned');
-          for (const a of (DB.settings.agents || []).filter(a => a.active !== false)) names.add(a.name);
+          // every count uses the rule of the list it opens (agentKind = view "a:<what>:<agent>"), counted in one pass
+          const LIVE = WL_COLS.filter(c => AGENT_KINDS[c.k]).map(c => c.k), cnt = new Map();
+          for (const t of DB.tickets.values()) { if (t.mergedInto) continue; const n = t.agent || 'Unassigned', s = slaFn(t); if (!cnt.has(n)) cnt.set(n, {}); const c = cnt.get(n); for (const k of LIVE) if (agentKind(k, n, t, s, now)) c[k] = (c[k] || 0) + 1; }
+          const num = (n, k) => (cnt.get(n) || {})[k] || 0, zero = { replies: 0, ways: {}, fr: [], frOk: 0, frN: 0, slaOk: 0, slaN: 0 }, st = n => WS.by.get(n) || zero;
+          const people = new Set([...(DB.settings.agents || []).map(a => a.name), ...TEAM.map(p => p.name)].filter(Boolean));
+          const names = new Set((DB.settings.agents || []).filter(a => a.active !== false).map(a => a.name));
+          for (const t of DB.tickets.values()) if (!t.mergedInto && (openT(t) || inR(t.resolvedAt))) names.add(t.agent || 'Unassigned');
+          for (const [n, a] of WS.by) if (people.has(n) && (a.replies || a.slaN)) names.add(n);
+          for (const [n, c] of cnt) if (c.closedweek) names.add(n);   // so the team line of "7 days" is the same in every period
           let rows = [...names]; if (!all) rows = rows.filter(n => n === me());
           if (all && teamSel) rows = rows.filter(n => { const a = (DB.settings.agents || []).find(x => x.name === n); return !!a && (a.groups || []).includes(teamSel); });
-          const cell = (n, w) => { const k = 'a:' + w + ':' + n, v = viewTickets(k).length; return el('td', { class: 'n', style: w === 'overdue' && v ? 'color:var(--bad);font-weight:600' : '' }, v ? el('a', { href: '#/tickets?view=' + encodeURIComponent(k), title: viewDef(k).label }, v) : '0'); };
-          const per = n => agents.get(n) || { replies: 0, fr: [] };
-          const sla = n => { const c = closed.filter(t => (t.agent || 'Unassigned') === n); if (!c.length) return '—'; return Math.round(c.filter(t => !slaOf(t).resLate).length / c.length * 100) + '%'; };
-          return el('section', { class: 'panel span2' }, el('div', { class: 'phead' }, el('h3', {}, all ? 'Team workload' : 'My workload'),
-              el('span', { class: 'small muted' }, 'Open · Overdue · Waiting · Answered = now; Closed = today / last 7 days; Replies, first response and SLA met = in the period above'),
+          rows.sort((a, b) => (a === 'Unassigned') - (b === 'Unassigned') || num(b, 'open') - num(a, 'open') || num(b, 'closedweek') - num(a, 'closedweek') || a.localeCompare(b));
+          const WAY = { email: 'email', portal: 'portal', whatsapp: 'WhatsApp', sms: 'SMS', outlook: 'Outlook' };
+          const share = (a, b) => b ? pct(a, b) + '%' : '—', of = (a, b) => b ? a + ' of ' + b : 'nothing to measure in the period';
+          const cell = (n, k) => { const v = num(n, k), id = 'a:' + k + ':' + n; return el('td', { class: 'n' + ((k === 'overdue' || k === 'frlate') && v ? ' late' : '') }, v ? el('a', { href: '#/tickets?view=' + encodeURIComponent(id), title: viewDef(id).label }, v) : el('span', { class: 'z' }, '0')); };
+          const perf = a => [el('td', { class: 'n', title: Object.entries(a.ways).map(([w, x]) => WAY[w] + ' ' + x).join(' · ') || 'no replies in the period' }, a.replies || el('span', { class: 'z' }, '0')),
+            el('td', { class: 'n', title: a.fr.length + ' first replies' }, durW(median(a.fr))), el('td', { class: 'n', title: of(a.frOk, a.frN) }, share(a.frOk, a.frN)), el('td', { class: 'n', title: of(a.slaOk, a.slaN) }, share(a.slaOk, a.slaN))];
+          const agentsOnly = rows.filter(n => n !== 'Unassigned'), sum = { replies: 0, ways: {}, fr: [], frOk: 0, frN: 0, slaOk: 0, slaN: 0 };
+          for (const n of agentsOnly) { const a = st(n); for (const k of ['replies', 'frOk', 'frN', 'slaOk', 'slaN']) sum[k] += a[k]; sum.fr.push(...a.fr); for (const [w, x] of Object.entries(a.ways)) sum.ways[w] = (sum.ways[w] || 0) + x; }
+          const other = [...WS.by].filter(([n]) => !names.has(n)).reduce((s, [, a]) => s + a.replies, 0) + WS.nobody.replies;
+          const perName = range === 1 ? 'Today' : 'Last ' + range + ' days', GR = [['now', 'Right now'], ['closed', 'Closed'], ['period', perName]];
+          const first = new Set(GR.map(([g]) => WL_COLS.find(c => c.g === g).k)), edge = c => first.has(c.k) ? ' g1' : '';
+          return el('section', { class: 'panel span2 wl' }, el('div', { class: 'phead' }, el('h3', {}, all ? 'Team workload' : 'My workload'),
               all ? el('select', { class: 'sm', 'aria-label': 'Team', onchange: e => { lsSet('hd-dash-team', e.target.value); draw(); } }, opt('', 'All teams', teamSel), (DB.settings.groups || []).map(g => opt(g, g, teamSel))) : null),
-            el('div', { class: 'tw' }, el('table', { class: 't dt' }, el('thead', {}, el('tr', {}, ['Agent', 'Open', 'Overdue', 'Waiting', 'Answered', 'Closed today', 'Closed 7 days', 'Replies', 'First response', 'SLA met'].map((h, i) => el('th', { class: i ? 'n' : '' }, h)))),
-              el('tbody', {}, rows.map(n => [n, viewTickets('a:open:' + n).length]).sort((a, b) => b[1] - a[1]).map(([n]) => el('tr', {},
-                el('td', {}, el('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, avatar(n, true), n)),
-                cell(n, 'open'), cell(n, 'overdue'), cell(n, 'waiting'), cell(n, 'answered'), cell(n, 'closedtoday'), cell(n, 'closedweek'),
-                el('td', { class: 'n' }, per(n).replies), el('td', { class: 'n' }, dur(median(per(n).fr))), el('td', { class: 'n' }, sla(n))))))));
+            el('div', { class: 'tw' }, el('table', { class: 't dt' },
+              el('thead', {}, el('tr', { class: 'gr' }, el('th', { rowspan: 2, scope: 'col' }, 'Agent'), GR.map(([g, l]) => el('th', { colspan: WL_COLS.filter(c => c.g === g).length, scope: 'colgroup', class: 'g1' }, l))),
+                el('tr', {}, WL_COLS.map(c => el('th', { class: 'n' + edge(c), scope: 'col', title: c.d }, c.l, ' ', el('span', { class: 'wi', tabindex: 0, role: 'img', 'aria-label': c.l + ': ' + c.d }, 'ⓘ'))))),
+              el('tbody', {}, rows.map(n => el('tr', { class: n === 'Unassigned' ? 'un' : '' },
+                el('td', {}, el('span', { class: 'row', style: 'gap:8px;flex-wrap:nowrap' }, avatar(n, true), el('span', { dir: 'auto', style: 'white-space:nowrap' }, n))),
+                LIVE.map(k => cell(n, k)), n === 'Unassigned' ? WL_COLS.filter(c => c.g === 'period').map(() => el('td', { class: 'n muted', title: 'Nobody owns these tickets – replies, first reply and SLA go to the person who really replied' }, '—')) : perf(st(n))))),
+              agentsOnly.length > 1 ? el('tfoot', {}, el('tr', {}, el('td', {}, 'Team', el('div', { class: 'small muted', style: 'font-weight:400;white-space:nowrap' }, 'without Unassigned')), LIVE.map(k => el('td', { class: 'n' }, agentsOnly.reduce((s, n) => s + num(n, k), 0))), perf(sum))) : null)),
+            el('details', { class: 'wldef', open: defOpen, ontoggle: e => { defOpen = e.currentTarget.open; } }, el('summary', {}, 'What each number means'), el('dl', {}, WL_COLS.map(c => [el('dt', {}, GR.find(([g]) => g === c.g)[1] + ' › ' + c.l), el('dd', {}, c.d)]))),
+            holderF ? el('p', { class: 'small muted', style: 'margin:8px 0 0' }, 'Right now and Closed show all policy holders; ' + perName + ' shows only ' + holderF + '.') : null,
+            all && !teamSel && other ? el('p', { class: 'small muted', style: 'margin:8px 0 0' }, other + (other === 1 ? ' more reply was' : ' more replies were') + ' sent from Outlook or by someone outside the team list, so no agent is credited.') : null);
         })(),
         // Policy holders with open requests – same look as "Domains Open Requests"; a bar filters the whole dashboard to that holder
         (() => {
@@ -4915,7 +5066,7 @@ function dashboard() {
         })(),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Open tickets by age')), stacked(buckets.map(([l, f, c]) => ({ l, v: open.filter(f).length, c, href: '#/tickets?view=open' })), open.length),
           el('div', { class: 'small muted', style: 'margin:14px 0 6px' }, 'Coverage of open tickets'),
-          hbars([['AI read the prescription', aiRead, '#/tickets?view=open', 'var(--accent)', withFiles.length ? pct(aiRead, withFiles.length) + '% of ' + withFiles.length : ''], ['Checked in i-CARE', icared, '#/tickets?view=unverified', '#2f6fb0', withMember.length ? pct(icared, withMember.length) + '% of ' + withMember.length : ''], ['First response on time', frOk, '#/tickets?view=all', '#2f8a4f', fr.length ? pct(frOk, fr.length) + '% of ' + fr.length : '']])),
+          hbars([['AI read the prescription', aiRead, '#/tickets?view=open', 'var(--accent)', withFiles.length ? pct(aiRead, withFiles.length) + '% of ' + withFiles.length : ''], ['Checked in i-CARE', icared, '#/tickets?view=unverified', '#2f6fb0', withMember.length ? pct(icared, withMember.length) + '% of ' + withMember.length : ''], ['First reply on time (period)', frOk, '#/tickets?view=all', '#2f8a4f', frN ? pct(frOk, frN) + '% of ' + frN : '']])),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Domains Open Requests')),
           Object.keys(prov).length ? hbars(Object.entries(prov).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([d, v]) => [d, v, '#/tickets?view=open&q=' + encodeURIComponent(d)])) : el('div', { class: 'small muted' }, 'Nothing open.')),
         el('section', { class: 'panel' }, el('div', { class: 'phead' }, el('h3', {}, 'Items most often not covered / rejected')),
@@ -5032,22 +5183,23 @@ function contactsView(r) {
 /* ---------------- Reports ---------------- */
 function reportsView() {
   const root = el('div', { class: 'pad' });
-  const d0 = new Date(Date.now() - 30 * DAY).toISOString().slice(0, 10), d1 = new Date().toISOString().slice(0, 10);
+  const ymd = ms => new Date(ms + tzOff(ms)).toISOString().slice(0, 10), day0 = (v, add) => { const [y, m, d] = String(v).split('-').map(Number); return bizAt(y, m - 1, d + (add || 0), 0); };   // Cairo days
+  const d0 = ymd(Date.now() - 30 * DAY), d1 = ymd(Date.now());
   const from = el('input', { type: 'date', value: d0 }), to = el('input', { type: 'date', value: d1 }); const box = el('div');
   from.onchange = to.onchange = () => draw();
   let lastRows = [];
   function draw() {
-    const a = new Date(from.value + 'T00:00:00').getTime(), b = new Date(to.value + 'T23:59:59').getTime(); const cal = DB.settings.hours;
+    const a = day0(from.value), b = day0(to.value, 1); const cal = DB.settings.hours;
     const T = [...DB.tickets.values()].filter(t => !t.mergedInto && !t.historical);   // historical imports are not the team's helpdesk work
-    const inR = x => x && Date.parse(x) >= a && Date.parse(x) <= b;
+    const inR = x => x && Date.parse(x) >= a && Date.parse(x) < b;
     const groups = new Map(); const add = (k, t) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); };
     T.forEach(t => { if (inR(t.created) || inR(t.resolvedAt)) { add('All agents', t); add(t.agent || 'Unassigned', t); } });
     const avgH = arr => arr.length ? (arr.reduce((s, v) => s + v, 0) / arr.length / 3600e3).toFixed(1) : '—';
     lastRows = [...groups.entries()].map(([k, ts]) => {
       const created = ts.filter(t => inR(t.created)), resolved = ts.filter(t => inR(t.resolvedAt));
-      const fr = created.filter(t => t.firstResponseAt).map(t => bizBetween(Date.parse(t.created), Date.parse(t.firstResponseAt), cal));
+      const fr = created.filter(t => !teamStarted(t) && firstReplyAt(t)).map(t => bizBetween(Date.parse(t.created), Date.parse(firstReplyAt(t)), cal));
       const rt = resolved.map(t => bizBetween(Date.parse(t.created), Date.parse(t.resolvedAt), cal));
-      const sl = created.map(slaOf); const frMet = sl.filter(s => s.frAt).length ? Math.round(sl.filter(s => s.frAt && !s.frLate).length / sl.filter(s => s.frAt).length * 100) + '%' : '—';
+      const sl = created.filter(t => !teamStarted(t)).map(slaOf).filter(s => s.frAt || s.frLate); const frMet = sl.length ? Math.round(sl.filter(s => !s.frLate).length / sl.length * 100) + '%' : '—';   // no reply yet and late = a miss
       const rsl = resolved.map(slaOf); const resMet = rsl.length ? Math.round(rsl.filter(s => !s.resLate).length / rsl.length * 100) + '%' : '—';
       return [k, created.length, resolved.length, avgH(fr), avgH(rt), frMet, resMet];
     }).sort((x, y) => x[0] === 'All agents' ? -1 : y[0] === 'All agents' ? 1 : y[1] - x[1]);
@@ -5056,8 +5208,8 @@ function reportsView() {
   }
   root.append(el('div', { class: 'row', style: 'margin-bottom:12px' }, el('h2', { style: 'margin:0;font-size:18px' }, 'Reports'), el('label', { class: 'small' }, 'From ', from), el('label', { class: 'small' }, 'To ', to),
     el('button', { class: 'btn sm', type: 'button', onclick: () => downloadCsv('report', [['Agent', 'Created', 'Resolved', 'Avg first response h', 'Avg resolution h', 'First response SLA met', 'Resolution SLA met'], ...lastRows]) }, 'Export CSV'),
-    el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv([...DB.tickets.values()].filter(t => { const x = Date.parse(t.created); return x >= new Date(from.value).getTime() && x <= new Date(to.value + 'T23:59:59').getTime(); })) }, 'Export tickets (CSV)')),
-    el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Times count business hours only (Admin › Business hours & SLA).'), box,
+    el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv([...DB.tickets.values()].filter(t => { const x = Date.parse(t.created); return x >= day0(from.value) && x < day0(to.value, 1); })) }, 'Export tickets (CSV)')),
+    el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Times count business hours only (Admin › Business hours & SLA), ' + BIZ_TZ + ' time. Tickets are listed under the agent they belong to now; the Dashboard credits first replies to the person who wrote them.'), box,
     accuracyReport(from, to),
     el('div', { class: 'panel', style: 'margin-top:16px' }, el('h2', {}, 'GlobeMed upload (approved medicines)'),
       el('p', { class: 'small muted' }, 'Approved items of resolved/closed tickets that were validated. Columns: Individual number · Item · Units per day · Quantity per month · Start date · Expiry date.'),
@@ -5073,7 +5225,7 @@ function aiAccuracy(fromIso, toIso) {
   const H = DB.settings.hours; const tickets = [], items = [];
   for (const t of DB.tickets.values()) {
     const V = t.validation; if (!V || t.mergedInto) continue;
-    const vday = String(V.at || '').slice(0, 10); if (fromIso && vday < fromIso) continue; if (toIso && vday > toIso) continue;
+    const vms = Date.parse(V.at || ''), vday = vms ? new Date(vms + tzOff(vms)).toISOString().slice(0, 10) : ''; if (fromIso && vday < fromIso) continue; if (toIso && vday > toIso) continue;
     const R = V.result || []; const its = V.items || [];
     const aiIts = its.map((it, i) => ({ it, i })).filter(x => x.it.ai && x.it.aiOrig);
     if (!aiIts.length) continue;
@@ -7883,7 +8035,7 @@ function replyCovered(t, m) {
     return 'no email address on this request – ' + (p ? 'the answer went through the ' + via + ' (' + String(p.sentAt || p.at).replace('T', ' ').slice(0, 16) + ')' : 'answer it through the ' + via);
   }
   const plain = x => String(x.text || x.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  const later = (t.msgs || []).find(x => x !== m && x.kind === 'out' && !x.auto && x.state === 'sent' && String(x.sentAt || x.at) >= String(m.at) && plain(x) === plain(m));
+  const later = (t.msgs || []).find(x => x !== m && x.kind === 'out' && (!x.auto || !!m.auto) && x.state === 'sent' && String(x.sentAt || x.at) >= String(m.at) && plain(x) === plain(m) && !!x.forward === !!m.forward);
   return later ? 'the same text went out ' + String(later.sentAt || later.at).replace('T', ' ').slice(0, 16) + (later.portal ? ' (' + via + ')' : '') : '';
 }
 const replyFailed = t => { const m = lastOutOf(t); return !!m && m.state === 'error' && !t.mergedInto && !replyCovered(t, m); };
@@ -13257,7 +13409,7 @@ function downloadCsv(name, rows) {
 }
 function exportCsv(tickets) {
   const rows = [['Ticket', 'Subject', 'Status', 'Priority', 'Type', 'Group', 'Agent', 'Requester', 'Requester email', 'Member no.', 'Member name', 'Tags', 'Created', 'First response', 'Resolved', 'Closed', 'Resolution due', 'Overdue', 'Messages in', 'Replies', 'Merged into']];
-  for (const t of tickets.slice().sort((a, b) => a.seq - b.seq)) { const s = slaOf(t); rows.push([t.no, t.subject, t.status, t.priority, t.type, t.group, t.agent, t.requester.name, t.requester.email, t.member, t.memberName, t.tags.join('; '), fmtDate(t.created), fmtDate(t.firstResponseAt), fmtDate(t.resolvedAt), fmtDate(t.closedAt), fmtDate(s.resDue), s.overdue ? 'Yes' : '', t.msgs.filter(m => m.kind === 'in').length, t.msgs.filter(m => m.kind === 'out').length, t.mergedInto]); }
+  for (const t of tickets.slice().sort((a, b) => a.seq - b.seq)) { const s = slaOf(t); rows.push([t.no, t.subject, t.status, t.priority, t.type, t.group, t.agent, t.requester.name, t.requester.email, t.member, t.memberName, t.tags.join('; '), fmtDate(t.created), fmtDate(firstReplyAt(t)), fmtDate(t.resolvedAt), fmtDate(t.closedAt), fmtDate(s.resDue), s.overdue ? 'Yes' : '', t.msgs.filter(m => m.kind === 'in').length, repliesOf(t).length, t.mergedInto]); }
   downloadCsv('tickets', rows);
 }
 
@@ -13448,7 +13600,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-22z';
+const APP_VERSION = '2026-12-26a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
