@@ -145,6 +145,10 @@ await Promise.all([
     S = await run({ auto: true }, null, { gate: async () => { throw new Error('offline'); } });
     ok(S.r.status === 'cancelled' && S.r.code === 'changed' && M.approved.length === 1, 'Sarwa Chronic does not answer the last question → ✗, never ✓', S.r);
     M.meds = [['AMLODIPINE 10MG 30 TAB', '1 Tabs per day', 30, 'Tab', 150, 'AML10'], M.meds[1]];
+    M.meds = [['AMLODIPINE 5MG 30 TAB', '1 Tabs per day', 3, 'Strip', 120, 'AML5'], M.meds[1]];
+    S = await run({ auto: true, items: [AML], others: [MET] }, (row) => { row.status = 'cancel'; });
+    ok(S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && /agreed 30 Tab.*i-CARE says 3 Strip/.test(S.row.rows[0].why) && M.approved.length === 1, 'quantity: another unit on the screen → never automatic, a person sees both', S.row.rows);
+    M.meds = [['AMLODIPINE 10MG 30 TAB', '1 Tabs per day', 30, 'Tab', 150, 'AML10'], M.meds[1]];
     let asked = 0; S = await run({ auto: true }, (row) => { asked++; row.status = 'cancel'; });
     ok(asked >= 1 && S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && M.approved.length === 1, 'another strength on the screen → never automatic: a person is asked', S.row.rows);
   }),
