@@ -1734,7 +1734,7 @@ async function pdfAttach(body: any) {
 async function portalAccountHealth() {   // (27 Dec 2026) the daily report's line
   const c: any = await config(), h: any = await getState('health'); if (c.mode !== 'browser') return '';
   const b = c.account === 'backup';
-  return `<p>Portal sign-in: <b>${b ? 'the BACKUP account' : 'the main account'}</b>${b && c.accountAt ? ' since ' + cairo(new Date(c.accountAt)) + ' (' + String(c.accountBy || '?').replace(/</g, '&lt;') + ')' : ''} · backup account ${h.backup === true ? 'saved on the PC' : 'not saved'}${h.ok === false && h.loggedIn === false ? ' · <b>the Portal refuses the sign-in</b>' : ''}</p>`;
+  return `<p>Portal sign-in: <b>${b ? 'the BACKUP account' : 'the main account'}</b>${b && c.accountAt ? ' since ' + cairo(new Date(c.accountAt)) + ' (' + String(c.accountBy || '?').replace(/</g, '&lt;') + ')' : ''} · backup account ${h.backup === true ? 'saved on the PC' : 'not saved'}${h.ok === false && h.loggedIn === false && (h.account || 'main') === (b ? 'backup' : 'main') ? ' · <b>the Portal refuses the sign-in</b>' : ''}</p>`;
 }
 async function dlvPullHealth(now: number) {   // (22a) the daily report's line
   const cfg = await pullCfg(), since = new Date(now - DAY).toISOString();
@@ -4539,7 +4539,11 @@ Deno.serve(async (req) => {
     if (typeof body.action === 'string' && body.action.startsWith('bridge_')) {
       if (who.kind !== 'token') return json({ error: 'Bridge token required' }, 403);
       switch (body.action) {
-        case 'bridge_config': return json({ ok: true, mode: c.mode, active: c.mode === 'browser', dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], intervalMin: c.intervalMin, group: c.group, since: c.since, account: (c as any).account === 'backup' ? 'backup' : 'main', signinAt: (c as any).signinAt || null, portalUrl: 'https://sl-portal.sarwa.insurance' });
+        case 'bridge_config': {
+          // a backup account saved while the bridge waits after a refusal (no health report then) is known at once; nothing else of the report changes
+          if (typeof body.backup === 'boolean') { const h = await getState('health'); if (h.at && (h.backup === true) !== body.backup) await setState('health', { ...h, backup: body.backup }); }
+          return json({ ok: true, mode: c.mode, active: c.mode === 'browser', dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], intervalMin: c.intervalMin, group: c.group, since: c.since, account: (c as any).account === 'backup' ? 'backup' : 'main', signinAt: (c as any).signinAt || null, portalUrl: 'https://sl-portal.sarwa.insurance' });
+        }
         case 'bridge_jobs': {
           // only the current bridge may take replies: an old copy (or the old in-page agent) must not claim and drop them
           if (!(+body.bv >= BRIDGE_MIN_VERSION)) { await log({ direction: 'system', action: 'old_bridge_refused', ok: false, error: 'bridge version ' + (body.bv || 'none'), detail: { pc: str(body.pc, 80) } }); return json({ error: `This bridge copy is too old (version ${body.bv || 'none'}, needs ${BRIDGE_MIN_VERSION}). Update it with Install-PortalBridgeTask.ps1.` }, 426); }

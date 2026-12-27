@@ -53,6 +53,7 @@ const st = (id) => (state[id] ||= { tl: '', files: [], mine: [] });
 // what an Admin chose. signinAt = "try the sign-in now" was pressed (also by a change of account): a new press ends the one-hour wait after a refusal, once
 function useConfig(cfg) {
   if (!cfg || !cfg.ok) return;
+  if (state._signinAt && (!cfg.signinAt || cfg.signinAt < state._signinAt)) return;   // an older answer (another server instance): the newest choice stays
   const want = cfg.account === 'backup' ? 'backup' : 'main';
   if (want !== ACCT) { log('Portal account in use: ' + want + ' (chosen in Sarwa Chronic)'); ACCT = want; }
   state._acct = want;
@@ -77,7 +78,7 @@ const BRIDGE_VERSION = 6;   // the server hands replies only to this version or 
 async function call(action, body = {}) {
   for (let i = 0; ; i++) {
     let r;
-    try { r = await fetch(SB + '/functions/v1/portal', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ action, bv: BRIDGE_VERSION, pc: env.COMPUTERNAME || '', ...(action === 'bridge_health' ? { account: ACCT, backup: acctReady('backup') } : {}), ...body }), signal: AbortSignal.timeout(60000) }); }
+    try { r = await fetch(SB + '/functions/v1/portal', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ action, bv: BRIDGE_VERSION, pc: env.COMPUTERNAME || '', ...(action === 'bridge_health' ? { account: ACCT, backup: acctReady('backup') } : action === 'bridge_config' ? { backup: acctReady('backup') } : {}), ...body }), signal: AbortSignal.timeout(60000) }); }
     catch (e) { if (i < 3) { await new Promise((ok) => setTimeout(ok, [2000, 5000, 10000][i])); continue; } throw new Error(`${action}: ${e.message || e} (Sarwa Chronic not reachable)`); }
     if (r.status >= 500 && i < 3) { await new Promise((ok) => setTimeout(ok, [2000, 5000, 10000][i])); continue; }
     const j = await r.json().catch(() => ({}));
@@ -1167,6 +1168,7 @@ const alive = () => { beat = Date.now(); if (beat - lastHb > 60000) { lastHb = b
 const WATCHDOG_MS = 8 * 60000;
 setInterval(() => { if (Date.now() - beat > WATCHDOG_MS) { log(`watchdog: no progress for ${WATCHDOG_MS / 60000} min (frozen on the portal or the network) - restarting`); process.exit(3); } }, 30000);
 const credStamp = () => ['portal.cred.xml', 'portal.cred2.xml'].map((f) => { try { return statSync(join(DATA, f)).mtimeMs; } catch { return 0; } }).join();
+const creds = credStamp();   // as they were when this process got its accounts
 const browserGone = (m) => /Target page, context or browser has been closed|Browser has been closed|browser has disconnected|Target closed/i.test(m);
 async function main() {
   if (!SB || !TOKEN.startsWith('chp_')) { console.error('SUPABASE_URL and PORTAL_TOKEN are required (Start-PortalBridge.ps1 sets them)'); process.exit(2); }
@@ -1185,7 +1187,7 @@ async function main() {
   if (process.argv.includes('--mcc-test')) { await mccTest(page, process.argv[process.argv.indexOf('--mcc-test') + 1], 'اختبار من نظام Sarwa Chronic – برجاء التجاهل'); await ctx.close().catch(() => { }); process.exit(0); }
   if (process.argv.includes('--study')) { await study(page); await ctx.close().catch(() => { }); process.exit(0); }
   if (process.argv.includes('--recheck')) { await recheck(page, process.argv[process.argv.indexOf('--recheck') + 1]); await ctx.close(); return; }
-  let lastNew = 0, lastChanged = 0, lastFull = 0, active = true, lastCfg = 0; const creds = credStamp();
+  let lastNew = 0, lastChanged = 0, lastFull = 0, active = true, lastCfg = 0;
   // start-up = catch-up: the first pass sends every waiting reply and reads the whole Pending list (all files) at once
   for (;;) {
     alive();

@@ -24,6 +24,8 @@ if (-not $TokenOnly) {
   Write-Host 'Portal account used by the bridge (a dedicated account without a second factor is best).'
   $cred = Get-Credential -Message 'Sarwa portal account for the Chronic Attach bridge'
   if (-not $cred) { Write-Host 'Cancelled.'; exit 1 }
+  $two = $null; try { $two = (Import-Clixml (Join-Path $dir 'portal.cred2.xml')).UserName } catch { }   # a missing or damaged backup never stops the main account
+  if ($two -and $two -eq $cred.UserName) { Write-Host 'This is the saved BACKUP account. The main one must be another account (or choose the backup in Sarwa Chronic, Admin > Portal). Nothing saved.'; Read-Host 'Press Enter to close' | Out-Null; exit 1 }
   $cred | Export-Clixml -Path (Join-Path $dir 'portal.cred.xml')
   Write-Host 'Portal account saved (encrypted).'
 }

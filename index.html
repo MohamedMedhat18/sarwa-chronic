@@ -7918,7 +7918,7 @@ function portalPanel(t) {
 }
 // (27 Dec 2026) the two Portal accounts of the bridge PC: which one is used, change it, try the sign-in now (Admin; audit log). Passwords stay on the PC
 function portalAccountBox(s, isAdm, run) {
-  const h = s.health || {}, cur = s.account === 'backup' ? 'backup' : 'main', oth = cur === 'main' ? 'backup' : 'main', ready = oth === 'main' || h.backup === true, out = h.ok === false && h.loggedIn === false, moving = h.account && h.account !== cur;
+  const h = s.health || {}, cur = s.account === 'backup' ? 'backup' : 'main', oth = cur === 'main' ? 'backup' : 'main', ready = oth === 'main' || h.backup === true, out = h.ok === false && h.loggedIn === false && (h.account || 'main') === cur, moving = h.account && h.account !== cur;
   return el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Portal account'),
     el('div', {}, 'In use: ', el('span', { class: 'pill ' + (out ? 'p-bad' : cur === 'backup' ? 'p-due' : 'p-ok') }, cur === 'backup' ? 'Backup account' : 'Main account'), out ? el('span', { class: 'small', style: 'color:var(--bad)' }, ' the Portal refuses it') : null, moving ? el('span', { class: 'small muted' }, ' the PC changes within 5 minutes') : null,
       cur === 'backup' && s.accountAt ? el('span', { class: 'small muted' }, ' since ' + fmtDate(s.accountAt) + ' by ' + (s.accountBy || '?')) : null),

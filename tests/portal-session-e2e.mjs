@@ -24,6 +24,7 @@ function fake(opt) {
       if (u.startsWith('/functions/v1/portal')) {   // ---- fake Sarwa Chronic
         const a = (() => { try { return JSON.parse(b); } catch { return {}; } })(); const job = { id: 'pd_test1', ticket: 'CHR-TEST', request_id: RID, decision: 'Message', message: 'TEST reply text', lang: 'EN', attempt: 1, files: [] };
         let o = { ok: true };
+        if (a.action === 'bridge_config') (S.cfgBackup ||= []).push(a.backup);
         if (a.action === 'bridge_config') o = { ok: true, active: true, ...(typeof opt.cfg === 'function' ? opt.cfg(S) : opt.cfg || {}) };
         if (a.action === 'bridge_health') (S.health ||= []).push({ ok: a.ok, loggedIn: a.loggedIn, account: a.account, backup: a.backup });
         if (a.action === 'bridge_peek') o = { jobs: opt.job && !S.taken ? [job] : [] };
@@ -88,11 +89,11 @@ const [a1, a2, a3, a4, a5, a6] = await Promise.all([
   run('A2. an Admin chose the backup account', { old: true, job: true, refuse: [MAIN], cfg: { account: 'backup', signinAt: T2 } }, { _sess: { at: Date.now() - 1 * H }, _sessAcct: 'main', _blockedUntil: wait, _signinAt: T1 }),
   run('A3. still waiting after a refusal', { job: true, loop: true, cfg: { account: 'main', signinAt: T1 }, done: () => false }, { _blockedUntil: wait, _signinAt: T1 }),
   run('A4. "try the sign-in now"', { job: true, loop: true, cfg: { account: 'main', signinAt: T2 } }, { _blockedUntil: wait, _signinAt: T1 }),
-  run('A5. changed while the bridge runs, and back', { job: false, loop: true, cfg: (S) => { S.cfgN = (S.cfgN || 0) + 1; return S.users.includes(MAIN) ? { account: 'backup', signinAt: T2 } : { account: 'main', signinAt: T1 }; }, done: (S) => S.users.includes(SPARE) && S.health.some((h) => h.account === 'backup' && h.ok) }, { _signinAt: T1 }),
+  run('A5. changed while the bridge runs, and back', { job: false, loop: true, cfg: (S) => { S.cfgN = (S.cfgN || 0) + 1; return S.users.includes(MAIN) ? (S.cfgN % 2 ? { account: 'main', signinAt: T1 } : { account: 'backup', signinAt: T2 }) : { account: 'main', signinAt: T1 }; }, done: (S) => S.users.includes(SPARE) && S.health.some((h) => h.account === 'backup' && h.ok) }, { _signinAt: T1 }),
   run('A6. the backup is chosen but not saved on this PC', { job: true, noBackup: true, loop: true, cfg: { account: 'backup', signinAt: T2 }, done: () => false }, {})]);
 ok(a1.users.length === 1 && a1.users[0] === MAIN && a1.saves === 0 && a1.st._blockedUntil > Date.now(), 'refused: one try, no change to the other account by itself, one hour of waiting ' + JSON.stringify(a1.users)); ok(a1.health.some((h) => h.ok === false && h.loggedIn === false && h.account === 'main' && h.backup === true), 'the server hears which account was refused and that a backup is ready');
 ok(a2.users.length === 1 && a2.users[0] === SPARE && a2.st._sessAcct === 'backup' && a2.st._blockedUntil > Date.now(), 'the backup signs in once; the main account is left alone ' + JSON.stringify(a2.users)); ok(a2.results.length === 1 && a2.results[0].result === 'sent' && a2.saves === 1, 'the waiting reply goes out once, under the backup');
-ok(a3.users.length === 0 && /waiting until/.test(a3.out), 'no sign-in while it waits');
+ok(a3.users.length === 0 && /waiting until/.test(a3.out), 'no sign-in while it waits'); ok((a3.cfgBackup || []).includes(true) && !(a6.cfgBackup || []).includes(true), 'the server hears that a backup is saved also while it waits');
 ok(a4.users.length === 1 && a4.saves === 1 && !a4.st._blockedUntil, 'a new press ends the wait, the reply goes out once ' + JSON.stringify(a4.users));
 ok(a5.users.join() === 'test,spare' && a5.st._sessAcct === 'backup', 'changed between two readings: each account signs in once ' + JSON.stringify(a5.users));
 ok(a6.users.length === 0 && a6.saves === 0 && /the backup portal account is not saved on this PC/.test(a6.out), 'not saved: said plainly, never another account');
