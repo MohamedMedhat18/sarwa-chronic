@@ -230,7 +230,8 @@ export function pullView(r: any) {
   if ((r.status === 'done' && !r.alert) || (r.status === 'skipped' && r.code === 'here')) return { state: 'done', no: r.ssnbr || '' };   // (22c) withdrawn; its PDF may be missing
   if (r.status === 'failed') return { state: 'late' };
   if (r.status === 'skipped' && r.code === 'elsewhere') return { state: 'stop' };
-  if (r.status === 'done' && r.alert === 'items_differ') return { state: 'check' };   // (27 Dec 2026) an approval is out, but not what was asked: our team answers first – the pharmacy makes no second one
+  // (27 Dec 2026) ✓ was pressed and our team has a question on the approval: the pharmacy waits – it makes no second approval. elsewhere: it is on another pharmacy
+  if (r.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed', 'items_differ'].includes(r.alert)) return { state: 'check', ...(r.alert === 'wrong_pharmacy' ? { elsewhere: true } : {}) };
   return null;
 }
 // one case's pulls, oldest first: the last one counts; an approval that is out stays. got = what all its approvals have (26 Dec 2026):
@@ -242,8 +243,18 @@ export function pullSum(rows: any[]) {
       if (Array.isArray(r.got)) got.push(...r.got);
       for (const m of Array.isArray(r.missing) ? r.missing : []) if (m && /^already approved/.test(String(m.why || ''))) { if (m.here === true) got.push({ n: m.n, medicine: m.medicine, qty: m.here_qty ?? m.qty, unit: m.unit }); else if (m.here !== false) got.push({ n: null }); }
     }
-    if (!v || v.state !== 'done') v = x; }
+    // an open question stays until a clean approval follows (27 Dec 2026): a later cancelled, failed or planned withdrawal does not answer it
+    if (!v || (v.state !== 'done' && (v.state !== 'check' || (x && ['done', 'check'].includes(x.state))))) v = x && v && v.elsewhere ? { ...x, elsewhere: true } : x; }
   return v && v.state === 'done' ? { ...v, got } : v;
+}
+// (27 Dec 2026) the approval on the case is this pharmacy's: its own upload, or our withdrawal unless that one came out on another pharmacy (a moved case)
+const apprOurs = (c: any) => /^i-CARE pull| · No\. \d/.test(String(c.approval_by || ''));
+const apprHere = (c: any, pull: any) => !!c.approval_path && !(pull && pull.elsewhere && apprOurs(c));
+// why the pharmacy may not dispense or upload now ('' = it may); pure, tested
+export function apprHold(c: any, pull: any) {
+  if (!pull || apprHere(c, pull)) return '';
+  return pull.state === 'check' ? 'فريق ثروة لايف بيراجع الموافقة – ما تصرفش وما ترفعش موافقة تانية لحد ما المراجعة تخلص'
+    : pull.state === 'stop' ? 'العميل صرف نفس الأصناف من مكان تاني – ما تصرفش لحد ما فريق ثروة لايف يكلمك' : '';
 }
 async function pullsFor(ids: number[]) {
   const out = new Map<number, any>(); if (!ids.length) return out;
@@ -256,7 +267,7 @@ export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
   // what was approved for each item, when Sarwa Life withdrew the approval: the pharmacy dispenses that, not what was agreed. "No approval" is said
   // only when it is sure: not with a row a person ticked by hand (its item is not known), nor when the pharmacy uploaded an approval itself
   const { got, ...pv } = pullIn || {}, pull = pullIn ? pv : null, G: any[] = Array.isArray(got) ? got.filter((g: any) => g) : [], all: any[] = Array.isArray(c.items) ? c.items : [];
-  const sure = G.length > 0 && G.every((g) => g.n != null) && (!c.approval_path || /^i-CARE pull| · No\. \d/.test(String(c.approval_by || '')));
+  const sure = G.length > 0 && G.every((g) => g.n != null) && (!c.approval_path || apprOurs(c));
   const appOf = (i: any) => { const m = G.filter((g) => g.n != null && +g.n === all.indexOf(i) && g.medicine === i.medicine);
     const u = (x: unknown) => String(x || '').toUpperCase().replace(/[^A-Z]/g, '').replace(/XES$/, 'X').replace(/S$/, '').replace(/^TABLET$/, 'TAB').replace(/^CAPSULE$/, 'CAP');   // Boxes = Box
     const one = m.length > 0 && m.every((g) => g.qty != null && u(g.unit) === u(m[0].unit)), sum = m.reduce((a, g) => a + (+g.qty || 0), 0);
@@ -269,7 +280,7 @@ export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
     area: c.area || '',
     // (19 Dec 2026) the i-CARE approval this pharmacy uploaded (yes / when – the file itself is not sent back)
-    approval: !!c.approval_path, approval_at: c.approval_at || null, pull,
+    approval: apprHere(c, pull), approval_at: apprHere(c, pull) ? c.approval_at || null : null, pull,
   };
   if (addr) Object.assign(v, { full_phone: c.mobile || '', address: c.address || '', map_link: c.map_link || '', area: c.area || '', receiver: c.receiver || '', receiver_phone: c.receiver_phone || '' });
   return v;
@@ -285,7 +296,7 @@ async function step(p: any, s: any, caseId: number, to: string, missing: unknown
   }
   if (to === 'delivery_failed' && !String(failReason || '').trim()) fail('اكتب سبب تعذر التسليم');
   const { data, error } = await db.rpc('dlv_provider_step', { p_case: caseId, p_provider: p.id, p_to: to, p_missing: miss, p_fail: failReason ? String(failReason) : null, p_actor: `${p.name} (${maskPhone(s.phone)})` });
-  if (error) fail(/not found/i.test(error.message) ? 'الحالة غير موجودة' : /Not allowed/.test(error.message) ? 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' : /approval first/.test(error.message) ? 'ارفع الموافقة أولاً' : error.message);
+  if (error) fail(/not found/i.test(error.message) ? 'الحالة غير موجودة' : /Not allowed/.test(error.message) ? 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' : /approval first/.test(error.message) ? 'ارفع الموافقة أولاً' : /being checked/.test(error.message) ? 'فريق ثروة لايف بيراجع الموافقة – ما تصرفش وما ترفعش موافقة تانية لحد ما المراجعة تخلص' : error.message);
   return data;
 }
 export function stats(rows: any[], events: any[], today: string) {
@@ -465,14 +476,17 @@ Deno.serve(async (req) => {
     if (a === 'step') {
       // "dispensed" only with the approval: the upload below, or (21a) the approval Sarwa Life pulled in i-CARE is already on the case
       if (String(b.to || '') === 'dispensed') { const [c0] = await myCases(p, [+b.case_id]); if (!c0) return json({ error: 'الحالة غير موجودة' }, 404);
-        if (!c0.approval_path && !['planned', 'done'].includes(((await pullsFor([c0.id])).get(c0.id) || {}).state)) return json({ error: 'ارفع الموافقة أولاً' }, 400); }   // (22a) or our own withdrawal is planned: the approval comes by itself
+        const p0 = (await pullsFor([c0.id])).get(c0.id) || null, h0 = apprHold(c0, p0); if (h0) return json({ error: h0 }, 400);
+        if (!c0.approval_path && !['planned', 'done'].includes((p0 || {}).state)) return json({ error: 'ارفع الموافقة أولاً' }, 400); }   // (22a) or our own withdrawal is planned: the approval comes by itself
       const c = await step(p, s, +b.case_id, String(b.to || ''), b.missing, b.fail_reason);
-      const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : c && c.stage === 'dispensed' ? await memberMsg(p, c, 'dispensed') : undefined;
-      return json({ ok: true, case: view(c, p, [], (await pullsFor([c.id])).get(c.id) || null), ...(member ? { member } : {}) });
+      const pl = c ? (await pullsFor([c.id])).get(c.id) || null : null, cm = c && c.approval_path && !apprHere(c, pl) ? { ...c, approval_path: null } : c;   // never another pharmacy's approval to the member
+      const member = c && c.stage === 'delivered' ? await memberMsg(p, c, 'delivered') : c && c.stage === 'dispensed' ? await memberMsg(p, cm, 'dispensed') : undefined;
+      return json({ ok: true, case: view(c, p, [], pl), ...(member ? { member } : {}) });
     }
     if (a === 'upload_approval') {   // (19 Dec 2026) the i-CARE approval → the case is dispensed → the member gets a WhatsApp with it
       const id = +b.case_id; const [c] = await myCases(p, [id]); if (!c) return json({ error: 'الحالة غير موجودة' }, 404);
       if (c.stage !== 'ready') return json({ error: 'هذه الخطوة غير متاحة الآن – حدّث الصفحة' }, 400);   // dispensed comes right after "ready"
+      const h1 = apprHold(c, (await pullsFor([id])).get(id) || null); if (h1) return json({ error: h1 }, 400);   // also from a page that was opened before
       const raw = String(b.data || ''); if (!raw || raw.length > 9_000_000) return json({ error: 'الملف أكبر من ٦ ميجا' }, 400);
       let bytes: Uint8Array; try { bytes = Uint8Array.from(atob(raw), (ch) => ch.charCodeAt(0)); } catch { return json({ error: 'الملف ليس PDF أو صورة صحيحة' }, 400); }
       const f = approvalFile(b.mime, bytes); if (f.error) return json({ error: f.error }, 400);
