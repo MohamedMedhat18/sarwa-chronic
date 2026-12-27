@@ -39,6 +39,7 @@
   const dialogUrl = (js) => { const m = String(js || '').match(/dialog\('([^']+)'/); return m ? JSON.parse('"' + m[1] + '"') : ''; };
   async function getDoc(url) {
     const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(30000) }); const html = await r.text();   // never wait forever on the portal
+    if (!r.ok) throw new Error('the portal page did not load (HTTP ' + r.status + ')');   // an error page has no lines: it must not be read as "nothing there"
     if (/Your session has ended|input type="password"/i.test(html)) throw new Error('portal session ended');
     if (/unexpected internal application error/i.test(html)) throw new Error('portal refused the page (checksum)');
     return new DOMParser().parseFromString(html, 'text/html');

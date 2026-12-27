@@ -30,6 +30,7 @@ const MAX_ATTEMPTS = 3;                // then "Sync failed" + admin alert (port
 const LEASE_MIN = 5;                   // a claimed job with no answer from the bridge for 5 min is taken back (lost connection)
 const TIMEOUT_MIN = 15;                // a reply not confirmed by the portal within 15 min -> Failed with the reason + alert
 const BRIDGE_MIN_VERSION = 6;          // older bridge / in-page agent copies may not claim replies any more
+const UNSEEN_CODE = 425;               // http_code of a reply that was saved but never seen on the Timeline (the bridge keeps looking for it, read only, for 48 h)
 const TIMEOUT_CODE = 408;              // http_code of a job failed by the 15-min timeout (the bridge re-checks the Timeline for it)
 
 // ---------- portal status codes (read from the page's Status Filter, P165_STATUS) ----------
@@ -531,7 +532,8 @@ async function ticketUpdateNow(j: any, tu: Record<string, unknown>) {
 async function recordSent(j: any, link: any, res: any, httpCode: number | null) {
   const job = j.job || {}; const id = String(j.request_id); const by = (job.agent || 'Agent') + ' (via portal)';
   const sentAt = new Date().toISOString();
-  await db.from('portal_outbox').update({ status: 'sent', http_code: httpCode, result: res, error: null, sent_at: sentAt }).eq('id', j.id);
+  const { error: se } = await db.from('portal_outbox').update({ status: 'sent', http_code: httpCode, result: res, error: null, sent_at: sentAt }).eq('id', j.id);
+  if (se) throw new Error('not recorded: ' + se.message);   // the bridge keeps the result and reports it again
   await db.from('portal_links').update({ status_code: res.status_code ?? link?.status_code, status_name: res.status_name || link?.status_name, portal_updated_at: res.last_update || link?.portal_updated_at,
     timeline_ids: [...new Set([...(link?.timeline_ids || []), ...(res.timeline_id ? [String(res.timeline_id)] : [])])], synced_at: sentAt }).eq('request_id', id);
   await insertEv('Portal sync', 'portal.status', j.ticket, { jobId: j.id, status: 'sent', statusCode: res.status_code ?? null, statusName: res.status_name || '', timelineId: res.timeline_id || '', delivered: res.delivered || null, sentAt });
@@ -3703,6 +3705,7 @@ async function bridgePeek(limit: number) {
   if (error) throw new Error(error.message);
   return await jobViews((data || []) as any[]);
 }
+const NOT_ON_TIMELINE = /but the Request Timeline d(id|oes) not show/;   // the bridge's words for "saved, not seen"
 async function jobViews(jobs: any[]) {
   const out = [];
   for (const j of jobs) {
@@ -3710,9 +3713,14 @@ async function jobViews(jobs: any[]) {
     let files: { name: string; url: string }[] = [];
     if (paths.length) { const { data: su } = await db.storage.from(BUCKET).createSignedUrls(paths, 900); files = (su || []).map((s, i) => ({ name: (job.attachmentNames || [])[i] || paths[i].split('/').pop()!, url: s.signedUrl || '' })); }
     const { data: link } = await db.from('portal_links').select('portal_updated_at,status_name').eq('request_id', j.request_id).maybeSingle();
+    let unseen = false;   // an earlier try saved it and did not see it (also tries of the program before 27 Dec 2026, which kept no note)
+    if ((+j.attempts || 0) + (+job.triedBefore || 0) > 1) {
+      const { data: past, error: pe } = await db.from('portal_sync_log').select('id').eq('request_id', j.request_id).eq('detail->>job', j.id).like('error', '%but the Request Timeline d%').limit(1);
+      if (pe) throw new Error(pe.message); unseen = !!(past && past.length);
+    }
     out.push({ id: j.id, ticket: j.ticket, request_id: j.request_id, attempt: (+j.attempts || 0) + (+job.triedBefore || 0), decision: job.decision, status_code: DECISION_MAP[job.decision]?.portalStatus ?? null,
       message: job.text || '', reason: job.reason || '', missing: job.missing || [], lang: job.lang || 'AR', agent: job.agent || '', base_last_update: link?.portal_updated_at || null, portal_status_now: link?.status_name || null, files,
-      kind: job.kind === 'mcc' ? 'mcc' : 'portal', teamStatus: job.teamStatus || '', mccKind: job.mccKind || '', queued_at: j.waiting_since || j.created_at, created_at: j.created_at, asked_at: job.askedAt || '' });
+      kind: job.kind === 'mcc' ? 'mcc' : 'portal', teamStatus: job.teamStatus || '', mccKind: job.mccKind || '', queued_at: j.waiting_since || j.created_at, created_at: j.created_at, saved_unseen: unseen, asked_at: job.askedAt || '' });
   }
   return out;
 }
@@ -3722,7 +3730,7 @@ async function bridgeJobResult(b: any) {
   const result = String(b.result || 'error');
   // a confirmation from the portal Timeline is the truth even when it arrives late (result kept on the bridge PC while the
   // connection was down, or the job was taken back / timed out meanwhile): record it once, never send again
-  const late = result === 'sent' && (j.status === 'queued' || ((j.status === 'dead' || j.status === 'error') && j.http_code === TIMEOUT_CODE));
+  const late = result === 'sent' && (j.status === 'queued' || ((j.status === 'dead' || j.status === 'error') && [TIMEOUT_CODE, UNSEEN_CODE].includes(j.http_code)));
   if (j.status !== 'sending' && !late) return { ok: true, already: j.status };   // idempotent: the result already came in
   const { data: link } = await db.from('portal_links').select('*').eq('request_id', j.request_id).maybeSingle();
   const c = await config();
@@ -3771,13 +3779,13 @@ async function bridgeJobResult(b: any) {
     return { ok: true, status: 'held' };
   }
   // 3 technical tries used up = Sync failed (with the reason), not 'Refused by the portal' - the portal did not refuse anything
-  await fail(j, result === 'retry' ? 'dead' : 'error', b.http || null, str(b.error || 'the bridge reported a failure', 400));
+  await fail(j, result === 'retry' ? 'dead' : 'error', result === 'retry' && NOT_ON_TIMELINE.test(String(b.error || '')) ? UNSEEN_CODE : b.http || null, str(b.error || 'the bridge reported a failure', 400));
   return { ok: true, status: 'error' };
 }
 // replies failed by the 15-min timeout in the last 48 h: the bridge looks in each request's Timeline (read only) and
 // confirms the ones that did reach the portal (e.g. saved, then the connection dropped before the answer came back)
 async function bridgeUnconfirmed(limit: number) {
-  const { data } = await db.from('portal_outbox').select('*').in('status', ['dead', 'error']).eq('http_code', TIMEOUT_CODE)
+  const { data } = await db.from('portal_outbox').select('*').in('status', ['dead', 'error']).in('http_code', [TIMEOUT_CODE, UNSEEN_CODE])
     .gte('waiting_since', new Date(Date.now() - 48 * 3600000).toISOString()).order('waiting_since').limit(Math.max(1, Math.min(10, limit)));
   return (await jobViews((data || []) as any[])).map((v: any, i: number) => ({ ...v, queued_at: (data as any[])[i].waiting_since }));
 }
@@ -3803,7 +3811,7 @@ function bridgeProblem(c: Cfg, h: Record<string, any>, now: number) {
 }
 // (27 Dec 2026) a reply that nobody took yet while the bridge is busy with the others is IN LINE, not failed: after an outage the line is longer than 15
 // minutes (one reply takes about a minute) and the last ones were marked Failed although they were next. At most 12 hours after it was written (pure; tested)
-export const inLine = (j: any, moving: boolean, now: number) => moving && j.status === 'queued' && !j.attempts && now - Date.parse(j.created_at) < 12 * 3600000;
+export const inLine = (j: any, moving: boolean, now: number) => moving && j.status === 'queued' && !j.attempts && !j.error && now - Date.parse(j.created_at) < 12 * 3600000;
 async function sweep(c: Cfg, force = false) {
   if (c.mode === 'off') return null;
   if (!force) { const { data: go } = await db.rpc('portal_try_lock', { p_key: 'sweep', p_secs: 55 }); if (!go) return null; }

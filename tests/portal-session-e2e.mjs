@@ -31,6 +31,7 @@ function fake(opt) {
         if (a.action === 'bridge_health') (S.health ||= []).push({ ok: a.ok, loggedIn: a.loggedIn, account: a.account, backup: a.backup });
         if (a.action === 'bridge_peek') o = { jobs: opt.job && !S.taken ? [job] : [] };
         if (a.action === 'bridge_jobs') { if (!S.taken) S.tries++; if (opt.again) job.attempt = (job.attempt - 1) + S.tries - S.holds; o = { jobs: S.taken ? [] : [job] }; S.taken = true; }
+        if (a.action === 'bridge_job_result' && opt.lost && S.saves && (S.lost = (S.lost || 0) + 1) <= opt.lost) { if (S.lost === opt.lost) S.taken = false; r.writeHead(500); return r.end('{}'); }   // the answer does not arrive; the lease ends and the reply is offered again
         if (a.action === 'bridge_job_result') { S.results.push({ result: a.result, error: a.error || '', saves: S.saves }); if (a.result === 'hold') S.holds++; if (opt.again && a.result !== 'sent' && S.results.length < opt.again) S.taken = false; }
         if (a.action === 'bridge_health' && a.ok === false) (S.alerts ||= []).push(a.error);
         r.writeHead(200, { 'content-type': 'application/json' }); return r.end(JSON.stringify(o));
@@ -47,11 +48,13 @@ function fake(opt) {
       if (u.includes('/chronic-attach')) return html(page(`<a href="${P}/medical-claims2009/home">Claims</a><input type="hidden" id="P165_STATUS" value="3"><input type="hidden" id="P165_INDIVIDUAL_NUM" value=""><div id="my_ir"><input id="my_ir_search_field">` +
         ir(['Request Id', 'Individual Name', 'Chronic Status Name', 'Creation User', 'Cr Type', 'Creation Date'], [[`<a href="javascript:apex.navigation.dialog('${P}/x/timeline?p172_chronic_id=${RID}')">${RID}</a> <a href="javascript:apex.navigation.dialog('${P}/x/drawer?p173_chronic_id=${RID}')">Actions</a>`.replace(/<a (.*?)>900001<\/a> /, '<a $1>900001</a><span hidden></span>'), 'TEST MEMBER', 'Pending', 'TEST USER', 'WhatsApp', '01/12/2026 10:00']]).replace('>Actions</a>', ' style="display:inline-block;width:20px;height:14px"></a>') + '</div>'));
       if (u.includes('/x/timeline') && opt.drop && !S.dropped) { S.dropped = true; return html(page('Your session has ended')); }
+      if (u.includes('/x/timeline') && opt.down && opt.down(S, S.reads = (S.reads || 0) + 1)) { r.writeHead(503, { 'content-type': 'text/html' }); return r.end('<html><body>Service Unavailable</body></html>'); }
       if (u.includes('/x/timeline')) return html(page(ir(['Chronic Status Name', 'Chronic Comment', 'Creation User', 'Creation Date'], S.timeline.map((t) => [t[0], t[1], 'TEST USER', t[2]])), '172'));
       if (u.includes('/x/drawer')) return html(page(`<input type="hidden" id="P173_CHRONIC_ID" value="${RID}"><button onclick="apex.navigation.dialog('${P}/x/chronis-status')">Reply</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Broker Attachment</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Sarwa Attachment</button>`, '173'));
       if (u.includes('/x/chronis-status')) {
         if (q.method === 'POST') { S.saves++; const line = ['Pending', OURS, '10/12/2026 22:00']; const how = opt.save ? opt.save(S) : 'shown';   // 'shown' | 'hidden' (never on the Timeline) | 'late' (seconds later) | 'open' (the form stays open)
           if (how === 'shown') S.timeline.unshift(line); if (how === 'late') setTimeout(() => S.timeline.unshift(line), 70000);
+          if (how === 'lost') return html(page('<div class="t-Alert--danger">Ajax call returned server error</div>', '168'));
           return html(how === 'open' ? page('<form></form>', '168') : '<script>top.closeAll()</script>'); }
         if (ses.ending || opt.changed) return html(page('Your session will expire soon'));   // the form never comes
         return html(page(`<form method="post"><input type="hidden" id="P168_CHRONIC_ID" value="${RID}"><input id="P168_LANGUAGE"><input id="P168_STATUS"><textarea id="P168_COMMENT"></textarea></form><button>Save</button>`, '168'));
@@ -82,7 +85,7 @@ const fresh = (r) => r.st._sess && Date.now() - r.st._sess.at < 10 * 60000;
 // ---- 27 Dec 2026: two Portal accounts, one in use, chosen by an Admin only (these run at the same time, each with its own portal, server and Chrome) ----
 const MAIN = 'test', SPARE = 'spare', T1 = '2026-12-27T10:00:00.000Z', T2 = '2026-12-27T11:00:00.000Z', wait = Date.now() + 40 * 60000;
 // two groups, one after the other (each Chrome needs its share of the PC); inside a group everything runs at the same time
-// GROUP=old | accounts | saves runs one group only (the three can run at the same time in three windows)
+// GROUP=old | accounts | saves | lost runs one group only (two or three can run at the same time in three windows)
 const G = process.env.GROUP || '', part = (g) => !G || G === g, many = (g, a) => part(g) ? Promise.all(a()) : Promise.resolve([]);
 const olds = many('old', () => [
   run('1. a reply near the end of the session (age known: 4.8 h)', { old: true, job: true }, { _sess: { at: Date.now() - 4.8 * H } }),
@@ -114,9 +117,25 @@ const [r1, r2, r3, r4, r5, r6, r7, r8] = await many('saves', () => [
   run('R3. a person pressed Try again after that', { job: true, loop: true, again: 3, save: (S) => S.saves > 1 ? 'shown' : 'hidden', more: (S) => S.results.length >= 2 ? { asked_at: T2 } : {}, done: n(3) }, young),
   run('R4. the line comes later', { job: true, loop: true, again: 4, save: () => 'late', done: (S) => S.results.some((x) => x.result === 'sent') || S.results.length >= 4 }, young),
   run('R5. the sign-in has to wait', { job: true, loop: true, done: (S, out) => (out.match(/3 sign-in attempts/g) || []).length >= 1 && S.health.some((h) => h.ok === false) }, { _signin: [Date.now() - 1000, Date.now() - 900, Date.now() - 800] }),
-  run('R6. saved more than once by the older program', { job: true, loop: true, lines: [...before, ...before], more: { attempt: 4, created_at: '2026-12-20T10:00:00.000Z', asked_at: T1 }, done: n(1) }, { ...young, ...sentBefore }),
+  run('R6. saved more than once by the older program', { job: true, loop: true, lines: [...before, ...before], more: { attempt: 4, saved_unseen: true, asked_at: T1 }, done: n(1) }, { ...young, ...sentBefore }),
   run('R7. the session ends before anything is saved', { job: true, loop: true, again: 3, drop: true, done: (S) => S.results.some((x) => x.result === 'sent') || S.results.length >= 3 }, young),
   run('R8. the form stays open after Save', { job: true, loop: true, again: 2, save: () => 'open', done: n(2) }, young)]);
+// -
+const [q1, q2, q3, q4, q5, q6] = await many('lost', () => [
+  run('Q1. sent, but the server does not get the answer', { job: true, loop: true, again: 3, lost: 4, done: (S) => S.results.length >= 1 }, young),
+  run('Q2. the first Timeline page is an error page, an equal older line is there, the save does not land', { job: true, loop: true, again: 3, lines: before, save: () => 'hidden', down: (S, k) => k === 1, done: n(3) }, { ...young, ...sentBefore }),
+  run('Q3. the portal goes down right after the save', { job: true, loop: true, again: 2, down: (S) => S.saves > 0, save: () => 'hidden', done: n(1) }, young),
+  run('Q4. an older reply that was never saved, equal copies of another reply', { job: true, loop: true, lines: [...before, ...before], more: { attempt: 4, asked_at: T1 }, done: n(1) }, { ...young, ...sentBefore }),
+  run('Q5. the answer to the save is lost', { job: true, loop: true, again: 2, save: () => 'lost', done: n(2) }, young),
+  run('Q6. the sign-in is refused after the reply was taken', { job: true, loop: true, drop: true, again: 3, refuse: [MAIN], old: true, done: () => false, young: true }, young)]);
+if (part('lost')) {
+ok(q1.saves === 1 && q1.results.length === 1 && q1.results[0].result === 'sent' && !q1.st._saves?.pd_test1, 'reported again, never saved again; the note goes when the server has it ' + JSON.stringify([q1.saves, q1.lost, q1.results]));
+ok(q2.saves <= 1 && q2.results[0]?.result === 'hold' && !q2.results.some((x) => x.result === 'sent'), 'nothing is counted on an error page: not called sent ' + JSON.stringify([q2.saves, q2.results.map((x) => x.result)]));
+ok(q3.saves === 1 && q3.results[0]?.result === 'retry' && /Request Timeline does not show/.test(q3.results[0].error), 'the team hears that it was saved ' + JSON.stringify(q3.results));
+ok(q4.saves === 1 && q4.results[0]?.result === 'sent', 'it goes out: copies of another reply prove nothing for it ' + JSON.stringify([q4.saves, q4.results]));
+ok(q5.saves === 1 && q5.results.every((x) => x.result === 'retry'), 'an error without a refusal is not "nothing was saved" ' + JSON.stringify([q5.saves, q5.results.map((x) => x.result)]));
+ok(q6.saves === 0 && q6.results.every((x) => x.result === 'hold') && q6.users.length === 1 && q6.st._blockedUntil > Date.now(), 'the reply stays in line, one sign-in only ' + JSON.stringify([q6.users, q6.results]));
+}
 if (part('saves')) {
 ok(r1.saves === 1 && r1.results.length === 1 && r1.results[0].result === 'sent', 'the second copy is recognised: saved once, sent on the first try ' + JSON.stringify([r1.saves, r1.results]));
 ok(r2.saves === 1 && r2.results.length === 3 && r2.results.every((x) => x.result === 'retry'), 'three tries, ONE save ' + JSON.stringify([r2.saves, r2.results.map((x) => x.result)])); ok(/not saved again/.test(r2.results[2]?.error) && /Try again/.test(r2.results[2]?.error), 'the team is told what to look at ' + JSON.stringify(r2.results[2]));

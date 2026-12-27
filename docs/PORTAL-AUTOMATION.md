@@ -243,10 +243,10 @@ email) and no "email without ticket" (the ticket exists before the email leaves)
 - **What happened**: 19 replies (29 Nov – 27 Dec) ended with "saved, but the Request Timeline did not show the reply yet"; most had the same text and status as an
   earlier reply of the same request. The Timeline's Creation Date is the date of the request, so both lines got the same id in the bridge; the new one was
   not counted as new and **every try saved it again** (reproduced on the fake portal: 3 tries = 3 saves).
-- **Now**: matching lines are counted. The count is written to `state.json` (`_saves`) before the save; one more = sent. A saved reply that is not seen is only
+- **Now**: matching lines are counted. The count is written to `state.json` (`_saves`) before the save and stays until the server has the result; one more = sent. One line proves one reply. An empty or error page is never counted. A saved reply that is not seen is only
   looked for again; the bridge saves it a second time only after a person pressed **Try again** (`job.askedAt` -> `asked_at`). Same for the Info Desk.
 - **Waiting is not a try**: the bridge signs in before it takes a reply; a wait for the sign-in, or a portal / network that does not answer, before anything is noted, gives the try
-  back (result `hold`; the 15-minute rule still applies). Deploy the `portal` function **before** the bridge file (an older function does not know `hold`).
+  back (result `hold`; the 15-minute rule still applies). A saved reply that is not seen after 3 looks is shown as failed (code 425) and still looked for, read only, for 48 hours. Deploy the `portal` function **before** the bridge file (an older function does not know `hold`).
 
 ## Failures of 26 Nov 2026 and what now prevents them
 
