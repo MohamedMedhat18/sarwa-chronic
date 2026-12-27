@@ -78,7 +78,7 @@
         wait.push({ att, get: async () => {
           // (27 Dec 2026) one file that does not come never holds the request back: it is reported as failed and asked for again on the next full pass
           let res = null, buf = new Uint8Array(0);
-          if (silent) att.error = 'no answer from the portal (not tried)'; else try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; silent = true; if (!slow.includes(att.id)) slow.push(att.id); remember(); att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
+          if (silent) att.error = 'no answer from the portal (not tried)'; else try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; silent = true; slow = [...slow.filter((x) => x !== att.id), att.id]; remember(); att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
           const type = res ? (res.headers.get('content-type') || '').split(';')[0] : ''; if (res && res.ok) att.size = buf.length;
           if (!res) { /* said above */ }
           else if (!res.ok) att.error = 'HTTP ' + res.status;
@@ -88,7 +88,8 @@
         } });
       }
     }
-    for (const w of [...wait.filter((x) => !slow.includes(x.att.id)), ...wait.filter((x) => slow.includes(x.att.id))]) { await w.get(); await sleep(300); }
+    for (const w of [...wait.filter((x) => !slow.includes(x.att.id)), ...wait.filter((x) => slow.includes(x.att.id)).sort((a, b) => slow.indexOf(a.att.id) - slow.indexOf(b.att.id))])   // of the slow ones, the one asked for longest ago first
+      { await w.get(); await sleep(300); }
     return { files: out, seen };
   }
   // our own side (Sarwa Attachments, page 166): names and ids only, nothing is downloaded. The drawer's signed address stays valid for the

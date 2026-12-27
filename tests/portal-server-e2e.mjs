@@ -155,6 +155,17 @@ const st = (W, t) => W.ticketStatusOf(t), nu = (W, id, o = {}) => req(id, { crea
   const W = world(), { t } = await wait(W, 7871); W.failNote = true; const q = (o) => nu(W, 7872, { attachments: [pdf('p1')], ...o }); let r = await W.bridgeIngest([q()]); W.failNote = false; ok(errs(r) && W.ev(t, 'msg.in').filter((e) => e.d.key === 'portal:7872:init').length === 1, 'setup: stopped after the first message ' + JSON.stringify(r));
   W.clock += 4 * 60000; r = await W.bridgeIngest([q({ attachments: [pdf('p1'), pdf('p2')], status_code: 3 })]); const F2 = W.ev(t, 'msg.in').flatMap((e) => e.d.atts || []).filter((a) => a.path).map((a) => a.portalId); ok(!errs(r) && F2.join() === 'p1,p2' && W.link(7872).status_code === 3 && W.link(7872).att_ids.join() === 'p1,p2' && W.ev(t, 'portal.link').length === 1, 'the later file and the new status are on the ticket too ' + JSON.stringify([r, F2, W.link(7872)]));
 }
+{ // three in a row: the second one was really rejected, the ticket waits again by hand
+  const W = world(), { t } = await wait(W, 7891); await W.bridgeIngest([nu(W, 7892)]); W.link(7892).status_code = 8; await W.insertEv('A', 'update', t, { status: 'Pending', pendingReason: 'Missing documents' }); W.clock += 3600000; const r = await W.bridgeIngest([nu(W, 7893)]);
+  ok(!errs(r) && W.link(7893).ticket === t && W.link(7891).replaced_by === '7893' && W.link(7892).replaced_by === '7893', 'the third request joins too, it is never refused for good ' + JSON.stringify([r, W.T.portal_links.map((l) => [l.request_id, l.ticket, l.replaced_by])]));
+}
+{ // finished on the second try: the checks run; merged between the two tries: written once
+  const W = world(), { t } = await wait(W, 7894), q = () => nu(W, 7895, { attachments: [pdf('p1')] }), n = W.ev(t, 'portal.rules').length; W.failNote = true; await W.bridgeIngest([q()]); W.failNote = false; await W.insertEv('A', 'ticket.create', 'E1', { no: 'E1', status: 'Open', source: 'email' }); await W.insertEv('A', 'merge', t, { into: 'E1' }); W.clock += 4 * 60000; const r = await W.bridgeIngest([q()]);
+  ok(r.updated === 1 && W.ev(null, 'portal.rules').length > n && W.ev(null, 'msg.in').filter((e) => e.d.key === 'portal:7895:init').length === 1 && W.ev(null, 'portal.link').length === 1, 'said once, and the checks look at the new files ' + JSON.stringify(r));
+}
+{ // a name left behind by a join that never happened
+  const W = world(), { t } = await wait(W, 7896); W.link(7896).replaced_by = '7897'; await W.insertEv('A', 'update', t, { status: 'Closed' }); await W.bridgeIngest([nu(W, 7897)]); const n = W.link(7897).ticket; W.link(7897).last_hash = ''; W.clock += 4 * 60000; await W.bridgeIngest([nu(W, 7897)]); ok(n !== t && !W.ev(n, 'portal.link').length && !/joined this ticket/.test(W.notes(n)), 'its own ticket is not called "joined"');
+}
 { // two new requests at the same moment
   const W = world(), { t } = await wait(W, 7881); await Promise.all([W.bridgeIngest([nu(W, 7882)]), W.bridgeIngest([nu(W, 7883)])].map((p) => p.catch((e) => e))); W.clock += 4 * 60000; for (const id of [7882, 7883]) await W.bridgeIngest([nu(W, id)]);
   const on = [7882, 7883].filter((id) => W.link(id) && W.link(id).ticket === t), L = W.T.portal_links.filter((l) => l.ticket === t && !l.replaced_by); ok(on.length === 1 && L.length === 1 && W.link(7881).replaced_by === String(on[0]) && W.link(7882) && W.link(7883), 'one joins, the other gets its own ticket ' + JSON.stringify(W.T.portal_links.map((l) => [l.request_id, l.ticket, l.replaced_by])));

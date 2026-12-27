@@ -449,7 +449,8 @@ async function joinWaiting(q: Req, hash: string, attFn: AttFn): Promise<{ joined
   // the closed request(s) of the ticket name the one that comes after them: one request per ticket is being answered (unique index), also when two come at once
   // only requests that are decided there are marked, so a request that joined a moment ago stays the live one and the second insert is refused
   const { data: ol, error: oe } = await db.from('portal_links').select('replaced_by').eq('request_id', old).maybeSingle(); if (oe) throw new Error(oe.message);
-  if (ol?.replaced_by && ol.replaced_by !== id && (await db.from('portal_links').select('request_id').eq('request_id', ol.replaced_by).maybeSingle()).data) throw new Error('request #' + ol.replaced_by + ' joined this ticket at the same moment - read again');
+  const nx = ol?.replaced_by && ol.replaced_by !== id ? (await db.from('portal_links').select('status_code,replaced_by').eq('request_id', ol.replaced_by).maybeSingle()).data : null;
+  if (nx && !nx.replaced_by && !FINAL.has(+nx.status_code)) throw new Error('request #' + ol.replaced_by + ' joined this ticket at the same moment - read again');
   const mark = async (by: string) => { for (const q2 of [db.from('portal_links').update({ replaced_by: by }).eq('request_id', old), db.from('portal_links').update({ replaced_by: by }).eq('ticket', no).neq('request_id', id).is('replaced_by', null).in('status_code', [...FINAL])]) { const { error: ue } = await q2; if (ue) throw new Error(ue.message); } };
   await mark(id);
   const { error } = await db.from('portal_links').insert({ request_id: id, ticket: no, last_hash: '', status_code: q.status_code, status_name: statusName(q), portal_updated_at: q.last_update || null, timeline_ids: (q.timeline || []).map((x) => String(x.id)) });
@@ -464,7 +465,7 @@ async function joinWaiting(q: Req, hash: string, attFn: AttFn): Promise<{ joined
 async function finishJoin(q: Req, hash: string, attFn: AttFn, no: string, old: string, sentAt: string, again = false) {
   const id = String(q.request_id);
   try {
-    const { data: had, error: he } = await db.from('events').select('type,d').eq('t', no).in('type', ['portal.link', 'msg.in', 'note']).order('ts', { ascending: false }).limit(1000); if (he) throw new Error(he.message);
+    const { data: had, error: he } = await db.from('events').select('type,d').in('t', [no, ...await mergedFromAll(no)]).in('type', ['portal.link', 'msg.in', 'note']).order('ts', { ascending: false }).limit(1000); if (he) throw new Error(he.message);
     const H = (had || []) as any[], done = (type: string, f: (d: any) => boolean) => H.some((e) => e.type === type && f(e.d || {}));
     const { data: hd } = await db.rpc('portal_holder_day', { p_holder: q.policy_holder || q.policy_holder_name || '', p_member: String(q.individual_number || '').trim() });
     const p = portalInfo(q, hd), key = `portal:${id}:init`;
@@ -526,12 +527,15 @@ async function updateTicket(c: Cfg, q: Req, link: any, hash: string, attFn: AttF
   const id = String(q.request_id), no = await finalTicket(link.ticket as string);   // merged: updates go to the ticket it was merged into
   const { data: created } = await db.from('events').select('id').eq('type', 'ticket.create').eq('t', link.ticket).maybeSingle();
   if (!created) { await db.from('portal_links').delete().eq('request_id', id); return await createTicket(c, q, hash, attFn) as any; }   // half-made earlier: start again
+  let joinedNow = false;
   if (link.last_hash === '') {   // joined a waiting ticket and stopped half way: finished here, never treated as a small change
-    const { data: prev, error: pe } = await db.from('portal_links').select('request_id').eq('replaced_by', id).limit(50); if (pe) throw new Error(pe.message);
-    if (prev && prev.length) {
+    const { data: named, error: pe } = await db.from('portal_links').select('request_id,ticket').eq('replaced_by', id).limit(50); if (pe) throw new Error(pe.message);
+    const jobs = named && named.length ? await closedForPapers({ requests: named.map((x: any) => String(x.request_id)) }) : [], prev: string[] = [];   // only the requests of THIS ticket: a join that never happened leaves a name behind
+    for (const x of (named || []) as any[]) { const on = [x.ticket, ...jobs.filter((j) => String(j.request_id) === String(x.request_id)).map((j) => j.ticket)]; for (const n of new Set(on)) if (await finalTicket(n) === no) { prev.push(String(x.request_id)); break; } }
+    if (prev.length) {
       if (Date.now() - Date.parse(link.created_at) < 3 * 60000) throw new Error('request ' + id + ' is still joining its ticket - read again in a moment');
-      const was = (await closedForPapers({ requests: prev.map((x: any) => String(x.request_id)) }))[0]; await finishJoin(q, hash, attFn, no, String(was?.request_id || prev[0].request_id), was?.sent_at || link.created_at, true);
-      const { data: now, error: ne } = await db.from('portal_links').select('*').eq('request_id', id).single(); if (ne) throw new Error(ne.message); link = now;   // then what came since the first try
+      const was = jobs.find((j) => prev.includes(String(j.request_id))); await finishJoin(q, hash, attFn, no, String(was?.request_id || prev[0]), was?.sent_at || link.created_at, true);
+      const { data: now, error: ne } = await db.from('portal_links').select('*').eq('request_id', id).single(); if (ne) throw new Error(ne.message); link = now; joinedNow = true;   // then what came since the first try
     }
   }
   const knownAtt = new Set<string>(link.att_ids || []), knownTl = new Set<string>(link.timeline_ids || []);
@@ -541,7 +545,7 @@ async function updateTicket(c: Cfg, q: Req, link: any, hash: string, attFn: AttF
   const fromReq = newTl.filter((x) => isRequester(q, x)), staff = newTl.filter((x) => !isRequester(q, x));
   const oldCode = +link.status_code, newCode = +q.status_code;
   const p = portalInfo(q, null);
-  let changed = false;
+  let changed = joinedNow;
   // a) the requester answered: new documents, a WhatsApp / email answer, or the request reopened -> reopens the ticket (customer_response)
   if (newAtts.length || fromReq.length || (newCode === 9 && oldCode !== 9)) {
     const atts = await attFn(no, newAtts);

@@ -4980,7 +4980,7 @@ function ticketView(r) {
   const layout = () => newestFirst() ? left.replaceChildren(top, edHost, thread) : left.replaceChildren(top, thread, edHost);
   layout();
   let mode = 'reply'; const files = [];
-  let chMail = null, chPortal = true, portalWent = null;   // portalWent: (23b) the portal part of this exact text and files is queued, only the email part is still open
+  let chMail = null, chPortal = true, mailOnly = false, portalWent = null;   // portalWent: (23b) the portal part of this exact text and files is queued, only the email part is still open
   // Info Desk: the decision the portal requires on every Call Center reply (Team Status)
   const mccDec = el('select', { 'aria-label': 'Call Center decision' }, opt('', '— decision (required by the portal) —'), MCC_DECISIONS.map(x => opt(x, x)));   // email + portal ticket: which channels this reply goes to (email: decided on first draw)
   const ce = el('div', { class: 'ce', contenteditable: 'true', 'data-ph': 'Write your reply…', role: 'textbox', 'aria-multiline': 'true', dir: 'auto' });
@@ -5137,7 +5137,12 @@ function ticketView(r) {
       const setAfter = () => emit('update', no, after).then(() => true, x => { after = null; setTimeout(() => toast('Sent – but the status was not changed (' + x.message + '). Set it by hand; do not send again'), 50); return false; });
       // "Then set Pending" on a request that waits for the client: it is closed on the portal, so the list of what is needed is asked first
       const pendingAsk = o => { if (!after || after.status !== 'Pending' || portalBusy(t) || !portalPendingCloses(t, after.pendingReason)) return false; portalDecisionDialog(t, 'Pending', after.pendingReason, { text: htmlToPlain(body).trim(), html: body.replace(/<img\b[^>]*\bcid:[^>]*>/gi, ''), files: [...files, ...B.inline.map(x => x.file)], after: clearBox, ...o }); return true; };
-      const clearBox = keep => { if (keep === true) return;   // the email part did not go: its text and files stay here
+      const clearBox = keep => {
+        if (keep) {   // the portal part went, the email did not: the box keeps exactly what was sent, for the email only
+          if (keep.text && keep.text !== htmlToPlain(ce.innerHTML).trim()) { files.push(...inlineImgs.values()); inlineImgs.clear(); ce.innerHTML = textToHtml(keep.text); }
+          chPortal = false; mailOnly = true; afterSel.value = ''; drawFiles(); drawEditor(); return;
+        }
+        if (mailOnly) { chPortal = true; mailOnly = false; drawEditor(); }   // that email went: the next reply starts as usual
         portalWent = null; ce.innerHTML = ''; files.length = 0; inlineImgs.clear(); drawFiles(); afterSel.value = ''; fillRecipients(true); };
       if (mode === 'note') {
         const fl = []; for (const f of files) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(f.name)}`; await FS.write(p, f); fl.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
@@ -7803,7 +7808,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
         }
         if (BX && !keepBox && window.__hdBox === BX) BX.clear(fromBox.filter(f => files.includes(f)));   // only what went; the email failed = they stay there for it
         closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (close ? ' (the request closes there)' : '') + (wantMail && !mailBad ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
-        if (opts.after) opts.after(keepBox);
+        if (opts.after) opts.after(keepBox ? { text: own } : null);
       } catch (x) { e.target.disabled = false; toast(x.message); }
     } }, (PORTAL_DRY && !internal() ? 'Preview (dry run) – ' : 'Send – ') + d)]);
   refresh();   // label of the main button follows the chosen reason (internal Pending is applied, not previewed)
