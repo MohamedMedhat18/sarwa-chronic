@@ -1452,7 +1452,7 @@ function portalFollowMerge(tickets, t, d) {
   for (let x = t, i = 0; x && x.mergedInto && i < 5; i++) {
     x = tickets.get(x.mergedInto); if (!x) return;
     if (t.portalSync && t.portalSync.jobId === d.jobId && x.portalSync && x.portalSync.jobId === d.jobId) x.portalSync = { ...t.portalSync };
-    if (d.status === 'sent' && d.statusName && t.portal && x.portal && String(x.portal.requestId) === String(t.portal.requestId)) x.portal = { ...x.portal, statusCode: d.statusCode, statusName: d.statusName };
+    if (d.status === 'sent' && d.statusName && t.portal && x.portal && String(x.portal.requestId) === String(t.portal.requestId)) x.portal = { ...x.portal, statusCode: d.statusCode, statusName: d.statusName, ...(d.papers ? { papers: d.papers } : {}) };
   }
 }
 // (23b) the ticket a merged ticket finally went into (A → B → C gives C); the ticket itself when it is not merged
@@ -1626,12 +1626,18 @@ function applyEv(S, e) {
       { let r = tgt, g = 0; while (r && g++ < 20) { if (r.no === t.no) { t.timeline.push({ ts: e.ts, by: e.by, text: 'Merge into ' + d.into + ' ignored – ' + d.into + ' is merged into this ticket (it would make a loop)' }); return; } r = r.mergedInto ? S.tickets.get(r.mergedInto) : null; } }
       t.mergedInto = d.into; setStatus(t, 'Closed', e.ts, e.by); t.timeline.push({ ts: e.ts, by: e.by, text: 'Merged into ' + d.into }); tgt.mergedFrom.push(t.no); tgt.timeline.push({ ts: e.ts, by: e.by, text: 'Merged ' + t.no + ' into this ticket' + (d.auto ? ' (automatic: ' + (d.why || 'same request') + ')' : '') }); tgt.updated = e.ts;
       // the portal request goes with it: the merged ticket answers it (portal updates follow the merge on the server too)
+      if (tgt.portal && tgt.portal.papers && +tgt.portal.statusCode === 8 && t.portal && t.portal.requestId && ![4, 5, 7, 8].includes(+t.portal.statusCode)) { (tgt.portalPrev = tgt.portalPrev || []).push(tgt.portal); tgt.portal = null; tgt.portalSync = null; }   // merged by hand into the ticket that waited for these papers: the new request is the one to answer
       if (t.portal && t.portal.requestId && !tgt.portal) { tgt.portal = { ...t.portal }; tgt.portalLinked = tgt.source !== 'portal'; if (t.portalSync) tgt.portalSync = { ...t.portalSync }; }
       if (t.source !== tgt.source) tgt.channels = [...new Set([...(tgt.channels || [tgt.source]), t.source])];
       if (d.reopen === true) reopenFor(S, finalOf(S.tickets, tgt), e, 'Reopened: the client message of ' + t.no + ' (merged) had no answer');   // (23b) only on merges written since 23b
       break; }
     case 'portal.link': {   // the same request also on the portal, added to this (email) ticket: one ticket, both channels
-      if (!t) return; t.portal = { ...(d.portal || {}), ...(t.portal || {}), requestId: String(d.requestId) }; t.portalLinked = t.source !== 'portal';
+      if (!t) return;
+      if (d.replaces && t.portal && String(t.portal.requestId) !== String(d.requestId)) {   // (27 Dec 2026) the papers came in a NEW request: the answer goes there from now on, the closed one is kept
+        (t.portalPrev = t.portalPrev || []).push(t.portal); t.portal = { ...(d.portal || {}), requestId: String(d.requestId) }; t.portalDirect = null; if (!(t.portalSync && ['queued', 'sending', 'retrying'].includes(t.portalSync.state))) t.portalSync = null;
+        t.timeline.push({ ts: e.ts, by: e.by, text: 'New portal request #' + d.requestId + ' joined this ticket (after #' + d.replaces + ')' + (d.why ? ' – ' + d.why : '') }); t.updated = e.ts; break;
+      }
+      t.portal = { ...(d.portal || {}), ...(t.portal || {}), requestId: String(d.requestId) }; t.portalLinked = t.source !== 'portal';
       t.timeline.push({ ts: e.ts, by: e.by, text: 'Portal request #' + d.requestId + ' added to this ticket' + (d.why ? ' – ' + d.why : '') }); t.updated = e.ts; break;
     }
     case 'msg.sms': if (!t) return; t.msgs.push({ kind: 'sms', id: e.id, at: e.ts, by: e.by, ...d }); t.timeline.push({ ts: e.ts, by: e.by, text: (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' (sent directly' + (d.from ? ' from ' + d.from : '') + ')' : d.via === 'team' ? ' (team WhatsApp' + (d.from ? ' ' + d.from : '') + ')' : d.via === 'manual' ? ' (opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app') + ')' : ''), detail: d.text }); t.updated = e.ts; break;
@@ -1656,7 +1662,9 @@ function applyEv(S, e) {
     case 'email.ignored': S.processed.add(d.key); if (!d.silent) S.ignored.set(d.key, { ...d, ts: e.ts }); if (d.mid) S.mids.add(String(d.mid).toLowerCase()); break;
     // ---- portal (Chronic Attach) ----
     case 'portal.update': {   // the request changed on the portal (status, assignee) – written by the portal sync
-      if (!t) return; t.portal = { ...(t.portal || {}), statusCode: d.statusCode, statusName: d.statusName, lastUpdate: d.lastUpdate || (t.portal || {}).lastUpdate, ...(d.assignTo != null ? { assignTo: d.assignTo } : {}) };
+      if (!t) return; if (d.requestId && t.portal && t.portal.requestId && String(d.requestId) !== String(t.portal.requestId)) { t.timeline.push({ ts: e.ts, by: 'Portal', text: 'Portal request #' + d.requestId + ': ' + d.statusName }); break; }   // another request of this ticket (closed before): not the one we answer
+      if (t.portal && t.portal.papers && +d.statusCode !== 8) delete t.portal.papers;
+      t.portal = { ...(t.portal || {}), statusCode: d.statusCode, statusName: d.statusName, lastUpdate: d.lastUpdate || (t.portal || {}).lastUpdate, ...(d.assignTo != null ? { assignTo: d.assignTo } : {}) };
       if (d.direct) t.portalDirect = { at: e.ts, by: d.by || '', status: d.statusName, comment: d.comment || '' };
       t.timeline.push({ ts: e.ts, by: 'Portal', text: 'Portal status: ' + (d.from ? d.from + ' → ' : '') + d.statusName + (d.direct ? ' (changed on the portal' + (d.by ? ' by ' + d.by : '') + ')' : '') }); t.updated = e.ts; break;
     }
@@ -1664,7 +1672,7 @@ function applyEv(S, e) {
     case 'mcc.update': { if (!t) return; t.mcc = { ...(t.mcc || {}), ...(d.mcc || {}) }; break; }   // Info Desk: the Call Center request as read now   // arrival checks + suggested decision (server rules engine)
     case 'portal.queued': {   // an agent sent a decision / message: it is on its way to the portal (shown as "Waiting for the portal")
       if (!t) return;
-      t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '', ...(d.replyId ? { replyId: d.replyId } : {}), ...(d.filesOf ? { filesOf: d.filesOf } : {}) });
+      t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, ...(d.requestId ? { requestId: String(d.requestId) } : {}), decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '', ...(d.replyId ? { replyId: d.replyId } : {}), ...(d.filesOf ? { filesOf: d.filesOf } : {}) });
       t.portalSync = { jobId: d.jobId, state: 'queued', decision: d.decision, at: e.ts, by: e.by, error: '' }; t.updated = e.ts;
       t.timeline.push({ ts: e.ts, by: e.by, text: (d.decision === 'Message' ? 'Message' : 'Decision ' + d.decision) + ' sent to the portal – waiting for the portal to confirm' });
       // (22l) the portal answered this job before the agent's “queued” event was written (CHR-001479: confirmed 2 s earlier): apply that answer now
@@ -1680,9 +1688,9 @@ function applyEv(S, e) {
       if (m) portalApplyStatus(m, null, { st, d, ts: e.ts });
       if (d.status === 'sent') { const at = d.sentAt || e.ts; if (!t.firstResponseAt) t.firstResponseAt = at; if (!t.lastOut || at > t.lastOut) t.lastOut = at; }
       if (t.portalSync && t.portalSync.jobId === d.jobId) t.portalSync = { ...t.portalSync, state: st, error: d.error || '', at: e.ts, attempt: d.attempt || t.portalSync.attempt || 0, nextTry: d.nextTry || '' };
-      if (d.status === 'sent' && d.statusName) t.portal = { ...(t.portal || {}), statusCode: d.statusCode, statusName: d.statusName };
+      if (d.status === 'sent' && d.statusName && !(m && m.requestId && t.portal && t.portal.requestId && m.requestId !== String(t.portal.requestId))) t.portal = { ...(t.portal || {}), statusCode: d.statusCode, statusName: d.statusName, ...(d.papers ? { papers: d.papers } : {}) };
       portalFollowMerge(S.tickets, t, d);   // merged meanwhile: the ticket it went into shows the same end (not "on its way" for ever)
-      const txt = { sent: 'Portal confirmed' + (d.statusName ? ': ' + d.statusName : '') + (d.delivered ? ' · sent by ' + d.delivered.channel + ' to ' + d.delivered.to : ''), retrying: portalWhy(d.error).replace(/^./, c => c.toUpperCase()) + ' – trying again ' + (d.nextTry ? fmtDate(d.nextTry) : 'soon') + (d.error ? ' (' + String(d.error).split('\n')[0].slice(0, 120) + ')' : ''), conflict: 'Portal refused: the request changed on the portal – refresh and send again', error: 'Portal refused the decision: ' + (d.error || ''), dead: d.timeout ? 'Failed – not confirmed by the portal: ' + (d.error || '') : 'Portal sync failed after ' + (d.attempts || 3) + ' tries: ' + (d.error || ''), requeued: d.auto ? 'Sent to the portal again automatically' : 'Sent to the portal again', cancelled: 'Portal decision cancelled', resolved: d.note || 'Sync failure cleared' }[d.status] || ('Portal: ' + d.status);
+      const txt = { sent: 'Portal confirmed' + (d.papers ? ': the request is closed until the papers come (the portal shows ' + d.statusName + ')' : d.statusName ? ': ' + d.statusName : '') + (d.delivered ? ' · sent by ' + d.delivered.channel + ' to ' + d.delivered.to : ''), retrying: portalWhy(d.error).replace(/^./, c => c.toUpperCase()) + ' – trying again ' + (d.nextTry ? fmtDate(d.nextTry) : 'soon') + (d.error ? ' (' + String(d.error).split('\n')[0].slice(0, 120) + ')' : ''), conflict: 'Portal refused: the request changed on the portal – refresh and send again', error: 'Portal refused the decision: ' + (d.error || ''), dead: d.timeout ? 'Failed – not confirmed by the portal: ' + (d.error || '') : 'Portal sync failed after ' + (d.attempts || 3) + ' tries: ' + (d.error || ''), requeued: d.auto ? 'Sent to the portal again automatically' : 'Sent to the portal again', cancelled: 'Portal decision cancelled', resolved: d.note || 'Sync failure cleared' }[d.status] || ('Portal: ' + d.status);
       t.timeline.push({ ts: e.ts, by: e.by, text: txt }); t.updated = e.ts; break;
     }
   }
@@ -1793,7 +1801,7 @@ function assignLater(D, now) {
   const S = D.settings || {}, C = S.assignMore || {}; if (!C.channels && !C.waiting) return null;
   const all = [...D.tickets.values()], min = s => (now - Date.parse(s)) / 60000, L = [];
   for (const t of all) {
-    if (t.agent || t.mergedInto || t.historical || t.status !== 'Open' || (t.portal && PORTAL_FINAL.includes(+t.portal.statusCode))) continue;
+    if (t.agent || t.mergedInto || t.historical || t.status !== 'Open' || (t.portal && PORTAL_FINAL.includes(+t.portal.statusCode) && !t.portal.papers)) continue;
     const back = t.unassignedFrom, tl = t.timeline || [], at = String((back && back.at) || (tl[0] && tl[0].ts) || t.created || ''), age = min(at);
     const srv = ['portal', 'callcenter', 'whatsapp'].includes(t.source), fresh = srv && !back && age < 30, since = fresh ? C.sinceChannels : C.sinceWaiting;
     if (srv && !back && !(C.sinceChannels && at >= C.sinceChannels)) continue;   // the Portal switch turned on later: the older ones stay as they were
@@ -1976,7 +1984,7 @@ function mergeReopens(t, tgt) {
   if (!t || !tgt || t === tgt || t.mergedInto) return false; const ms = s => Date.parse(s || '') || 0;
   const said = x => Math.max(0, ...(x.msgs || []).filter(m => (replyWay(m, true, x) && answersTicket(x, m)) || (m.kind === 'out' && m.portal && ['queued', 'sending', 'retrying'].includes(m.state))).map(m => ms(m.at)));
   const there = Math.max(...familyOf(tgt).map(said), said(t), ms(tgt.noReplyAt));   // the reason written on the target ("answered by phone") counts too, as in noReplySaid
-  return familyOf(t).some(x => !x.historical && !(x.portal && PORTAL_FINAL.includes(+x.portal.statusCode)) && (x.msgs || []).some(m => m.kind === 'in' && !m.automated && !m.historical && !isAutoSubject(m.subject) && reopenKind(m, tgt, DB) && ms(m.at) > Math.max(there, said(x), ms(x.noReplyAt))));
+  return familyOf(t).some(x => !x.historical && !(x.portal && PORTAL_FINAL.includes(+x.portal.statusCode) && !x.portal.papers) && (x.msgs || []).some(m => m.kind === 'in' && !m.automated && !m.historical && !isAutoSubject(m.subject) && reopenKind(m, tgt, DB) && ms(m.at) > Math.max(there, said(x), ms(x.noReplyAt))));
 }
 // the replies of a ticket in time order; one answer that went by email AND portal (same replyId) is one reply. It belongs to who
 // wrote it, also when somebody else pressed "Try again". answers = it answers the ticket (see answersTicket)
@@ -3282,7 +3290,7 @@ function ticketList(r) {
       if (!v) return;
       if (field === 'status' && v === 'Pending') {   // reason is mandatory – one reason for all selected (no emails in bulk)
         const r = el('select', { style: 'width:100%' }, opt('', '— choose the reason —', ''), PENDING_REASONS.map(x => opt(x, 'Pending – ' + x)));
-        return openDialog('⏸ Set ' + n + ' ticket(s) Pending', [el('label', {}, 'Pending reason', r), el('div', { class: 'small muted' }, 'No email is sent from here – use the ticket to email the request.')],
+        return openDialog('⏸ Set ' + n + ' ticket(s) Pending', [el('label', {}, 'Pending reason', r), el('div', { class: 'small muted' }, 'No email is sent from here, and portal requests stay open on the portal – use the ticket to ask for what is missing.')],
           [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { if (!r.value) return r.focus(); e.target.disabled = true; const bad = await bulkEach(sel, no => emit('update', no, { status: 'Pending', pendingReason: r.value })); closeDialog(); bulkDone(sel, bad, 'Pending – ' + r.value); draw(); } }, 'Set Pending')]);
       }
       if (field === 'status' && isDone(v)) {   // never in bulk when an email has no reply after it: each of those is finished from its own ticket
@@ -4942,7 +4950,7 @@ function describeEv(e) {
     case 'icare.raw': return ['change', 'i-CARE details received (Edge helper)', d.ok ? [d.name, d.id, d.mobile].filter(Boolean).join(' · ') : (d.error || '')];
     case 'portal.update': return ['change', 'Portal status: ' + (d.statusName || ''), [d.from ? 'From: ' + d.from : '', d.direct ? 'Changed on the portal' + (d.by ? ' by ' + d.by : '') : '', d.comment || ''].filter(Boolean).join('\n')];
     case 'portal.queued': return ['message', (d.decision === 'Message' ? 'Message' : 'Decision ' + d.decision) + ' sent to the portal', [d.reason ? 'Reason: ' + d.reason : '', clip(d.text || stripHtml(d.html))].filter(Boolean).join('\n')];
-    case 'portal.status': return ['message', 'Portal: ' + d.status, [d.statusName ? 'Portal status: ' + d.statusName : '', d.delivered ? 'Sent by ' + d.delivered.channel + ' to ' + d.delivered.to : '', d.error || '', d.nextTry ? 'Next try ' + fmtDate(d.nextTry) : ''].filter(Boolean).join('\n')];
+    case 'portal.status': return ['message', 'Portal: ' + d.status, [d.papers ? 'The request is closed on the portal until the papers come' : d.statusName ? 'Portal status: ' + d.statusName : '', d.delivered ? 'Sent by ' + d.delivered.channel + ' to ' + d.delivered.to : '', d.error || '', d.nextTry ? 'Next try ' + fmtDate(d.nextTry) : ''].filter(Boolean).join('\n')];
     default: return ['change', e.type, clip(JSON.stringify(d), 200)];
   }
 }
@@ -5111,7 +5119,7 @@ function ticketView(r) {
       toSmo ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:#1d5c52;font-weight:600' }, '🩺 To SMO (HealPath) only – the member does not receive this through the portal.') : null,
       // email: the same To / Cc boxes and recipients line as any email reply (everyone who receives it, before sending)
       chMail ? [el('div', { class: 'fld' }, el('label', { class: 'small muted' }, 'To'), toIn), el('div', { class: 'fld' }, el('label', { class: 'small muted' }, 'Cc'), ccIn), recipLine, el('div', { class: 'small muted', style: 'padding:4px 12px 0' }, 'Subject: ' + replySubject(t))] : null,
-      chPortal ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:#1d5c52;font-weight:600' }, '⇄ Portal request #' + p.requestId + ' (now ' + (p.statusName || '—') + ') → ' + portalRecipient(t) + ', sent by the portal' + (fin ? ' – already decided on the portal: this goes as a message only.' : '.') + ' Approved / Rejected / Pending: use the Decision buttons (they can email too).') : null,
+      chPortal ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:#1d5c52;font-weight:600' }, '⇄ Portal request #' + p.requestId + ' (now ' + (portalStName(p) || '—') + ') → ' + portalRecipient(t) + ', sent by the portal' + (fin ? (p.papers ? ' – closed there until the papers come: this goes as a message only.' : ' – already decided on the portal: this goes as a message only.') : '.') + ' Approved / Rejected / Pending: use the Decision buttons (they can email too).') : null,
       chMail && chPortal && overlap ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:var(--bad);font-weight:600' }, '⚠ ' + overlap + ' would get this twice: the portal emails them too. Untick one channel.') : null,
       !chMail && !chPortal ? el('div', { class: 'small', style: 'padding:4px 12px 0;color:var(--bad);font-weight:600' }, 'Tick at least one channel') : null];
   }
@@ -5126,6 +5134,8 @@ function ticketView(r) {
     try {
       // (23b) the email is already queued: a status that could not be saved is said, and the text does not stay in the box to be sent again
       const setAfter = () => emit('update', no, after).then(() => true, x => { after = null; setTimeout(() => toast('Sent – but the status was not changed (' + x.message + '). Set it by hand; do not send again'), 50); return false; });
+      // "Then set Pending" on a request that waits for the client: it is closed on the portal, so the list of what is needed is asked first
+      const pendingAsk = o => { if (!after || after.status !== 'Pending' || portalBusy(t) || !portalPendingCloses(t, after.pendingReason)) return false; portalDecisionDialog(t, 'Pending', after.pendingReason, { text: htmlToPlain(body).trim(), html: body, files: files.slice(), after: clearBox, ...o }); return true; };
       const clearBox = () => { portalWent = null; ce.innerHTML = ''; files.length = 0; inlineImgs.clear(); drawFiles(); afterSel.value = ''; fillRecipients(true); };
       if (mode === 'note') {
         const fl = []; for (const f of files) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(f.name)}`; await FS.write(p, f); fl.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
@@ -5159,6 +5169,7 @@ function ticketView(r) {
         if (chMail) { const dup = recentSameReply(t, to, mailHtml); if (dup) { toast('This exact reply already went to the same people ' + rel(dup.at) + ' – not sent twice'); sendBtn.disabled = false; return; } }   // checked before ANY channel goes
         if (chPortal && after && isDone(after.status) && isPortal(t) && !t.mcc && !PORTAL_FINAL.includes(+t.portal.statusCode || 0) && !portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { toast('Request #' + t.portal.requestId + ' would stay open on the portal – close it with the Decision buttons (Approved / Partial / Rejected), or send without “Answered”.', 9000); sendBtn.disabled = false; return; }   // 22s
         if (chPortal && after && isDone(after.status) && isPortal(t) && !t.mcc && !PORTAL_FINAL.includes(+t.portal.statusCode || 0)) { sendBtn.disabled = false; return; }   // the Decision dialog took over
+        if (chPortal && !B.inline.length && pendingAsk({ mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail })) { sendBtn.disabled = false; return; }
         const all = [...files, ...B.inline.map(x => x.file)], sig = JSON.stringify([mPlain, all.map(pendFile)]), went = chPortal && chMail && portalWent && portalWent.sig === sig ? portalWent : null;
         if (!went && chPortal && !B.inline.length && portalLetterAsk(t, mPlain, { html: body, files: files.slice(), mail: chMail ? { to, cc: ccIn.value.trim() } : null, noMail: !chMail, after: clearBox })) { sendBtn.disabled = false; return; }   // the letter is the decision: the Decision dialog took over
         const sent = []; const replyId = went ? went.replyId : replyIdNew();
@@ -5176,6 +5187,7 @@ function ticketView(r) {
         toast('Sent to ' + sent.join(' + ') + ' – each shows its status in the conversation');
       } else if (isPortal(t)) {   // portal request: a message through the portal (WhatsApp / broker email); status after the portal confirms
         if (after && isDone(after.status)) { toast('Close a portal request with the Decision buttons (Approved / Partial / Rejected) – so it closes on the portal too.'); sendBtn.disabled = false; return; }
+        if (!B.inline.length && pendingAsk({})) { sendBtn.disabled = false; return; }
         if (!B.inline.length && portalLetterAsk(t, htmlToPlain(body), { html: body, files: files.slice(), after: clearBox })) { sendBtn.disabled = false; return; }   // the letter is the decision: the Decision dialog took over
         if (await queuePortal(t, { decision: 'Message', text: htmlToPlain(body), files: [...files, ...B.inline.map(x => x.file)], ticketUpdate: after || {} }).then(r => r === 'dry' || r === 'cancelled')) { sendBtn.disabled = false; return; }   // preview only; the editor keeps the text
         toast('Message sent to the portal – it goes out to ' + portalRecipient(t) + ' when the portal confirms');
@@ -7387,6 +7399,27 @@ const PORTAL_TEMPLATES = {
   }
 };
 const PORTAL_STATUS_OF = { Approved: 5, 'Partially approved': 7, Rejected: 8, Pending: 3 };
+/* ---- Pending closes the portal request (27 Dec 2026) ----
+   We wait for the client: the request is closed on the portal (its form has no "closed", so it is 8 there) with the list of what we need; our ticket
+   stays Pending with its reminders. A new request with the same card number joins the ticket and opens it again (server: joinWaiting).
+   Settings › Portal: Off / test cards only / On. Real rejections are not touched. */
+let PORTAL_PCLOSE = { mode: 'off', cards: [] };
+function portalPendingCloses(t, reason) {   // pure on PORTAL_PCLOSE; tested
+  if (!isPortal(t) || t.mcc || !PR_CUSTOMER.includes(reason) || PORTAL_FINAL.includes(+t.portal.statusCode)) return false;
+  const card = String(t.member || '').trim(); if (!/^\d{5,12}$/.test(card)) return false;   // without a card number the new request could not find its ticket
+  return PORTAL_PCLOSE.mode === 'on' || (PORTAL_PCLOSE.mode === 'test' && PORTAL_PCLOSE.cards.map(String).includes(card));
+}
+const portalStName = p => (p && p.papers && +p.statusCode === 8 ? 'Closed – waiting for papers' : (p && p.statusName) || '');
+const PAPERS = [['A recent prescription (stamped and dated)', 'روشتة حديثة مختومة ومؤرخة'], ['A medical report with the diagnosis', 'تقرير طبي موضح به التشخيص'], ['HbA1c (last 6 months)', 'تحليل سكر تراكمي HbA1c (آخر 6 شهور)'], ['Lipid profile (last 6 months)', 'تحليل دهون كامل (آخر 6 شهور)'], ['Recent lab results', 'التحاليل الحديثة'],
+  ['A clearer copy of the prescription', 'صورة أوضح من الروشتة'], ['The pharmacy and branch to dispense from', 'اسم الصيدلية والفرع المطلوب الصرف منه'], ['The mobile number of the member', 'رقم موبايل العميل']];
+const papersEnd = ar => (ar ? 'تم إغلاق الطلب الحالي لحين استلام المطلوب. برجاء إرسال المطلوب في طلب جديد بنفس رقم الكارت، وسيتم استكمال المراجعة مباشرة.' : 'This request is closed until we receive them. Please send what is needed in a new request with the same card number and we will continue the review.');
+// the whole text the client gets: what is needed and that the request is closed are always in it, also when the agent wrote the text
+function papersText(t, list, own) {
+  const ar = t.lang !== 'EN', L = String(list || '').split('\n').map(x => x.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), end = papersEnd(ar), flat = s => String(s || '').replace(/\s+/g, ' ');
+  const ask = l => (ar ? 'لاستكمال المراجعة نحتاج إلى:' : 'To complete the review we need:') + '\n' + l.map(x => '- ' + x).join('\n');
+  const text = String(own || '').trim(); if (!text) return (ar ? 'بخصوص طلب رقم ' : 'Request ') + t.portal.requestId + (ar ? '\n' : ':\n') + ask(L) + '\n' + end;
+  const left = L.filter(x => !flat(text).includes(flat(x))); return text + (left.length ? '\n\n' + ask(left) : '') + (flat(text).includes(flat(end)) ? '' : '\n\n' + end);
+}
 /* ---- Reply templates (10 Dec 2026). Built from the ~3,300 replies the team sent Aug–Dec 2026: the same answers were written
    many ways (e.g. "monthly treatment added" in 8+ wordings, the company name misspelt). One professional wording per topic,
    Arabic and English, grouped by what the reply does. Email gets the greeting (+ the member reference line when the ticket
@@ -7607,7 +7640,7 @@ function portalText(t, kind, { reason = '', note = '', list = '' } = {}) {
   if (ar) for (const [en, a] of Object.entries(REJECT_AR)) reason = reason.replace(en, a);
   if (kind === 'Approved') return note || '';
   if (kind === 'Pending') return list || '';
-  if (kind === 'reminder') return (ar ? 'تذكير: ما زلنا في انتظار ما يلي لاستكمال طلبكم:\n' : 'Kind reminder: we are still waiting for the following to complete your request:\n') + (list || '');
+  if (kind === 'reminder') return (ar ? 'تذكير: ما زلنا في انتظار ما يلي لاستكمال طلبكم:\n' : 'Kind reminder: we are still waiting for the following to complete your request:\n') + (list || '') + (t.portal && t.portal.papers ? '\n' + papersEnd(ar) : '');
   return [reason, note].filter(Boolean).join(ar ? ' – ' : ' - ');   // Rejected / Partially approved
 }
 // exactly what the requester receives: the portal template with our text in its slot
@@ -7621,14 +7654,15 @@ function portalPreview(t, status, core) {
 let PORTAL_DRY = true;
 let PORTAL_LIVE = { all: false, requests: [] };   // with dry run off, only these requests really go to the portal
 const portalLiveOk = t => PORTAL_LIVE.all || PORTAL_LIVE.requests.map(String).includes(String((t.portal || {}).requestId));
-const portalSetDry = r => { if (r && typeof r.dryRun === 'boolean') PORTAL_DRY = r.dryRun; if (r && Array.isArray(r.liveRequests)) PORTAL_LIVE = { all: r.liveAll === true, requests: r.liveRequests }; if (r && r.levels && typeof PORTAL_LEVELS !== 'undefined') { PORTAL_LEVELS = { ...PORTAL_LEVELS, ...r.levels }; PORTAL_LEVELS_AT = Date.now(); } };
+const portalSetDry = r => { if (r && r.pendingClose) PORTAL_PCLOSE = { mode: r.pendingClose, cards: r.pendingCloseCards || [] }; if (r && typeof r.dryRun === 'boolean') PORTAL_DRY = r.dryRun; if (r && Array.isArray(r.liveRequests)) PORTAL_LIVE = { all: r.liveAll === true, requests: r.liveRequests }; if (r && r.levels && typeof PORTAL_LEVELS !== 'undefined') { PORTAL_LEVELS = { ...PORTAL_LEVELS, ...r.levels }; PORTAL_LEVELS_AT = Date.now(); } };
 let PORTAL_LEVELS_AT = 0;
-function portalDryRun(t, { decision, text, files = [], ticketUpdate = {} }) {
-  const p = t.portal || {}; const code = PORTAL_STATUS_OF[decision] ?? null;
+function portalDryRun(t, { decision, text, files = [], ticketUpdate = {}, close = false }) {
+  const p = t.portal || {}; const code = close ? 8 : PORTAL_STATUS_OF[decision] ?? null;
   const cur = +p.statusCode; const formCode = code != null ? code : ([3, 5, 6, 7, 8].includes(cur) ? cur : 3);
   const NAME = { 3: 'Pending', 5: 'Approved', 6: 'Partially Approved Pending', 7: 'Partially Approved Rejected', 8: 'Rejected' };
   const full = portalPreview(t, formCode, text || '');
-  const effect = decision === 'Message' ? 'Status unchanged (' + (p.statusName || '—') + '). The ticket keeps its status' + (ticketUpdate.status ? ' – would become ' + ticketUpdate.status : '') + '.'
+  const effect = decision === 'Message' ? 'Status unchanged (' + (portalStName(p) || '—') + '). The ticket keeps its status' + (ticketUpdate.status ? ' – would become ' + ticketUpdate.status : '') + '.'
+    : close ? 'The request is closed on the portal until the papers come; the ticket stays here as Pending – ' + (ticketUpdate.pendingReason || 'reason') + '. A new request with the same card number joins it and opens it again.'
     : PORTAL_FINAL.includes(formCode) ? 'Final: the portal request becomes ' + NAME[formCode] + '; the ticket closes after the portal confirms in its Request Timeline.'
     : 'Not final: the portal request stays Pending; the ticket goes to Pending – ' + (ticketUpdate.pendingReason || 'reason') + ' after the portal confirms; the member’s answer reopens it (customer_response).';
   const row = (k, v) => el('tr', {}, el('td', { class: 'muted', style: 'white-space:nowrap;vertical-align:top;padding-right:10px' }, k), el('td', { dir: 'auto', style: 'overflow-wrap:anywhere' }, v));
@@ -7636,7 +7670,7 @@ function portalDryRun(t, { decision, text, files = [], ticketUpdate = {} }) {
   openDialog('Preview – nothing was sent · ' + t.no + ' · portal #' + (p.requestId || ''), [el('div', { style: 'display:grid;gap:10px' },
     el('div', { class: 'small', style: 'color:#8a5200;font-weight:600' }, whyDry + ' This is exactly what would be submitted on the portal’s Reply form (page 168). Nothing was queued or saved; the ticket did not change.'),
     el('table', { class: 'tbl small' }, el('tbody', {},
-      row('Portal request', '#' + (p.requestId || '') + ' · now ' + (p.statusName || '—')),
+      row('Portal request', '#' + (p.requestId || '') + ' · now ' + (portalStName(p) || '—')),
       row('Delivered by the portal to', portalRecipient(t)),
       row('Decision', decision), row('P168_STATUS', formCode + ' – ' + NAME[formCode] + (code == null ? ' (message only: current status kept)' : '')),
       row('P168_LANGUAGE', t.lang === 'EN' ? 'EN' : 'AR'),
@@ -7658,12 +7692,12 @@ async function portalQueueRow(t, pk, row, line) {
   pendSet(pk, '');
 }
 // queue one decision / message for the portal (the only way a portal ticket answers the requester)
-async function queuePortal(t, { decision, text, reason = '', missing = [], files = [], ticketUpdate = {}, replyId = '', filesOf = '' }) {
+async function queuePortal(t, { decision, text, reason = '', missing = [], files = [], ticketUpdate = {}, replyId = '', filesOf = '', close = false }) {
   if (!isPortal(t)) throw new Error('Not a portal request');
   if (portalBusy(t)) throw new Error('A decision for ' + t.no + ' is already on its way to the portal – wait for the confirmation');
   // a request already decided on the portal takes no new decision (the bridge refuses it): say so BEFORE queuing (CHR-000898)
   if (decision !== 'Message' && PORTAL_FINAL.includes(+t.portal.statusCode)) {
-    const now = t.portal.statusName || 'decided';
+    const now = portalStName(t.portal) || 'decided';
     if (!String(text || '').trim()) throw new Error('Request #' + t.portal.requestId + ' is already ' + now + ' on the portal' + portalFinalBy(t) + ' – nothing to post.');
     if (!confirm('Request #' + t.portal.requestId + ' is already ' + now + ' on the portal' + portalFinalBy(t) + '.\n\nA decided request takes no new decision, so "' + decision + '" cannot be posted.\n\nSend your text to ' + portalRecipient(t) + ' as a Message instead? (The portal stays ' + now + '; your decision is recorded on this ticket.)')) return 'cancelled';
     decision = 'Message';
@@ -7671,12 +7705,12 @@ async function queuePortal(t, { decision, text, reason = '', missing = [], files
   if (!filesOf && !confirmNoFile(text, files.length)) return 'cancelled';
   const asked = !!portalSameText(t, text), same = confirmSameText(t, text, decision); if (!same) return 'cancelled';   // the same text already went in the last 30 min: asked first
   if (same === 'decision-only') text = '';   // the decision is posted without repeating the letter
-  if (PORTAL_DRY || !portalLiveOk(t)) return portalDryRun(t, { decision, text, files, ticketUpdate });
+  if (PORTAL_DRY || !portalLiveOk(t)) return portalDryRun(t, { decision, text, files, ticketUpdate, close });
   const pk = pendKey(['portal', t.no, t.portal.requestId, decision, pendText(text), reason, missing, files.map(pendFile)]), kept = await pendResolve(t, pk, 'portal_outbox', { asked }), id = kept || 'pd_' + Date.now().toString(36) + rand(4); if (!kept) pendSet(pk, id); const atts = [];
   for (const f of files) { const p = upPath('portal', id, atts.length, f); await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
   const html = textToHtml(text || '');
-  const job = { decision, text: text || '', html, reason, missing, lang: t.lang === 'EN' ? 'EN' : 'AR', agent: me(), agentEmail: (ME && ME.email) || '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), attachmentSizes: atts.map(a => a.size), ticketUpdate, queuedAt: new Date().toISOString(), ...(replyId ? { replyId } : {}), ...(filesOf ? { filesOf } : {}) };
-  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.portal.requestId, job, status: 'queued' }, { jobId: id, decision, reason, text: text || '', html, atts, to: portalRecipient(t), channel: t.portal.brokerMail ? 'email' : 'whatsapp', ...(replyId ? { replyId } : {}), ...(filesOf ? { filesOf } : {}) })
+  const job = { decision, text: text || '', html, reason, missing, lang: t.lang === 'EN' ? 'EN' : 'AR', agent: me(), agentEmail: (ME && ME.email) || '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), attachmentSizes: atts.map(a => a.size), ticketUpdate, queuedAt: new Date().toISOString(), ...(replyId ? { replyId } : {}), ...(filesOf ? { filesOf } : {}), ...(close ? { close: true, member: String(t.member || '').trim() } : {}) };
+  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.portal.requestId, job, status: 'queued' }, { jobId: id, requestId: String(t.portal.requestId), decision, reason, text: text || '', html, atts, to: portalRecipient(t), channel: t.portal.brokerMail ? 'email' : 'whatsapp', ...(replyId ? { replyId } : {}), ...(filesOf ? { filesOf } : {}) })
     .catch(error => { throw error instanceof Error && !error.code ? error : new Error(/portal_outbox_one_open/.test(error.message) ? 'A decision for this ticket is already on its way to the portal' : 'Not queued: ' + error.message); });
   portalCall({ action: 'push' }).catch(e => console.warn('portal push', e));   // the server also retries on its own
   return id;
@@ -7697,7 +7731,9 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
   if (opts.text) { msg.value = opts.text; edited = true; }   // the letter from the reply box: it is the text, sent once with the decision
   // live preview: the portal's own template for this status with the agent's text in its slot = exactly what is sent
   const prev = el('div', { dir: 'auto', style: 'white-space:pre-wrap;font-size:12.5px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:220px;overflow:auto' });
-  const drawPrev = () => { prev.textContent = portalPreview(t, PORTAL_STATUS_OF[d], msg.value.trim()); };
+  const closing = () => d === 'Pending' && portalPendingCloses(t, reason.value), finalText = () => (closing() ? papersText(t, missing.value, edited ? msg.value : '') : msg.value.trim());
+  const drawPrev = () => { prev.textContent = portalPreview(t, closing() ? 8 : PORTAL_STATUS_OF[d], finalText()); };
+  const ticks = d === 'Pending' ? el('div', { class: 'row', style: 'gap:4px 12px;flex-wrap:wrap' }, PAPERS.map(([en, ar]) => { const line = '- ' + (t.lang === 'EN' ? en : ar); return el('label', { class: 'row small', style: 'gap:4px;align-items:center', dir: 'auto' }, el('input', { type: 'checkbox', onchange: e => { const L = missing.value.split('\n').filter(x => x.trim() && x.trim() !== line); if (e.target.checked) L.push(line); missing.value = L.join('\n'); refresh(); } }), t.lang === 'EN' ? en : ar); })) : null;
   msg.addEventListener('input', () => { edited = true; drawPrev(); });
   const BX = !opts.files && window.__hdBox && window.__hdBox.no === t.no ? window.__hdBox : null, fromBox = BX ? BX.files() : [];   // (27 Dec 2026) files already in the reply box go with the decision
   const files = opts.files ? opts.files.slice() : fromBox.slice(); const filesBox = el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' });
@@ -7708,14 +7744,14 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
   const internal = () => d === 'Pending' && reason.value && !PR_CUSTOMER.includes(reason.value);
   const msgBox = el('div', { style: 'display:grid;gap:6px' });
   const refresh = () => {
-    if (!edited) msg.value = d === 'Pending' ? portalText(t, 'Pending', { list: missing.value.trim() || ('- ' + ((t.lang === 'EN' ? reason.value : PR_AR[reason.value]) || '…')) }) : portalText(t, d, { reason: [reason.value, d !== 'Approved' ? note.value.trim() : ''].filter(Boolean).join(' – '), note: d === 'Approved' ? note.value.trim() : '' });
+    if (!edited) msg.value = closing() ? papersText(t, missing.value.trim() || '…', '') : d === 'Pending' ? portalText(t, 'Pending', { list: missing.value.trim() || ('- ' + ((t.lang === 'EN' ? reason.value : PR_AR[reason.value]) || '…')) }) : portalText(t, d, { reason: [reason.value, d !== 'Approved' ? note.value.trim() : ''].filter(Boolean).join(' – '), note: d === 'Approved' ? note.value.trim() : '' });
     msgBox.hidden = internal(); drawPrev();
-    if (goBtn) goBtn.textContent = internal() ? 'Set Pending (internal)' : (PORTAL_DRY ? 'Preview (dry run) – ' : !portalLiveOk(t) ? 'Preview (not live) – ' : 'Send to the portal – ') + d;
-    hint.textContent = internal() ? 'Internal only: the ticket goes to Pending – ' + reason.value + '. Nothing is sent to the portal or the member.' : isDone(D.status) ? 'The portal records the decision and sends this message to ' + portalRecipient(t) + '. The ticket closes when the portal confirms.' : 'The portal keeps the request Pending and sends this request to ' + portalRecipient(t) + '. The ticket goes to Pending – reason when the portal confirms; the member\'s answer reopens it (customer_response).';
+    if (goBtn) goBtn.textContent = internal() ? 'Set Pending (internal)' : (PORTAL_DRY ? 'Preview (dry run) – ' : !portalLiveOk(t) ? 'Preview (not live) – ' : 'Send to the portal – ') + d + (closing() ? ' and close the request' : '');
+    hint.textContent = internal() ? 'Internal only: the ticket goes to Pending – ' + reason.value + '. Nothing is sent to the portal or the member.' : closing() ? 'The portal request is CLOSED (it shows “Rejected” there: the portal has no other closed status) and this message goes to ' + portalRecipient(t) + '. The ticket stays here as Pending. When a new request comes with the same card number, it joins this ticket and opens it again.' : isDone(D.status) ? 'The portal records the decision and sends this message to ' + portalRecipient(t) + '. The ticket closes when the portal confirms.' : 'The portal keeps the request Pending and sends this request to ' + portalRecipient(t) + '. The ticket goes to Pending – reason when the portal confirms; the member\'s answer reopens it (customer_response).';
   };
   const hint = el('div', { class: 'small muted' }); let goBtn = null;
   [reason, note, missing].forEach(x => x.addEventListener(x.tagName === 'SELECT' ? 'change' : 'input', refresh));
-  msgBox.append(...[d === 'Pending' ? el('label', {}, 'What is missing (one per line)', missing) : null,
+  msgBox.append(...[d === 'Pending' ? el('div', { style: 'display:grid;gap:4px' }, el('label', {}, 'What is required (tick or write, one per line)', missing), ticks) : null,
     el('label', {}, d === 'Approved' ? 'Optional note (the portal\'s approval text is sent as is)' : 'Your text – it goes into the portal\'s own message (the portal adds the greeting and closing)', msg),
     el('div', {}, el('div', { class: 'small muted' }, 'What the requester receives (portal template, ' + (t.lang === 'EN' ? 'English' : 'Arabic') + '):'), prev),
     el('div', {}, el('div', { class: 'small muted' }, 'Attachments (screenshots, approval letter…) – also paste a screenshot with Ctrl+V'), fileIn, filesBox)].filter(Boolean));
@@ -7746,15 +7782,15 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
         // the email carries the agent's OWN text only (a full letter already has its greeting and closing). The portal's
         // template is NOT put in front of it - that made the client read the greeting and the approval twice (CHR-000348,
         // 23/11). Only when the agent wrote nothing does the email use the portal's text, so it is never empty.
-        const wantMail = !!(alsoMail && alsoMail.checked); const own = msg.value.trim();
+        const wantMail = !!(alsoMail && alsoMail.checked); const own = finalText(), close = closing();
         const mLang = own ? (isAr(own) ? 'AR' : 'EN') : t.lang === 'EN' ? 'EN' : 'AR';
-        const mailHtml = wantMail ? `<div dir="${mLang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${opts.html && own === String(opts.text || '').trim() ? opts.html : textToHtml(own || portalPreview(t, PORTAL_STATUS_OF[d], ''))}<br><br>${fillPlaceholders(DB.settings.signature[mLang] || '', t)}</div>` : '';
+        const mailHtml = wantMail ? `<div dir="${mLang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${opts.html && own === String(opts.text || '').trim() ? opts.html : textToHtml(own || portalPreview(t, close ? 8 : PORTAL_STATUS_OF[d], ''))}<br><br>${fillPlaceholders(DB.settings.signature[mLang] || '', t)}</div>` : '';
         if (wantMail) { const dup = recentSameReply(t, MT.to, mailHtml); if (dup) { e.target.disabled = false; return toast('This exact email already went to the same people ' + rel(dup.at) + ' – untick "Also by email" or wait'); } }
         if (wantMail && overlap && !confirm(overlap + ' will receive this twice (the portal emails them too). Send the email as well?')) { e.target.disabled = false; return; }
         const replyId = replyIdNew();
         if (!confirmOtherTicketNo(t, msg.value)) { e.target.disabled = false; return; }
         if (!confirmLimitContradiction(t, msg.value, d)) { e.target.disabled = false; return; }   // approves while the limit is exhausted?
-        const q = await queuePortal(t, { decision: d, text: msg.value.trim(), reason: [reason.value, note.value.trim()].filter(Boolean).join(' – '), missing: missing.value.split('\n').map(x => x.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), files: files.slice(), ticketUpdate, replyId });
+        const q = await queuePortal(t, { decision: d, text: own, close, reason: [reason.value, note.value.trim()].filter(Boolean).join(' – '), missing: missing.value.split('\n').map(x => x.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), files: files.slice(), ticketUpdate, replyId });
         if (q === 'dry') return;   // the dry-run preview replaced this dialog; nothing was sent
         if (q === 'cancelled') { e.target.disabled = false; return; }   // same text already sent: the agent chose not to send it again
         let mailBad = false;
@@ -7763,7 +7799,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
           catch (x) { toast(x.queued ? 'Portal and email: both queued – but the email line is not on the ticket yet. Do not send it again' : 'Portal: queued. Email: not queued – ' + x.message + ' (send it from the reply box)', 9000); mailBad = true; }
         }
         if (BX && fromBox.some(f => files.includes(f)) && window.__hdBox === BX) BX.clear();
-        closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (wantMail && !mailBad ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
+        closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (close ? ' (the request closes there)' : '') + (wantMail && !mailBad ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
         if (opts.after) opts.after();
       } catch (x) { e.target.disabled = false; toast(x.message); }
     } }, (PORTAL_DRY && !internal() ? 'Preview (dry run) – ' : 'Send – ') + d)]);
@@ -7804,6 +7840,7 @@ function mccShorten(text) {
 const portalFinalConflict = err => /already .+? on the portal/i.test(String(err || ''));
 function portalFinalBy(t) {   // who made the final decision that is on the portal now
   const m = [...(t.msgs || [])].reverse().find(x => x.portal && x.state === 'sent' && x.decision && !['Message', 'Pending'].includes(x.decision));
+  if (t.portal && t.portal.papers) return ' (closed by ' + (t.portal.papers.by || 'our team') + ', ' + fmtDate(t.portal.papers.at) + '; the client was asked for papers)';
   return m ? ' – decided by ' + (m.by || 'our team') + ' from this ticket, ' + fmtDate(m.sentAt || m.at) + ' (' + m.decision + ')' : t.portalDirect ? ' – changed directly on the portal' + (t.portalDirect.by ? ' by ' + t.portalDirect.by : '') : '';
 }
 // a reply that names ANOTHER ticket number was probably copied from an older letter (CHR-000917's text named CHR-000908)
@@ -7880,7 +7917,7 @@ async function portalResendAs(btn, t, m, how) {
     btn.disabled = true; let id;
     if (how === 'message') {
       if (!String(m.text || '').trim()) return toast('There is no text to send – Mark as resolved instead');
-      if (!confirm('Send this text to ' + portalRecipient(t) + ' as a Message?\n\nThe portal request stays ' + (t.portal.statusName || 'as it is') + '. The member gets the text by ' + (t.portal.brokerMail ? 'email' : 'WhatsApp') + '.')) return;
+      if (!confirm('Send this text to ' + portalRecipient(t) + ' as a Message?\n\nThe portal request stays ' + (portalStName(t.portal) || 'as it is') + '. The member gets the text by ' + (t.portal.brokerMail ? 'email' : 'WhatsApp') + '.')) return;
       id = await queuePortal(t, { decision: 'Message', text: m.text, files: await storedFiles((m.atts || []).filter(a => a.path)), ticketUpdate: {} }); if (!id || id === 'cancelled' || id === 'dry') return;
       await portalCall({ action: 'resolve', id: m.jobId, note: 'Sent as a Message instead (the request was already decided on the portal)' });
     } else {   // too long for the Call Center's Team Comment: the shortened text goes into the reply box to check and send
@@ -7998,7 +8035,9 @@ function portalPanel(t) {
   const sync = s ? ({ queued: ['⏳ Waiting for the portal', '#8a5200'], sending: ['⏳ Sending to the portal…', '#8a5200'], retrying: ['⏳ ' + portalWhy(s.error).replace(/^./, c => c.toUpperCase()) + ' – retrying' + (s.nextTry ? ' ' + rel(s.nextTry) : ''), '#8a5200'], sent: ['✓ Portal confirmed ' + rel(s.at), '#1b7344'], conflict: ['⚠ Refused – the request changed on the portal', 'var(--bad)'], error: ['⚠ Refused by the portal', 'var(--bad)'], dead: ['⚠ Sync failed', 'var(--bad)'], cancelled: ['Cancelled', 'var(--muted)'], resolved: ['✓ Resolved – no action needed', '#1b7344'] }[s.state] || [s.state, 'var(--muted)']) : null;
   const failed = s && ['conflict', 'error', 'dead'].includes(s.state);
   return el('div', { class: 'slabox', style: 'display:grid;gap:4px;font-size:12.5px;margin-bottom:10px;border-left:3px solid #1d5c52' },
-    el('div', { class: 'row', style: 'justify-content:space-between' }, el('b', {}, '⇄ Portal request #' + p.requestId), el('span', { class: 'pill', style: 'background:' + (final ? 'var(--ok-bg)' : 'var(--warn-bg)') }, p.statusName || '—')),
+    el('div', { class: 'row', style: 'justify-content:space-between' }, el('b', {}, '⇄ Portal request #' + p.requestId), el('span', { class: 'pill', style: 'background:' + (final && !p.papers ? 'var(--ok-bg)' : 'var(--warn-bg)') }, portalStName(p) || '—')),
+    final && p.papers ? el('div', { style: 'color:#8a5200' }, el('b', {}, 'We asked for:'), (p.papers.list || []).map(x => el('div', { dir: 'auto' }, '- ' + x)), el('div', { class: 'small muted' }, 'The request is closed on the portal since ' + fmtDate(p.papers.at) + '. A new request with card ' + (t.member || '—') + ' joins this ticket and opens it again.')) : null,
+    (t.portalPrev || []).length ? el('div', { class: 'small muted' }, 'Before: ' + t.portalPrev.map(x => '#' + x.requestId + ' (' + portalStName(x) + ')').join(', ')) : null,
     row('Channel', p.channel), row(p.brokerMail ? 'Broker' : 'Mobile', p.brokerMail ? (p.broker ? p.broker + ' ' : '') + p.brokerMail : p.mobile), (p.cc || []).length ? row('Cc', p.cc.join('; ')) : null,
     row('Policy holder', p.policyHolder), row('Contract', p.contractNo),
     row('Starting Day', p.startDay != null ? p.startDay + (p.secondDay ? ' (or ' + p.secondDay + ')' : '') + (p.startDaySrc ? ' · ' + p.startDaySrc : '') : 'not found – check Policy holders'),
@@ -8014,6 +8053,7 @@ function portalPanel(t) {
         unposted ? portalUnpostedBox(t) : t.status === 'Closed' ? el('div', { style: 'color:var(--bad);font-weight:600' }, '⚠ Closed here, but still ' + (p.statusName || 'open') + ' on the portal – ' + (p.brokerMail ? 'the broker' : 'the member') + ' has no answer through the portal yet.') : null,
         el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'muted' }, 'Close portal request:'),
           ['Approved', 'Partially approved', 'Rejected'].map(d => el('button', { class: 'btn sm', type: 'button', title: 'Sends the decision through the portal (' + portalRecipient(t) + ') and closes request #' + p.requestId + ' there; confirmed from the portal Timeline' + (isDual(t) ? '. Can email the same text too.' : ''), onclick: () => portalDecisionDialog(t, d, '') }, d))))
+      : final && p.papers ? el('div', { class: 'small muted', style: 'margin-top:4px' }, 'You can still send a message through the portal (Reply). A decision goes to the new request when it comes.')
       : final ? el('div', { class: 'small muted', style: 'margin-top:4px' }, 'Already ' + p.statusName + ' on the portal – nothing to close there. You can still send a message through the portal (Reply) or answer by email. Only the requester can reopen it on the portal (by sending the request again).') : null);
 }
 // (27 Dec 2026) the two Portal accounts of the bridge PC: which one is used, change it, try the sign-in now (Admin; audit log). Passwords stay on the PC
@@ -8087,6 +8127,7 @@ function portalAdmin() {
     const dry = el('input', { type: 'checkbox', checked: s.dryRun !== false });
     const liveReq = inp((s.liveRequests || []).join(', '), { placeholder: 'portal request numbers, e.g. 38232' });
     const liveAll = el('input', { type: 'checkbox', checked: s.liveAll === true });
+    const pcl = el('select', {}, [['off', 'Off – a Pending keeps the request open on the portal (as before)'], ['test', 'Test cards only'], ['on', 'On – for every portal request']].map(([v, l]) => opt(v, l, s.pendingClose || 'off'))), pclCards = inp((s.pendingCloseCards || []).join(', '), { placeholder: 'test card numbers' });
     const LV = { missing_docs: 'Pending – missing documents', approve: 'Approve', reject: 'Reject', partial: 'Partially approved', duplicate: 'Duplicate request', review: 'Needs review', medical_team: 'Refer to medical team' };
     const lvNow = { ...PORTAL_LEVELS, ...(s.levels || {}) }; const lvSel = {};
     const levelSel = Object.entries(LV).map(([k, label]) => { const sel = el('select', { disabled: k === 'medical_team' }, [[1, 'Level 1 – automatic (locked)'], [2, 'Level 2 – one click'], [3, 'Level 3 – manual']].map(([v, l]) => { const o = opt(String(v), l, String(lvNow[k] ?? 3)); if (v === 1) o.disabled = true; return o; })); lvSel[k] = sel; return el('label', { class: 'blk' }, label, sel); });
@@ -8114,13 +8155,16 @@ function portalAdmin() {
         el('label', { class: 'row', style: 'gap:8px;align-items:center' }, dry, el('span', {}, el('b', {}, 'Dry run'), ' – preview portal replies only (nothing queued, nothing sent, the ticket does not change)')),
         el('label', { class: 'blk' }, 'Live requests – with dry run off, replies to these portal requests really go to the portal (and from there to the member / broker)', liveReq),
         el('label', { class: 'row', style: 'gap:8px;align-items:center' }, liveAll, el('span', {}, el('b', {}, 'Live for all portal requests'), ' – only after the first live replies were checked')),
+        el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Pending closes the portal request'),
+          el('div', { class: 'small muted' }, 'When we wait for the client (missing documents, information, pharmacy): the request is closed on the portal with the list of what is needed, the ticket stays Pending here, and the next request with the same card number joins it. The portal shows it as Rejected (it has no other closed status). Info Desk requests are closed by the Call Center only.'),
+          pcl, el('label', { class: 'blk' }, 'Test cards', pclCards)),
         el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Automation level per decision type'),
           el('div', { class: 'small muted' }, 'Level 2 = the decision is prepared on the ticket and the agent confirms with one click. Level 3 = manual. Level 1 (fully automatic) stays locked until you approve a rule; Refer to medical team is always manual.'),
           el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px' }, levelSel)),
         el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap' }, el('label', { class: 'blk' }, 'Check every (minutes)', every), el('label', { class: 'blk', style: 'flex:1;min-width:220px' }, 'Group for new portal tickets', grp)),
         el('label', { class: 'blk' }, 'Start with requests changed after (first run only)', since), el('label', { class: 'blk' }, 'Alert emails', alert),
         el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
-          el('button', { class: 'btn primary', type: 'button', onclick: e => run(e.target, { action: 'set_config', mode: mode.value, baseUrl: base.value, tokenUrl: tok.value, clientId: cid.value, clientSecret: sec.value, intervalMin: +every.value, since: since.value.trim(), group: grp.value, alertTo: alert.value.trim(), dryRun: dry.checked, liveRequests: liveReq.value, liveAll: liveAll.checked, levels: Object.fromEntries(Object.entries(lvSel).map(([k, sel]) => [k, +sel.value])) }, () => 'Portal connection saved' + (dry.checked ? ' – dry run ON' : ' – dry run OFF')) }, 'Save'),
+          el('button', { class: 'btn primary', type: 'button', onclick: e => run(e.target, { action: 'set_config', mode: mode.value, baseUrl: base.value, tokenUrl: tok.value, clientId: cid.value, clientSecret: sec.value, intervalMin: +every.value, since: since.value.trim(), group: grp.value, alertTo: alert.value.trim(), dryRun: dry.checked, liveRequests: liveReq.value, liveAll: liveAll.checked, pendingClose: pcl.value, pendingCloseCards: pclCards.value, levels: Object.fromEntries(Object.entries(lvSel).map(([k, sel]) => [k, +sel.value])) }, () => 'Portal connection saved' + (dry.checked ? ' – dry run ON' : ' – dry run OFF')) }, 'Save'),
           el('button', { class: 'btn', type: 'button', disabled: s.mode === 'off', onclick: e => run(e.target, { action: 'test_connection' }, r => r.browser ? 'Bridge PC last report: ' + (r.health && r.health.at ? (r.health.ok ? 'OK ' : 'problem – ' + (r.health.error || '')) + rel(r.health.at) : 'none yet') : 'Signed in to the portal ✓ (' + r.sample + ' request(s) in the last day)') }, 'Test connection'),
           el('button', { class: 'btn', type: 'button', disabled: s.mode === 'off', onclick: e => run(e.target, { action: 'sync_now' }, r => r.browser ? 'In this mode the Outlook bridge PC syncs every few minutes' : 'Synced: ' + ((r.in && r.in.created) || 0) + ' new, ' + ((r.in && r.in.updated) || 0) + ' updated, ' + ((r.out && r.out.sent) || 0) + ' decision(s) sent') }, 'Sync now'),
           // token for the Outlook bridge PC (portal bridge): shown ONCE, only its hash is kept; a new one replaces the old one
@@ -8445,7 +8489,7 @@ function dupHints(t) {
     const sameM = m0 && o.member === m0, sameE = e0 && String((o.requester || {}).email || '').toLowerCase() === e0, sameP = p0 && String((o.portal || {}).mobile || '') === p0;
     if (!sameM && !sameE && !sameP) continue;
     const theirs = filesOf(o); const f = mine.find(x => theirs.some(y => +y.size === +x.size));
-    out.push({ o, file: f ? f.name : '', why: sameM ? 'same member card ' + m0 : sameE ? 'same sender ' + e0 : 'same mobile ' + p0, bothPortal: isPortal(t) && isPortal(o) });
+    out.push({ o, file: f ? f.name : '', why: sameM ? 'same member card ' + m0 : sameE ? 'same sender ' + e0 : 'same mobile ' + p0, bothPortal: isPortal(t) && isPortal(o) && !(t.portal.papers || o.portal.papers) });
   }
   return out.sort((a, b) => (b.file ? 1 : 0) - (a.file ? 1 : 0)).slice(0, 3);
 }
@@ -8638,7 +8682,7 @@ function cyclePanelMain(t) {
   return el('div', { class: 'slabox', style: 'border-left:3px solid #c98a00;margin:8px 0' },
     el('div', {}, el('b', {}, '⏸ Pending – ' + r), ' ', el('span', { class: 'small muted' }, (t.pendingSince ? 'since ' + fmtDate(t.pendingSince) + ' · ' : '') + days.toFixed(1) + ' working day(s)')),
     t.pendingNote ? el('div', { class: 'small', dir: 'auto' }, '“' + t.pendingNote + '”') : null,
-    cust ? el('div', { class: 'small muted' }, 'Reminders sent: ' + remindersOf(t).n + (remindersOf(t).bad ? ' (' + remindersOf(t).bad + ' could not be sent – not counted)' : '') + ' · rule: reminder after ' + R.remind1 + ' and ' + R.remind2 + ' working days, closed automatically ' + (R.close - R.remind2) + ' working days after the 2nd reminder. It reopens by itself when the customer replies.') : null,
+    cust ? el('div', { class: 'small muted' }, 'Reminders sent: ' + remindersOf(t).n + (remindersOf(t).bad ? ' (' + remindersOf(t).bad + ' could not be sent – not counted)' : '') + ' · rule: reminder after ' + R.remind1 + ' and ' + R.remind2 + ' working days, ' + (t.portal && t.portal.papers ? 'never closed by itself. It opens again when a new portal request with the same card number comes.' : 'closed automatically ' + (R.close - R.remind2) + ' working days after the 2nd reminder. It reopens by itself when the customer replies.')) : null,
     stage === 'remind1' || stage === 'remind2' ? el('div', { class: 'small', style: 'color:#8a5200;font-weight:600' }, '⚠ Reminder ' + (stage === 'remind1' ? 1 : 2) + ' is due') : null,
     el('div', { class: 'row', style: 'gap:6px' },
       cust ? el('button', { class: 'btn sm', type: 'button', onclick: () => reminderDialog(t) }, '🔔 Send reminder') : null,
@@ -14449,7 +14493,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-27f';
+const APP_VERSION = '2026-12-27g';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

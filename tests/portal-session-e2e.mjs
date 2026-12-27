@@ -26,6 +26,7 @@ function fake(opt) {
       if (u.startsWith('/functions/v1/portal')) {   // ---- fake Sarwa Chronic
         const a = (() => { try { return JSON.parse(b); } catch { return {}; } })(); const job = { id: 'pd_test1', ticket: 'CHR-TEST', request_id: RID, decision: 'Message', message: 'TEST reply text', lang: 'EN', attempt: 1, files: (opt.files || []).map((x, i) => ({ name: x.name, size: x.size, url: x.url === '' ? '' : `http://127.0.0.1:${srv.address().port}/file/${i}` })), ...(typeof opt.more === 'function' ? opt.more(S) : opt.more || {}) };
         let o = { ok: true };
+        (S.calls ||= []).push(a.action);
         if (a.action === 'bridge_config') (S.cfgBackup ||= []).push(a.backup);
         if (a.action === 'bridge_config') o = { ok: true, active: true, ...(typeof opt.cfg === 'function' ? opt.cfg(S) : opt.cfg || {}) };
         if (a.action === 'bridge_health') (S.health ||= []).push({ ok: a.ok, loggedIn: a.loggedIn, account: a.account, backup: a.backup });
@@ -46,8 +47,8 @@ function fake(opt) {
       if (!ses) return go(P + '/login-application/login');
       if (u.includes('/home-page')) return html(page(`<a href="${P}/medical-claims2009/home">Claims</a>`));
       if (u.includes('/medical-claims2009/home')) return html(page(`<a href="${P}/medical-claims2009/home">Claims</a> <a href="${P}/medical-claims2009/chronic-attach">Chronic Attach</a>`));
-      if (u.includes('/chronic-attach')) return html(page(`<a href="${P}/medical-claims2009/home">Claims</a><input type="hidden" id="P165_STATUS" value="3"><input type="hidden" id="P165_INDIVIDUAL_NUM" value=""><div id="my_ir"><input id="my_ir_search_field">` +
-        ir(['Request Id', 'Individual Name', 'Chronic Status Name', 'Creation User', 'Cr Type', 'Creation Date'], [[`<a href="javascript:apex.navigation.dialog('${P}/x/timeline?p172_chronic_id=${RID}')">${RID}</a> <a href="javascript:apex.navigation.dialog('${P}/x/drawer?p173_chronic_id=${RID}')">Actions</a>`.replace(/<a (.*?)>900001<\/a> /, '<a $1>900001</a><span hidden></span>'), 'TEST MEMBER', 'Pending', 'TEST USER', 'WhatsApp', '01/12/2026 10:00']]).replace('>Actions</a>', ' style="display:inline-block;width:20px;height:14px"></a>') + '</div>'));
+      if (u.includes('/chronic-attach')) return html(page(`<a href="${P}/medical-claims2009/home">Claims</a><input type="hidden" id="P165_STATUS" value="3"><input type="hidden" id="P165_INDIVIDUAL_NUM" value=""><div id="my_ir"><input id="my_ir_search_field">` + (opt.empty ? '<div class="a-IRR-noDataMsg">No data found.</div>' : 
+        ir(['Request Id', 'Individual Name', 'Chronic Status Name', 'Creation User', 'Cr Type', 'Creation Date'], [[`<a href="javascript:apex.navigation.dialog('${P}/x/timeline?p172_chronic_id=${RID}')">${RID}</a> <a href="javascript:apex.navigation.dialog('${P}/x/drawer?p173_chronic_id=${RID}')">Actions</a>`.replace(/<a (.*?)>900001<\/a> /, '<a $1>900001</a><span hidden></span>'), 'TEST MEMBER', 'Pending', 'TEST USER', 'WhatsApp', '01/12/2026 10:00']]).replace('>Actions</a>', ' style="display:inline-block;width:20px;height:14px"></a>')) + '</div>'));
       if (u.includes('/x/timeline') && opt.drop && !S.dropped) { S.dropped = true; return html(page('Your session has ended')); }
       if (u.includes('/x/timeline') && opt.bad && opt.bad(S)) return html(page('unexpected internal application error'));
       if (u.includes('/x/timeline') && opt.down && opt.down(S, S.reads = (S.reads || 0) + 1)) { r.writeHead(503, { 'content-type': 'text/html' }); return r.end('<html><body>Service Unavailable</body></html>'); }
@@ -56,12 +57,12 @@ function fake(opt) {
       if (u.includes('/x/sarwa')) return html(page(ir(['Attached File', 'File Name', 'Creation Date'], (S.sarwa ||= [...(opt.sarwa || [])]).map((f) => [`<a href="apex_util.get_blob?s=1&k1=${f.id}">Download</a>`, f.name, '01/12/2026 10:00'])), '166'));
       if (u.includes('/x/upload')) { S.up = (S.up || 0) + 1; const nm = decodeURIComponent(u.split('name=')[1]), n0 = S.up; return setTimeout(() => { if (opt.upFail === n0) { r.writeHead(500); return r.end('no'); } (S.staged ||= []).push(nm); r.writeHead(200); r.end('ok'); }, opt.slow || 50); }
       if (u.includes('/x/chronis-status')) {
-        if (q.method === 'POST') { S.saves++; (S.atSave ||= []).push((S.staged || []).length); for (const [i, nm] of (S.staged || []).entries()) if (!(opt.lose || []).includes(nm)) (S.sarwa ||= [...(opt.sarwa || [])]).push({ id: 'n' + S.saves + i, name: nm }); S.staged = []; const line = ['Pending', OURS, '10/12/2026 22:00']; const how = opt.save ? opt.save(S) : 'shown';   // 'shown' | 'hidden' (never on the Timeline) | 'late' (seconds later) | 'open' (the form stays open)
+        if (q.method === 'POST') { S.saves++; (S.atSave ||= []).push((S.staged || []).length); for (const [i, nm] of (S.staged || []).entries()) if (!(opt.lose || []).includes(nm)) (S.sarwa ||= [...(opt.sarwa || [])]).push({ id: 'n' + S.saves + i, name: nm }); S.staged = []; const code = new URLSearchParams(b).get('st'); (S.codes ||= []).push(code); const line = [code === '8' ? 'Rejected' : 'Pending', OURS, '10/12/2026 22:00']; const how = opt.save ? opt.save(S) : 'shown';   // 'shown' | 'hidden' (never on the Timeline) | 'late' (seconds later) | 'open' (the form stays open)
           if (how === 'shown') S.timeline.unshift(line); if (how === 'late') setTimeout(() => S.timeline.unshift(line), 70000);
           if (how === 'lost') return html(page('<div class="t-Alert--danger">Ajax call returned server error</div>', '168'));
           return html(how === 'open' ? page('<form></form>', '168') : '<script>top.closeAll()</script>'); }
         if (ses.ending || opt.changed) return html(page('Your session will expire soon'));   // the form never comes
-        return html(page(`<form method="post"><input type="hidden" id="P168_CHRONIC_ID" value="${RID}"><input id="P168_LANGUAGE"><input id="P168_STATUS"><textarea id="P168_COMMENT"></textarea></form>${opt.files && !opt.noBox ? `<div class="dropzone"><input type="file" multiple onchange="for (const f of this.files) fetch('${P}/x/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f })"></div>` : ''}<button>Save</button><button onclick="top.closeAll()">Cancel</button>`, '168'));
+        return html(page(`<form method="post"><input type="hidden" id="P168_CHRONIC_ID" value="${RID}"><input id="P168_LANGUAGE"><input id="P168_STATUS" name="st"><textarea id="P168_COMMENT"></textarea></form>${opt.files && !opt.noBox ? `<div class="dropzone"><input type="file" multiple onchange="for (const f of this.files) fetch('${P}/x/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f })"></div>` : ''}<button>Save</button><button onclick="top.closeAll()">Cancel</button>`, '168'));
       }
       return html(page('', '170'));
     });
@@ -89,7 +90,7 @@ const fresh = (r) => r.st._sess && Date.now() - r.st._sess.at < 10 * 60000;
 // ---- 27 Dec 2026: two Portal accounts, one in use, chosen by an Admin only (these run at the same time, each with its own portal, server and Chrome) ----
 const MAIN = 'test', SPARE = 'spare', T1 = '2026-12-27T10:00:00.000Z', T2 = '2026-12-27T11:00:00.000Z', wait = Date.now() + 40 * 60000;
 // two groups, one after the other (each Chrome needs its share of the PC); inside a group everything runs at the same time
-// GROUP=old | accounts | saves | lost | files runs one group only (two or three can run at the same time in three windows)
+// GROUP=old | accounts | saves | lost | files | papers runs one group only (two or three can run at the same time in three windows)
 const G = process.env.GROUP || '', part = (g) => !G || G === g, many = (g, a) => part(g) ? Promise.all(a()) : Promise.resolve([]);
 const olds = many('old', () => [
   run('1. a reply near the end of the session (age known: 4.8 h)', { old: true, job: true }, { _sess: { at: Date.now() - 4.8 * H } }),
@@ -171,6 +172,13 @@ ok(r5.tries === 0 && r5.results.length === 0 && r5.logins === 0, 'the reply is n
 ok(r6.saves === 0 && r6.results[0]?.result === 'sent', 'its extra copy counts: marked sent, nothing saved ' + JSON.stringify([r6.saves, r6.results]));
 ok(r7.results[0]?.result === 'hold' && r7.saves === 1 && r7.results.at(-1)?.result === 'sent', 'put back without using a try, then sent once ' + JSON.stringify([r7.saves, r7.results]));
 ok(r8.saves === 1 && r8.results.length === 2 && r8.results.every((x) => x.result === 'retry'), 'not called sent, not saved twice ' + JSON.stringify([r8.saves, r8.results]));
+}
+const [p1, p2] = await many('papers', () => [
+  run('P1. a Pending that closes the request', { job: true, more: { decision: 'Pending', status_code: 8 }, done: n(1) }, young),
+  run('P2. no Pending request on the portal at all', { job: false, empty: true, done: (S) => (S.calls || []).includes('bridge_reconcile') && (S.health || []).length }, young)]);
+if (part('papers')) {
+ok(p1.saves === 1 && p1.codes?.join() === '8' && p1.results[0]?.result === 'sent', 'saved once with status 8 and confirmed ' + JSON.stringify([p1.saves, p1.codes, p1.results]));
+ok(/no Pending requests on the portal/.test(p2.out) && p2.calls.includes('bridge_unconfirmed') && !(p2.alerts || []).some((x) => /columns changed/.test(x)), 'an empty list no longer stops the pass: reconcile and the late checks run ' + JSON.stringify([p2.calls, p2.alerts]));
 }
 if (part('old')) {
 let r = o1;

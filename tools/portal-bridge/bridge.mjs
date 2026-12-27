@@ -635,12 +635,13 @@ async function cycle(page, full) {
   const t0 = Date.now();
   await openChronicAttach(page);
   await resetReport(page);   // no search / filter left over (an empty report has no column headers)
-  const heads = await page.$$eval('#my_ir .a-IRR-header', (h) => h.map((x) => x.textContent.trim()));
-  if (!heads.length && await page.locator('#my_ir .a-IRR-noDataMsg, #my_ir .nodatafound').count().catch(() => 0)) { log('no Pending requests on the portal'); await call('bridge_health', { ok: true, loggedIn: true, pageOk: true, pc: env.COMPUTERNAME || '' }); return; }
-  const missing = EXPECTED_HEADERS.filter((h) => !heads.includes(h));
+  const heads = await page.$$eval('#my_ir .a-IRR-header', (h) => h.map((x) => x.textContent.trim())); let none = false;
+  if (!heads.length && await page.locator('#my_ir .a-IRR-noDataMsg, #my_ir .nodatafound').count().catch(() => 0)) none = true;
+  if (none) log('no Pending requests on the portal');   // (27 Dec 2026) an empty list ended the pass here: Info Desk, the late checks and the lookups were then never read
+  const missing = none ? [] : EXPECTED_HEADERS.filter((h) => !heads.includes(h));
   if (missing.length) { await call('bridge_health', { ok: false, loggedIn: true, pageOk: false, error: 'report columns changed: missing ' + missing.join(', '), pc: env.COMPUTERNAME || '' }); return; }
   // IN: timeline every cycle; attachments when the request is new or its timeline changed (or on the hourly full pass)
-  let rows = await readReport(page); let shown = await reportCount(page);
+  let rows = none ? [] : await readReport(page); let shown = none ? 0 : await reportCount(page);
   // never trust one read: the portal's own total must equal the rows read (all pages); otherwise read again, then alert
   if (shown != null && shown !== rows.length) {
     log('count check: portal shows', shown, 'but', rows.length, 'rows were read - reading again');
@@ -704,6 +705,8 @@ async function cycle(page, full) {
   // in - the server marks the ticket "Changed on the portal" and never overwrites. At most 5 per cycle, each every 30 min.
   state._lookup ||= {};
   const gone = (rec.closed_on_portal_still_open_here || []).filter((x) => /^\d+$/.test(x)).slice(0, 2);   // ~15 s each: 2 per cycle
+  // closed until the papers come: one per cycle, each every 6 hours, the one not seen for longest first
+  const papers = (rec.waiting_for_papers || []).map(String).filter((x) => /^\d+$/.test(x) && !gone.includes(x) && Date.now() - (state._lookup[x] || 0) > 6 * 3600000).sort((a, b) => (state._lookup[a] || 0) - (state._lookup[b] || 0))[0]; if (papers && gone.length < 2) gone.push(papers);
   let cards = {};
   if (gone.length) {
     const r = await fetch(SB + '/functions/v1/portal-info', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ request_ids: gone }) }).catch(() => null);

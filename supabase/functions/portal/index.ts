@@ -45,6 +45,13 @@ export const DECISION_MAP: Record<string, { code: string; portalStatus: number |
   'Message': { code: 'MESSAGE', portalStatus: null },     // a message / reminder only, the status does not change
 };
 
+// (27 Dec 2026) a Pending that waits for the client's papers CLOSES the request on the portal: the form has no "closed" of its own, so the status is 8 and
+// the text says what is needed and that the request is closed until it comes. Only a job marked `close` does that (Settings > Portal); our ticket stays
+// Pending. The papers come in a new portal request, which joins the waiting ticket (joinWaiting). Pure (tested)
+const CLOSED_FOR_PAPERS = 8;
+const jobStatus = (job: any): number | null => (job?.close === true && job.decision === 'Pending' ? CLOSED_FOR_PAPERS : DECISION_MAP[job?.decision]?.portalStatus ?? null);
+const WAIT_CLIENT = ['Missing documents', 'Awaiting customer info', 'Awaiting pharmacy & branch selection'];   // the app: PR_CUSTOMER
+
 // ---------- small helpers ----------
 class HttpErr extends Error { constructor(public status: number, msg: string) { super(msg); } }
 async function sha256(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
@@ -323,7 +330,7 @@ async function mergeReopens(no: string, target: string): Promise<boolean> {
   const have = await msgs([target, ...(await mergedFromAll(target))]);
   return (await msgs([no], done)).some((m) => clientMsg(m) && !have.some((h) => sameMail(m, h)));
 }
-async function portalOf(no: string): Promise<string> { const { data } = await db.from('portal_links').select('request_id').eq('ticket', no).limit(1); return (data && data[0]?.request_id) || ''; }
+async function portalOf(no: string): Promise<string> { const { data } = await db.from('portal_links').select('request_id').eq('ticket', no).order('created_at', { ascending: false }).limit(1); return (data && data[0]?.request_id) || ''; }
 async function ticketFiles(no: string) {   // the member's own files (no inline logos / signatures, nothing tiny)
   const { data } = await db.from('events').select('id,d').eq('t', no).eq('type', 'msg.in'); const skip = await splitSkip([no]);
   return ((data || []) as any[]).filter((e) => !skip.has(e.id)).flatMap((m) => m.d?.atts || []).filter((a: any) => a.path && !a.inline && +a.size > 20000 && a.source !== 'Sarwa');
@@ -404,10 +411,55 @@ async function dedupe(now: number) {
   return merged;
 }
 
+// ---- papers that come in a NEW request (27 Dec 2026) ----
+// the replies that closed a request for papers: all of a member (card), or of these requests
+async function closedForPapers(by: { member?: string; requests?: string[]; days?: number }): Promise<any[]> {
+  let x = db.from('portal_outbox').select('id,ticket,request_id,sent_at,job').eq('status', 'sent').eq('job->>close', 'true').gte('sent_at', new Date(Date.now() - (by.days || 90) * DAY).toISOString());
+  if (by.member != null) x = x.eq('job->>member', by.member); if (by.requests) x = x.in('request_id', by.requests);
+  const { data, error } = await x.order('sent_at', { ascending: false }).limit(500); if (error) throw new Error('closed for papers: ' + error.message); return data || [];
+}
+// is this ticket still waiting for the client? (its latest status is Pending, with a reason that waits for the client)
+async function waitsForClient(no: string): Promise<boolean> {
+  if (await ticketStatusOf(no) !== 'Pending') return false;
+  const skip = await splitSkip([no]);
+  const { data } = await db.from('events').select('id,d').eq('t', no).eq('type', 'update').not('d->>pendingReason', 'is', null).order('ts', { ascending: false }).limit(1 + skip.size);
+  const e = ((data || []) as any[]).find((r) => !skip.has(r.id)); return !!e && WAIT_CLIENT.includes(String(e.d.pendingReason));
+}
+// the member's card on the ticket now (an agent may have corrected it)
+async function cardOnTicket(no: string): Promise<string> {
+  const skip = await splitSkip([no]);
+  const { data } = await db.from('events').select('id,d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->>member', 'is', null).order('ts', { ascending: false }).limit(1 + skip.size);
+  return String((((data || []) as any[]).find((r) => !skip.has(r.id)) || { d: {} }).d.member || '').trim();
+}
+// exactly the same card number and exactly ONE ticket waiting: the request joins it. Two waiting = a person decides. Never by name or mobile (CHR-003700)
+async function joinWaiting(q: Req, hash: string, attFn: AttFn): Promise<{ joined?: 'updated' | 'skipped'; several?: string[] }> {
+  const card = String(q.individual_number || '').trim(), id = String(q.request_id); if (!/^\d{5,12}$/.test(card)) return {};
+  const made = Date.parse(q.creation_date || ''), W = new Map<string, any>();
+  for (const r of await closedForPapers({ member: card })) {
+    if (String(r.request_id) === id || made < Date.parse(r.sent_at) - 36 * 3600000) continue;   // an older request is not the answer (the portal shows some dates without a time)
+    const no = await finalTicket(r.ticket); if (!W.has(no) && await cardOnTicket(no) === card && await waitsForClient(no)) W.set(no, r);
+  }
+  if (W.size > 1) return { several: [...W.keys()] }; if (!W.size) return {};
+  const [no, r] = [...W][0], old = String(r.request_id);
+  const { error } = await db.from('portal_links').insert({ request_id: id, ticket: no, last_hash: '', status_code: q.status_code, status_name: statusName(q), portal_updated_at: q.last_update || null });
+  if (error) { if (/duplicate|unique/i.test(error.message)) return { joined: 'skipped' }; throw new Error(error.message); }
+  try {
+    const { data: hd } = await db.rpc('portal_holder_day', { p_holder: q.policy_holder || q.policy_holder_name || '', p_member: card });
+    const p = portalInfo(q, hd), atts = await attFn(no, q.attachments || []);
+    await insertEv('Portal sync', 'portal.link', no, { requestId: id, portal: p, auto: true, replaces: old, why: 'the papers for request #' + old + ' (same card number, this ticket was waiting for them)' });
+    await insertEv('Portal sync', 'msg.in', no, { key: `portal:${id}:init`, portal: true, channel: p.channel, fromName: q.individual_name || p.broker || '', fromEmail: p.brokerMail, to: '', cc: (q.cc || []).join('; '), date: made > Date.parse(r.sent_at) ? q.creation_date : new Date().toISOString(), subject: `Chronic Attach #${id}`, text: requestText(q, p), atts });   // a date without a time would look older than our own reply
+    await insertEv('System (portal sync)', 'update', no, { status: 'Open' });   // the server's own status reads see it too; the client's message is what opened it
+    await insertEv('Portal sync', 'note', no, { auto: true, html: `<b>New portal request #${id} joined this ticket</b>: the same card number, and this ticket was waiting for papers after request #${old} was closed on the portal. Check that the files are the ones we asked for. The decision now goes to #${id}.` });
+    await db.from('portal_links').update({ last_hash: hash, att_ids: attMarks([], q.attachments || []), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
+    await log({ direction: 'in', action: 'papers_joined', request_id: id, ticket: no, detail: { after: old, files: atts.length } });
+    return { joined: 'updated' };
+  } catch (e) { await log({ direction: 'in', action: 'papers_joined', request_id: id, ticket: no, ok: false, error: errMsg(e) }); throw e; }
+}
 async function createTicket(c: Cfg, q: Req, hash: string, attFn: AttFn): Promise<'created' | 'skipped'> {
   const id = String(q.request_id);
   // a request that is already decided in the portal and was never in the helpdesk is not imported (history before go-live)
   if (FINAL.has(+q.status_code)) { await log({ direction: 'in', action: 'skip_final', request_id: id, detail: { status: statusName(q) } }); return 'skipped'; }
+  const wait = await joinWaiting(q, hash, attFn); if (wait.joined) return wait.joined as any;   // a failed read throws: read again in the next cycle, never a second ticket by mistake
   const linked = await linkToEmailTicket(q, hash).catch((e) => { console.warn('link check', errMsg(e)); return null; });
   if (linked) return linked as any;
   const { data: hd } = await db.rpc('portal_holder_day', { p_holder: q.policy_holder || q.policy_holder_name || '', p_member: q.individual_number || '' });
@@ -433,6 +485,7 @@ async function createTicket(c: Cfg, q: Req, hash: string, attFn: AttFn): Promise
       date: created, subject: `Chronic Attach #${id}`, text: requestText(q, p), atts,
     });
     await db.from('portal_links').update({ last_hash: hash, att_ids: attMarks([], q.attachments || []), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
+    if (wait.several) await insertEv('Portal sync', 'note', no, { auto: true, html: `<b>This may be the answer to one of ${wait.several.length} tickets that wait for papers of the same card</b>: ${wait.several.join(', ')}. More than one is waiting, so nothing was joined by itself. If it belongs to one of them, use <b>Merge</b>.` });
     await log({ direction: 'in', action: 'create_ticket', request_id: id, ticket: no, new_status: statusName(q), detail: { attachments: atts.length, startDay: p.startDay, policyHolder: p.policyHolder } });
     return 'created';
   } catch (e) {
@@ -468,14 +521,14 @@ async function updateTicket(c: Cfg, q: Req, link: any, hash: string, attFn: AttF
   if (oldCode !== newCode) {
     const who = staff.map((x) => x.by).filter(Boolean)[0] || '';
     const direct = newCode !== 9 && staff.length > 0;
-    await insertEv('Portal sync', 'portal.update', no, { statusCode: newCode, statusName: statusName(q), from: PORTAL_STATUS[oldCode] || String(oldCode), by: who, direct, lastUpdate: q.last_update || '', assignTo: q.assign_to || '' });
+    await insertEv('Portal sync', 'portal.update', no, { requestId: id, statusCode: newCode, statusName: statusName(q), from: PORTAL_STATUS[oldCode] || String(oldCode), by: who, direct, lastUpdate: q.last_update || '', assignTo: q.assign_to || '' });
     if (direct && FINAL.has(newCode)) {
       await insertEv('Portal sync', 'note', no, { auto: true, html: `<b>Decided directly on the portal</b>${who ? ' by ' + who.replace(/</g, '&lt;') : ''}: ${statusName(q)}. The helpdesk did not send this decision. Check it, then close the ticket here (no second message is sent).` });
     }
     await log({ direction: 'in', action: direct ? 'portal_direct_change' : 'portal_status', request_id: id, ticket: no, ok: !direct, actor: who || null, old_status: PORTAL_STATUS[oldCode], new_status: statusName(q) });
     changed = true;
   } else if (staff.length) {
-    await insertEv('Portal sync', 'portal.update', no, { statusCode: newCode, statusName: statusName(q), by: staff[0].by || '', direct: true, comment: str(staff.map((x) => x.comment || '').join(' / '), 500), lastUpdate: q.last_update || '' });
+    await insertEv('Portal sync', 'portal.update', no, { requestId: id, statusCode: newCode, statusName: statusName(q), by: staff[0].by || '', direct: true, comment: str(staff.map((x) => x.comment || '').join(' / '), 500), lastUpdate: q.last_update || '' });
     changed = true;
   }
   await db.from('portal_links').update({ last_hash: hash, status_code: newCode, status_name: statusName(q), portal_updated_at: q.last_update || null,
@@ -554,6 +607,7 @@ async function filesNotThere(j: any, res: any) {
   await alertAdmin(j, '', '', `<p>The reply on <b>${j.ticket}</b> is on portal request ${j.request_id}, but ${f.missing.length} of ${f.expected} file(s) did not arrive there.</p><p>Open the ticket: the reply has a button that sends only the missing files. The text is not sent again.</p>`).catch(() => {});
 }
 // apply a successful decision result (from the ORDS HTTP response, or from the bridge PC's browser result)
+const papersOf = (job: any, at: string) => (job?.close === true ? { papers: { at, by: job.agent || '', list: (job.missing || []).slice(0, 30).map((x: unknown) => str(x, 300)) } } : {});
 async function recordSent(j: any, link: any, res: any, httpCode: number | null) {
   const job = j.job || {}; const id = String(j.request_id); const by = (job.agent || 'Agent') + ' (via portal)';
   const sentAt = new Date().toISOString();
@@ -561,10 +615,11 @@ async function recordSent(j: any, link: any, res: any, httpCode: number | null) 
   if (se) throw new Error('not recorded: ' + se.message);   // the bridge keeps the result and reports it again
   await db.from('portal_links').update({ status_code: res.status_code ?? link?.status_code, status_name: res.status_name || link?.status_name, portal_updated_at: res.last_update || link?.portal_updated_at,
     timeline_ids: [...new Set([...(link?.timeline_ids || []), ...(res.timeline_id ? [String(res.timeline_id)] : [])])], synced_at: sentAt }).eq('request_id', id);
-  await insertEv('Portal sync', 'portal.status', j.ticket, { jobId: j.id, status: 'sent', statusCode: res.status_code ?? null, statusName: res.status_name || '', timelineId: res.timeline_id || '', delivered: res.delivered || null, sentAt, ...(sentFiles(job, res) ? { files: sentFiles(job, res) } : {}) });
+  await insertEv('Portal sync', 'portal.status', j.ticket, { jobId: j.id, status: 'sent', statusCode: res.status_code ?? null, statusName: res.status_name || '', timelineId: res.timeline_id || '', delivered: res.delivered || null, sentAt, ...papersOf(job, sentAt), ...(sentFiles(job, res) ? { files: sentFiles(job, res) } : {}) });
   await filesNotThere(j, res).catch((e) => console.warn('files note', errMsg(e)));
+  if (job.close === true) await insertEv('Portal sync', 'note', j.ticket, { auto: true, html: `<b>Portal request #${id} is closed until the papers come</b> (Pending – ${String(job.ticketUpdate?.pendingReason || 'waiting for the client').replace(/</g, '&lt;')}). Needed: ${((job.missing || []) as unknown[]).map((x) => str(x, 300).replace(/</g, '&lt;')).join('; ') || '-'}. This ticket stays Pending. A new request with the same card number joins it and opens it again.` });
   if (job.ticketUpdate && Object.keys(job.ticketUpdate).length) { const tu = await ticketUpdateNow(j, job.ticketUpdate); if (Object.keys(tu).length) await insertEv(by, 'update', j.ticket, tu); }
-  await log({ direction: 'out', action: 'decision', request_id: id, ticket: j.ticket, http_code: httpCode, actor: job.agent || null, old_status: link?.status_name || null, new_status: res.status_name || null, detail: { job: j.id, decision: job.decision, delivered: res.delivered || null, attempts: j.attempts, via: res.via || 'api' } });
+  await log({ direction: 'out', action: 'decision', request_id: id, ticket: j.ticket, http_code: httpCode, actor: job.agent || null, old_status: link?.status_name || null, new_status: res.status_name || null, detail: { job: j.id, decision: job.decision, ...(job.close === true ? { closed_for_papers: true } : {}), delivered: res.delivered || null, attempts: j.attempts, via: res.via || 'api' } });
 }
 // a transient failure: queue again with back-off (minutes; seconds on the mock with fastRetry)
 async function recordRetry(c: Cfg, j: any, status: number | null, text: string): Promise<'retrying'> {
@@ -604,7 +659,7 @@ async function pushOne(c: Cfg, j: any): Promise<'sent' | 'retrying' | 'failed'> 
     }
     const map = DECISION_MAP[job.decision] || DECISION_MAP.Message;
     const body = {
-      decision: map.code, status_code: map.portalStatus, message: str(job.text, 8000), message_html: str(job.html, 60000), reason: str(job.reason, 500), missing_documents: (job.missing || []).slice(0, 30),
+      decision: map.code, status_code: jobStatus(job) ?? map.portalStatus, message: str(job.text, 8000), message_html: str(job.html, 60000), reason: str(job.reason, 500), missing_documents: (job.missing || []).slice(0, 30),
       agent_name: str(job.agent, 200), agent_email: str(job.agentEmail, 200), ticket: j.ticket, base_last_update: link?.portal_updated_at || null, source: 'sarwa-chronic', attachments: files,
     };
     r = await api(c, 'POST', `/requests/${encodeURIComponent(id)}/decision`, body, { 'Idempotency-Key': j.id });
@@ -683,6 +738,7 @@ async function healthHtml(now: number) {
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await slaModeHealth().catch((e) => '<p>SLA clock: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await portalAccountHealth().catch((e) => '<p>Portal account: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await config().then((c) => papersHealth(c, now)).catch((e) => '<p>Pending on the portal: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await mailJoinHealth(now).catch((e) => '<p>Emails added to tickets: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -723,7 +779,8 @@ async function conflictWhy(j: any, error: string): Promise<{ text: string; resol
   const norm = (s: string) => s.toLowerCase().replace(/partially approved.*/, 'partially approved').trim();
   if (norm(now) === norm(asked) && !String(j.job?.text || '').trim()) return { text: `Already ${now} on the portal – nothing to change.`, resolve: true };
   const { data } = await db.from('portal_outbox').select('ticket,job,sent_at').eq('request_id', String(j.request_id)).eq('status', 'sent').order('sent_at', { ascending: false }).limit(30);
-  const ours = ((data || []) as any[]).find((r) => r.job?.decision && !['Message', 'Pending'].includes(r.job.decision));
+  const ours = ((data || []) as any[]).find((r) => r.job?.decision && (r.job.close === true || !['Message', 'Pending'].includes(r.job.decision)));
+  if (ours?.job.close === true) return { text: `Not posted: request ${j.request_id} was closed on the portal until the papers come (by ${ours.job.agent || 'our team'} on ${cairo(new Date(ours.sent_at))}). A closed request takes no new decision. Use "Send as message" to give the member this text, or wait for the new request: it joins this ticket.`, resolve: false };
   const who = ours ? `decided by ${ours.job.agent || 'our team'} from ${ours.ticket === j.ticket ? 'this ticket' : ours.ticket} on ${cairo(new Date(ours.sent_at))} (${ours.job.decision})` : 'decided directly on the portal (not from Sarwa Chronic)';
   return { text: `Not posted: request ${j.request_id} is already ${now} on the portal – ${who}. A decided request takes no new decision, so Try again cannot help. Use "Send as message" to give the member this text (the portal stays ${now}), or Mark as resolved.`, resolve: false };
 }
@@ -3688,7 +3745,7 @@ async function statusOf(c: Cfg) {
   for (const s of ['queued', 'sending', 'conflict', 'error', 'dead']) { const { count } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).eq('status', s); counts[s] = count || 0; }
   const { count: links } = await db.from('portal_links').select('request_id', { count: 'exact', head: true });
   const health = c.mode === 'browser' ? await getState('health') : null;
-  return { mailLink: await mailHealth(), mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
+  return { mailLink: await mailHealth(), mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], ...papersMode(c), levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
     account: (c as any).account === 'backup' ? 'backup' : 'main', accountAt: (c as any).accountAt || null, accountBy: (c as any).accountBy || '', signinAt: (c as any).signinAt || null,
     clientId: c.mode === 'live' ? c.clientId : '', hasSecret: !!c.clientSecret, intervalMin: c.intervalMin, group: c.group, alertTo: c.alertTo, since: c.since,
     cursor: cur.since || null, lastRun: cur.lastRun || null, lastOk: cur.lastOk || null, lastError: cur.lastError || null, last: cur.last || null, queue: counts, linked: links || 0, health,
@@ -3747,7 +3804,7 @@ async function jobViews(jobs: any[]) {
       const { data: past, error: pe } = await db.from('portal_sync_log').select('id').eq('request_id', j.request_id).eq('detail->>job', j.id).like('error', '%but the Request Timeline d%').limit(1);
       if (pe) throw new Error(pe.message); unseen = !!(past && past.length);
     }
-    out.push({ id: j.id, ticket: j.ticket, request_id: j.request_id, attempt: (+j.attempts || 0) + (+job.triedBefore || 0), decision: job.decision, status_code: DECISION_MAP[job.decision]?.portalStatus ?? null,
+    out.push({ id: j.id, ticket: j.ticket, request_id: j.request_id, attempt: (+j.attempts || 0) + (+job.triedBefore || 0), decision: job.decision, status_code: jobStatus(job),
       message: job.text || '', reason: job.reason || '', missing: job.missing || [], lang: job.lang || 'AR', agent: job.agent || '', base_last_update: link?.portal_updated_at || null, portal_status_now: link?.status_name || null, files,
       kind: job.kind === 'mcc' ? 'mcc' : 'portal', teamStatus: job.teamStatus || '', mccKind: job.mccKind || '', queued_at: j.waiting_since || j.created_at, created_at: j.created_at, saved_unseen: unseen, asked_at: job.askedAt || '' });
   }
@@ -3885,7 +3942,7 @@ async function sweep(c: Cfg, force = false) {
     const { data: later } = await db.from('portal_outbox').select('id,job,sent_at').eq('ticket', j.ticket).eq('status', 'sent').gt('created_at', j.created_at).order('created_at', { ascending: false }).limit(1);
     if (later && later.length) why = `a later reply to the portal (${String(later[0].job?.decision || 'message')}) was confirmed ${String(later[0].sent_at || '').slice(0, 16).replace('T', ' ')} UTC`;
     const { data: link } = await db.from('portal_links').select('status_code,status_name').eq('request_id', j.request_id).maybeSingle();
-    const target = DECISION_MAP[j.job?.decision]?.portalStatus;
+    const target = j.job?.close === true ? null : DECISION_MAP[j.job?.decision]?.portalStatus;   // a rejection by somebody else is not our "send us the papers": the client has no list
     if (!why && link && target != null && FINAL.has(target) && +link.status_code === target) why = `the portal already shows ${link.status_name} - the intended outcome`;
     if (!why && j.status === 'conflict' && link && FINAL.has(+link.status_code)) {
       const { data: ref } = await db.from('events').select('ts').eq('type', 'portal.status').eq('d->>jobId', j.id).eq('d->>status', 'conflict').order('ts', { ascending: false }).limit(1);
@@ -3924,7 +3981,7 @@ async function sweep(c: Cfg, force = false) {
   // disk ~40 s each time. Only the last 3 days can belong to these jobs, and once every 5 minutes is enough.
   const { data: go3 } = force ? { data: true } : await db.rpc('portal_try_lock', { p_key: 'sweep_resync', p_secs: 290 });
   const since3 = new Date(now - 3 * 86400000).toISOString();
-  const { data: recent } = go3 ? await db.from('portal_outbox').select('id,ticket,status,error,http_code,attempts,sent_at,result').gte('created_at', since3) : { data: [] };
+  const { data: recent } = go3 ? await db.from('portal_outbox').select('id,ticket,status,error,http_code,attempts,sent_at,result,job').gte('created_at', since3) : { data: [] };
   const ids = ((recent || []) as any[]).map((r) => r.id);
   if (ids.length) {
     const { data: evs } = await db.from('events').select('d,ts').eq('type', 'portal.status').gte('ts', since3).in('d->>jobId', ids).order('ts');
@@ -3934,7 +3991,7 @@ async function sweep(c: Cfg, force = false) {
       if (same(r.status, lastEv[r.id])) continue;
       if (r.status === 'queued' || r.status === 'sending') continue;   // in flight: the bridge's answer will update it
       const d: Record<string, unknown> = { jobId: r.id, status: r.status, resync: true };
-      if (r.status === 'sent') Object.assign(d, { statusCode: r.result?.status_code ?? null, statusName: r.result?.status_name || '', delivered: r.result?.delivered || null, sentAt: r.sent_at, ...(r.result?.files ? { files: r.result.files } : {}) });
+      if (r.status === 'sent') Object.assign(d, { statusCode: r.result?.status_code ?? null, statusName: r.result?.status_name || '', delivered: r.result?.delivered || null, sentAt: r.sent_at, ...papersOf(r.job, r.sent_at), ...(r.result?.files ? { files: r.result.files } : {}) });
       else Object.assign(d, { error: str(r.error, 900), http: r.http_code, attempts: r.attempts, timeout: r.http_code === TIMEOUT_CODE });
       await insertEv('Portal sync', 'portal.status', r.ticket, d); out.resynced++;
       await log({ direction: 'system', action: 'resync', ticket: r.ticket, ok: true, detail: { job: r.id, queue: r.status, app: lastEv[r.id] || 'queued' } });
@@ -4072,7 +4129,9 @@ async function runRules(no: string, requestId: string) {
   checks.push(openT.length || openP.length ? { id: 'R2', name: 'Duplicate request', result: 'warn', detail: [openT.length ? 'open ticket(s) for this member: ' + openT.map((x) => x.no + ' (' + x.source + ', ' + x.status + ')').join(', ') : '', openP.length ? 'other open portal request(s): ' + openP.map((x) => '#' + x.request_id + ' ' + x.status).join(', ') : ''].filter(Boolean).join(' - ') }
     : { id: 'R2', name: 'Duplicate request', result: 'ok', detail: 'No other open request for this member' });
   // R3 recent decisions on the portal for the same member (possible repeat request)
-  const recent = ((cx.portal_requests || []) as any[]).filter((r) => [4, 5, 7, 8].includes(+r.status_code) && Date.parse(r.created) > Date.now() - 30 * 86400000);
+  const done30 = ((cx.portal_requests || []) as any[]).filter((r) => [4, 5, 7, 8].includes(+r.status_code) && Date.parse(r.created) > Date.now() - 30 * 86400000);
+  const forPapers = done30.length ? new Set((await closedForPapers({ requests: done30.map((r) => String(r.request_id)) }).catch(() => [])).map((x) => String(x.request_id))) : new Set<string>();   // closed until the papers came: no decision
+  const recent = done30.filter((r) => !forPapers.has(String(r.request_id)));
   checks.push(recent.length ? { id: 'R3', name: 'Recent portal decision', result: 'warn', detail: recent.slice(0, 3).map((r) => '#' + r.request_id + ' ' + r.status + ' ' + String(r.created).slice(0, 10)).join(', ') + ' (last 30 days)' }
     : { id: 'R3', name: 'Recent portal decision', result: 'ok', detail: 'No decided request in the last 30 days' });
   // R4 Starting Day alignment for the member's policy holder
@@ -4289,6 +4348,7 @@ async function bridgeMccIngest(list: any[]) {
 // the Call Center lists as read now (complete): a request that left them was closed by the Call Center
 async function bridgeMccReconcile(openNos: string[], b: any = {}) {
   const set = new Set((openNos || []).map(String));
+  const keepWaiting = papersMode(await config()).pendingClose === 'on';
   const links = await allPages(() => db.from('mcc_links').select('request_no,ticket,in_list,team_status').order('request_no')); const linked = new Set(links.map((l) => l.request_no));
   const wd = await allPages(() => db.from('mcc_watch').select('request_no').order('request_no')); const watchedNos = new Set((wd as any[]).map((w) => w.request_no));
   const gone = [...watchedNos].filter((x) => !set.has(x)); if (gone.length) await db.from('mcc_watch').delete().in('request_no', gone);   // closed by the Call Center while Open
@@ -4296,8 +4356,9 @@ async function bridgeMccReconcile(openNos: string[], b: any = {}) {
   for (const l of links.filter((x) => x.in_list && !set.has(x.request_no))) {
     const tno = await finalTicket(l.ticket); const st0 = await ticketStatusOf(tno);
     await db.from('mcc_links').update({ in_list: false, closed_at: new Date().toISOString() }).eq('request_no', l.request_no);
-    const close = !!l.team_status && !['Closed', 'Resolved'].includes(st0);
-    await insertEv('Info Desk sync', 'note', tno, { auto: true, html: `<b>Closed by the Call Center on ${cairo()}</b>${close ? ' – our team had answered (' + String(l.team_status).replace(/</g, '&lt;') + '), so the ticket is closed here too.' : ['Closed', 'Resolved'].includes(st0) ? '.' : ' – our team has not answered it on the portal; the ticket stays open here for the team.'}` });
+    const waits = keepWaiting && /^pending/i.test(String(l.team_status || '')) && st0 === 'Pending';   // (27 Dec 2026) we asked for something: our ticket goes on waiting, it was closed here before
+    const close = !!l.team_status && !waits && !['Closed', 'Resolved'].includes(st0);
+    await insertEv('Info Desk sync', 'note', tno, { auto: true, html: `<b>Closed by the Call Center on ${cairo()}</b>${close ? ' – our team had answered (' + String(l.team_status).replace(/</g, '&lt;') + '), so the ticket is closed here too.' : waits ? ' – we had answered Pending, so this ticket stays Pending here. It opens again when the Call Center reopens the request; close it by hand if nothing more is expected.' : ['Closed', 'Resolved'].includes(st0) ? '.' : ' – our team has not answered it on the portal; the ticket stays open here for the team.'}` });
     if (close) await insertEv('Info Desk sync', 'update', tno, { status: 'Closed' });
     await log({ direction: 'in', action: 'mcc_closed', request_id: l.request_no, ticket: tno, detail: { closedTicket: close } }); closed++;
   }
@@ -4332,6 +4393,16 @@ async function allPages(q: () => any): Promise<any[]> {   // q() must be ordered
   for (let a = 0; a < 200000; a += 1000) { const { data, error } = await q().range(a, a + 999); if (error) throw new Error(error.message); out.push(...(data || [])); if ((data || []).length < 1000) break; }
   return out;
 }
+// closed for papers and the ticket still waits: the bridge looks at them now and then, in case the client answers on the closed request itself
+async function papersWatch(): Promise<string[]> {
+  const out: string[] = []; for (const r of (await closedForPapers({ days: 30 })).slice(0, 200)) { const id = String(r.request_id); if (!out.includes(id) && await waitsForClient(await finalTicket(r.ticket))) out.push(id); } return out;
+}
+const papersMode = (c: any) => ({ pendingClose: ['test', 'on'].includes(c.pendingClose) ? c.pendingClose : 'off', pendingCloseCards: ((c.pendingCloseCards || []) as unknown[]).map(String) });
+async function papersHealth(c: Cfg, now: number) {
+  const m = papersMode(c), L = await closedForPapers({ days: 30 }), day = L.filter((r) => Date.parse(r.sent_at) > now - DAY).length;
+  const { count } = await db.from('portal_sync_log').select('id', { count: 'exact', head: true }).eq('action', 'papers_joined').eq('ok', true).gte('at', new Date(now - DAY).toISOString());
+  return `<p>Pending closes the portal request: <b>${m.pendingClose === 'on' ? 'on' : m.pendingClose === 'test' ? 'test cards only' : 'off'}</b> · last 24 h: ${day} closed until the papers come, ${count || 0} new request(s) joined their ticket</p>`;
+}
 async function bridgeReconcile(openIds: string[], b: any = {}) {
   const set = new Set((openIds || []).map(String));
   const linked = new Set((await inChunks('portal_links', 'request_id', 'request_id', [...set])).map((l: any) => String(l.request_id)));
@@ -4346,7 +4417,7 @@ async function bridgeReconcile(openIds: string[], b: any = {}) {
   await setState('reconcile', { at: now, portal_shown: shown, rows_read: read, portal_open: set.size, with_ticket: set.size - missing.length, missing, ingest_errors: (b.ingest_errors || []).slice(0, 20),
     cards: b.cards && typeof b.cards === 'object' ? b.cards : {}, closed_elsewhere: extra.slice(0, 50), problem_since: problem ? (prev.problem_since || now) : null });
   await log({ direction: 'system', action: 'reconcile', ok: !problem, detail: { portal_shown: shown, rows_read: read, portal_open: set.size, linked: linksN ?? linked.size, missing: missing.length, missing_ids: missing.slice(0, 20), closed_elsewhere: extra.length } });
-  return { portal_open: set.size, linked: linksN ?? linked.size, missing_tickets: missing, closed_on_portal_still_open_here: extra };
+  return { portal_open: set.size, linked: linksN ?? linked.size, missing_tickets: missing, closed_on_portal_still_open_here: extra, waiting_for_papers: await papersWatch().catch((e) => { console.warn('papers watch', errMsg(e)); return []; }) };
 }
 async function bridgeHealth(b: any) {
   const ok = !!b.ok, now = new Date().toISOString(); const prev = await getState('health');
@@ -4502,7 +4573,7 @@ Deno.serve(async (req) => {
           const { count: waiting } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending']);
           const mr = await getState('mcc_reconcile');
           const sync = { at: h.at || null, problem: bridgeProblem(c, h, Date.now()), waiting: waiting || 0, missing: (rc.missing || []).length + (mr.missing || []).length, checkedAt: rc.at || null, infoDesk: mr.at ? { open: mr.portal_open, missing: (mr.missing || []).length, watching: mr.watching || 0, at: mr.at } : null, mail: await mailHealth(), icare: { ...(await getState('icare_health')), auto: await getState('icare_auto'), problem: icareProblem(await getState('icare_health'), Date.now()), otp: otpPublic(await otpRead()) } };
-          return json({ ok: true, browser: true, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], sync });
+          return json({ ok: true, browser: true, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], ...papersMode(c), sync });
         }
         const out = c.dryRun !== false ? { dryRun: true } : await pushOut(c);   // dry run pauses OUT only; requests still come IN
         let inn: unknown = null; try { inn = await syncIn(c, false); } catch (e) { inn = { error: errMsg(e) }; }
@@ -4669,6 +4740,8 @@ Deno.serve(async (req) => {
         const next = { ...old, mode, levels: lv, dryRun: typeof body.dryRun === 'boolean' ? body.dryRun : old.dryRun !== false,
           liveRequests: [...new Set(liveRequests.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{1,12}$/.test(x)))].slice(0, 200),
           liveAll: typeof body.liveAll === 'boolean' ? body.liveAll : old.liveAll === true,
+          pendingClose: ['off', 'test', 'on'].includes(body.pendingClose) ? body.pendingClose : papersMode(old).pendingClose,
+          pendingCloseCards: typeof body.pendingCloseCards === 'string' ? [...new Set(body.pendingCloseCards.split(/[\s,;]+/).filter((x: string) => /^\d{5,12}$/.test(x)))].slice(0, 20) : papersMode(old).pendingCloseCards,
           baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl.trim() : old.baseUrl || '', tokenUrl: typeof body.tokenUrl === 'string' ? body.tokenUrl.trim() : old.tokenUrl || '',
           clientId: typeof body.clientId === 'string' ? body.clientId.trim() : old.clientId || '', clientSecret: body.clientSecret ? String(body.clientSecret) : old.clientSecret || '',
           intervalMin: Math.max(1, Math.min(60, +body.intervalMin || old.intervalMin || 5)), since: typeof body.since === 'string' ? body.since : old.since || '',
@@ -4678,10 +4751,10 @@ Deno.serve(async (req) => {
         if (mode === 'mock') await mockSetup();
         await writeSecret('portal', next, who.kind === 'user' ? who.id : undefined);
         TOK.v = '';
-        await log({ direction: 'system', action: 'set_config', actor, detail: { mode, baseUrl: next.baseUrl, intervalMin: next.intervalMin, dryRun: next.dryRun, levels: next.levels, liveRequests: next.liveRequests, liveAll: next.liveAll } });
+        await log({ direction: 'system', action: 'set_config', actor, detail: { mode, baseUrl: next.baseUrl, intervalMin: next.intervalMin, dryRun: next.dryRun, levels: next.levels, liveRequests: next.liveRequests, liveAll: next.liveAll, pendingClose: next.pendingClose, pendingCloseTestCards: next.pendingCloseCards.length } });
         return json({ ok: true, ...(await statusOf(await config())) });
       }
-      case 'rules_run': { const { data: l } = await db.from('portal_links').select('ticket,request_id').eq('ticket', String(body.ticket || '')).maybeSingle(); if (!l) return json({ error: 'Not a portal ticket' }, 400); return json({ ok: true, ...(await runRules(l.ticket, l.request_id)) }); }
+      case 'rules_run': { const { data: l } = await db.from('portal_links').select('ticket,request_id').eq('ticket', String(body.ticket || '')).order('created_at', { ascending: false }).limit(1).maybeSingle(); if (!l) return json({ error: 'Not a portal ticket' }, 400); return json({ ok: true, ...(await runRules(l.ticket, l.request_id)) }); }
       case 'test_connection': {
         if (c.mode === 'off') return json({ error: 'The connection is off' }, 400);
         if (c.mode === 'browser') { const h = await getState('health'); return json({ ok: true, browser: true, health: h, note: 'In browser mode the Outlook bridge PC reaches the portal, not Supabase. Its last health check is shown here.' }); }

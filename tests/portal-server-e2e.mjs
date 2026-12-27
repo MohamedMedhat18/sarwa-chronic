@@ -36,7 +36,7 @@ function world() {
   const storage = { from: () => ({ upload: async (p, b) => { F.set(p, b); return { data: { path: p }, error: null }; }, download: async (p) => (F.has(p) ? { data: new Blob([F.get(p)]), error: null } : { data: null, error: { message: 'not found' } }), createSignedUrls: async (L) => (W.noLink ? { data: null, error: { message: 'busy' } } : { data: L.map((p) => ({ path: p, signedUrl: F.has(p) ? 'https://files.test/' + p : null })), error: null }), move: async (a, b) => { F.set(b, F.get(a)); F.delete(a); return { error: null }; }, remove: async () => ({ error: null }), list: async () => ({ data: [], error: null }) }) };
   class D extends Date { constructor(...a) { if (a.length) super(...a); else super(W.clock); } static now() { return W.clock; } }
   T.app_secrets = [{ name: 'portal', value: JSON.stringify({ mode: 'browser', liveAll: true, alertTo: 'admin@example.com' }) }];
-  const names = ['bridgeIngest', 'bridgeMccIngest', 'bridgeMccReconcile', 'bridgeReconcile', 'bridgeJobResult', 'jobViews', 'sweep', 'attMarks', 'isLost', 'lateFiles', 'sentFiles', 'runRules', 'ticketStatusOf', 'dedupe', 'wantAgain'].concat(world.more || []);
+  const names = ['bridgeIngest', 'bridgeMccIngest', 'bridgeMccReconcile', 'bridgeReconcile', 'bridgeJobResult', 'jobViews', 'sweep', 'attMarks', 'isLost', 'lateFiles', 'sentFiles', 'runRules', 'ticketStatusOf', 'dedupe', 'wantAgain'].concat(world.more || [], ['portalOf', 'insertEv', 'conflictWhy', 'closedForPapers', 'waitsForClient']);
   Object.assign(W, new Function('createClient', 'Deno', 'pullMatch', 'pullHave', 'pullSeen', 'Date', 'fetch', 'console', src + '\nreturn {' + names.join(',') + '};')(() => ({ from, rpc, storage, auth: {} }), { env: { get: () => 'x' } }, null, null, null, D, async () => { throw new Error('no network in this test'); }, { ...console, warn: () => { } }));
   W.ev = (t, type) => (T.events || []).filter((e) => (!t || e.t === t) && (!type || e.type === type)); W.link = (id) => T.portal_links.find((l) => l.request_id === String(id)); W.db = { from };
   W.notes = (t) => W.ev(t, 'note').map((e) => e.d.html).join('\n'); W.mails = () => (T.outbox || []).map((o) => o.job.subject + ' ' + o.job.html);
@@ -85,6 +85,52 @@ const job = (W, id, t, o = {}, st = 'sending') => { const j = { id, ticket: t, r
   await job(W, 'pd_2', t); await W.bridgeJobResult({ id: 'pd_2', result: 'sent', portal: { files: { checked: true, expected: 2, missing: [] } } }); const s2 = W.ev(t, 'portal.status').at(-1).d; ok(s2.files.checked && !s2.files.missing.length && W.ev(t, 'note').length === 1, 'all there: said on the message, no note');
   await job(W, 'pd_3', t); await W.bridgeJobResult({ id: 'pd_3', result: 'sent', portal: {} }); ok(W.ev(t, 'portal.status').at(-1).d.files.checked === false, 'not looked at (older program): "not checked", never "arrived"');
   await job(W, 'pd_4', t, { attachments: [], attachmentNames: [] }); await W.bridgeJobResult({ id: 'pd_4', result: 'sent', portal: {} }); ok(!('files' in W.ev(t, 'portal.status').at(-1).d), 'text only: nothing about files');
+}
+// ---- Pending closes the portal request; the papers come in a new one ----
+const wait = async (W, id, o = {}, jobO = {}) => {   // a request, answered "Pending – Missing documents" and closed on the portal
+  await W.bridgeIngest([req(id, o)]); const t = W.link(id).ticket, jid = 'pc_' + id;
+  await W.db.from('portal_outbox').insert({ id: jid, ticket: t, request_id: String(id), status: 'sending', attempts: 1, job: { decision: 'Pending', close: true, member: o.individual_number || '90000001', text: 'x', missing: ['HbA1c'], agent: 'A', ticketUpdate: { status: 'Pending', pendingReason: 'Missing documents' }, ...jobO } });
+  const view = (await W.jobViews(W.T.portal_outbox.filter((j) => j.id === jid)))[0];
+  await W.bridgeJobResult({ id: jid, result: 'sent', portal: { status_code: 8, status_name: 'Rejected', timeline_id: 'T' + id } }); W.clock += 3600000; return { t, view };
+};
+const st = (W, t) => W.ticketStatusOf(t), nu = (W, id, o = {}) => req(id, { creation_date: new Date(W.clock).toISOString(), ...o });
+{
+  const W = world(), { t, view } = await wait(W, 7001); const s = W.ev(t, 'portal.status').at(-1).d;
+  ok(view.status_code === 8, 'a closing Pending is saved as 8 on the portal ' + view.status_code); ok(s.papers && s.papers.list.join() === 'HbA1c' && /closed until the papers come/.test(W.notes(t)) && await st(W, t) === 'Pending', 'our ticket stays Pending and says what is needed ' + JSON.stringify(s));
+  let r = await W.bridgeIngest([nu(W, 7002, { attachments: [pdf('p1')] })]); const l = W.ev(t, 'portal.link').at(-1), m = W.ev(t, 'msg.in').at(-1).d;
+  ok(!errs(r) && W.link(7002).ticket === t && l.d.replaces === '7001' && m.atts[0].path && !m.initial && await st(W, t) === 'Open' && W.ev(null, 'ticket.create').length === 1, 'the new request joins the ticket with its files and opens it ' + JSON.stringify([r, l && l.d, await st(W, t)]));
+  r = await W.bridgeIngest([nu(W, 7002, { attachments: [pdf('p1')] })]); ok(r.same === 1 && W.ev(t, 'portal.link').length === 1, 'the same request again: nothing twice ' + JSON.stringify(r));
+  await W.bridgeIngest([nu(W, 7003)]); ok(W.link(7003).ticket !== t, 'one more request later, when the ticket no longer waits: its own ticket');
+  ok(await W.portalOf(t) === '7002', 'the ticket now belongs to the new request');
+}
+{
+  const W = world(), a = await wait(W, 7101), b = await wait(W, 7102, { creation_date: '2026-12-28T09:30:00Z' }); // the second one came while the first was answered: it is its own ticket only if the first no longer waited
+  ok(a.t === b.t || W.link(7102).ticket !== a.t, 'setup'); const W2 = world(); await W2.bridgeIngest([req(7201), req(7202)]);
+  for (const id of [7201, 7202]) { await W2.db.from('portal_outbox').insert({ id: 'q' + id, ticket: W2.link(id).ticket, request_id: String(id), status: 'sending', attempts: 1, job: { decision: 'Pending', close: true, member: '90000001', missing: ['x'], ticketUpdate: { status: 'Pending', pendingReason: 'Missing documents' } } }); await W2.bridgeJobResult({ id: 'q' + id, result: 'sent', portal: { status_code: 8, status_name: 'Rejected' } }); }
+  W2.clock += 3600000; await W2.bridgeIngest([nu(W2, 7203)]); const n = W2.link(7203).ticket; ok(![W2.link(7201).ticket, W2.link(7202).ticket].includes(n) && /2 tickets that wait for papers/.test(W2.notes(n)), 'two tickets wait for the same card: nobody guesses, the new ticket names both');
+}
+{
+  const W = world(), { t } = await wait(W, 7301); await W.bridgeIngest([nu(W, 7302, { individual_number: '90000002' })]); ok(W.link(7302).ticket !== t && await st(W, t) === 'Pending', 'another card, same name and mobile: never joined');
+  await W.insertEv('A', 'update', t, { member: '90000005' }); await W.bridgeIngest([nu(W, 7303)]); ok(W.link(7303).ticket !== t, 'the card of the ticket was corrected: the old number no longer joins');
+}
+{
+  const W = world(), { t } = await wait(W, 7401, {}, { close: undefined, decision: 'Rejected', ticketUpdate: { status: 'Closed' } }); await W.bridgeIngest([nu(W, 7402)]); ok(W.link(7402).ticket !== t && await st(W, t) === 'Closed', 'a real rejection stays closed; the new request is its own ticket');
+  const X = world(), x = await wait(X, 7403, {}, { close: undefined, ticketUpdate: { status: 'Pending', pendingReason: 'Missing documents' } }); ok(x.view.status_code === 3, 'the switch is off: Pending stays 3 on the portal'); await X.bridgeIngest([nu(X, 7404)]); ok(X.link(7404).ticket !== x.t, '… and nothing joins');
+}
+{
+  const W = world(), { t } = await wait(W, 7501); await W.insertEv('A', 'update', t, { pendingReason: 'Awaiting medical team decision', status: 'Pending' }); await W.bridgeIngest([nu(W, 7502)]); ok(W.link(7502).ticket !== t, 'the ticket now waits for our own team: not joined');
+  const X = world(), x = await wait(X, 7503); await X.bridgeIngest([req(7504, { creation_date: '2026-12-20T10:00:00Z' })]); ok(X.link(7504).ticket !== x.t, 'a request older than our answer is not the answer');
+}
+{ // a second decision on the closed request, and a failed closing Pending when somebody else rejected it
+  const W = world(), { t } = await wait(W, 7601); const c = await W.conflictWhy({ id: 'z', ticket: t, request_id: '7601', created_at: new Date(W.clock).toISOString(), job: { decision: 'Approved' } }, 'the request is already Rejected on the portal'); ok(c && /closed on the portal until the papers come/.test(c.text) && c.resolve === false, 'a decision on the closed request says why it cannot go ' + JSON.stringify(c));
+  const r = await W.bridgeReconcile([], { portal_shown: 0, rows_read: 0 }); ok(r.waiting_for_papers.join() === '7601' && !r.closed_on_portal_still_open_here.includes('7601'), 'an empty portal list is accepted; the closed request is watched ' + JSON.stringify(r));
+}
+{ // Info Desk: the Call Center closes after our Pending
+  const W = world(), row = { 'Member Id': '90000009', 'Member Name': 'T', 'Current Status': 'In Progress' }; await W.bridgeMccIngest([{ request_no: 'MCC-2026-90002', kind: 'chronic', row, timeline: [], files: [], fp: 'x' }]); const l = W.T.mcc_links[0];
+  Object.assign(l, { team_status: 'Pending', seen_at: '2026-12-01T00:00:00Z', last_seen: '2026-12-01T00:00:00Z' }); await W.insertEv('A', 'update', l.ticket, { status: 'Pending', pendingReason: 'Missing documents' });
+  W.clock += 3600000;  W.T.app_secrets[0].value = JSON.stringify({ mode: 'browser', liveAll: true, pendingClose: 'on' }); await W.bridgeMccReconcile([]);
+  ok(await st(W, l.ticket) === 'Pending', 'Info Desk closed after our Pending: our ticket goes on waiting ' + await st(W, l.ticket) + ' ' + W.notes(l.ticket).slice(0, 200));
+  l.in_list = true; W.clock += 3600000; W.T.app_secrets[0].value = JSON.stringify({ mode: 'browser', liveAll: true }); await W.bridgeMccReconcile([]); ok(await st(W, l.ticket) === 'Closed', 'switch off: closed here too, as before');
 }
 //MORE
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
