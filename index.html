@@ -10993,12 +10993,13 @@ async function dlvPrepareDialog(month, done) {
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin prepares a cycle');
   let rows; try { await pspLoad(true); await dlvLoad(month, true); const today = pspToday(); rows = dlvGroupPlans(PSP.plans.map(p => ({ p, N: pspNext(p, today) })), month, new Set(DLV.cases.map(c => dlvKey(c.member, c.provider)))); }
   catch (x) { return toast(x.message); }
-  const late = rows.filter(c => c.items.some(i => i.late)).length, ren = rows.filter(c => c.renewals.length).length, bare = rows.flatMap(c => c.items).filter(i => !i.med_code).length;
+  const late = rows.filter(c => c.items.some(i => i.late)).length, ren = rows.filter(c => c.renewals.length).length, bare = rows.flatMap(c => c.items).filter(i => !i.med_code).length, twice = new Map(rows.map(c => [c, dlvTwinItems(c, DLV.cases)]).filter(x => x[1].length));
   openDialog('Prepare ' + dmyMonth(month), [
     el('p', { style: 'margin:0' }, rows.length ? [el('b', {}, rows.length), ' new case(s) for ', el('b', {}, new Set(rows.map(c => c.member)).size), ' member(s): every active PSP plan due by ', dmy(dlvMonthEnd(month)), ', one case per member and provider.'] : 'Nothing new: every plan due this month already has its case.'),
     rows.length ? el('p', { class: 'small muted' }, (DLV.cases.length ? DLV.cases.length + ' case(s) of this month already exist and are not touched. ' : '') + (late ? late + ' case(s) include a medicine already past its due date (⛔). ' : '') + (ren ? ren + ' case(s) have a renewal due by the end of next month.' : '') + ' Nothing is sent to anyone.') : null,
+    twice.size ? el('div', { class: 'slabox small', style: 'border-left:4px solid var(--bad)' }, '⛔ ' + twice.size + ' case(s) have a medicine that another case of the same member has this month (marked in the list). Only one of the two gets the approval; the team is asked to correct one.') : null,
     bare ? el('div', { class: 'slabox small', style: 'border-left:4px solid #c98a00' }, '⚠ ' + bare + ' medicine(s) have no GlobeMed code. Their approval pull stops for a person every time. Link them first in PSP register › Prices › 🔗 Link to GlobeMed items: a case keeps the codes it was made with.') : null,
-    rows.length ? el('div', { style: 'max-height:300px;overflow:auto' }, pspT(['Member', 'Medicines', 'Provider'], rows.slice(0, 200).map(c => el('tr', {}, el('td', { dir: 'auto' }, (c.member_name || '—') + ' · ' + c.member), el('td', { dir: 'auto' }, c.items.map(i => i.medicine + (i.med_code ? '' : ' ⚠ no code')).join(' · ')), el('td', { dir: 'auto' }, pspProv(c.provider) || c.provider || '—'))))) : null],
+    rows.length ? el('div', { style: 'max-height:300px;overflow:auto' }, pspT(['Member', 'Medicines', 'Provider'], rows.slice(0, 200).map(c => el('tr', {}, el('td', { dir: 'auto' }, (c.member_name || '—') + ' · ' + c.member), el('td', { dir: 'auto' }, c.items.map(i => i.medicine + (i.med_code ? '' : ' ⚠ no code')).join(' · '), twice.has(c) ? el('div', { style: 'color:var(--bad)' }, '⛔ also in case #' + twice.get(c).map(x => x.id).join(', #')) : null), el('td', { dir: 'auto' }, pspProv(c.provider) || c.provider || '—'))))) : null],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), rows.length ? el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       e.target.disabled = true; let made = 0; const errs = [];
       for (let i = 0; i < rows.length; i += 100) {
@@ -11771,6 +11772,28 @@ async function dlvNoticeOpen(id) {
     w.addEventListener('close', () => w.remove()); document.body.append(w); w.showModal();
   } catch (x) { toast('The notice did not open: ' + x.message, 7000); }
 }
+// (27 Dec 2026) the same medicine (exact code) in two cases of one member in one month: one of the two is corrected by a person. twins = dlv_twins_of
+function dlvTwinBox(c, twins, done, open) {
+  if (!twins || !twins.length) return null;
+  const hard = twins.some(w => w.hard), by = new Map(); for (const w of twins) { const k = w.n; if (!by.has(k)) by.set(k, []); by.get(k).push(w); }
+  return el('div', { class: 'pspx-pbox ' + (hard ? 'bad' : 'warn'), style: 'margin:8px 0' }, el('b', {}, (hard ? '⛔' : '⚠') + ' The same medicine in two cases of this member'),
+    [...by.values()].map(L => el('div', { class: 'row', dir: 'auto', style: 'gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px' }, el('span', {}, el('b', {}, L[0].medicine), ' (' + L[0].code + ')'),
+      L.map(w => el('button', { class: 'btn sm ghost', type: 'button', onclick: () => open(w) }, 'case #' + w.case + ' · ' + (w.provider || '—') + ' · ' + ((DLV_ST[w.stage] || [w.stage])[0]))),
+      el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm('Take ' + L[0].medicine + ' out of case #' + c.id + '?\n\nCase #' + L[0].case + ' keeps it. The member gets no message.')) return; e.target.disabled = true;
+        const { error } = await SB.rpc('dlv_twin_out', { p_case: c.id, p_n: L[0].n }); if (error) { toast(error.message); e.target.disabled = false; return; } toast('Taken out – in the case history'); await done(); } }, 'Take it out of this case'))),
+    el('div', { class: 'small muted', style: 'margin-top:4px' }, hard ? 'The other case has it already. No second approval is asked and this case does not go to a pharmacy until one of the two cases is corrected.' : 'Nobody has withdrawn it yet: the first case that asks for the approval gets it. Correct one of the two cases.'));
+}
+function dlvTwinsBox(c, reopen) {
+  const box = el('div'); if (!c.id || c.removed_at || ['cancelled', 'not_needed', 'closed'].includes(c.stage)) return box;
+  const open = w => { closeDialog(); location.hash = '#/delivery?tab=board&month=' + String(c.cycle).slice(0, 7) + '&case=' + w.case; };
+  SB.rpc('dlv_twins_of', { p_case: c.id }).then(({ data, error }) => { const b = error ? el('div', { class: 'small', style: 'color:var(--bad)' }, 'Could not check the other cases of this member: ' + error.message) : dlvTwinBox(c, data, async () => { DLV.at = 0; if (reopen) await reopen(); }, open); if (b) box.replaceChildren(b); });
+  return box;
+}
+// Prepare: the live cases of the month that have a medicine of this new case already, by the exact code (pure; tested)
+function dlvTwinItems(g, cases) {
+  const code = i => String(i.med_code || '').trim().toUpperCase(), mine = new Set(g.items.map(code).filter(Boolean));
+  return cases.filter(c => c.member === g.member && !c.removed_at && !['cancelled', 'not_needed'].includes(c.stage) && (c.items || []).some((i, n) => mine.has(code(i)) && (!(c.chosen || []).length || c.chosen.includes(n))));
+}
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
   let timer = null, last = ''; const draft = { t: '' };   // the reason being typed survives a redraw
@@ -12021,7 +12044,7 @@ function dlvCaseDialog(c) {
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
     dlvAnswerBox(c), dlvOfferButtons(c, reopen),
     el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : '')))),
-    dlvIcareBox(c), dlvPullBox(c, reopen),
+    dlvTwinsBox(c, reopen), dlvIcareBox(c), dlvPullBox(c, reopen),
     (c.missing || []).length ? el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'Item missing'), (c.missing || []).map(m => el('div', { dir: 'auto' }, m.medicine + (m.alternatives ? ' – alternatives: ' + m.alternatives : '') + (m.choice ? ' – member chose: ' + m.choice : '')))) : null,
     (c.renewals || []).length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'Renewal needed (tell the member)'), c.renewals.map(x => el('div', { dir: 'auto' }, (DLV_RENEW[x.kind] || x.kind) + ' – ' + x.medicine + (x.by ? ' by ' + dmy(x.by) : '')))) : null,
     issues.length ? el('div', { class: 'small', style: 'margin:6px 0' }, 'Approvals this month: ', issues.map(i => i.approval_no + ' (' + dmy(i.issue_date) + ')').join(' · ')) : null,
