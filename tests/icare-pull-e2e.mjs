@@ -98,6 +98,20 @@ await Promise.all([
     ok(S.r.status === 'done' && M.approved.length === 1 && M.approved[0] === '30,0' && S.gates === 1, '✓ pressed once, only the agreed item (30, 0), after the last question to the server', S.r);
     ok(S.r.ssnbr === '141035001' && /^JVBERi/.test(S.r.eob || '') && !S.r.error && S.steps.includes('6 approved'), 'the SSNBR (from the Snapshot) and the EOB PDF (from i-CARE’s window) are sent');
   }),
+  world(async ({ M, run }) => {   // 2b. after ✓: the lines i-CARE really approved are sent – only those of the new approval
+    M.snapQty = [20, 0];
+    let S = await run({ items: [AML], others: [MET] }, say([30, 0]));
+    ok(S.r.status === 'done' && (S.r.seen || []).length === 1 && /^AML5-/.test(S.r.seen[0].item) && S.r.seen[0].qty === 20 && /approved/i.test(S.r.seen[0].st) && S.r.qty[0] === 30, 'after ✓: the approved line is sent with i-CARE’s own code and number (20, asked 30)', S.r);
+    M.snapQty = null; M.next = null; M.snapshot.splice(0); M.personToo = true;
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]));
+    ok(S.r.status === 'done' && (S.r.seen || []).length === 2 && S.r.seen.some((x) => /^MET5-/.test(x.item)), 'after ✓: an approval a person made at the same moment is sent too – the server asks a person', S.r);
+    M.personToo = false; M.next = null; M.snapshot.splice(0); M.snapQty = [30, 0]; let n = 0;   // two asked, one came out; the last answers of i-CARE are empty
+    S = await run({}, say([30, 60]), { snap: async (pg, m) => (++n > 2 && n < 6 ? { rows: [] } : readSnapshot(pg, m)) });
+    ok(S.r.status === 'done' && !S.r.code && S.r.ssnbr && S.r.seen.length === 2, 'after ✓: a later empty answer of i-CARE never takes away the approval that was seen', S.r);
+    M.snapQty = null; M.next = null; const old = [...M.snapshot[0]]; old[10] = '141039999'; old[3] = 'MET5-METFORMIN 500MG 50 TAB(Tab)'; M.snapshot.splice(0, 9, old); M.approved.length = 0;
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]));
+    ok(S.r.status === 'done' && (S.r.seen || []).length === 1 && /^AML5-/.test(S.r.seen[0].item) && !/141039999/.test(S.r.ssnbr), 'after ✓: an approval that was there before ✓ is not taken as ours, even within the 2 minutes', S.r);
+  }),
   world(async ({ M, run }) => {   // 3. what is approved already is never asked again
     M.eobWindowFails = true;
     let S = await run({ items: [AML], others: [MET] }, say([30, 0]));
