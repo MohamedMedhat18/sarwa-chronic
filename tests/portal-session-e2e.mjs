@@ -48,6 +48,7 @@ function fake(opt) {
       if (u.includes('/chronic-attach')) return html(page(`<a href="${P}/medical-claims2009/home">Claims</a><input type="hidden" id="P165_STATUS" value="3"><input type="hidden" id="P165_INDIVIDUAL_NUM" value=""><div id="my_ir"><input id="my_ir_search_field">` +
         ir(['Request Id', 'Individual Name', 'Chronic Status Name', 'Creation User', 'Cr Type', 'Creation Date'], [[`<a href="javascript:apex.navigation.dialog('${P}/x/timeline?p172_chronic_id=${RID}')">${RID}</a> <a href="javascript:apex.navigation.dialog('${P}/x/drawer?p173_chronic_id=${RID}')">Actions</a>`.replace(/<a (.*?)>900001<\/a> /, '<a $1>900001</a><span hidden></span>'), 'TEST MEMBER', 'Pending', 'TEST USER', 'WhatsApp', '01/12/2026 10:00']]).replace('>Actions</a>', ' style="display:inline-block;width:20px;height:14px"></a>') + '</div>'));
       if (u.includes('/x/timeline') && opt.drop && !S.dropped) { S.dropped = true; return html(page('Your session has ended')); }
+      if (u.includes('/x/timeline') && opt.bad && opt.bad(S)) return html(page('unexpected internal application error'));
       if (u.includes('/x/timeline') && opt.down && opt.down(S, S.reads = (S.reads || 0) + 1)) { r.writeHead(503, { 'content-type': 'text/html' }); return r.end('<html><body>Service Unavailable</body></html>'); }
       if (u.includes('/x/timeline')) return html(page(ir(['Chronic Status Name', 'Chronic Comment', 'Creation User', 'Creation Date'], S.timeline.map((t) => [t[0], t[1], 'TEST USER', t[2]])), '172'));
       if (u.includes('/x/drawer')) return html(page(`<input type="hidden" id="P173_CHRONIC_ID" value="${RID}"><button onclick="apex.navigation.dialog('${P}/x/chronis-status')">Reply</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Broker Attachment</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Sarwa Attachment</button>`, '173'));
@@ -121,19 +122,21 @@ const [r1, r2, r3, r4, r5, r6, r7, r8] = await many('saves', () => [
   run('R7. the session ends before anything is saved', { job: true, loop: true, again: 3, drop: true, done: (S) => S.results.some((x) => x.result === 'sent') || S.results.length >= 3 }, young),
   run('R8. the form stays open after Save', { job: true, loop: true, again: 2, save: () => 'open', done: n(2) }, young)]);
 // -
-const [q1, q2, q3, q4, q5, q6] = await many('lost', () => [
+const [q1, q2, q3, q4, q5, q6, q7] = await many('lost', () => [
   run('Q1. sent, but the server does not get the answer', { job: true, loop: true, again: 3, lost: 4, done: (S) => S.results.length >= 1 }, young),
   run('Q2. the first Timeline page is an error page, an equal older line is there, the save does not land', { job: true, loop: true, again: 3, lines: before, save: () => 'hidden', down: (S, k) => k === 1, done: n(3) }, { ...young, ...sentBefore }),
   run('Q3. the portal goes down right after the save', { job: true, loop: true, again: 2, down: (S) => S.saves > 0, save: () => 'hidden', done: n(1) }, young),
   run('Q4. an older reply that was never saved, equal copies of another reply', { job: true, loop: true, lines: [...before, ...before], more: { attempt: 4, asked_at: T1 }, done: n(1) }, { ...young, ...sentBefore }),
   run('Q5. the answer to the save is lost', { job: true, loop: true, again: 2, save: () => 'lost', done: n(2) }, young),
-  run('Q6. the sign-in is refused after the reply was taken', { job: true, loop: true, drop: true, again: 3, refuse: [MAIN], old: true, done: () => false, young: true }, young)]);
+  run('Q6. the sign-in is refused after the reply was taken', { job: true, loop: true, drop: true, again: 3, refuse: [MAIN], old: true, done: () => false, young: true }, young),
+  run('Q7. saved and not seen, then the looks fail', { job: true, loop: true, again: 3, save: () => 'hidden', bad: (S) => S.results.length >= 1, done: n(3) }, young)]);
 if (part('lost')) {
 ok(q1.saves === 1 && q1.results.length === 1 && q1.results[0].result === 'sent' && !q1.st._saves?.pd_test1, 'reported again, never saved again; the note goes when the server has it ' + JSON.stringify([q1.saves, q1.lost, q1.results]));
 ok(q2.saves <= 1 && q2.results[0]?.result === 'hold' && !q2.results.some((x) => x.result === 'sent'), 'nothing is counted on an error page: not called sent ' + JSON.stringify([q2.saves, q2.results.map((x) => x.result)]));
 ok(q3.saves === 1 && q3.results[0]?.result === 'retry' && /Request Timeline does not show/.test(q3.results[0].error), 'the team hears that it was saved ' + JSON.stringify(q3.results));
 ok(q4.saves === 1 && q4.results[0]?.result === 'sent', 'it goes out: copies of another reply prove nothing for it ' + JSON.stringify([q4.saves, q4.results]));
 ok(q5.saves === 1 && q5.results.every((x) => x.result === 'retry'), 'an error without a refusal is not "nothing was saved" ' + JSON.stringify([q5.saves, q5.results.map((x) => x.result)]));
+ok(q7.saves === 1 && q7.results.length === 3 && q7.results.every((x) => x.result === 'retry' && /Request Timeline does not show/.test(x.error)) && /checksum/.test(q7.results[2].error), 'the last error still says that it was saved ' + JSON.stringify([q7.saves, q7.results.map((x) => x.error.slice(-60))]));
 ok(q6.saves === 0 && q6.results.every((x) => x.result === 'hold') && q6.users.length === 1 && q6.st._blockedUntil > Date.now(), 'the reply stays in line, one sign-in only ' + JSON.stringify([q6.users, q6.results]));
 }
 if (part('saves')) {

@@ -457,7 +457,7 @@ function noteSave(job, n, status, core) { (state._saves ||= {})[job.id] = { rid:
 function forgetSave(job) { if (state._saves && state._saves[job.id]) { delete state._saves[job.id]; saveState(); } }
 function savedHow(job, closed) { const m = (state._saves || {})[job.id]; if (m) { m.closed = closed; saveState(); } }   // for the words the team reads
 // one line proves one reply: the line that confirmed this reply is not counted again for another saved reply it would also match
-function lineTaken(job, text) { const s = state._saves || {}, m = s[job.id]; if (!m || m.done) return; m.done = true; for (const [k, v] of Object.entries(s)) if (k !== job.id && v.rid === m.rid && v.status === m.status && norm(text).includes(v.core)) v.n++; }
+function lineTaken(job, text) { const s = state._saves || {}, m = s[job.id]; if (!m || m.done) return; m.done = true; for (const [k, v] of Object.entries(s)) if (k !== job.id && v.rid === m.rid && v.status === m.status && norm(text).includes(v.core) && v.n <= m.n) v.n++; }   // v.n > m.n: that reply had already counted this line
 // what an earlier save of this reply means now: 'sent' = its line is there, 'wait' = look again later, never save, 'go' = it may be saved (pure; tested)
 // no note, but the server knows it was saved and not seen (the program before 27 Dec 2026; a lost state.json): more matching lines than confirmed replies
 // (extra) = it arrived; else a person decides
@@ -712,7 +712,7 @@ async function resetReport(page) {
 // A reply failed by the 15-minute timeout may still have reached the portal (saved, then the connection dropped). For up to
 // 48 h the bridge looks for it in the request's Timeline every 15 min: found -> reported as sent (once, nothing is resent).
 async function lateConfirm(page) {
-  const jobs = (await call('bridge_unconfirmed', { limit: 4 })).jobs || [];
+  const jobs = (await call('bridge_unconfirmed', { limit: 10 })).jobs || [];
   state._late ||= {}; let checked = 0;
   for (const job of jobs) {
     if (job.kind === 'mcc' || checked >= 2 || Date.now() - (state._late[job.id] || 0) < 15 * 60000) continue;
@@ -796,7 +796,8 @@ async function outboundNow(page) {
       }
     } catch (e) {
       const why = String(e.message || e).slice(0, 300), note = (state._saves || {})[claimed.id]; if (e instanceof Blocked) stop = e;
-      if (note && note.at >= t0) res = { result: 'retry', error: NOT_SEEN(note.closed) };   // it broke after the save: never "nothing happened"
+      // it broke after the save, or an earlier try had saved it: never "nothing happened"
+      if (note && !note.done && (note.at >= t0 || !(stop || notItsFault(why)))) res = { result: 'retry', error: NOT_SEEN(note.closed) + (note.at >= t0 ? '' : ' (this look failed: ' + why.split('\n')[0].slice(0, 100) + ')') };
       else res = { result: stop || notItsFault(why) || (/did not open/.test(why) && !(await portalAnswers())) ? 'hold' : 'retry', error: why };
     }
     if (/session ended/i.test(res.error || '')) { delete state._sess; saveState(); }   // the next step signs in first

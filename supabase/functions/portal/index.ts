@@ -3785,7 +3785,8 @@ async function bridgeJobResult(b: any) {
 // replies failed by the 15-min timeout in the last 48 h: the bridge looks in each request's Timeline (read only) and
 // confirms the ones that did reach the portal (e.g. saved, then the connection dropped before the answer came back)
 async function bridgeUnconfirmed(limit: number) {
-  const { data } = await db.from('portal_outbox').select('*').in('status', ['dead', 'error']).in('http_code', [TIMEOUT_CODE, UNSEEN_CODE])
+  const { data } = await db.from('portal_outbox').select('*').in('status', ['dead', 'error']).in('http_code', [TIMEOUT_CODE, UNSEEN_CODE]).or('job->>kind.is.null,job->>kind.neq.mcc')   // Info Desk replies are not in this list: the bridge cannot look for them here
+   
     .gte('waiting_since', new Date(Date.now() - 48 * 3600000).toISOString()).order('waiting_since').limit(Math.max(1, Math.min(10, limit)));
   return (await jobViews((data || []) as any[])).map((v: any, i: number) => ({ ...v, queued_at: (data as any[])[i].waiting_since }));
 }
