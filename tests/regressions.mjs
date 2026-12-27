@@ -2971,6 +2971,27 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     ok(bad === 0, '22a: 4,000 random cases – never a quantity on a medicine the member did not agree to, never above the most allowed'); }
   const have = X.pullHave([it(0, 'CONCOR 5 MG 30 TAB', 2, 'Box'), it(1, 'PANADOL 500 MG 24 TAB', 1, 'Box')], [{ code: cd('CONCOR 5 MG 30 TAB'), item: cd('CONCOR 5 MG 30 TAB') + '-CONCOR 5MG 30 TAB(Box)', prov: 'El Ezaby', qty: 1, date: '2026-12-10' }], []);
   ok(have.length === 1 && have[0].n === 0 && have[0].part && !have[0].here && have[0].prov === 'El Ezaby', '22a: a part approved elsewhere is seen (with the pharmacy) and is not “all done”');
+  // --- 27 Dec 2026: an item left without an approval is said again every day (before: once). The rows themselves are tried on the test database ---
+  { const g8 = path.join(root, 'supabase/migrations/20261231380000_pull_daily_reminder.sql'), s8 = fs.existsSync(g8) ? fs.readFileSync(g8, 'utf8').replace(/\r\n/g, '\n') : '', old = fs.readFileSync(path.join(root, 'supabase/migrations/20261231130000_scheduled_pull.sql'), 'utf8').replace(/\r\n/g, '\n');
+    const body = (t, n) => { const a = t.indexOf('create or replace function public.' + n + '('); return a < 0 ? '' : t.slice(a, t.indexOf('\nend $$;', a)); };
+    ok(/function public\.icare_pull_waiting\(/.test(s8) && /function public\.dlv_remind_waiting\(/.test(s8) && !/insert into (public\.)?wa_outbox/.test(s8.replace(body(s8, 'dlv_watch'), '')) && !/dlv_notify\('pharmacy'/.test(s8) && !/dlv_member_to/.test(s8), 'daily reminder: only the team hears it – no member, no pharmacy message');
+    const W = body(s8, 'dlv_watch').split('\n'), O = body(old, 'dlv_watch').split('\n'), plus = W.filter((x) => !O.includes(x)), minus = O.filter((x) => !W.includes(x));
+    ok(W.length > 20 && plus.length <= 5 && minus.length <= 2 && plus.join().includes('dlv_remind_waiting') && plus.join().includes('exception when others'), 'daily reminder: the watcher does everything it did, and a fault in the reminder never stops it');
+    ok(/remind: rem\.checked/.test(app) && /cfg\.remind !== false/.test(app), 'daily reminder: an Admin can switch it off (saved in the log like the other switches)');
+    const ps = strip(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/\r\n/g, '\n')), code = ps.slice(ps.indexOf('async function dlvPullHealth('), ps.indexOf('async function dlvOfferHealth(')).replace(/ as any\[\]| as any/g, '');
+    ok(/icare_pull_left_all\(c, false\)/.test(s8) && /p\.left_ok is not null/.test(s8.slice(s8.indexOf('function public.icare_pull_left('), s8.indexOf('-- ---- 1.'))), 'daily reminder: an item marked not needed is not asked in i-CARE again');
+    { const b2 = (t) => { const a = t.indexOf('('); return t.slice(a, t.indexOf('\n$$;')); }, was = b2(old.slice(old.indexOf('function public.icare_pull_left('))), now2 = b2(s8.slice(s8.indexOf('function public.icare_pull_left_all('))); ok(was.length > 300 && was === now2, 'daily reminder: what is left to withdraw is counted as before'); }
+    ok(/have_here: full\.filter/.test(ps) && /is\('seen_at', null\)\.or\(mineQ\)/.test(app), 'daily reminder: what the Snapshot has on our pharmacy is kept; my unread notices are read apart from the newest ones');
+    { // the bell: my unread ones are always there, an old one is never announced as new
+      const T = (id, x = {}) => ({ id, audience: 'team', agent: 'A "x"', level: 'warn', title: 't' + id, seen_at: null, ...x }), said = [], ors = []; let newest = [T(500), T(499, { agent: 'B' })], mine = [T(500), T(10)];
+      const mk = () => { let un = false; const q = { select: () => q, eq: () => q, is: () => (un = true, q), or: (s) => (ors.push(s), q), order: () => q, limit: async () => ({ data: un ? mine : newest, error: null }) }; return q; };
+      const els = { '#bellBtn': { setAttribute() {} }, '#bellN': {} }; globalThis.__bell = { SB: { from: mk }, ME: {}, DB: {}, me: () => 'A "x"', $: (s) => els[s], toast: (t) => said.push(t), window: {} };
+      const X = load(app, ['NOTI', 'notiMine', 'notiPoll'], 'const { SB, ME, DB, me, $, toast, window } = globalThis.__bell;\n'); await X.notiPoll(); const n1 = els['#bellN'].textContent;
+      mine = [T(9)]; newest = [T(501), ...newest]; await X.notiPoll(); delete globalThis.__bell;
+      ok(n1 === 2 && ors[0] === 'agent.is.null,agent.eq."A \\"x\\""' && said.join() === 't501', 'bell: an unread notice older than the newest 150 still counts; only a really new one is announced'); }
+    const run = async (cfg, rows, error = null) => { const q = { select: () => q, or: () => q, limit: async () => ({ data: [] }), eq: () => q, is: async () => ({ count: 0 }) }; return await new Function('db', 'pullCfg', 'pdfWaits', 'DAY', code + ';return dlvPullHealth(Date.now())')({ from: () => q, rpc: async () => ({ data: rows, error }) }, async () => cfg, async () => [], 864e5); };
+    const h1 = await run({ on: true, dry: false }, [{ case_id: 1, days: 1 }, { case_id: 2, days: 4 }]), h2 = await run({ on: true, remind: false }, []), h3 = await run({ on: true }, null, { message: 'x' });
+    ok(/no approval yet: <b>2</.test(h1) && /oldest 4 day/.test(h1) && /daily reminder: on/.test(h1) && /no approval yet: none/.test(h2) && /daily reminder: <b>off/.test(h2) && /could not be counted/.test(h3), 'daily reminder: the daily report counts them, says the oldest, and never calls an unread list 0'); }
   // --- 26 Dec 2026: a medicine is the same only by its exact code, never by a name that looks like it (evidence: 216 pairs of different codes counted as one) ---
   { const P2 = X.pullMatch, H = X.pullHave, one = (a, b, ca = 'G1', cb = 'G2') => P2([it(1, a, 1, 'Box', ca)], [], [row(b, 1, 'Box', { code: cb })]);
     ok([['GLUCOPHAGE 1000 MG 30 TAB', 'GLUCOPHAGE XR 1000 MG 30 TAB'], ['CONCOR 5 MG 30 TAB', 'CONCOR PLUS 5 MG 30 TAB'], ['AMARYL 2 MG 30 TAB', 'AMARYL M 2 MG 30 TAB'], ['BLOPRESS 16 MG 28 TAB', 'BLOPRESS PLUS 16 MG 28 TAB'], ['DIOVAN 160 MG 28 TAB', 'CO-DIOVAN 160 MG 28 TAB']].every(([a, b]) => { const p = one(a, b); return p.rows[0].m === 'check' && p.want[0] === 0 && p.check; }), 'exact code: XR / PLUS / M / CO- under another code is never "agreed" – 0 until a person looks');
@@ -3082,10 +3103,10 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 
 { // 22c (21 Dec 2026): found on the first real withdrawal – the ✓ button that needed a reopen, the approval without its PDF
   const el = (tag, a, ...c) => ({ tag, a, c, isConnected: true, replaceChildren(...n) { this.c = n; } }), txt = (x) => x == null ? '' : typeof x !== 'object' ? String(x) : Array.isArray(x) ? x.map(txt).join(' ') : txt(x.c);
-  let rows = [{ id: 1, dry: true, status: 'skipped', created_at: '2026-12-21T10:00:00Z', due_at: '2026-12-21T10:00:00Z', steps: [], error: 'dry run' }], tick = null;
+  let rows = [{ id: 1, dry: true, status: 'skipped', created_at: '2026-12-21T10:00:00Z', due_at: '2026-12-21T10:00:00Z', steps: [], error: 'dry run' }], tick = null, left = { data: null }; const asked = [];
   const q = { select: () => q, eq: () => q, order: () => q, limit: async () => ({ data: JSON.parse(JSON.stringify(rows)) }) };
-  globalThis.__t22c = { el, SB: { from: () => q }, DB: { settings: { icarePull: { on: true, dry: false } } }, DLV: {}, setInterval: (fn) => { tick = fn; return 7; }, clearInterval: () => { tick = null; }, fmtDate: (x) => x, toast: () => {}, DLV_PULL_WHY: {} };
-  const X = load(app, ['PULL_ST', 'pullGot', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c;\n');
+  globalThis.__t22c = { el, SB: { from: () => q, rpc: async (f, p) => { asked.push([f, p]); return f === 'icare_pull_left_ok' ? { error: null } : left; } }, DB: { settings: { icarePull: { on: true, dry: false } } }, DLV: {}, setInterval: (fn) => { tick = fn; return 7; }, clearInterval: () => { tick = null; }, fmtDate: (x) => x, toast: () => {}, DLV_PULL_WHY: {} };
+  const X = load(app, ['PULL_ST', 'pullGot', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvWaitBox', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c;\n');
   const wait = () => new Promise((r) => setTimeout(r, 5)), kase = { id: 149, decision: 'agreed', stage: 'at_provider', items: [], chosen: [0] }, box = X.dlvPullBox(kase, true); await wait();
   const w = { id: 2, dry: false, status: 'waiting', waiting_at: new Date().toISOString(), created_at: 'x', due_at: 'x', steps: [], rows: [{ name: 'MED', m: 'agreed', want: 3, qty: 3, presc: 3, max: 3 }] };
   ok(typeof tick === 'function', '22c: a finished pull does not stop the case window from looking'); rows.unshift(w); if (tick) await tick(); await wait();
@@ -3094,6 +3115,20 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/900/.test(txt(box)) && /only the PDF is missing/.test(txt(box)) && !/Pull the approval in i-CARE/.test(txt(box)), '22c: withdrawn without a PDF: number and reason shown, never offered again');
   ok(/Add the approval PDF/.test(txt(box)), '22d: withdrawn without its PDF → the box to add it');
   rows[0] = { ...rows[0], eob_path: 'x.pdf', error: null }; if (tick) await tick(); await wait(); ok(!/Add the approval PDF/.test(txt(box)), '22d: with its PDF the box is gone');
+  // 27 Dec 2026: the items that wait, their reason, and the way to stop the reminder
+  ok(!asked.length, 'daily reminder (case): a case whose withdrawal has not ended asks nothing');
+  left = { data: { days: 2, items: [{ medicine: 'GLUCO', why: 'set to 0 by the agent' }], handled: null } }; rows[0] = { ...rows[0], done_at: 'x' }; if (tick) await tick(); await wait();
+  const find = (x, f) => !x || typeof x !== 'object' ? null : Array.isArray(x) ? x.map((y) => find(y, f)).find(Boolean) : f(x) ? x : find(x.c, f), stop = () => find(box, (x) => x.tag === 'button' && /stop reminding/.test(txt(x)));
+  ok(/Without an approval for 2 days/.test(txt(box)) && /GLUCO \(set to 0 by the agent\)/.test(txt(box)) && /Pull the approval in i-CARE/.test(txt(box)) && !!stop(), 'daily reminder (case): how long, why, and the button to withdraw it');
+  const inp = find(box, (x) => x.tag === 'input' && /no approval is needed/.test(x.a['aria-label'] || '')); inp.value = ' '; await stop().a.onclick({ target: {} }); const early = asked.some((x) => x[0] === 'icare_pull_left_ok');
+  inp.value = 'has it at home'; await stop().a.onclick({ target: {} }); const sent = asked.find((x) => x[0] === 'icare_pull_left_ok');
+  ok(!early && sent && sent[1].p_case === 149 && sent[1].p_note === 'has it at home' && sent[1].p_off === false, 'daily reminder (case): it stops only with a reason');
+  left = { error: { message: 'offline' } }; rows[0] = { ...rows[0], code: 'y' }; if (tick) await tick(); await wait(); ok(/could not be read: offline/.test(txt(box)), 'daily reminder (case): a failed read is said, never "nothing waits"');
+  left = { data: { days: 2, items: null, handled: [{ n: 0, medicine: 'GLUCO', why: 'at home', by: 'A', at: 'x' }] } }; if (tick) await tick(); await wait();
+  ok(!/could not be read/.test(txt(box)) && /No approval needed: GLUCO/.test(txt(box)) && !/Pull the approval in i-CARE/.test(txt(box)), 'daily reminder (case): the next look reads again; an item marked not needed is not offered for a withdrawal');
+  { let slow; const rpc0 = globalThis.__t22c.SB.rpc; left = { data: null }; globalThis.__t22c.SB.rpc = () => new Promise((r) => { slow = r; }); rows[0] = { ...rows[0], code: 'old' }; const p = tick();  await wait();
+    globalThis.__t22c.SB.rpc = rpc0; rows[0] = { ...rows[0], code: 'new', error: 'the newer state' }; await tick(); await wait(); slow({ data: { days: 9, items: [{ medicine: 'STALE' }] } }); await p; await wait();
+    ok(/the newer state/.test(txt(box)) && !/STALE/.test(txt(box)), 'daily reminder (case): a slow answer never covers a newer state'); }
   box.isConnected = false; if (tick) await tick(); ok(tick === null, '22c: a closed window stops looking'); delete globalThis.__t22c;
   const P = load(fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8').replace(/^export /gm, ''), ['eobWhy']);
   ok(P.eobWhy(200, Buffer.from('%PDF-1.4')) === '' && P.eobWhy(500, Buffer.from('<h1>Web Page Blocked!</h1>')) === 'blocked' && /answered 200 without a PDF/.test(P.eobWhy(200, Buffer.from('busy'))), '22c (PC): PDF / blocked by the firewall / something else');
