@@ -1734,8 +1734,12 @@ async function pdfAttach(body: any) {
 }
 async function slaModeHealth() {   // (27 Dec 2026) the daily report's line: the SLA clock (Admin › Business hours & SLA, hours.calendar_mode)
   const { data, error } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'hours').order('seq', { ascending: false }).limit(1); if (error) throw new Error(error.message);
-  const h: any = ((data || [])[0] as any)?.d?.value || {}, m = h.calendar_mode === '24_7' ? '24/7' : h.calendar_mode === 'every_day' ? 'every day ' + (h.start ?? 9) + ':00–' + (h.end ?? 17) + ':00, weekends and holidays included' : 'business hours (weekends and holidays do not count)';
-  return `<p>SLA clock: <b>${m}</b>${(h.holidays || []).length ? ' · ' + h.holidays.length + ' holiday(s) saved' + (m.startsWith('business') ? '' : ', not applied to the SLA') : ''}</p>`;
+  const h: any = ((data || [])[0] as any)?.d?.value || {};
+  if (!h.calendar_mode) {   // saved by an old open tab: the last chosen clock counts, as in the app
+    const { data: md, error: e2 } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'hours').not('d->value->>calendar_mode', 'is', null).order('seq', { ascending: false }).limit(1); if (e2) throw new Error(e2.message);
+    h.calendar_mode = ((md || [])[0] as any)?.d?.value?.calendar_mode; }
+  const m = h.calendar_mode === '24_7' ? '24/7' : h.calendar_mode === 'every_day' ? 'every day ' + (h.start ?? 9) + ':00–' + (h.end ?? 17) + ':00, weekends and holidays included' : 'business hours (weekends and holidays do not count)';
+  return `<p>SLA clock: <b>${m}</b>${(h.holidays || []).length ? ' · ' + h.holidays.length + ' holiday(s) saved' + (m.startsWith('business') ? '' : ', not applied to the SLA of new tickets') : ''}</p>`;
 }
 async function portalAccountHealth() {   // (27 Dec 2026) the daily report's line
   const c: any = await config(), h: any = await getState('health'); if (c.mode !== 'browser') return '';
