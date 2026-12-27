@@ -9170,14 +9170,17 @@ function pspPriceFor(q) {
 const pspMedian = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 // what the approvals really cost, per item and provider (pure; tested)
 function pspBench(issues, money, planOf, since) {
-  const M = new Map();
+  // (27 Dec 2026) plans are linked one by one: an uncoded plan is counted with the coded ones of the same name, when these have ONE code. Prices only
+  const M = new Map(), names = new Map(), P = new Set(issues.map(planOf).filter(Boolean));
+  for (const p of P) if (String(p.item_code || '').trim()) { const k = 'm:' + pspKey(p.medicine); if (!names.has(k)) names.set(k, new Set()); names.get(k).add(pspPlanItemKey(p)); }
+  const real = k => { const s = names.get(k); return s && s.size === 1 ? [...s][0] : k; }, get = M.get.bind(M); M.get = k => get(real(k));
   for (const i of issues) {
     if (since && String(i.issue_date) < since) continue;
     const m = money.get(i.id), p = planOf(i); if (!m || !p) continue; const q = +i.qty || +p.qty || 1;
     const o = +m.original_price > 0 ? m.original_price / q : null, c = +m.total_claimed > 0 ? m.total_claimed / q : null; if (!o && !c) continue;
-    const key = pspPlanItemKey(p), pv = pspProvKey(i.provider || p.provider), d = String(i.issue_date || '');
+    const key = real(pspPlanItemKey(p)), pv = pspProvKey(i.provider || p.provider), d = String(i.issue_date || '');
     let it = M.get(key); if (!it) M.set(key, it = { key, code: p.item_code || '', med: p.medicine, unit: i.qty_type || p.qty_type || 'Box', byProv: new Map(), o: [], c: [], n: 0 });
-    it.n++; if (o) it.o.push(o); if (c) it.c.push(c);
+    if (!it.code && p.item_code) it.code = p.item_code; it.n++; if (o) it.o.push(o); if (c) it.c.push(c);
     let b = it.byProv.get(pv); if (!b) it.byProv.set(pv, b = { provider: i.provider || p.provider || '', o: [], c: [], n: 0, first: d, last: d });
     b.n++; if (o) b.o.push(o); if (c) b.c.push(c); if (d > b.last) b.last = d; if (d && d < b.first) b.first = d;
   }
@@ -9323,9 +9326,12 @@ function pspPricesView(match, pfilter, setP) {
       box.replaceChildren(el('p', { class: 'small muted' }, 'The approval pull works by the exact GlobeMed code only: a medicine without a code stops every time until a person looks. Choose the item of each plan. One name can have several codes, so check the strength and the pack. The codes this member already had are shown first. Saved on this plan only (audit log).'),
         pspT(['Medicine in the register', 'Member', 'What this member had', 'GlobeMed item', ''], L.map(({ p, o, st }) => {
           const said = x => [x.ic ? 'i-CARE ' + dmy(x.ic) : '', x.gm ? 'GlobeMed ' + dmy(x.gm) : ''].filter(Boolean).join(' · '), seen = new Set(o.map(x => x.code)), sug = medSearch(p.medicine, 6).filter(m => m.med_code != null && String(m.med_code).trim() && !seen.has(pspCodeOf(m.med_code)));
-          const sel = el('select', { style: 'max-width:420px', 'aria-label': 'GlobeMed item' }, opt('', '— choose —', ''), o.map(x => opt(x.code, '★ ' + x.code + ' · ' + x.name, '')), sug.map(m => opt(String(m.med_code).trim(), m.med_code + ' · ' + m.med_desc, '')));
-          const act = el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => { if (!sel.value) return toast('Choose the item'); if (p.item_code && !confirm('Change the code of ' + p.medicine + ' from ' + p.item_code + ' to ' + sel.value + '?')) return; ev.target.disabled = true;
-            try { await pspUpdate('psp_plan', p.id, { item_code: sel.value }); p.item_code = sel.value; PSP.at = 0; sel.disabled = true; act.replaceChildren(el('span', { class: 'pill p-ok' }, '✓ ' + sel.value)); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Save'));
+          const sel = el('select', { style: 'max-width:420px', 'aria-label': 'GlobeMed item', onchange: () => { if (sel.value) PSP_LINK.set(p.id, sel.value); else PSP_LINK.delete(p.id); } }, opt('', '— choose —', ''), o.map(x => opt(x.code, '★ ' + x.code + ' · ' + x.name, '')), sug.map(m => opt(String(m.med_code).trim(), m.med_code + ' · ' + m.med_desc, '')));
+          if (PSP_LINK.has(p.id)) sel.value = PSP_LINK.get(p.id);
+          const act = el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => { if (!sel.value) return toast('Choose the item'); if (p.item_code && !confirm('Change the code of ' + p.medicine + ' from ' + p.item_code + ' to ' + sel.value + '?')) return;
+            const twin = PSP.plans.find(x => x.id !== p.id && x.member === p.member && ['active', 'paused'].includes(x.status) && pspCodeOf(x.item_code) === pspCodeOf(sel.value));
+            if (twin && !confirm('This member already has an open plan with the code ' + sel.value + ' (' + twin.medicine + ').\n\nTwo plans with one code cannot be told apart in i-CARE: end the double plan first. Save anyway?')) return; ev.target.disabled = true;
+            try { if (!await pspLinkSave(p, sel.value)) { PSP_LINK.delete(p.id); toast('Somebody else changed this plan’s code – loading it again'); await pspLoad(true); return pspRedraw(); } PSP_LINK.delete(p.id); p.item_code = sel.value; PSP.at = 0; sel.disabled = true; act.replaceChildren(el('span', { class: 'pill p-ok' }, '✓ ' + sel.value)); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Save'));
           return el('tr', {}, el('td', { dir: 'auto' }, el('div', { class: 'pspx-main' }, p.medicine), el('div', { class: 'pspx-sub' }, (p.qty ?? '') + ' ' + (p.qty_type || '') + (rank(p) ? ' · ' + p.status : ''), st === 'other' ? el('span', { style: 'color:var(--warn)' }, ' · has ' + p.item_code + ', but this member had another code') : null)),
             el('td', { dir: 'auto' }, el('div', {}, p.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, p.member)), el('td', { class: 'small', dir: 'auto' }, o.length ? o.map(x => el('div', {}, el('b', {}, x.code), ' ' + x.name, el('div', { class: 'pspx-sub' }, said(x)))) : el('span', { class: 'muted' }, 'nothing found')), el('td', {}, sel), act); }), 'Every medicine has its GlobeMed item code. 👍'));
     },
@@ -9644,11 +9650,13 @@ function pspPlanDialog(plan, preset, then) {
     if (f.medicine.value.trim() !== name) return;
     const c = pspItemCode(name, m); const free = !f.item_code.value.trim() || f.item_code.dataset.auto;
     if (c && c.exact) {
-      if (free) { f.item_code.value = c.code; f.item_code.dataset.auto = '1'; }
-      medHint.replaceChildren(el('span', { style: 'color:#2f8a4f' }, '✓ GlobeMed item ' + c.code), c.info ? el('span', { class: 'muted' }, ' · ' + c.info) : null, pspIsMed(name) ? el('span', { class: 'pill p-ok', style: 'font-size:11px;margin-left:6px' }, '💊 PSP') : null);
+      // (27 Dec 2026) only a row the person picked fills the code: one name can have several codes, and the approval pull works by the code
+      if (free) { f.item_code.value = m ? c.code : ''; if (m) f.item_code.dataset.auto = '1'; else delete f.item_code.dataset.auto; }
+      const has = pspCodeOf(f.item_code.value);
+      medHint.replaceChildren(has === pspCodeOf(c.code) ? el('span', { style: 'color:#2f8a4f' }, '✓ GlobeMed item ' + c.code) : el('span', {}, el('span', { style: 'color:#8a5200' }, (has ? 'This name is also GlobeMed item ' : 'No code chosen. This name is GlobeMed item ') + c.code + ' '), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.item_code.value = c.code; delete f.item_code.dataset.auto; touched.add('item_code'); setCode(null); } }, 'Use ' + c.code)), c.info ? el('span', { class: 'muted' }, ' · ' + c.info) : null, pspIsMed(name) ? el('span', { class: 'pill p-ok', style: 'font-size:11px;margin-left:6px' }, '💊 PSP') : null);
     } else {
       if (free) { f.item_code.value = ''; delete f.item_code.dataset.auto; }
-      medHint.replaceChildren(c ? el('span', {}, el('span', { style: 'color:#8a5200' }, 'Not exactly on the GlobeMed list – closest: '), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.medicine.value = c.name; touched.add('medicine'); setCode(null); } }, c.name + ' (' + c.code + ')'))
+      medHint.replaceChildren(c ? el('span', {}, el('span', { style: 'color:#8a5200' }, 'Not exactly on the GlobeMed list – closest: '), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.medicine.value = c.name; touched.add('medicine'); setCode({ med_code: c.code, med_desc: c.name }); } }, c.name + ' (' + c.code + ')'))
         : el('span', { style: 'color:#8a5200' }, 'Not on the GlobeMed list – no item code. Check the name in Drug Eye (🔎) and type the code if you have one.'));
     }
   };
@@ -12811,7 +12819,14 @@ function pspOwnCodes(p, gm, ic) {
 }
 // 'none' = no code · 'other' = a code this member never had, although he had others of this medicine · '' = fine
 const pspCodeState = (p, own) => !pspCodeOf(p.item_code) ? 'none' : own.length && !own.some(x => x.code === pspCodeOf(p.item_code)) ? 'other' : '';
-async function pspOwnLoad() {
+let PSP_OWN = null; const PSP_LINK = new Map();   // read once per 5 minutes; plan id → the choice not saved yet (the search box draws the page again)
+function pspOwnLoad() { if (!PSP_OWN || Date.now() - PSP_OWN.at > 300000) { const p = pspOwnRead(); PSP_OWN = { at: Date.now(), p }; p.catch(() => { PSP_OWN = null; }); } return PSP_OWN.p; }
+// saved only when the plan still has the code this page shows; false = somebody else changed it
+async function pspLinkSave(p, code) {
+  let q = SB.from('psp_plan').update({ item_code: code }).eq('id', p.id); q = p.item_code ? q.eq('item_code', p.item_code) : q.or('item_code.is.null,item_code.eq.');
+  const { data, error } = await q.select('id'); if (error) throw new Error(error.message); return !!(data && data.length);
+}
+async function pspOwnRead() {
   const need = [...new Set(PSP.plans.filter(p => p.status !== 'removed' && p.member).map(p => p.member))], gm = [], ic = [];
   for (let i = 0; i < need.length; i += 80) { const part = need.slice(i, i + 80);
     const [g, r] = await Promise.all([allRows(() => SB.from('member_meds').select('member,med_code,med_desc,last_dist').in('member', part).order('member').order('med_code')), SB.from('member_icare').select('member,meds:d->meds').in('member', part)]);
@@ -12861,7 +12876,7 @@ async function pspFromValidation(t, R, CY, diagnosis) {
     try {
       if (open) { if (x.to && (!open.end_date || x.to > open.end_date)) { await pspUpdate('psp_plan', open.id, { end_date: x.to, ticket: t.no }); extended++; } continue; }
       const { error } = await SB.from('psp_plan').insert({ member, member_name: t.memberName || '', holder: CY.holder || '', mobile: phoneLocal(t.mobile || '') || null, disease: dx || null, medicine: x.name, qty: +x.finalQty > 0 && +x.finalQty <= 20 ? +x.finalQty : 1, qty_type: 'Box',
-        days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, start_date: x.from || null, end_date: x.to || null, ticket: t.no, status: 'active', note: 'From the validation of ' + t.no, item_code: (c => c && c.exact ? c.code : null)(MEDCAT.list ? pspItemCode(x.name) : null) });
+        days_per_issue: pspCfg().defaultDays, approval_mode: 'monthly', months_per_approval: 1, start_date: x.from || null, end_date: x.to || null, ticket: t.no, status: 'active', note: 'From the validation of ' + t.no, item_code: null });   // the code is confirmed by a person (Prices › Link to GlobeMed items), never taken from the name
       if (error) errs.push(x.name + ': ' + error.message); else added++;
     } catch (e) { errs.push(x.name + ': ' + e.message); }
   }

@@ -148,7 +148,8 @@ async function offerCfg() {
 // (22m) the case's medicines: their newest GlobeMed dispense date, else their newest i-CARE approval → the dispense day in this period
 async function dueOf(c: any, start: string, end: string) {
   try {
-    const codes = (c.items || []).map((i: any) => String(i.med_code || '')).filter(Boolean);
+    // by the codes only when every item has one: with one uncoded item all the member's medicines count, as before (27 Dec 2026)
+    const its = c.items || [], coded = its.map((i: any) => String(i.med_code || '')).filter(Boolean), codes = coded.length === its.length ? coded : [];
     const { data: mm } = await db.from('member_meds').select('med_code,last_dist').eq('member', c.member);
     const g = (mm || []).filter((x: any) => !codes.length || codes.includes(String(x.med_code))).map((x: any) => String(x.last_dist || ''));
     let due = dueDay(g, start, end);
