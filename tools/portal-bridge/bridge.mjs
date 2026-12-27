@@ -18,14 +18,19 @@
 //   - Never types a portal URL: APEX signs the user out for links without the session. Navigation is by clicking.
 import { chromium } from 'playwright';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const env = process.env;
 const SB = (env.SUPABASE_URL || '').replace(/\/$/, '');
 const TOKEN = env.PORTAL_TOKEN || '';
-const USER = env.PORTAL_USER || '', PASS = env.PORTAL_PASS || '';
+// (27 Dec 2026) two Portal accounts may be saved on this PC (Set-PortalCredential.ps1, and -Backup). ONE is used at a time: the one an Admin chose in
+// Sarwa Chronic (bridge_config.account). The bridge never changes to the other one by itself, also when the Portal refuses the one in use.
+const ACCOUNTS = { main: { user: env.PORTAL_USER || '', pass: env.PORTAL_PASS || '' }, backup: { user: env.PORTAL_USER2 || '', pass: env.PORTAL_PASS2 || '' } };
+let ACCT = 'main';
+const acctReady = (a) => !!(ACCOUNTS[a].user && ACCOUNTS[a].pass);
+const acctKey = (k, a = ACCT) => (a === 'main' ? k : k + '2');   // each account has its own refusal wait and its own sign-in count
 const DATA = env.BRIDGE_DIR || join(env.LOCALAPPDATA || '.', 'ChronicPortalBridge');
 const DRY = env.DRY_RUN !== '0';
 const ALLOW = new Set((env.LIVE_WRITE_ALLOW || '').split(',').map((s) => s.trim()).filter(Boolean));
@@ -45,6 +50,15 @@ const STATE_FILE = join(DATA, 'state.json');      // per request: timeline finge
 const state = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8').replace(/^﻿/, '')) : {};   // tolerate a BOM (file edited in PowerShell)
 const saveState = () => writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 const st = (id) => (state[id] ||= { tl: '', files: [], mine: [] });
+// what an Admin chose. signinAt = "try the sign-in now" was pressed (also by a change of account): a new press ends the one-hour wait after a refusal, once
+function useConfig(cfg) {
+  if (!cfg || !cfg.ok) return;
+  const want = cfg.account === 'backup' ? 'backup' : 'main';
+  if (want !== ACCT) { log('Portal account in use: ' + want + ' (chosen in Sarwa Chronic)'); ACCT = want; }
+  state._acct = want;
+  if (cfg.signinAt && cfg.signinAt !== state._signinAt) { state._signinAt = cfg.signinAt; if (state[acctKey('_blockedUntil')]) { log('an Admin asked to try the Portal sign-in now'); delete state[acctKey('_blockedUntil')]; } }
+  saveState();
+}
 
 class Blocked extends Error {}
 class NotOpened extends Error {}   // a portal form did not open: nothing was filled in or saved, so the same reply can be tried again at once
@@ -63,7 +77,7 @@ const BRIDGE_VERSION = 6;   // the server hands replies only to this version or 
 async function call(action, body = {}) {
   for (let i = 0; ; i++) {
     let r;
-    try { r = await fetch(SB + '/functions/v1/portal', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ action, bv: BRIDGE_VERSION, pc: env.COMPUTERNAME || '', ...body }), signal: AbortSignal.timeout(60000) }); }
+    try { r = await fetch(SB + '/functions/v1/portal', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ action, bv: BRIDGE_VERSION, pc: env.COMPUTERNAME || '', ...(action === 'bridge_health' ? { account: ACCT, backup: acctReady('backup') } : {}), ...body }), signal: AbortSignal.timeout(60000) }); }
     catch (e) { if (i < 3) { await new Promise((ok) => setTimeout(ok, [2000, 5000, 10000][i])); continue; } throw new Error(`${action}: ${e.message || e} (Sarwa Chronic not reachable)`); }
     if (r.status >= 500 && i < 3) { await new Promise((ok) => setTimeout(ok, [2000, 5000, 10000][i])); continue; }
     const j = await r.json().catch(() => ({}));
@@ -157,6 +171,16 @@ async function renewIfOld(page, limit) {
   try { return await renewSession(page, age === Infinity ? 'its age is not known' : `${(age / 3600000).toFixed(1)} h old (the portal ends it after 5 h)`); }
   catch (e) { if (e instanceof Blocked) throw e; log('early sign-in did not finish:', String(e.message || e).slice(0, 200)); return false; }
 }
+// the signed-in session belongs to the other account: it is left before anything is read or sent
+async function rightAccount(page) {
+  if ((state._sessAcct || 'main') === ACCT) return;
+  log('the Portal session belongs to the ' + (state._sessAcct || 'main') + ' account - signing in with the ' + ACCT + ' account');
+  await closeDialogs(page).catch(() => { });
+  await page.context().clearCookies({ domain: new URL(PORTAL).hostname });
+  state._sessAcct = ACCT; delete state._sess; state._renewedAt = Date.now(); saveState();
+  await page.goto(LOGIN, { waitUntil: 'domcontentloaded' });
+  await openChronicAttach(page); await resetReport(page); alive();
+}
 async function ensureLoggedIn(page) {
   if (await sessionEnded(page)) await page.goto(LOGIN, { waitUntil: 'domcontentloaded' }).catch(() => { });
   await leaveLoginFrame(page);
@@ -177,19 +201,19 @@ async function ensureLoggedIn(page) {
     throw new Error(`login page not recognised – ${what} (page "${String(seen.title).slice(0, 60)}" at ${String(seen.url).slice(0, 80)}: "${seen.text.slice(0, 120)}")`);
   }
   const b = await blockedOn(f); if (b) throw new Blocked(`the login page asks for a ${b} - automation stopped`);
-  if (!USER || !PASS) throw new Blocked('no portal account on this PC - run Set-PortalCredential.ps1');
+  if (!acctReady(ACCT)) throw new Blocked(ACCT === 'main' ? 'no portal account on this PC - run Set-PortalCredential.ps1' : 'the backup portal account is not saved on this PC - run Set-PortalCredential.ps1 -Backup');
   // at most 3 sign-in attempts per hour: a slow night portal must not lock the account (23-24 Nov: the bridge stopped at
   // 02:20 / 02:32 Cairo on a sign-in that was only slow - the network was asleep - and stayed down all night)
-  state._signin = (state._signin || []).filter((x) => Date.now() - x < 3600000);
-  if (state._signin.length >= 3) throw new Error(`3 sign-in attempts in the last hour did not complete - next attempt after ${new Date(state._signin[0] + 3600000).toISOString().slice(11, 16)} UTC (protects the portal account)`);
-  state._signin.push(Date.now()); saveState();
-  await f.locator('input[type=text], input:not([type])').first().fill(USER);
-  await f.locator('input[type=password]').first().fill(PASS);
+  const tries = acctKey('_signin'); state[tries] = (state[tries] || []).filter((x) => Date.now() - x < 3600000);
+  if (state[tries].length >= 3) throw new Error(`3 sign-in attempts in the last hour did not complete - next attempt after ${new Date(state[tries][0] + 3600000).toISOString().slice(11, 16)} UTC (protects the portal account)`);
+  state[tries].push(Date.now()); saveState();
+  await f.locator('input[type=text], input:not([type])').first().fill(ACCOUNTS[ACCT].user);
+  await f.locator('input[type=password]').first().fill(ACCOUNTS[ACCT].pass);
   await f.getByRole('button', { name: /sign in/i }).click();
   // signed in = the portal menu appears; give a slow portal up to 45 s instead of judging after 2.5 s
   for (let i = 0; i < 45; i++) {
     await page.waitForTimeout(1000); await leaveLoginFrame(page);
-    if (await page.getByRole('link', { name: 'Claims' }).count().catch(() => 0) || await page.locator('#my_ir').count().catch(() => 0)) { state._signin = []; state._sess = { at: Date.now() }; delete state._blockedUntil; saveState(); return; }
+    if (await page.getByRole('link', { name: 'Claims' }).count().catch(() => 0) || await page.locator('#my_ir').count().catch(() => 0)) { state[tries] = []; state._sess = { at: Date.now() }; state._sessAcct = ACCT; delete state[acctKey('_blockedUntil')]; saveState(); return; }
     const fx = await frameWith(page, 'input[type=password]');
     if (fx && i >= 4) {   // still on the form: did the PORTAL say why? (only its own words stop the bridge)
       const said = norm(await fx.locator('.t-Alert, .a-Notification, .apex-page-error, .t-Form-error, [role=alert], .htmldbStdErr').allInnerTexts().catch(() => []).then((a) => a.join(' ')));
@@ -1142,12 +1166,17 @@ let beat = Date.now(), lastHb = 0;
 const alive = () => { beat = Date.now(); if (beat - lastHb > 60000) { lastHb = beat; call('bridge_health', { ok: true, loggedIn: true, pageOk: true, working: true, pc: env.COMPUTERNAME || '' }).catch(() => { }); } };
 const WATCHDOG_MS = 8 * 60000;
 setInterval(() => { if (Date.now() - beat > WATCHDOG_MS) { log(`watchdog: no progress for ${WATCHDOG_MS / 60000} min (frozen on the portal or the network) - restarting`); process.exit(3); } }, 30000);
+const credStamp = () => ['portal.cred.xml', 'portal.cred2.xml'].map((f) => { try { return statSync(join(DATA, f)).mtimeMs; } catch { return 0; } }).join();
 const browserGone = (m) => /Target page, context or browser has been closed|Browser has been closed|browser has disconnected|Target closed/i.test(m);
 async function main() {
   if (!SB || !TOKEN.startsWith('chp_')) { console.error('SUPABASE_URL and PORTAL_TOKEN are required (Start-PortalBridge.ps1 sets them)'); process.exit(2); }
   const once = process.argv.includes('--once');
   // after "needs a person" (the portal itself refused the sign-in, captcha, second factor) wait an hour before trying again
-  if (!once && state._blockedUntil && Date.now() < state._blockedUntil) { log('waiting until', new Date(state._blockedUntil).toISOString().slice(11, 16), 'UTC before the next sign-in (portal refused it earlier)'); process.exit(10); }
+  // – unless an Admin changed the account or asked to try now (asked at every start, every 5 minutes)
+  ACCT = state._acct === 'backup' ? 'backup' : 'main';
+  useConfig(await call('bridge_config').catch(() => null)); beat = Date.now();
+  const until = state[acctKey('_blockedUntil')];
+  if (!once && until && Date.now() < until) { log('waiting until', new Date(until).toISOString().slice(11, 16), 'UTC before the next sign-in (portal refused it earlier)'); process.exit(10); }
   const ctx = await chromium.launchPersistentContext(join(DATA, 'chrome-profile'), { channel: 'chrome', headless: HEADLESS, acceptDownloads: true, viewport: { width: 1400, height: 900 } });
   // headless: no images / fonts / media (not needed to read or fill forms); file downloads are fetch() calls and still work
   if (HEADLESS) await ctx.route('**/*', (route) => (['image', 'font', 'media'].includes(route.request().resourceType()) ? route.abort() : route.continue()));
@@ -1156,13 +1185,15 @@ async function main() {
   if (process.argv.includes('--mcc-test')) { await mccTest(page, process.argv[process.argv.indexOf('--mcc-test') + 1], 'اختبار من نظام Sarwa Chronic – برجاء التجاهل'); await ctx.close().catch(() => { }); process.exit(0); }
   if (process.argv.includes('--study')) { await study(page); await ctx.close().catch(() => { }); process.exit(0); }
   if (process.argv.includes('--recheck')) { await recheck(page, process.argv[process.argv.indexOf('--recheck') + 1]); await ctx.close(); return; }
-  let lastNew = 0, lastChanged = 0, lastFull = 0, active = true, lastCfg = 0;
+  let lastNew = 0, lastChanged = 0, lastFull = 0, active = true, lastCfg = 0; const creds = credStamp();
   // start-up = catch-up: the first pass sends every waiting reply and reads the whole Pending list (all files) at once
   for (;;) {
     alive();
     try {
-      if (Date.now() - lastCfg > 60000) { active = !!(await call('bridge_config')).active; lastCfg = Date.now(); if (!active) log('link is Off in Settings > Portal - idle'); }
+      if (Date.now() - lastCfg > 60000) { const cfg = await call('bridge_config'); useConfig(cfg); active = !!cfg.active; lastCfg = Date.now(); if (!active) log('link is Off in Settings > Portal - idle'); }
+      if (!once && credStamp() !== creds) { log('the saved Portal account changed on this PC - restarting to use it'); await ctx.close().catch(() => { }); process.exit(6); }   // between replies only
       if (active) {
+        await rightAccount(page);
         if (!(await outboundNow(page))) await renewIfOld(page, SESSION_RENEW_MS);   // planned: between replies, when none is waiting
         if (Date.now() - lastChanged > CHANGED_EVERY_MS || once) {
           const full = Date.now() - lastFull > FULL_EVERY_MS; lastChanged = lastNew = Date.now(); if (full) lastFull = Date.now();
@@ -1172,7 +1203,7 @@ async function main() {
     } catch (e) {
       const msg = String(e.message || e).slice(0, 400); log('cycle failed:', msg);
       await call('bridge_health', { ok: false, loggedIn: !(e instanceof Blocked), pageOk: !/structure|not found|not recognised|did not open/.test(msg), error: msg, pc: env.COMPUTERNAME || '' }).catch(() => { });
-      if (e instanceof Blocked) { state._blockedUntil = Date.now() + 3600000; saveState(); log('stopped: needs a person (see the health alert) - next try in 1 hour'); await ctx.close().catch(() => { }); process.exit(10); }
+      if (e instanceof Blocked) { state[acctKey('_blockedUntil')] = Date.now() + 3600000; saveState(); log('stopped: needs a person (see the health alert) - next try in 1 hour'); await ctx.close().catch(() => { }); process.exit(10); }
       if (browserGone(msg)) { log('the browser closed - restarting the bridge'); process.exit(4); }   // a new browser in 20 s
       await new Promise((r) => setTimeout(r, 30000));
     }

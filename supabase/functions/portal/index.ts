@@ -653,6 +653,7 @@ async function healthHtml(now: number) {
       + (setAside ? `<p><b>${setAside} email(s) set aside by a supervisor</b> (no ticket – listed under "Emails not turned into tickets" with the name and the reason)</p>` : '')
       + (mh.blocked.length ? `<p><b>${mh.blocked.length} email(s) held back by the antivirus of the mail PC in the last 7 days</b> (no ticket was made – read them in the mailbox): ${mh.blocked.slice(0, 8).map((x: any) => esc2(cairo(new Date(x.received || x.at)))).join(', ')}</p>` : '') : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
+    + await portalAccountHealth().catch((e) => '<p>Portal account: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await mailJoinHealth(now).catch((e) => '<p>Emails added to tickets: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -1729,6 +1730,11 @@ async function pdfAttach(body: any) {
   if (error) { await db.storage.from(BUCKET).remove([path]); return { error: error.message }; }   // only the copy uploaded a moment ago
   await log({ direction: 'system', action: 'icare_pdf_attach', ok: true, actor: 'i-CARE pull', detail: { pull: w.pull, case: w.case, group: (data as any)?.group || '' } });
   return { ok: true, group: (data as any)?.group || '' };
+}
+async function portalAccountHealth() {   // (27 Dec 2026) the daily report's line
+  const c: any = await config(), h: any = await getState('health'); if (c.mode !== 'browser') return '';
+  const b = c.account === 'backup';
+  return `<p>Portal sign-in: <b>${b ? 'the BACKUP account' : 'the main account'}</b>${b && c.accountAt ? ' since ' + cairo(new Date(c.accountAt)) + ' (' + String(c.accountBy || '?').replace(/</g, '&lt;') + ')' : ''} · backup account ${h.backup === true ? 'saved on the PC' : 'not saved'}${h.ok === false && h.loggedIn === false ? ' · <b>the Portal refuses the sign-in</b>' : ''}</p>`;
 }
 async function dlvPullHealth(now: number) {   // (22a) the daily report's line
   const cfg = await pullCfg(), since = new Date(now - DAY).toISOString();
@@ -3645,6 +3651,7 @@ async function statusOf(c: Cfg) {
   const { count: links } = await db.from('portal_links').select('request_id', { count: 'exact', head: true });
   const health = c.mode === 'browser' ? await getState('health') : null;
   return { mailLink: await mailHealth(), mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
+    account: (c as any).account === 'backup' ? 'backup' : 'main', accountAt: (c as any).accountAt || null, accountBy: (c as any).accountBy || '', signinAt: (c as any).signinAt || null,
     clientId: c.mode === 'live' ? c.clientId : '', hasSecret: !!c.clientSecret, intervalMin: c.intervalMin, group: c.group, alertTo: c.alertTo, since: c.since,
     cursor: cur.since || null, lastRun: cur.lastRun || null, lastOk: cur.lastOk || null, lastError: cur.lastError || null, last: cur.last || null, queue: counts, linked: links || 0, health,
     bridgeProblem: health ? bridgeProblem(c, health, Date.now()) : '', sweep: await getState('sweep'), timeoutMin: TIMEOUT_MIN, maxAttempts: MAX_ATTEMPTS,
@@ -3775,6 +3782,9 @@ function bridgeProblem(c: Cfg, h: Record<string, any>, now: number) {
   if (h.ok === false) return (h.loggedIn === false ? 'the portal sign-in expired or is blocked: ' : 'the portal bridge reports a problem: ') + String(h.error || 'unknown');
   return '';
 }
+// (27 Dec 2026) a reply that nobody took yet while the bridge is busy with the others is IN LINE, not failed: after an outage the line is longer than 15
+// minutes (one reply takes about a minute) and the last ones were marked Failed although they were next. At most 12 hours after it was written (pure; tested)
+export const inLine = (j: any, moving: boolean, now: number) => moving && j.status === 'queued' && !j.attempts && now - Date.parse(j.created_at) < 12 * 3600000;
 async function sweep(c: Cfg, force = false) {
   if (c.mode === 'off') return null;
   if (!force) { const { data: go } = await db.rpc('portal_try_lock', { p_key: 'sweep', p_secs: 55 }); if (!go) return null; }
@@ -3791,12 +3801,14 @@ async function sweep(c: Cfg, force = false) {
   // 2) the 15-minute timeout
   const { data: old } = await db.from('portal_outbox').select('*').in('status', ['queued', 'sending']).lt('waiting_since', new Date(now - TIMEOUT_MIN * 60000).toISOString());
   const failedNow: any[] = [];
+  // the line moves: a reply was confirmed in the last 5 minutes
+  const { data: lately } = (old || []).length ? await db.from('portal_outbox').select('id').eq('status', 'sent').gte('sent_at', new Date(now - 5 * 60000).toISOString()).limit(1) : { data: [] }, moving = !problem && !!(lately || []).length;
   for (const j of (old || []) as any[]) {
     if (j.status === 'sending' && now - Date.parse(j.next_try_at) < LEASE_MIN * 60000) continue;   // the bridge is on it right now
     // the bridge is offline (PC off / asleep / no network / frozen): the reply is HELD, not failed - it goes out by itself, in
     // order and once, when the bridge is back (24 Nov 2026: replies were marked Failed only because the bridge was down)
     // its 15 minutes start again from now, so it is not failed the moment the bridge returns
-    if (problem && j.status === 'queued') { await db.from('portal_outbox').update({ waiting_since: new Date(now - (TIMEOUT_MIN - 5) * 60000).toISOString() }).eq('id', j.id).eq('status', 'queued'); continue; }
+    if ((problem && j.status === 'queued') || inLine(j, moving, now)) { await db.from('portal_outbox').update({ waiting_since: new Date(now - (TIMEOUT_MIN - 5) * 60000).toISOString() }).eq('id', j.id).eq('status', 'queued'); continue; }
     const cause = problem || (j.error ? String(j.error).replace(/^requeued once: /, '') : j.attempts ? `${j.attempts} attempt(s) without a confirmation` : 'the bridge did not pick it up');
     const err = `Not confirmed by the portal within ${TIMEOUT_MIN} minutes (waited ${mins(now - Date.parse(j.waiting_since))} min, ${j.attempts} attempt(s)). Cause: ${cause}. ` +
       'If it did reach the portal, the bridge finds it in the Request Timeline and marks it sent by itself. Otherwise press Try again once the portal is reachable.';
@@ -4261,15 +4273,16 @@ async function bridgeReconcile(openIds: string[], b: any = {}) {
 }
 async function bridgeHealth(b: any) {
   const ok = !!b.ok, now = new Date().toISOString(); const prev = await getState('health');
-  await setState('health', { ok, loggedIn: !!b.loggedIn, pageOk: !!b.pageOk, at: now, error: b.error || null, pc: str(b.pc, 120), alerted: (prev as any).alerted || null });
+  const acc = { account: b.account === 'backup' ? 'backup' : 'main', backup: b.backup === true };   // (27 Dec 2026) the account in use on the PC, and whether a second one is saved there
+  await setState('health', { ok, loggedIn: !!b.loggedIn, pageOk: !!b.pageOk, at: now, error: b.error || null, pc: str(b.pc, 120), ...acc, alerted: (prev as any).alerted || null });
   if (!ok) {
     await log({ direction: 'system', action: 'health', ok: false, error: str(b.error, 400), detail: { loggedIn: !!b.loggedIn, pageOk: !!b.pageOk } });
     const c = await config();
     const to = c.alertTo || ((await db.from('profiles').select('email').eq('role', 'admin').eq('active', true)).data || []).map((p: any) => p.email).filter(Boolean).join('; ');
     if (to && (!(prev as any).alerted || Date.now() - Date.parse((prev as any).alerted) > 3600000)) {
-      await setState('health', { ok, loggedIn: !!b.loggedIn, pageOk: !!b.pageOk, at: now, error: b.error || null, pc: str(b.pc, 120), alerted: now });
+      await setState('health', { ok, loggedIn: !!b.loggedIn, pageOk: !!b.pageOk, at: now, error: b.error || null, pc: str(b.pc, 120), ...acc, alerted: now });
       const outId = 'out_portal_' + Date.now().toString(36) + rand(4);
-      await db.from('outbox').insert({ id: outId, ticket: '', status: 'queued', job: { outId, ticket: '', to, cc: '', replyAll: false, subject: '[Portal bridge] health check failed', html: `<p>The portal bridge on the Outlook PC reported a problem: <b>${String(b.error || 'unknown').replace(/</g, '&lt;')}</b>.</p><p>Signed in: ${!!b.loggedIn}. Page structure OK: ${!!b.pageOk}. Check the bridge PC: Chrome signed in to the portal, the page layout unchanged, and the portal account valid.</p>`, replyToMid: '', attachments: [], attachmentNames: [], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: 'Portal bridge', queuedAt: now, internal: true } });
+      await db.from('outbox').insert({ id: outId, ticket: '', status: 'queued', job: { outId, ticket: '', to, cc: '', replyAll: false, subject: '[Portal bridge] health check failed', html: `<p>The portal bridge on the Outlook PC reported a problem: <b>${String(b.error || 'unknown').replace(/</g, '&lt;')}</b>.</p>${b.loggedIn ? '' : `<p>Portal account in use: <b>${acc.account}</b>. ${acc.account === 'backup' || acc.backup ? `The other account is ready: Admin › Portal › “Use the ${acc.account === 'backup' ? 'main' : 'backup'} account”. Find out first why this one was refused.` : 'No backup account is saved on the PC.'}</p>`}<p>Signed in: ${!!b.loggedIn}. Page structure OK: ${!!b.pageOk}. Check the bridge PC: Chrome signed in to the portal, the page layout unchanged, and the portal account valid.</p>`, replyToMid: '', attachments: [], attachmentNames: [], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: 'Portal bridge', queuedAt: now, internal: true } });
     }
   }
   return { ok: true };
@@ -4526,7 +4539,7 @@ Deno.serve(async (req) => {
     if (typeof body.action === 'string' && body.action.startsWith('bridge_')) {
       if (who.kind !== 'token') return json({ error: 'Bridge token required' }, 403);
       switch (body.action) {
-        case 'bridge_config': return json({ ok: true, mode: c.mode, active: c.mode === 'browser', dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], intervalMin: c.intervalMin, group: c.group, since: c.since, portalUrl: 'https://sl-portal.sarwa.insurance' });
+        case 'bridge_config': return json({ ok: true, mode: c.mode, active: c.mode === 'browser', dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], intervalMin: c.intervalMin, group: c.group, since: c.since, account: (c as any).account === 'backup' ? 'backup' : 'main', signinAt: (c as any).signinAt || null, portalUrl: 'https://sl-portal.sarwa.insurance' });
         case 'bridge_jobs': {
           // only the current bridge may take replies: an old copy (or the old in-page agent) must not claim and drop them
           if (!(+body.bv >= BRIDGE_MIN_VERSION)) { await log({ direction: 'system', action: 'old_bridge_refused', ok: false, error: 'bridge version ' + (body.bv || 'none'), detail: { pc: str(body.pc, 80) } }); return json({ error: `This bridge copy is too old (version ${body.bv || 'none'}, needs ${BRIDGE_MIN_VERSION}). Update it with Install-PortalBridgeTask.ps1.` }, 426); }
@@ -4554,6 +4567,17 @@ Deno.serve(async (req) => {
     if (!isAdmin(who)) return json({ error: 'Only an admin can change the portal connection.' }, 403);
     const actor = who.kind === 'user' ? who.name : 'Portal token';
     switch (body.action) {
+      // (27 Dec 2026) which of the two Portal accounts saved on the PC is used, and "try the sign-in now". A person's choice only; the PC never changes by itself
+      case 'portal_account': {
+        if (who.kind !== 'user') return json({ error: 'An admin chooses the account in the app' }, 403);
+        if (c.mode !== 'browser') return json({ error: 'The bridge PC is not in use' }, 400);
+        const old = (await readSecret('portal')) || {}, was = old.account === 'backup' ? 'backup' : 'main', to = body.account === undefined ? was : body.account;
+        if (to !== 'main' && to !== 'backup') return json({ error: 'main or backup' }, 400);
+        if (to === 'backup' && was !== 'backup' && (await getState('health')).backup !== true) return json({ error: 'No backup account is saved on the bridge PC yet (Set-PortalCredential.ps1 -Backup)' }, 400);
+        await writeSecret('portal', { ...old, account: to, signinAt: nowIso(), ...(to !== was ? { accountAt: nowIso(), accountBy: actor } : {}) }, who.id);
+        await log({ direction: 'system', action: 'portal_account', ok: true, actor, detail: { was, now: to, tryNow: to === was } });
+        return json({ ok: true, ...(await statusOf(await config())) });
+      }
       case 'set_config': {
         const old = (await readSecret('portal')) || {};
         const mode = ['off', 'mock', 'live', 'browser'].includes(body.mode) ? body.mode : old.mode || 'off';

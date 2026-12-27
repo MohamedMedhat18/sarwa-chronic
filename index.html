@@ -7916,6 +7916,17 @@ function portalPanel(t) {
           ['Approved', 'Partially approved', 'Rejected'].map(d => el('button', { class: 'btn sm', type: 'button', title: 'Sends the decision through the portal (' + portalRecipient(t) + ') and closes request #' + p.requestId + ' there; confirmed from the portal Timeline' + (isDual(t) ? '. Can email the same text too.' : ''), onclick: () => portalDecisionDialog(t, d, '') }, d))))
       : final ? el('div', { class: 'small muted', style: 'margin-top:4px' }, 'Already ' + p.statusName + ' on the portal – nothing to close there. You can still send a message through the portal (Reply) or answer by email. Only the requester can reopen it on the portal (by sending the request again).') : null);
 }
+// (27 Dec 2026) the two Portal accounts of the bridge PC: which one is used, change it, try the sign-in now (Admin; audit log). Passwords stay on the PC
+function portalAccountBox(s, isAdm, run) {
+  const h = s.health || {}, cur = s.account === 'backup' ? 'backup' : 'main', oth = cur === 'main' ? 'backup' : 'main', ready = oth === 'main' || h.backup === true, out = h.ok === false && h.loggedIn === false, moving = h.account && h.account !== cur;
+  return el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Portal account'),
+    el('div', {}, 'In use: ', el('span', { class: 'pill ' + (out ? 'p-bad' : cur === 'backup' ? 'p-due' : 'p-ok') }, cur === 'backup' ? 'Backup account' : 'Main account'), out ? el('span', { class: 'small', style: 'color:var(--bad)' }, ' the Portal refuses it') : null, moving ? el('span', { class: 'small muted' }, ' the PC changes within 5 minutes') : null,
+      cur === 'backup' && s.accountAt ? el('span', { class: 'small muted' }, ' since ' + fmtDate(s.accountAt) + ' by ' + (s.accountBy || '?')) : null),
+    el('div', { class: 'small muted' }, h.backup === true ? 'A backup account is saved on the bridge PC. It is used only when an Admin chooses it here, never by itself.' : 'No backup account is saved. On the bridge PC run Set-PortalCredential.ps1 -Backup and type it there (it is stored encrypted on that PC only).'),
+    isAdm ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
+      el('button', { class: 'btn sm' + (out && ready ? ' primary' : ''), type: 'button', disabled: !ready, onclick: e => { if (confirm('Use the ' + oth + ' account from now on?\n\nReplies go to the Portal under that account. If the Portal closed the ' + cur + ' account, find out why first: the same reason may close the other one too.')) run(e.target, { action: 'portal_account', account: oth }, () => 'The ' + oth + ' account is used within 5 minutes'); } }, 'Use the ' + oth + ' account'),
+      out ? el('button', { class: 'btn sm', type: 'button', title: 'After a refusal the bridge waits an hour. Press this when the account works again', onclick: e => run(e.target, { action: 'portal_account' }, () => 'The sign-in is tried within 5 minutes') }, 'Try the sign-in now') : null) : null);
+}
 // Portal health (Settings › Portal): replies waiting, how long a send takes, failures - straight from the outbox (last 24 h)
 function portalHealthBox(s) {
   const box = el('div', { class: 'slabox', style: 'display:grid;gap:4px' }, el('b', {}, 'Portal health'), el('div', { class: 'small muted' }, 'Loading…'));
@@ -7998,6 +8009,7 @@ function portalAdmin() {
         s.dryRun !== false ? el('div', { class: 'small', style: 'color:#8a5200;font-weight:600' }, 'Dry run is ON: decisions and messages on portal tickets are previewed only – nothing is queued or sent.') : null,
         s.lastError ? el('div', { class: 'small', style: 'color:var(--bad)' }, 'Last error: ' + s.lastError) : null),
       portalHealthBox(s),
+      s.mode === 'browser' ? portalAccountBox(s, isAdm, run) : null,
       isAdm ? [el('label', { class: 'blk' }, 'Connection', mode), liveBox,
         el('label', { class: 'row', style: 'gap:8px;align-items:center' }, dry, el('span', {}, el('b', {}, 'Dry run'), ' – preview portal replies only (nothing queued, nothing sent, the ticket does not change)')),
         el('label', { class: 'blk' }, 'Live requests – with dry run off, replies to these portal requests really go to the portal (and from there to the member / broker)', liveReq),

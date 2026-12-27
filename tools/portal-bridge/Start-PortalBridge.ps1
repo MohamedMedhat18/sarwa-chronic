@@ -22,13 +22,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'ChronicPortalBridge'
 if (Test-Path (Join-Path $dir 'node\node.exe')) { $env:Path = (Join-Path $dir 'node') + ";$env:Path" }   # portable Node.js
-$cred = Import-Clixml (Join-Path $dir 'portal.cred.xml')
 $tokSecure = (Import-Clixml (Join-Path $dir 'bridge.token.xml')).token
 $plain = { param($s) [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) }
 $env:SUPABASE_URL = $SupabaseUrl
 $env:PORTAL_TOKEN = & $plain $tokSecure
-$env:PORTAL_USER = $cred.UserName
-$env:PORTAL_PASS = & $plain $cred.Password
+# the main account, and the backup account when one is saved (Set-PortalCredential.ps1 -Backup). Read again before every start of the bridge
+function Set-PortalAccounts {
+  $cred = Import-Clixml (Join-Path $dir 'portal.cred.xml')
+  $env:PORTAL_USER = $cred.UserName; $env:PORTAL_PASS = & $plain $cred.Password
+  $env:PORTAL_USER2 = ''; $env:PORTAL_PASS2 = ''
+  $f2 = Join-Path $dir 'portal.cred2.xml'
+  if (Test-Path $f2) { try { $c2 = Import-Clixml $f2; $env:PORTAL_USER2 = $c2.UserName; $env:PORTAL_PASS2 = & $plain $c2.Password } catch { $env:PORTAL_USER2 = ''; $env:PORTAL_PASS2 = '' } }   # a damaged backup never stops the main account
+}
+Set-PortalAccounts
 $env:BRIDGE_DIR = $dir
 $env:NODE_USE_SYSTEM_CA = '1'   # trust the Windows certificate store (the company network inspects HTTPS with its own CA)
 $env:INTERVAL_MIN = "$IntervalMin"
@@ -69,6 +75,7 @@ try {
   # self-healing: whatever stops the bridge (watchdog, browser closed, crash, network) it starts again in 20 s.
   # Exit code 10 = needs a person (the portal refused the sign-in / captcha): no restart here; the task tries again later.
   while ($true) {
+    Set-PortalAccounts
     & node @args2 2>&1 | ForEach-Object { "$_" } | Out-File -FilePath $logFile -Append -Encoding utf8
     $code = $LASTEXITCODE
     if ($Once -or $Recheck -or $Study -or $MccTest -or $code -eq 10) { break }
@@ -78,5 +85,5 @@ try {
 } finally {
   Pop-Location
   if ($awake) { [BridgeAwake]::Off($awake) }
-  Remove-Item Env:PORTAL_PASS, Env:PORTAL_TOKEN -ErrorAction SilentlyContinue
+  Remove-Item Env:PORTAL_PASS, Env:PORTAL_PASS2, Env:PORTAL_TOKEN -ErrorAction SilentlyContinue
 }
