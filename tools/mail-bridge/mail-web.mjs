@@ -29,6 +29,8 @@ import os from 'node:os';
 import tls from 'node:tls';
 
 // ------------------------------------------------------------------ pure helpers (tested in tests/regressions.mjs) ----
+// which of the files are not on the sent copy (names compared without case and spaces; two files of one name are counted) – pure; tested
+export const filesLeftOut = (want, on) => { const key = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ''), left = (on || []).map(key); return (want || []).filter((n) => { const i = left.indexOf(key(n)); if (i < 0) return true; left.splice(i, 1); return false; }); };
 export const xesc = (s) => String(s ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 export const cleanName = (n) => String(n ?? '').replace(/[<>;"]/g, ' ').replace(/\s+/g, ' ').trim();
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -489,16 +491,19 @@ async function main(argv) {
           }
           // ---- attachments ----
           const cids = job.attachmentCids || [], paths = job.attachments || [], fwdPaths = job.fwdPaths || [], files = (j.files || []).filter(Boolean);
+          if (files.length < paths.length) throw new Error(`Attachment missing: ${paths.length - files.length} of ${paths.length} files did not come with the reply`);   // (27 Dec 2026) never an email without its files
+          const went = [];   // the files this email must carry (pictures inside the text are not counted)
           if (files.length) {
-            const have = new Set(); if (!fresh) for (const a of kids(kid(await getFull(draftId, false), 'Attachments'))) have.add(lc(tx(a, 'Name')));
+            const have = []; if (!fresh) for (const a of kids(kid(await getFull(draftId, false), 'Attachments'))) have.push(lc(tx(a, 'Name')));
             let ax = '', i = 0;
-            for (const fl of files) {
+            for (const [k, fl] of files.entries()) {
               if (orig && isFwd && fwdPaths.includes(fl.path)) continue;   // the server's Forward already carries the original attachments
               if (!fl.url) throw new Error('Attachment missing: ' + fl.path);
-              i++; const nm = String(fl.name || '').replace(/[\\/:*?"<>|\x00-\x1F]/g, '_') || 'file' + i; if (have.has(nm.toLowerCase())) continue;
+              i++; const nm = String(fl.name || '').replace(/[\\/:*?"<>|\x00-\x1F]/g, '_') || 'file' + i, cid = files.length === paths.length && k < cids.length ? String(cids[k] || '') : ''; if (!cid) went.push(nm);   // by its place in the reply: two files with one path both took the first one's picture id
+              const hi = have.indexOf(nm.toLowerCase()); if (hi >= 0) { have.splice(hi, 1); continue; }
               const r = await fetch(fl.url, { signal: AbortSignal.timeout(300000) }); if (!r.ok) throw new Error(`Attachment missing: ${fl.path} (${r.status})`);
-              const k = paths.indexOf(String(fl.path)), cid = k >= 0 && k < cids.length ? String(cids[k] || '') : '';
-              ax += `<t:FileAttachment><t:Name>${xesc(nm)}</t:Name>` + (cid ? `<t:ContentId>${xesc(cid)}</t:ContentId><t:IsInline>true</t:IsInline>` : '') + `<t:Content>${Buffer.from(await r.arrayBuffer()).toString('base64')}</t:Content></t:FileAttachment>`;
+              const bytes = Buffer.from(await r.arrayBuffer()); if (!bytes.length) throw new Error(`Attachment missing: ${fl.path} (it is empty)`);
+              ax += `<t:FileAttachment><t:Name>${xesc(nm)}</t:Name>` + (cid ? `<t:ContentId>${xesc(cid)}</t:ContentId><t:IsInline>true</t:IsInline>` : '') + `<t:Content>${bytes.toString('base64')}</t:Content></t:FileAttachment>`;
             }
             if (ax) check(await ews(`<m:CreateAttachment><m:ParentItemId Id="${xesc(draftId)}"/><m:Attachments>${ax}</m:Attachments></m:CreateAttachment>`, 900), 'adding the attachments');
           }
@@ -512,14 +517,14 @@ async function main(argv) {
           }
           sentOut[id] = { status, threaded: !!orig, t: new Date().toISOString() };
           // post-send check: who really received it (the copy in Sent Items, once the server has filed it) vs Reply All
-          let actual = preList, mid1 = '', conv1 = '';
+          let actual = preList, mid1 = '', conv1 = '', fileCheck = null;
           if (!DRAFT) for (let w = 0; w < 10; w++) { await new Promise((r) => setTimeout(r, 2000)); scId = ''; try { scId = await findOut('sentitems', id); } catch { }
             if (!scId) continue;
-            try { const sc = await getFull(scId, false), l = recipsOf(sc); if (l.some((x) => x.email)) { actual = l; mid1 = tx(sc, 'InternetMessageId'); conv1 = convHex(sc); if (mid1) remember(keyOf(mid1), mid1, new Date().toISOString()); break; } } catch { } }
+            try { const sc = await getFull(scId, false), l = recipsOf(sc); if (l.some((x) => x.email)) { actual = l; if (went.length) fileCheck = { expected: went.length, missing: filesLeftOut(went, kids(kid(sc, 'Attachments')).map((a) => tx(a, 'Name'))) }; mid1 = tx(sc, 'InternetMessageId'); conv1 = convHex(sc); if (mid1) remember(keyOf(mid1), mid1, new Date().toISOString()); break; } } catch { } }
           const missing = [...missingOf(expected, actual), ...noAddr];
-          const done = { action: 'outbox_done', id: j.id, status, threaded: !!orig, pc: PC, recips: actual, expected, missing }; if (mid1) done.mid = mid1; if (conv1) done.conv = conv1;
+          const done = { action: 'outbox_done', id: j.id, status, threaded: !!orig, pc: PC, recips: actual, expected, missing }; if (mid1) done.mid = mid1; if (conv1) done.conv = conv1; if (fileCheck) done.files = fileCheck;
           await tell(done);   // 23b: with the recipient check – the second report says the same as the first
-          log(`${isFwd ? 'Forward' : 'Reply'} ${status} (web)  ${j.ticket} -> ${job.to}  (${orig ? (isFwd ? 'forwarded original' : 'in thread') : 'new email'}${DRAFT ? ', draft only' : ''})  recipients: ${actual.map((r) => r.type + ':' + r.email).join(' ')}${missing.length ? '  MISSING: ' + missing.map((r) => r.email || r.name).join(', ') : ''}`);
+          log(`${isFwd ? 'Forward' : 'Reply'} ${status} (web)  ${j.ticket} -> ${job.to}  (${orig ? (isFwd ? 'forwarded original' : 'in thread') : 'new email'}${DRAFT ? ', draft only' : ''})  recipients: ${actual.map((r) => r.type + ':' + r.email).join(' ')}${missing.length ? '  MISSING: ' + missing.map((r) => r.email || r.name).join(', ') : ''}${fileCheck ? `  files: ${fileCheck.expected - fileCheck.missing.length} of ${fileCheck.expected}` : ''}`);
           delete retry[id];
         } catch (e) {
           const msg = String(e.message || e);

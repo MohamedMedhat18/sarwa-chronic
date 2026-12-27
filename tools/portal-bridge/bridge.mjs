@@ -408,8 +408,75 @@ function statusFor(job, currentCode) {
   const want = job.status_code != null ? String(job.status_code) : String(currentCode);   // Message keeps the current status
   return MAP.statusesTheFormAccepts.includes(want) ? want : '3';
 }
+// ---- the files of a reply (27 Dec 2026) ----
+// Before: a file whose link had expired went up as an error page, a missing link was skipped, Save was pressed after a fixed wait whether the upload had
+// ended or not, and nobody looked if the files arrived. Now every file is in hand (right size) before the form opens, Save waits for the end of the
+// upload, and after the text is confirmed "Sarwa Attachments" of the request is read. A reply is never saved again because of its files.
+// the names the client sees: as the agent sent them, no two alike (pure; tested)
+function fileNames(job) {
+  const used = new Set();
+  return (job.files || []).map((x, i) => {
+    let n = String(x.name || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'file-' + (i + 1); if (n.length > 120) n = n.slice(0, 100) + n.slice(-20);
+    const dot = n.lastIndexOf('.') > 0 ? n.lastIndexOf('.') : n.length; let k = n; for (let c = 2; used.has(k.toLowerCase()); c++) k = n.slice(0, dot) + ' (' + c + ')' + n.slice(dot);
+    used.add(k.toLowerCase()); return k;
+  });
+}
+async function takeFiles(job) {
+  const out = [], names = fileNames(job);
+  for (const [i, x] of (job.files || []).entries()) {
+    let buf = null, type = '', why = x.url ? '' : 'it is not in the storage';
+    for (let k = 0; x.url && k < 3 && !buf; k++) {
+      if (k) await new Promise((r) => setTimeout(r, 2000 * k)); alive();
+      try { const r = await fetch(x.url, { signal: AbortSignal.timeout(120000) }); const b = Buffer.from(await r.arrayBuffer());
+        if (!r.ok) why = 'HTTP ' + r.status; else if (!b.length) why = 'it is empty'; else if (x.size && b.length !== +x.size) why = `${b.length} of ${x.size} bytes came`; else { buf = b; type = (r.headers.get('content-type') || '').split(';')[0]; } }
+      catch (e) { why = 'no answer from the storage'; }
+    }
+    if (!buf) throw new Error(`Nothing was sent: the file "${names[i]}" could not be read (${why})`);
+    out.push({ name: names[i], mimeType: type || 'application/octet-stream', buffer: buf });
+  }
+  return out;
+}
+async function putFiles(page, f, files) {
+  const input = f.locator(F.fileInput).first(); if (!(await input.count())) throw new Error('Nothing was sent: the box for files was not found on the portal form');
+  const open = new Set(), t0 = Date.now(); let bad = '', last = Date.now();
+  const mine = (r) => r.method() !== 'GET' && r.url().startsWith(PORTAL), on = (r) => { if (mine(r)) { open.add(r); last = Date.now(); } };
+  const end = async (r) => { if (!open.has(r)) return; const a = await r.response().catch(() => null); if (a && a.status() >= 400) bad = 'HTTP ' + a.status(); open.delete(r); last = Date.now(); };
+  const no = (r) => { if (open.delete(r)) { bad = (r.failure() || {}).errorText || 'the upload was cut'; last = Date.now(); } };
+  page.on('request', on); page.on('requestfinished', end); page.on('requestfailed', no);
+  try {
+    await input.setInputFiles(files);
+    while (Date.now() - t0 < 5 * 60000) {
+      await page.waitForTimeout(400); alive();
+      const dz = await f.evaluate(() => ({ busy: document.querySelectorAll('.dz-processing:not(.dz-complete)').length, err: [...document.querySelectorAll('.dz-preview.dz-error')].map((x) => ((x.querySelector('.dz-error-message') || x).textContent || '').replace(/\s+/g, ' ').trim()).join('; ') })).catch(() => ({ busy: 0, err: '' }));
+      if (bad || dz.err) throw new Error('Nothing was sent: the portal did not take the files (' + String(dz.err || bad).slice(0, 150) + ')');
+      if (!open.size && !dz.busy && Date.now() - last > 1500 && Date.now() - t0 > 1500 + 500 * files.length) return;
+    }
+    throw new Error('Nothing was sent: the upload of the files to the portal did not end in 5 minutes');
+  } finally { page.off('request', on); page.off('requestfinished', end); page.off('requestfailed', no); }
+}
+// which files of this reply are on the request now and were not there before the Save (pure; tested). A name the portal wrote differently still counts as one file
+function filesMissing(names, before, now) {
+  const key = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s_()-]+/g, ''), fresh = now.filter((x) => !before.includes(x.id)), left = fresh.map((x) => key(x.name)); let miss = [];
+  for (const n of names) { const i = left.indexOf(key(n)); if (i >= 0) left.splice(i, 1); else miss.push(n); }
+  return miss.slice(0, Math.max(0, names.length - fresh.length));
+}
+const sarwaNow = async (page, url, id) => { if (!(await page.evaluate(() => !!window.SarwaPortalReader).catch(() => false))) await page.addScriptTag({ path: READER }); return await page.evaluate(([u, x]) => window.SarwaPortalReader.sarwaList(u, x), [url, String(id)]); };
+const drawerOf = async (page, id) => { if (!(await page.evaluate(() => !!window.SarwaPortalReader).catch(() => false))) await page.addScriptTag({ path: READER }); return await page.evaluate((x) => window.SarwaPortalReader.drawerUrl(x), String(id)); };
+async function filesThere(page, job, url, before) {
+  const names = fileNames(job); if (!names.length) return undefined;
+  if (!url || !Array.isArray(before)) return { checked: false, error: 'the list before the reply is not known' };
+  let miss = names, err = '', seen = false;
+  for (let i = 0; i < 6; i++) {
+    if (i) await page.waitForTimeout(2500);
+    try { miss = filesMissing(names, before, await sarwaNow(page, url, job.request_id)); seen = true; err = ''; if (!miss.length) break; } catch (e) { err = String(e.message || e).slice(0, 150); }
+  }
+  const at = names.map((n, i) => [n, (job.files[i] || {}).name || n]), back = miss.map((n) => (at.find((x) => x[0] === n) || [n, n])[1]);   // the names as the ticket knows them
+  if (seen && miss.length) log('FILES MISSING on the portal', job.id, job.request_id, miss.length + ' of ' + names.length);
+  return seen ? { checked: true, expected: names.length, missing: back } : { checked: false, error: err || 'Sarwa Attachments did not open' };
+}
 // fill the Reply form; returns the exact text and files. Saves only when `save` is true, otherwise Cancel.
 async function fillReply(page, job, currentCode, save, beforeSave = () => { }) {
+  const files = await takeFiles(job);   // all of them in hand before anything is opened
   const drawer = await openDrawer(page, job.request_id);
   await drawer.getByRole('button', { name: MAP.drawer.replyButton }).click();
   const f = await frameForPage(page, F.page);
@@ -422,9 +489,7 @@ async function fillReply(page, job, currentCode, save, beforeSave = () => { }) {
   for (let i = 0; i < 25; i++) { await page.waitForTimeout(400); template = await f.$eval('#' + F.comment, (e) => e.value); if (template) break; }   // the portal writes its template
   const text = compose(template, coreOf(job));
   await f.evaluate(([it, v]) => apex.item(it).setValue(v), [F.comment, text]);
-  const files = [];
-  for (const x of job.files || []) { const r = await fetch(x.url); const p = join(DATA, 'previews', `${job.id}-${x.name}`); writeFileSync(p, Buffer.from(await r.arrayBuffer())); files.push(p); }
-  if (files.length) { await f.locator(F.fileInput).first().setInputFiles(files); await page.waitForTimeout(1500 + 500 * files.length); }
+  if (files.length) { try { await putFiles(page, f, files); } catch (e) { await f.getByRole('button', { name: F.cancelButton }).click({ timeout: 3000 }).catch(() => { }); await closeDialogs(page); throw e; } }
   if (!save) { await f.getByRole('button', { name: F.cancelButton }).click(); await closeDialogs(page); return { status, lang, text, files: (job.files || []).map((x) => x.name), template }; }
   // Save exactly as the page's own Save button does (validated APEX submit). A plain click on the button did not always
   // fire on page 168 (seen on 38218), so the submit is called directly; the confirmation still comes from the Timeline.
@@ -432,9 +497,9 @@ async function fillReply(page, job, currentCode, save, beforeSave = () => { }) {
   const submitted = await f.evaluate(() => { const a = (window).apex; if (!a || !a.submit) return false; a.submit({ request: 'SAVE', validate: true }); return true; });
   if (!submitted) await f.getByRole('button', { name: F.saveButton }).click();
   // saved when the Reply form closes (instead of a fixed 3-5 s wait); a validation error keeps it open
-  let closed = false;
-  for (let i = 0; i < 40; i++) {
-    await page.waitForTimeout(500);
+  let closed = false; const turns = 40 + (files.length ? Math.min(360, 20 * files.length + Math.round(files.reduce((s, x) => s + x.buffer.length, 0) / 131072)) : 0);   // files may travel with the Save: more time, never a second Save
+  for (let i = 0; i < turns; i++) {
+    await page.waitForTimeout(500); alive();
     const open = page.frames().some((fr) => { try { return fr.url().includes('chronis-status') || fr.url().includes('p168'); } catch { return false; } });
     if (!open) { closed = true; break; }
     const err = await f.locator('.t-Alert--danger, .a-Notification--error, .apex-page-error').first().textContent({ timeout: 200 }).catch(() => '');
@@ -453,7 +518,7 @@ function matchOurs(r, job, statusName, core) {
 // CHR-001908 and 10 more). Now the matching lines are COUNTED: how many there were is written to state.json right before the save, and one more = it arrived.
 // A reply that was saved and is not seen is only looked for again; it is saved a second time only after a person pressed Try again (job.asked_at).
 const UNSURE = /ajax|server error|network|time ?d? ?out|failed to fetch|unavailable|HTTP ?5\d\d/i;   // words of a lost connection, not of a refusal
-function noteSave(job, n, status, core) { (state._saves ||= {})[job.id] = { rid: String(job.request_id), n, status, core: norm(core).slice(0, 40), asked: job.asked_at || '', at: Date.now() }; for (const [k, v] of Object.entries(state._saves)) if (Date.now() - v.at > 60 * 86400000) delete state._saves[k]; saveState(); }
+function noteSave(job, n, status, core, had) { (state._saves ||= {})[job.id] = { rid: String(job.request_id), n, status, ...(Array.isArray(had) ? { had } : {}), core: norm(core).slice(0, 40), asked: job.asked_at || '', at: Date.now() }; for (const [k, v] of Object.entries(state._saves)) if (Date.now() - v.at > 60 * 86400000) delete state._saves[k]; saveState(); }
 function forgetSave(job) { if (state._saves && state._saves[job.id]) { delete state._saves[job.id]; saveState(); } }
 function savedHow(job, closed) { const m = (state._saves || {})[job.id]; if (m) { m.closed = closed; saveState(); } }   // for the words the team reads
 // one line proves one reply: the line that confirmed this reply is not counted again for another saved reply it would also match
@@ -516,12 +581,14 @@ async function submitReply(page, job) {
     // the line of this reply among the matching ones: one the bridge has not confirmed yet, or (same text as an earlier reply) any of them
     const pick = (lines) => lines.find((r) => !st(id).mine.includes(tlId(id, r))) || lines[0];
     const seen = ours(before, mark ? mark.status : targetName), next = afterSave(mark, seen.length, job.asked_at, job.saved_unseen, oldExtra(seen.map((r) => tlId(id, r)), st(id).mine));
-    if (next === 'sent') return confirmed(job, pick(seen), row);
+    const nFiles = (job.files || []).length, dUrl = nFiles ? await drawerOf(page, id).catch(() => '') : '';
+    if (next === 'sent') return confirmed(job, pick(seen), row, undefined, await filesThere(page, job, dUrl, mark && mark.had));
     if (next === 'wait') return { result: 'retry', error: NOT_SEEN(mark && mark.closed) };
     if (FINAL.has(curCode) && job.decision !== 'Message') return { result: 'conflict', error: `the request is already ${row['Chronic Status Name']} on the portal` };
     if (job.portal_status_now && row['Chronic Status Name'] !== job.portal_status_now && FINAL.has(curCode)) return { result: 'conflict', error: `status changed on the portal to ${row['Chronic Status Name']}` };
     const had = ours(before, targetName).length, arrived = (lines) => { const now = ours(lines, targetName); return now.length > had ? pick(now) : null; };
-    const sent = await fillReply(page, job, curCode, true, () => noteSave(job, had, targetName, core));
+    const was = dUrl ? await sarwaNow(page, dUrl, id).then((l) => l.map((x) => x.id), () => null) : null;   // our files on the request before this reply
+    const sent = await fillReply(page, job, curCode, true, () => noteSave(job, had, targetName, core, was));
     step('saved');
     // confirm: the same Timeline address, fetched again (1 GET, no report refresh) - quick retries, then one slow check
     for (let i = 0; i < 10; i++) {
@@ -529,10 +596,10 @@ async function submitReply(page, job) {
       const after = await page.evaluate((u) => window.SarwaPortalReader ? window.SarwaPortalReader.timelineAt(u) : null, tlUrl).catch(() => null);
       if (!after) { await page.addScriptTag({ path: READER }).catch(() => { }); continue; }
       const hit = arrived(after);
-      if (hit) { step('confirmed'); timing(job, T); return confirmed(job, hit, row, sent); }
+      if (hit) { step('confirmed'); timing(job, T); return confirmed(job, hit, row, sent, await filesThere(page, job, dUrl, was)); }
     }
     const row2 = await findAnywhere(page, id, card);
-    if (row2) { const hit = arrived(await readTimeline(page, id)); if (hit) { step('confirmed'); timing(job, T); return confirmed(job, hit, row2, sent); } }
+    if (row2) { const hit = arrived(await readTimeline(page, id)); if (hit) { step('confirmed'); timing(job, T); return confirmed(job, hit, row2, sent, await filesThere(page, job, dUrl, was)); } }
     timing(job, T); savedHow(job, sent.closed);
     return { result: 'retry', error: NOT_SEEN(sent.closed) };
   } finally {
@@ -544,12 +611,12 @@ function timing(job, T) {
   const s = (a, b) => (T[a] && T[b] ? ((T[b] - T[a]) / 1000).toFixed(1) : '-');
   log('timing', job.id, JSON.stringify({ find: s('start', 'found'), timeline: s('found', 'timeline'), fill_save: s('timeline', 'saved'), confirm: s('saved', 'confirmed'), total: ((Date.now() - T.start) / 1000).toFixed(1), queued_s: job.queued_s ?? null }));
 }
-function confirmed(job, entry, row, sent) {
+function confirmed(job, entry, row, sent, files) {
   const tid = tlId(job.request_id, entry); const s = st(job.request_id);
   if (!s.mine.includes(tid)) s.mine.push(tid); lineTaken(job, entry['Chronic Comment']); saveState();   // the note stays until the server has the result (reportResult)
   const sName = entry['Chronic Status Name'] || row['Chronic Status Name'];
   return { result: 'sent', portal: { status_code: STATUS[sName] ?? null, status_name: sName, timeline_id: tid, last_update: iso(entry['Creation Date']) || new Date().toISOString(),
-    delivered: row['Broker Mail'] ? { channel: 'email', to: row['Broker Mail'] } : { channel: 'whatsapp', to: row['Creation User'] }, text: sent ? sent.text.slice(0, 2000) : undefined } };
+    delivered: row['Broker Mail'] ? { channel: 'email', to: row['Broker Mail'] } : { channel: 'whatsapp', to: row['Creation User'] }, text: sent ? sent.text.slice(0, 2000) : undefined, ...(files ? { files } : {}) } };
 }
 // Portal history row (every status) - same shape as the one-time import of 21 Nov 2026
 const ddmmyyyy = (s) => { const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null; };
@@ -561,6 +628,8 @@ const histRow = (r, statusName) => ({ request_id: r['Request Id'], individual_nu
 // dry run off + live list / live for all - bridge_jobs hands out nothing else)
 const canWrite = (job) => DRY ? 'DRY_RUN is on' : !(ALLOW.has('*') || ALLOW.has(String(job.request_id))) ? `request ${job.request_id} is not in LIVE_WRITE_ALLOW` : '';
 
+// the files Sarwa Chronic has now; one it says it still needs is downloaded again on the next full pass (pure; tested)
+const keepFiles = (s, atts, res) => { s.files = [...new Set([...s.files, ...(atts || []).filter((a) => a.content_base64 || a.staged).map((a) => a.id)])].filter((x) => !((res && res.need) || []).includes(x)); };
 // ---------------- one cycle ----------------
 async function cycle(page, full) {
   const t0 = Date.now();
@@ -607,7 +676,7 @@ async function cycle(page, full) {
       const fp = fpOf(r.req.timeline.map((t) => ({ status: t.status_name, comment: t.comment, extra: t.extra_comment })));
       // send each request on its own: a new one is a ticket within seconds, not after the whole list
       await stageBig('portal', r.req.request_id, r.req.attachments); const res = await call('bridge_ingest', { requests: [r.req] });
-      if (!(res.errors || []).length) { s.tlq = fp; s.files = [...new Set([...s.files, ...r.req.attachments.filter((a) => a.content_base64 || a.staged || s.files.includes(a.id)).map((a) => a.id)])]; saveState(); }
+      if (!(res.errors || []).length) { s.tlq = fp; keepFiles(s, r.req.attachments, res); saveState(); }
       requests.push({ id, created: res.created || 0, updated: res.updated || 0, same: res.same || 0, error: (res.errors || [])[0] || '' });
       if (res.created) log('NEW ticket for request', id);
     } catch (e) {
@@ -677,7 +746,7 @@ async function lookupRequest(page, id, card) {
     const s = st(id);
     const r = await page.evaluate(({ id, skip, mine }) => window.SarwaPortalReader.readRequest(id, { skip, mine }), { id, skip: s.files, mine: s.mine });
     await stageBig('portal', r.req.request_id, r.req.attachments); const res = await call('bridge_ingest', { requests: [r.req] });
-    if (!(res.errors || []).length) { s.files = [...new Set([...s.files, ...r.req.attachments.filter((a) => a.content_base64 || a.staged || s.files.includes(a.id)).map((a) => a.id)])]; saveState(); }
+    if (!(res.errors || []).length) { keepFiles(s, r.req.attachments, res); saveState(); }
     const q = r.req;   // full row for the history (every column, so nothing is blanked by the upsert)
     await call('bridge_history', { rows: [{ request_id: q.request_id, individual_number: q.individual_number, individual_name: q.individual_name, policy_holder: q.policy_holder_name || q.policy_holder, contract_no: q.contract_no, channel: q.channel, creation_user: q.creation_user, broker: q.broker, broker_mail: q.broker_mail, status_name: q.status_name, status_code: q.status_code, chronic_date: q.chronic_date || null, creation_date: q.creation_date || null, assign_to: q.assign_to }] }).catch(() => { });
     return 'now ' + r.req.status_name + ((res.errors || []).length ? ' - error ' + res.errors[0] : res.updated ? ' - ticket updated' : ' - no change');
@@ -724,9 +793,10 @@ async function lateConfirm(page) {
     const targetName = Object.keys(STATUS).find((k) => STATUS[k] === +statusFor(job, STATUS[row['Chronic Status Name']] ?? 3) && !k.includes(' ')) || row['Chronic Status Name'];
     const mark = (state._saves || {})[job.id], seen = tl.filter((r) => matchOurs(r, job, mark ? mark.status : targetName, core));   // no note and never "saved, not seen" = it was never saved: no line can be its own
     const hit = afterSave(mark, seen.length, '', job.saved_unseen, oldExtra(seen.map((r) => tlId(id, r)), st(id).mine)) === 'sent' ? seen.find((r) => !st(id).mine.includes(tlId(id, r))) || seen[0] : null;
+    const fl = hit && (job.files || []).length ? await filesThere(page, job, await drawerOf(page, id).catch(() => ''), mark && mark.had) : undefined;
     await resetReport(page).catch(() => { });
     if (!hit) { log('late check', job.id, id, 'not on the portal - stays Sync failed (Try again in the ticket)'); continue; }
-    await reportResult(job.id, { ...confirmed(job, hit, row), late_check: true });
+    await reportResult(job.id, { ...confirmed(job, hit, row, undefined, fl), late_check: true });
     log('late check', job.id, id, 'found in the Timeline - marked sent');
   }
 }
@@ -828,7 +898,7 @@ async function newRequestsNow(page) {
       if (!(await page.evaluate(() => !!window.SarwaPortalReader).catch(() => false))) await page.addScriptTag({ path: READER });
       const r = await page.evaluate(({ id, skip, mine }) => window.SarwaPortalReader.readRequest(id, { skip, mine }), { id, skip: s.files, mine: s.mine });
       await stageBig('portal', r.req.request_id, r.req.attachments); const res = await call('bridge_ingest', { requests: [r.req] });
-      if (!(res.errors || []).length) { s.tlq = sha(JSON.stringify(r.req.timeline.map((t) => [t.status_name, norm(t.comment), norm(t.extra_comment)]))); s.files = [...new Set([...s.files, ...r.req.attachments.filter((a) => a.content_base64 || a.staged).map((a) => a.id)])]; saveState(); }
+      if (!(res.errors || []).length) { s.tlq = sha(JSON.stringify(r.req.timeline.map((t) => [t.status_name, norm(t.comment), norm(t.extra_comment)]))); keepFiles(s, r.req.attachments, res); saveState(); }
       log(res.created ? 'NEW ticket for request' : 'read request', id, `(${((Date.now() - t0) / 1000).toFixed(1)} s, ${r.req.attachments.length} file(s))`);
     } catch (e) {
       if (e instanceof Blocked || /session ended|Sarwa Chronic not reachable/.test(String(e.message))) throw e;
@@ -1074,9 +1144,9 @@ async function mccCycle(page) {
           const tl = (await mccTimeline(page, row._timeline)).map((l) => ({ ...l, _fileId: l._file ? mccFileId(l._file) : '' }));
           const have = new Set((known[no] || {}).file_ids || []); const files = [];
           for (const l of tl.filter((x) => x._file && !have.has('mcc-' + x._fileId))) {
-            const f = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include', signal: AbortSignal.timeout(90000) }); const type = (r.headers.get('content-type') || '').split(';')[0]; const cd = r.headers.get('content-disposition') || ''; const buf = new Uint8Array(await r.arrayBuffer()); if (/text\/html/.test(type) || buf.length > 20 * 1048576) return { error: /text\/html/.test(type) ? 'page instead of file' : 'over 20 MB', size: buf.length }; let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000)); return { mime: type, name: decodeURIComponent((cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i) || [])[1] || ''), b64: btoa(s), size: buf.length }; }, l._file).catch((e) => ({ error: String(e).slice(0, 80) }));
+            const f = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include', signal: AbortSignal.timeout(90000) }); const type = (r.headers.get('content-type') || '').split(';')[0]; const cd = r.headers.get('content-disposition') || ''; const buf = new Uint8Array(await r.arrayBuffer()); if (!r.ok) return { error: 'HTTP ' + r.status }; if (!buf.length) return { error: 'the file came empty' }; if (/text\/html/.test(type)) return { error: 'page instead of file' }; if (buf.length > 20 * 1048576) return { error: 'over 20 MB', size: buf.length }; let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000)); return { mime: type, name: decodeURIComponent((cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i) || [])[1] || ''), b64: btoa(s), size: buf.length }; }, l._file).catch((e) => ({ error: String(e).slice(0, 80) }));
             fileReads++; pages++;
-            if (f.b64) files.push({ id: l._fileId, file_name: f.name || ('callcenter-file-' + l._fileId), mime_type: f.mime, content_base64: f.b64, source: 'Call Center' });
+            if (f.b64) files.push({ id: l._fileId, file_name: f.name || ('callcenter-file-' + l._fileId), mime_type: f.mime, content_base64: f.b64, source: 'Call Center' }); else files.push({ id: l._fileId, file_name: 'callcenter-file-' + l._fileId, error: f.error || 'not downloaded', ...(f.size ? { size: f.size } : {}), source: 'Call Center' });   // said on the ticket, asked for again on the full pass
           }
           await stageBig('mcc', no, files); const res = await call('bridge_mcc_ingest', { requests: [{ request_no: no, kind, row: kept, fp, timeline: tl.map(({ _file, ...l }) => l), files }] });
           created += res.created || 0; updated += res.updated || 0; if ((res.errors || []).length) errors.push(res.errors[0]);

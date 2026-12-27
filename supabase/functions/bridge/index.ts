@@ -212,8 +212,9 @@ Deno.serve(async (req) => {
           let files: { path: string; name: string; url: string }[] = [];
           if (paths.length) {
             // 1 hour (was 15 min): a run frozen behind Outlook's security prompt for 34 min found its links expired - "(400) Bad Request" (CHR-000986, 27 Nov)
-            const { data: su } = await db.storage.from(BUCKET).createSignedUrls(paths, 3600);
-            files = (su || []).map((s, i) => ({ path: paths[i], name: (r.job?.attachmentNames || [])[i] || paths[i].split('/').pop()!, url: s.signedUrl || '' }));
+            const { data: su, error: ue } = await db.storage.from(BUCKET).createSignedUrls(paths, 3600);
+            if (ue || !su || su.length !== paths.length) { console.warn('signed links', r.id, ue?.message || 'incomplete'); continue; }   // (27 Dec 2026) asked again in the next round: before, the email went out without its files
+            files = paths.map((p, i) => ({ path: p, name: (r.job?.attachmentNames || [])[i] || p.split('/').pop()!, url: su[i].signedUrl || '' }));
           }
           out.push({ id: r.id, ticket: r.ticket, job: r.job, files, created_at: r.created_at });
         }
@@ -278,6 +279,7 @@ Deno.serve(async (req) => {
             if (Array.isArray(body.recips)) d.recips = recipList(body.recips);
             if (Array.isArray(body.expected)) d.expected = recipList(body.expected);
             if (Array.isArray(body.missing)) d.missing = recipList(body.missing);
+            if (body.files && Array.isArray(body.files.missing)) d.files = { expected: Math.max(0, Math.min(500, +body.files.expected || 0)), missing: body.files.missing.slice(0, 60).map((x: unknown) => str(x, 200)) };   // (27 Dec 2026) the files on the copy in Sent Items
             const ev1 = { id: evId(ts), ts, actor: 'Outlook (' + safe(body.pc || 'bridge') + ')', pc: 'outlook-bridge', type: 'out.status', t: row.ticket, d };
             let { error: ie } = await db.from('events').insert(ev1);
             if (ie) { await new Promise((r) => setTimeout(r, 1000)); ({ error: ie } = await db.from('events').insert(ev1)); if (ie && /duplicate|unique/i.test(ie.message)) ie = null; }   // same id: the first try had arrived after all

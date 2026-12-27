@@ -71,10 +71,14 @@
         seen[src.toLowerCase()]++;
         const att = { id: (src === 'Broker' ? 'b-' : 's-') + r._fileId, file_name: r['File Name'] || ('file-' + r._fileId), source: src, uploaded_at: iso(r['Creation Date']), extra_comment: r['Extra Comment'] || '' };
         if (!skip.has(att.id)) {
-          const res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) });
-          const type = (res.headers.get('content-type') || '').split(';')[0];
-          const buf = new Uint8Array(await res.arrayBuffer()); att.size = buf.length;
-          if (/text\/html/.test(type)) att.error = 'the portal returned a page instead of the file';
+          // (27 Dec 2026) one file that does not come never holds the request back: it is reported as failed and asked for again on the next full pass
+          let res = null, buf = new Uint8Array(0);
+          try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
+          const type = res ? (res.headers.get('content-type') || '').split(';')[0] : ''; if (res && res.ok) att.size = buf.length;
+          if (!res) { /* said above */ }
+          else if (!res.ok) att.error = 'HTTP ' + res.status;
+          else if (/text\/html/.test(type)) att.error = 'the portal returned a page instead of the file';
+          else if (!buf.length) att.error = 'the file came empty';
           else if (buf.length <= MAX_FILE) { let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000)); att.content_base64 = btoa(s); att.mime_type = type; }
         }
         out.push(att);
@@ -82,6 +86,18 @@
       }
     }
     return { files: out, seen };
+  }
+  // our own side (Sarwa Attachments, page 166): names and ids only, nothing is downloaded. The drawer's signed address stays valid for the
+  // whole session, so the files of a reply can still be looked for after a final decision moved the request off the list
+  function drawerUrl(id) {
+    const a = rowLink(id, new RegExp('p173_chronic_id=' + id + '(?!\\d)')); if (!a) throw new Error('actions link not found for ' + id);
+    return dialogUrl(a.getAttribute('href'));
+  }
+  async function sarwaList(url, id) {
+    const drawer = await getDoc(url);
+    if ((drawer.querySelector('#P173_CHRONIC_ID') || {}).value !== String(id)) throw new Error('drawer opened for another request');
+    const btn = [...drawer.querySelectorAll('button, a')].find((b) => /^Sarwa Attachment$/.test(b.textContent.trim())); if (!btn) throw new Error('Sarwa Attachment button not found (page structure changed?)');
+    return irRows((await getDoc(dialogUrl(btn.getAttribute('onclick') || btn.getAttribute('href')))).body).filter((r) => r._blob).map((r) => ({ id: r._fileId, name: r['File Name'] || '' }));
   }
   async function toRequest(row, tl, atts, mine = new Set()) {
     const id = row['Request Id']; const creator = row['Creation User'] || '';
@@ -107,5 +123,5 @@
     const f = await files(id, new Set(opts.skip || [])); await sleep(400);
     return { req: await toRequest(row, tl, f.files, new Set(opts.mine || [])), seen: f.seen, tlFingerprint: await sha(JSON.stringify(tl)) };
   }
-  window.SarwaPortalReader = { version: 2, reportRows, readRequest, timeline, timelineUrl, timelineAt, files, toRequest, historyRow, irRows };
+  window.SarwaPortalReader = { version: 3, drawerUrl, sarwaList, reportRows, readRequest, timeline, timelineUrl, timelineAt, files, toRequest, historyRow, irRows };
 })();

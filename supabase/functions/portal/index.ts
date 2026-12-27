@@ -173,7 +173,17 @@ async function copyAtts(c: Cfg, no: string, q: Req, list: Att[]) {
 // browser mode: the bridge PC already downloaded the file in the real browser and sends its bytes as base64
 // Large files come separately, one call each, as raw bytes (stageUpload) and the request then only names them (`staged`):
 // 25 Nov 2026 request 38408 - all its files as base64 inside one JSON message ran the server out of memory (546).
-type InlineAtt = Att & { content_base64?: string; staged?: string; sha256?: string };
+type InlineAtt = Att & { content_base64?: string; staged?: string; sha256?: string; lost?: boolean; error?: string };
+// (27 Dec 2026) files that arrived without their content (the portal gave a page, an error or nothing). Before, their id was noted as
+// stored: they were never asked for again and the ticket said nothing. Now "!id" is noted (seen, not stored), the ticket shows the file
+// as failed, and it is added when a later read brings it. Pure (tested)
+const isLost = (a: any) => !a.content_base64 && !a.staged && !/sarwa/i.test(String(a.source || '')) && !(+(a.size || 0) > MAX_ATT);
+function attMarks(prev: string[] | null, list: any[]): string[] {
+  const s = new Set<string>((prev || []).map(String));
+  for (const a of list || []) { const id = String(a.id); if (s.has(id)) continue; if (a.lost) s.add('!' + id); else { s.delete('!' + id); s.add(id); } }
+  return [...s];
+}
+const lateFiles = (known: string[] | null, list: any[]) => (list || []).filter((a) => (known || []).includes('!' + String(a.id)) && (a.content_base64 || a.staged));   // failed before, here now
 const fromB64 = (s: string) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
 const STAGE = `${HD}/staging/`;
 async function stageUpload(req: Request, u: URL) {
@@ -203,7 +213,7 @@ async function saveInlineAtts(no: string, list: InlineAtt[]) {
       out.push({ name, mime, size, path, cls: readable(mime) ? 'readable' : 'unreadable', why: readable(mime) ? '' : 'open it to view (Word / Excel download)', via: 'portal', portalId: String(a.id), source: a.source || '', ...((a as any).extra_comment ? { note: str((a as any).extra_comment, 300) } : {}) });
       continue;
     }
-    if (!a.content_base64) { out.push({ name, mime, size: a.size || 0, path: '', cls: 'unreadable', why: 'not downloaded (too large / open it in the portal)', via: 'portal', portalId: String(a.id), source: a.source || '' }); continue; }
+    if (!a.content_base64) { const big = +(a.size || 0) > MAX_ATT; out.push({ name, mime, size: a.size || 0, path: '', cls: 'unreadable', why: a.lost ? 'the portal did not give the file' + (a.error ? ': ' + str(a.error, 120) : '') : big ? 'larger than 20 MB - open it in the portal' : 'not downloaded (open it in the portal)', ...(a.lost || big ? { failed: true } : {}), ...(big ? { big: true } : {}), via: 'portal', portalId: String(a.id), source: a.source || '' }); continue; }
     const bytes = fromB64(a.content_base64);
     if (bytes.length > MAX_ATT) { out.push({ name, mime, size: bytes.length, path: '', cls: 'unreadable', why: 'larger than 20 MB - open it in the portal', via: 'portal', portalId: String(a.id), source: a.source || '' }); continue; }
     // one path per portal file id: a re-run overwrites the same object instead of storing the file twice
@@ -356,7 +366,7 @@ async function linkPortal(q: Req, hash: string, no: string, why: string): Promis
   await insertEv('Portal sync', 'portal.link', no, { requestId: id, portal: p, why, auto: true });
   await insertEv('Portal sync', 'msg.in', no, { key: `portal:${id}:init`, portal: true, channel: p.channel, fromName: q.individual_name || p.broker || '', fromEmail: p.brokerMail, to: '', cc: (q.cc || []).join('; '), date: q.creation_date || new Date().toISOString(), subject: `Chronic Attach #${id}`, text: requestText(q, p), atts });
   await insertEv('Portal sync', 'note', no, { auto: true, html: `<b>The same request also came on the portal</b> (Chronic Attach #${id}, ${String(p.channel || 'portal').replace(/</g, '&lt;')}): ${why.replace(/</g, '&lt;')}. It was added to this ticket instead of opening a second one. Answer once here: in the reply box tick <b>Email</b> and/or <b>Portal</b> (the portal sends it by ${p.brokerMail ? 'email to the broker' : 'WhatsApp'}).` });
-  await db.from('portal_links').update({ last_hash: hash, att_ids: (q.attachments || []).map((a) => String(a.id)), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
+  await db.from('portal_links').update({ last_hash: hash, att_ids: attMarks([], q.attachments || []), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
   await log({ direction: 'in', action: 'link_ticket', request_id: id, ticket: no, detail: { why, files: atts.length } });
   return 'updated';
 }
@@ -422,7 +432,7 @@ async function createTicket(c: Cfg, q: Req, hash: string, attFn: AttFn): Promise
       key: `portal:${id}:init`, initial: true, portal: true, channel: p.channel, fromName: q.individual_name || p.broker || '', fromEmail: p.brokerMail, to: '', cc: (q.cc || []).join('; '),
       date: created, subject: `Chronic Attach #${id}`, text: requestText(q, p), atts,
     });
-    await db.from('portal_links').update({ last_hash: hash, att_ids: (q.attachments || []).map((a) => String(a.id)), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
+    await db.from('portal_links').update({ last_hash: hash, att_ids: attMarks([], q.attachments || []), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
     await log({ direction: 'in', action: 'create_ticket', request_id: id, ticket: no, new_status: statusName(q), detail: { attachments: atts.length, startDay: p.startDay, policyHolder: p.policyHolder } });
     return 'created';
   } catch (e) {
@@ -437,7 +447,8 @@ async function updateTicket(c: Cfg, q: Req, link: any, hash: string, attFn: AttF
   const { data: created } = await db.from('events').select('id').eq('type', 'ticket.create').eq('t', link.ticket).maybeSingle();
   if (!created) { await db.from('portal_links').delete().eq('request_id', id); return await createTicket(c, q, hash, attFn) as any; }   // half-made earlier: start again
   const knownAtt = new Set<string>(link.att_ids || []), knownTl = new Set<string>(link.timeline_ids || []);
-  const newAtts = (q.attachments || []).filter((a) => !knownAtt.has(String(a.id)) && !/sarwa/i.test(String(a.source || '')));
+  if (lateFiles(link.att_ids, q.attachments || []).length) await addLateFiles(q, { ...link, ticket: no });
+  const newAtts = (q.attachments || []).filter((a) => !knownAtt.has(String(a.id)) && !knownAtt.has('!' + String(a.id)) && !/sarwa/i.test(String(a.source || '')));   // one that failed before is shown once; it comes in through addLateFiles
   const newTl = (q.timeline || []).filter((x) => !knownTl.has(String(x.id)) && !isOurs(x));
   const fromReq = newTl.filter((x) => isRequester(q, x)), staff = newTl.filter((x) => !isRequester(q, x));
   const oldCode = +link.status_code, newCode = +q.status_code;
@@ -468,7 +479,7 @@ async function updateTicket(c: Cfg, q: Req, link: any, hash: string, attFn: AttF
     changed = true;
   }
   await db.from('portal_links').update({ last_hash: hash, status_code: newCode, status_name: statusName(q), portal_updated_at: q.last_update || null,
-    att_ids: (q.attachments || []).map((a) => String(a.id)), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
+    att_ids: attMarks(link.att_ids, q.attachments || []), timeline_ids: (q.timeline || []).map((x) => String(x.id)), synced_at: new Date().toISOString() }).eq('request_id', id);
   return changed ? 'updated' : 'same';
 }
 
@@ -528,6 +539,20 @@ async function ticketUpdateNow(j: any, tu: Record<string, unknown>) {
   await log({ direction: 'out', action: 'status_kept', request_id: String(j.request_id), ticket: j.ticket, detail: { job: j.id, kept: later.d.status, skipped: tu.status, by: later.actor || null } });
   return rest;
 }
+// (27 Dec 2026) what happened to the FILES of a confirmed reply: the bridge looks in "Sarwa Attachments" of the request after the Save.
+// Before, a reply counted as sent when its text was seen - 10 replies had only some of their files on the portal and nobody knew. Pure (tested)
+function sentFiles(job: any, res: any) {
+  const names: string[] = job?.attachmentNames || []; if (!names.length) return null;
+  const f = res?.files; if (!f || !f.checked) return { checked: false, expected: names.length, error: str(f?.error || (res?.via === 'browser' ? '' : 'not checked on this connection'), 200) };
+  return { checked: true, expected: names.length, missing: ((f.missing || []) as unknown[]).map((x) => str(x, 200)).slice(0, 60) };
+}
+async function filesNotThere(j: any, res: any) {
+  const f: any = sentFiles(j.job || {}, res); if (!f || !f.checked || !f.missing.length) return;
+  const L = f.missing.map((x: string) => x.replace(/</g, '&lt;')).join(', ');
+  await insertEv('Portal sync', 'note', j.ticket, { auto: true, html: `<b>⚠ Reply posted, but ${f.missing.length} of ${f.expected} file(s) did not reach portal request ${j.request_id}</b>: ${L}. The text was sent once and is not sent again. Open the reply and press <b>Send the missing file(s)</b>.` });
+  await log({ direction: 'out', action: 'reply_files_missing', request_id: String(j.request_id), ticket: j.ticket, ok: false, error: `${f.missing.length} of ${f.expected} file(s) of a reply are not on the portal`, detail: { job: j.id } });
+  await alertAdmin(j, '', '', `<p>The reply on <b>${j.ticket}</b> is on portal request ${j.request_id}, but ${f.missing.length} of ${f.expected} file(s) did not arrive there.</p><p>Open the ticket: the reply has a button that sends only the missing files. The text is not sent again.</p>`).catch(() => {});
+}
 // apply a successful decision result (from the ORDS HTTP response, or from the bridge PC's browser result)
 async function recordSent(j: any, link: any, res: any, httpCode: number | null) {
   const job = j.job || {}; const id = String(j.request_id); const by = (job.agent || 'Agent') + ' (via portal)';
@@ -536,7 +561,8 @@ async function recordSent(j: any, link: any, res: any, httpCode: number | null) 
   if (se) throw new Error('not recorded: ' + se.message);   // the bridge keeps the result and reports it again
   await db.from('portal_links').update({ status_code: res.status_code ?? link?.status_code, status_name: res.status_name || link?.status_name, portal_updated_at: res.last_update || link?.portal_updated_at,
     timeline_ids: [...new Set([...(link?.timeline_ids || []), ...(res.timeline_id ? [String(res.timeline_id)] : [])])], synced_at: sentAt }).eq('request_id', id);
-  await insertEv('Portal sync', 'portal.status', j.ticket, { jobId: j.id, status: 'sent', statusCode: res.status_code ?? null, statusName: res.status_name || '', timelineId: res.timeline_id || '', delivered: res.delivered || null, sentAt });
+  await insertEv('Portal sync', 'portal.status', j.ticket, { jobId: j.id, status: 'sent', statusCode: res.status_code ?? null, statusName: res.status_name || '', timelineId: res.timeline_id || '', delivered: res.delivered || null, sentAt, ...(sentFiles(job, res) ? { files: sentFiles(job, res) } : {}) });
+  await filesNotThere(j, res).catch((e) => console.warn('files note', errMsg(e)));
   if (job.ticketUpdate && Object.keys(job.ticketUpdate).length) { const tu = await ticketUpdateNow(j, job.ticketUpdate); if (Object.keys(tu).length) await insertEv(by, 'update', j.ticket, tu); }
   await log({ direction: 'out', action: 'decision', request_id: id, ticket: j.ticket, http_code: httpCode, actor: job.agent || null, old_status: link?.status_name || null, new_status: res.status_name || null, detail: { job: j.id, decision: job.decision, delivered: res.delivered || null, attempts: j.attempts, via: res.via || 'api' } });
 }
@@ -701,7 +727,7 @@ async function conflictWhy(j: any, error: string): Promise<{ text: string; resol
   const who = ours ? `decided by ${ours.job.agent || 'our team'} from ${ours.ticket === j.ticket ? 'this ticket' : ours.ticket} on ${cairo(new Date(ours.sent_at))} (${ours.job.decision})` : 'decided directly on the portal (not from Sarwa Chronic)';
   return { text: `Not posted: request ${j.request_id} is already ${now} on the portal – ${who}. A decided request takes no new decision, so Try again cannot help. Use "Send as message" to give the member this text (the portal stays ${now}), or Mark as resolved.`, resolve: false };
 }
-async function alertAdmin(j: any, status: string, error: string) {
+async function alertAdmin(j: any, status: string, error: string, own = '') {
   const c = await config();
   // one alert per reply: a second failure of the same reply within 6 hours is not emailed again (CHR-000917 got 2 in 25 s)
   const { data: prev } = await db.from('outbox').select('id').eq('ticket', j.ticket).eq('job->>subject', `[Portal sync failed] ${j.ticket} / request ${j.request_id}`).gte('created_at', new Date(Date.now() - 6 * 3600000).toISOString()).limit(1);
@@ -709,7 +735,7 @@ async function alertAdmin(j: any, status: string, error: string) {
   const to = c.alertTo || ((await db.from('profiles').select('email').eq('role', 'admin').eq('active', true)).data || []).map((p: any) => p.email).filter(Boolean).join('; ');
   if (!to) return;
   const outId = 'out_portal_' + Date.now().toString(36) + rand(4);
-  const html = `<p>The decision on <b>${j.ticket}</b> (portal request ${j.request_id}) could not be posted to the portal: <b>${status}</b>.</p><p>${String(error).replace(/</g, '&lt;')}</p><p>Open the ticket > Portal panel > Try again, or the "Portal - sync failed" queue. The request is still open on the portal.</p>`;
+  const html = own || `<p>The decision on <b>${j.ticket}</b> (portal request ${j.request_id}) could not be posted to the portal: <b>${status}</b>.</p><p>${String(error).replace(/</g, '&lt;')}</p><p>Open the ticket > Portal panel > Try again, or the "Portal - sync failed" queue. The request is still open on the portal.</p>`;
   await db.from('outbox').insert({ id: outId, ticket: j.ticket, status: 'queued', job: { outId, ticket: j.ticket, to, cc: '', replyAll: false, subject: `[Portal sync failed] ${j.ticket} / request ${j.request_id}`, html, replyToMid: '', attachments: [], attachmentNames: [], attachmentCids: [], mailbox: c.mailbox || 'Chronic@sarwa.life', queuedBy: 'Portal sync', queuedAt: new Date().toISOString(), internal: true } });
 }
 
@@ -3710,8 +3736,11 @@ async function jobViews(jobs: any[]) {
   const out = [];
   for (const j of jobs) {
     const job = j.job || {}; const paths: string[] = job.attachments || [];
-    let files: { name: string; url: string }[] = [];
-    if (paths.length) { const { data: su } = await db.storage.from(BUCKET).createSignedUrls(paths, 900); files = (su || []).map((s, i) => ({ name: (job.attachmentNames || [])[i] || paths[i].split('/').pop()!, url: s.signedUrl || '' })); }
+    let files: { name: string; url: string; size: number | null }[] = [];
+    if (paths.length) {   // every file is listed, also when its link could not be made: the bridge then stops before Save instead of posting without it
+      const { data: su, error: ue } = await db.storage.from(BUCKET).createSignedUrls(paths, 1800); if (ue) console.warn('signed links', j.id, ue.message);
+      files = paths.map((p, i) => ({ name: (job.attachmentNames || [])[i] || p.split('/').pop()!, url: (su || [])[i]?.signedUrl || '', size: (job.attachmentSizes || [])[i] ?? null }));
+    }
     const { data: link } = await db.from('portal_links').select('portal_updated_at,status_name').eq('request_id', j.request_id).maybeSingle();
     let unseen = false;   // an earlier try saved it and did not see it (also tries of the program before 27 Dec 2026, which kept no note)
     if ((+j.attempts || 0) + (+job.triedBefore || 0) > 1) {
@@ -3905,7 +3934,7 @@ async function sweep(c: Cfg, force = false) {
       if (same(r.status, lastEv[r.id])) continue;
       if (r.status === 'queued' || r.status === 'sending') continue;   // in flight: the bridge's answer will update it
       const d: Record<string, unknown> = { jobId: r.id, status: r.status, resync: true };
-      if (r.status === 'sent') Object.assign(d, { statusCode: r.result?.status_code ?? null, statusName: r.result?.status_name || '', delivered: r.result?.delivered || null, sentAt: r.sent_at });
+      if (r.status === 'sent') Object.assign(d, { statusCode: r.result?.status_code ?? null, statusName: r.result?.status_name || '', delivered: r.result?.delivered || null, sentAt: r.sent_at, ...(r.result?.files ? { files: r.result.files } : {}) });
       else Object.assign(d, { error: str(r.error, 900), http: r.http_code, attempts: r.attempts, timeout: r.http_code === TIMEOUT_CODE });
       await insertEv('Portal sync', 'portal.status', r.ticket, d); out.resynced++;
       await log({ direction: 'system', action: 'resync', ticket: r.ticket, ok: true, detail: { job: r.id, queue: r.status, app: lastEv[r.id] || 'queued' } });
@@ -4028,13 +4057,15 @@ async function runRules(no: string, requestId: string) {
   const { data: ev } = await db.from('events').select('d').eq('type', 'ticket.create').eq('t', no).maybeSingle();
   const d: any = ev?.d || {}; const p: any = d.portal || {};
   const { data: msgs } = await db.from('events').select('d').eq('t', no).eq('type', 'msg.in');
-  const files = (msgs || []).flatMap((m: any) => (m.d?.atts || [])).filter((a: any) => a.path && a.source !== 'Sarwa');
+  const allAtts = (msgs || []).flatMap((m: any) => (m.d?.atts || [])), files = allAtts.filter((a: any) => a.path && a.source !== 'Sarwa');
+  const lost = allAtts.filter((a: any) => a.failed && !a.path && a.source !== 'Sarwa' && !files.some((f: any) => f.portalId && f.portalId === a.portalId));   // it is on the portal, only not here: never "missing documents"
   const readableFiles = files.filter((a: any) => a.cls === 'readable');
   const { data: ctx } = await db.rpc('portal_member_context', { p_member: d.member || '', p_ticket: no, p_request: requestId });
   const cx: any = ctx || {}; const c: any = await config(); const levels = { ...DEFAULT_LEVELS, ...(c.levels || {}) };
   const checks: { id: string; name: string; result: 'ok' | 'warn' | 'fail' | 'info'; detail: string }[] = [];
   // R1 documents
   checks.push(files.length ? { id: 'R1', name: 'Documents present', result: readableFiles.length ? 'ok' : 'warn', detail: files.length + ' file(s) from the portal' + (readableFiles.length < files.length ? ', ' + (files.length - readableFiles.length) + ' not readable by the AI reader (Word / HEIC / other)' : '') }
+    : lost.length ? { id: 'R1', name: 'Documents present', result: 'warn', detail: lost.length + ' file(s) are on the portal but could not be loaded here - open them on the portal' }
     : { id: 'R1', name: 'Documents present', result: 'fail', detail: 'No prescription or document on the portal for this request' });
   // R2 duplicate request: another open ticket or another open portal request for the same member
   const openT = (cx.open_tickets || []) as any[]; const openP = ((cx.portal_requests || []) as any[]).filter((r) => [1, 2, 3, 6, 9].includes(+r.status_code));
@@ -4053,7 +4084,8 @@ async function runRules(no: string, requestId: string) {
   checks.push({ id: 'R5', name: 'Contract active / member eligible', result: 'info', detail: 'Check in i-CARE (button on the ticket); not available to the server' });
   // suggestion
   let s: { decision: string; reason: string; kind: string; confidence: number };
-  if (!files.length) s = { decision: 'Pending', reason: 'Missing documents', kind: 'missing_docs', confidence: 0.9 };
+  if (!files.length && lost.length) s = { decision: 'Review', reason: lost.length + ' file(s) of this request could not be loaded here - open them on the portal', kind: 'review', confidence: 0 };
+  else if (!files.length) s = { decision: 'Pending', reason: 'Missing documents', kind: 'missing_docs', confidence: 0.9 };
   else if (openT.length || openP.length) s = { decision: 'Review', reason: 'Possible duplicate - check ' + [...openT.map((x) => x.no), ...openP.map((x) => '#' + x.request_id)].join(', '), kind: 'duplicate', confidence: 0.6 };
   else s = { decision: 'Review', reason: 'Items are checked when the AI reader has read the prescription (item codes vs past decisions)', kind: 'review', confidence: 0 };
   const out = { at: new Date().toISOString(), requestId, checks, suggestion: { ...s, level: levels[s.kind] ?? 3 } };
@@ -4064,6 +4096,7 @@ async function runRules(no: string, requestId: string) {
 }
 // Backfill: files that were on the portal BEFORE the ticket was made (first import without files) are added as part of the
 // original request - no "customer response", no reopen, no status change. Already stored file ids are skipped.
+const addLateFiles = (q: Req & { attachments?: InlineAtt[] }, link: any) => backfillFiles({ ...q, attachments: lateFiles(link.att_ids, q.attachments || []) }, link);
 async function backfillFiles(q: Req & { attachments?: InlineAtt[] }, link: any) {
   const id = String(q.request_id), no = link.ticket as string;
   const known = new Set<string>(link.att_ids || []);
@@ -4074,22 +4107,31 @@ async function backfillFiles(q: Req & { attachments?: InlineAtt[] }, link: any) 
     channel: q.channel || '', fromName: q.individual_name || q.broker || '', fromEmail: q.broker_mail || '', to: '', cc: '', date: q.creation_date || new Date().toISOString(),
     subject: `Chronic Attach #${id} - documents on the portal`, text: `Documents of portal request #${id} (Broker attachments: ${fresh.filter((a) => a.source !== 'Sarwa').length}, Sarwa attachments: ${fresh.filter((a) => a.source === 'Sarwa').length}).`, atts });
   const stored = atts.filter((a: any) => a.path).length;
-  await db.from('portal_links').update({ att_ids: [...new Set([...known, ...fresh.filter((a) => a.content_base64 || a.staged).map((a) => String(a.id))])], synced_at: new Date().toISOString() }).eq('request_id', id);
+  await db.from('portal_links').update({ att_ids: attMarks([...known], fresh.filter((a) => a.content_base64 || a.staged)), synced_at: new Date().toISOString() }).eq('request_id', id);
   await log({ direction: 'in', action: 'backfill_files', request_id: id, ticket: no, ok: stored === fresh.length, detail: { files: fresh.length, stored }, error: stored === fresh.length ? null : (fresh.length - stored) + ' file(s) not stored' });
   return { added: stored, files: fresh.length };
 }
+// files of this request that are still not stored: the bridge downloads them again on its next full pass
+async function wantAgain(id: string, q: Req) {
+  if (!(q.attachments || []).some((a: any) => a.lost)) return [];
+  const { data } = await db.from('portal_links').select('att_ids').eq('request_id', id).maybeSingle();
+  return ((data?.att_ids || []) as string[]).filter((x) => x.startsWith('!')).map((x) => x.slice(1));
+}
 async function bridgeIngest(requests: (Req & { attachments?: InlineAtt[] })[], backfill = false) {
-  const res = { created: 0, updated: 0, same: 0, skipped: 0, files: 0, errors: [] as string[] };
+  const res = { created: 0, updated: 0, same: 0, skipped: 0, files: 0, errors: [] as string[], need: [] as string[] };
   const c = await config(); const attFn: AttFn = (no, list) => saveInlineAtts(no, list as InlineAtt[]);
   for (const q of requests || []) {
     try {
-      const id = String(q.request_id);
+      const id = String(q.request_id); for (const a of q.attachments || []) if (isLost(a)) a.lost = true;
       let { data: link } = await db.from('portal_links').select('*').eq('request_id', id).maybeSingle();
       if (link && backfill) { const b = await backfillFiles(q, link); res.files += b.added; if (b.files) await runRules(link.ticket, id); ({ data: link } = await db.from('portal_links').select('*').eq('request_id', id).maybeSingle()); }
       const hash = await reqHash(q);
-      if (link && link.last_hash === hash) { await db.from('portal_links').update({ synced_at: new Date().toISOString() }).eq('request_id', id); res.same++; continue; }
+      if (link && link.last_hash === hash) {
+        if (lateFiles(link.att_ids, q.attachments || []).length) { const b = await addLateFiles(q, { ...link, ticket: await finalTicket(link.ticket) }); res.files += b.added; await runRules(link.ticket, id); }   // a file that failed before
+        await db.from('portal_links').update({ synced_at: new Date().toISOString() }).eq('request_id', id); res.same++; res.need.push(...await wantAgain(id, q)); continue;
+      }
       const r = link ? await updateTicket(c, q, link, hash, attFn) : await createTicket(c, q, hash, attFn);
-      (res as any)[r]++;
+      (res as any)[r]++; res.need.push(...await wantAgain(id, q));
       if (r === 'created' || r === 'updated') { const { data: l2 } = await db.from('portal_links').select('ticket').eq('request_id', id).maybeSingle(); if (l2) await runRules(l2.ticket, id); }   // checks again on arrival and after an answer
     } catch (e) { res.errors.push(String(q.request_id) + ': ' + errMsg(e)); await log({ direction: 'in', action: 'bridge_ingest', request_id: String(q.request_id), ok: false, error: errMsg(e) }); }
   }
@@ -4137,7 +4179,7 @@ async function bridgeMccIngest(list: any[]) {
     try {
       const info = mccInfo(q); const lines = (q.timeline || []) as any[];
       for (const l of lines) l._id = await mccLineId(no, l);
-      const files = ((q.files || []) as any[]).map((f) => ({ ...f, id: 'mcc-' + safe(String(f.id)) }));
+      const files = ((q.files || []) as any[]).map((f) => ({ ...f, id: 'mcc-' + safe(String(f.id)), ...(isLost(f) ? { lost: true } : {}) }));
       const { data: link } = await db.from('mcc_links').select('*').eq('request_no', no).maybeSingle();
       // the bridge reads a Timeline only when the list row changed (fingerprint) or on the 10-minute full pass
       const tlRead = Array.isArray(q.timeline);
@@ -4188,14 +4230,21 @@ async function bridgeMccIngest(list: any[]) {
           await insertEv('Info Desk sync', 'note', tno, { auto: true, html: `<b>The Call Center set it to ${String(info.currentStatus).replace(/</g, '&lt;')}</b> – waiting for the Call Center.` });
           await insertEv('Info Desk sync', 'update', tno, { status: 'Pending', pendingReason: MCC_REASON });
         }
-        await db.from('mcc_links').update({ last_hash: hash, fp: q.fp || null, tl_read_at: new Date().toISOString(), line_ids: lines.map((l) => l._id), file_ids: files.map((f) => f.id), synced_at: new Date().toISOString() }).eq('request_no', no);
+        await db.from('mcc_links').update({ last_hash: hash, fp: q.fp || null, tl_read_at: new Date().toISOString(), line_ids: lines.map((l) => l._id), file_ids: attMarks([], files), synced_at: new Date().toISOString() }).eq('request_no', no);
         await log({ direction: 'in', action: 'mcc_create', request_id: no, ticket: tno, detail: { kind: info.kind, callType: info.callType, files: atts.length, teamStatus: info.teamStatus || null } });
         res.created++; continue;
+      }
+      // a file that failed before and is here now: added to the ticket quietly (its line was already shown)
+      const lateF = lateFiles(link.file_ids, files);
+      if (lateF.length) {
+        const t2 = await finalTicket(link.ticket), at2 = await saveInlineAtts(t2, lateF as any);
+        await insertEv('Info Desk sync', 'msg.in', t2, { key: `mcc:${no}:late:${lateF.map((f) => f.id).sort().join(',').slice(0, 120)}`, initial: true, mcc: true, backfill: true, channel: info.callType, fromName: 'Call Center', fromEmail: '', to: '', cc: '', date: new Date().toISOString(), subject: `File(s) of Call Center request ${no}`, text: 'File(s) that could not be loaded at first, loaded now.', atts: at2 });
+        link.file_ids = attMarks(link.file_ids, lateF); await db.from('mcc_links').update({ file_ids: link.file_ids }).eq('request_no', no);
       }
       if (link.last_hash === hash && link.in_list) { await db.from('mcc_links').update({ fp: q.fp || link.fp || null, tl_read_at: (q.timeline || []).length ? new Date().toISOString() : link.tl_read_at, synced_at: new Date().toISOString() }).eq('request_no', no); res.same++; continue; }
       const tno = await finalTicket(link.ticket);
       const known = new Set<string>(link.line_ids || []), knownF = new Set<string>(link.file_ids || []);
-      const newLines = lines.filter((l) => !known.has(l._id)); const newFiles = files.filter((f) => !knownF.has(f.id));
+      const newLines = lines.filter((l) => !known.has(l._id)); const newFiles = files.filter((f) => !knownF.has(f.id) && !knownF.has('!' + f.id));
       const ccLines = newLines.filter((l) => !l['Team Action Status']), teamLines = newLines.filter((l) => l['Team Action Status']);
       const st0 = await ticketStatusOf(tno); const closedHere = ['Closed', 'Resolved'].includes(st0);
       let reopen = '';
@@ -4231,7 +4280,7 @@ async function bridgeMccIngest(list: any[]) {
         await log({ direction: 'in', action: link.in_list ? 'mcc_followup' : 'mcc_reopened', request_id: no, ticket: tno, detail: { lines: ccLines.length, files: newFiles.length } });
       }
       await insertEv('Info Desk sync', 'mcc.update', tno, { mcc: info });
-      await db.from('mcc_links').update({ last_hash: hash, fp: q.fp || null, tl_read_at: (q.timeline || []).length ? new Date().toISOString() : link.tl_read_at, in_list: true, closed_at: null, current_status: info.currentStatus, team_status: info.teamStatus || null, line_ids: [...new Set([...known, ...lines.map((l) => l._id)])], file_ids: [...new Set([...knownF, ...files.map((f) => f.id)])], synced_at: new Date().toISOString() }).eq('request_no', no);
+      await db.from('mcc_links').update({ last_hash: hash, fp: q.fp || null, tl_read_at: (q.timeline || []).length ? new Date().toISOString() : link.tl_read_at, in_list: true, closed_at: null, current_status: info.currentStatus, team_status: info.teamStatus || null, line_ids: [...new Set([...known, ...lines.map((l) => l._id)])], file_ids: attMarks([...knownF], files), synced_at: new Date().toISOString() }).eq('request_no', no);
       res.updated++;
     } catch (e) { res.errors.push(no + ': ' + errMsg(e)); await log({ direction: 'in', action: 'mcc_ingest', request_id: no, ok: false, error: errMsg(e) }); }
   }

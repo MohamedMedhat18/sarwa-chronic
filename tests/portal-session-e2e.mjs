@@ -24,7 +24,7 @@ function fake(opt) {
     let b = ''; q.on('data', (c) => b += c); q.on('end', () => {
       const u = q.url, html = (x, h = {}) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...h }); r.end(x); }, go = (l, h = {}) => { r.writeHead(302, { location: l, ...h }); r.end(); };
       if (u.startsWith('/functions/v1/portal')) {   // ---- fake Sarwa Chronic
-        const a = (() => { try { return JSON.parse(b); } catch { return {}; } })(); const job = { id: 'pd_test1', ticket: 'CHR-TEST', request_id: RID, decision: 'Message', message: 'TEST reply text', lang: 'EN', attempt: 1, files: [], ...(typeof opt.more === 'function' ? opt.more(S) : opt.more || {}) };
+        const a = (() => { try { return JSON.parse(b); } catch { return {}; } })(); const job = { id: 'pd_test1', ticket: 'CHR-TEST', request_id: RID, decision: 'Message', message: 'TEST reply text', lang: 'EN', attempt: 1, files: (opt.files || []).map((x, i) => ({ name: x.name, size: x.size, url: x.url === '' ? '' : `http://127.0.0.1:${srv.address().port}/file/${i}` })), ...(typeof opt.more === 'function' ? opt.more(S) : opt.more || {}) };
         let o = { ok: true };
         if (a.action === 'bridge_config') (S.cfgBackup ||= []).push(a.backup);
         if (a.action === 'bridge_config') o = { ok: true, active: true, ...(typeof opt.cfg === 'function' ? opt.cfg(S) : opt.cfg || {}) };
@@ -32,10 +32,11 @@ function fake(opt) {
         if (a.action === 'bridge_peek') o = { jobs: opt.job && !S.taken ? [job] : [] };
         if (a.action === 'bridge_jobs') { if (!S.taken) S.tries++; if (opt.again) job.attempt = (job.attempt - 1) + S.tries - S.holds; o = { jobs: S.taken ? [] : [job] }; S.taken = true; }
         if (a.action === 'bridge_job_result' && opt.lost && S.saves && (S.lost = (S.lost || 0) + 1) <= opt.lost) { if (S.lost === opt.lost) S.taken = false; r.writeHead(500); return r.end('{}'); }   // the answer does not arrive; the lease ends and the reply is offered again
-        if (a.action === 'bridge_job_result') { S.results.push({ result: a.result, error: a.error || '', saves: S.saves }); if (a.result === 'hold') S.holds++; if (opt.again && a.result !== 'sent' && S.results.length < opt.again) S.taken = false; }
+        if (a.action === 'bridge_job_result') { S.results.push({ result: a.result, error: a.error || '', saves: S.saves, files: a.portal?.files }); if (a.result === 'hold') S.holds++; if (opt.again && a.result !== 'sent' && S.results.length < opt.again) S.taken = false; }
         if (a.action === 'bridge_health' && a.ok === false) (S.alerts ||= []).push(a.error);
         r.writeHead(200, { 'content-type': 'application/json' }); return r.end(JSON.stringify(o));
       }
+      if (u.startsWith('/file/')) { const x = (opt.files || [])[+u.slice(6)]; r.writeHead(x.http || 200, { 'content-type': x.http ? 'application/json' : 'application/pdf' }); return r.end(x.http ? '{"error":"expired"}' : 'x'.repeat(x.real ?? x.size)); }   // our storage
       const sid = (q.headers.cookie || '').match(/sid=(\w+)/)?.[1], ses = S.sessions[sid], P = '/ords/r/sl_ws';   // ---- fake portal
       if (u.startsWith(P + '/login-application/login')) {
         if (q.method === 'POST') { const who = new URLSearchParams(b).get('u'); S.users.push(who); if ((opt.refuse || []).includes(who)) return html(page('<div class="t-Alert">1 error has occurred Username Disabled: Please contact your administrator for assistance.</div><form method="post"><input type="text" name="u"><input type="password" name="p"><button>Sign In</button></form>')); const id = 's' + (++S.n); S.sessions[id] = { ending: false }; S.logins++; return go(P + '/home-page/home', { 'set-cookie': `sid=${id}; Path=/; Max-Age=86400` }); }
@@ -51,14 +52,16 @@ function fake(opt) {
       if (u.includes('/x/timeline') && opt.bad && opt.bad(S)) return html(page('unexpected internal application error'));
       if (u.includes('/x/timeline') && opt.down && opt.down(S, S.reads = (S.reads || 0) + 1)) { r.writeHead(503, { 'content-type': 'text/html' }); return r.end('<html><body>Service Unavailable</body></html>'); }
       if (u.includes('/x/timeline')) return html(page(ir(['Chronic Status Name', 'Chronic Comment', 'Creation User', 'Creation Date'], S.timeline.map((t) => [t[0], t[1], 'TEST USER', t[2]])), '172'));
-      if (u.includes('/x/drawer')) return html(page(`<input type="hidden" id="P173_CHRONIC_ID" value="${RID}"><button onclick="apex.navigation.dialog('${P}/x/chronis-status')">Reply</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Broker Attachment</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Sarwa Attachment</button>`, '173'));
+      if (u.includes('/x/drawer')) return html(page(`<input type="hidden" id="P173_CHRONIC_ID" value="${RID}"><button onclick="apex.navigation.dialog('${P}/x/chronis-status')">Reply</button><button onclick="apex.navigation.dialog('${P}/x/empty')">Broker Attachment</button><button onclick="apex.navigation.dialog('${P}/x/sarwa')">Sarwa Attachment</button>`, '173'));
+      if (u.includes('/x/sarwa')) return html(page(ir(['Attached File', 'File Name', 'Creation Date'], (S.sarwa ||= [...(opt.sarwa || [])]).map((f) => [`<a href="apex_util.get_blob?s=1&k1=${f.id}">Download</a>`, f.name, '01/12/2026 10:00'])), '166'));
+      if (u.includes('/x/upload')) { S.up = (S.up || 0) + 1; const nm = decodeURIComponent(u.split('name=')[1]), n0 = S.up; return setTimeout(() => { if (opt.upFail === n0) { r.writeHead(500); return r.end('no'); } (S.staged ||= []).push(nm); r.writeHead(200); r.end('ok'); }, opt.slow || 50); }
       if (u.includes('/x/chronis-status')) {
-        if (q.method === 'POST') { S.saves++; const line = ['Pending', OURS, '10/12/2026 22:00']; const how = opt.save ? opt.save(S) : 'shown';   // 'shown' | 'hidden' (never on the Timeline) | 'late' (seconds later) | 'open' (the form stays open)
+        if (q.method === 'POST') { S.saves++; (S.atSave ||= []).push((S.staged || []).length); for (const [i, nm] of (S.staged || []).entries()) if (!(opt.lose || []).includes(nm)) (S.sarwa ||= [...(opt.sarwa || [])]).push({ id: 'n' + S.saves + i, name: nm }); S.staged = []; const line = ['Pending', OURS, '10/12/2026 22:00']; const how = opt.save ? opt.save(S) : 'shown';   // 'shown' | 'hidden' (never on the Timeline) | 'late' (seconds later) | 'open' (the form stays open)
           if (how === 'shown') S.timeline.unshift(line); if (how === 'late') setTimeout(() => S.timeline.unshift(line), 70000);
           if (how === 'lost') return html(page('<div class="t-Alert--danger">Ajax call returned server error</div>', '168'));
           return html(how === 'open' ? page('<form></form>', '168') : '<script>top.closeAll()</script>'); }
         if (ses.ending || opt.changed) return html(page('Your session will expire soon'));   // the form never comes
-        return html(page(`<form method="post"><input type="hidden" id="P168_CHRONIC_ID" value="${RID}"><input id="P168_LANGUAGE"><input id="P168_STATUS"><textarea id="P168_COMMENT"></textarea></form><button>Save</button>`, '168'));
+        return html(page(`<form method="post"><input type="hidden" id="P168_CHRONIC_ID" value="${RID}"><input id="P168_LANGUAGE"><input id="P168_STATUS"><textarea id="P168_COMMENT"></textarea></form>${opt.files && !opt.noBox ? `<div class="dropzone"><input type="file" multiple onchange="for (const f of this.files) fetch('${P}/x/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f })"></div>` : ''}<button>Save</button><button onclick="top.closeAll()">Cancel</button>`, '168'));
       }
       return html(page('', '170'));
     });
@@ -86,7 +89,7 @@ const fresh = (r) => r.st._sess && Date.now() - r.st._sess.at < 10 * 60000;
 // ---- 27 Dec 2026: two Portal accounts, one in use, chosen by an Admin only (these run at the same time, each with its own portal, server and Chrome) ----
 const MAIN = 'test', SPARE = 'spare', T1 = '2026-12-27T10:00:00.000Z', T2 = '2026-12-27T11:00:00.000Z', wait = Date.now() + 40 * 60000;
 // two groups, one after the other (each Chrome needs its share of the PC); inside a group everything runs at the same time
-// GROUP=old | accounts | saves | lost runs one group only (two or three can run at the same time in three windows)
+// GROUP=old | accounts | saves | lost | files runs one group only (two or three can run at the same time in three windows)
 const G = process.env.GROUP || '', part = (g) => !G || G === g, many = (g, a) => part(g) ? Promise.all(a()) : Promise.resolve([]);
 const olds = many('old', () => [
   run('1. a reply near the end of the session (age known: 4.8 h)', { old: true, job: true }, { _sess: { at: Date.now() - 4.8 * H } }),
@@ -121,6 +124,26 @@ const [r1, r2, r3, r4, r5, r6, r7, r8] = await many('saves', () => [
   run('R6. saved more than once by the older program', { job: true, loop: true, lines: [...before, ...before], more: { attempt: 4, saved_unseen: true, asked_at: T1 }, done: n(1) }, { ...young, ...sentBefore }),
   run('R7. the session ends before anything is saved', { job: true, loop: true, again: 3, drop: true, done: (S) => S.results.some((x) => x.result === 'sent') || S.results.length >= 3 }, young),
   run('R8. the form stays open after Save', { job: true, loop: true, again: 2, save: () => 'open', done: n(2) }, young)]);
+// ---- 27 Dec 2026: the files of a reply (everything in hand before Save, the end of the upload, then "Sarwa Attachments" is read) ----
+const pdf = { name: 'تقرير المعمل.pdf', size: 3000 }, two = { name: 'تقرير الاشعة.pdf', size: 5000 }, same = { name: 'scan.jpg', size: 900 }, old1 = [{ id: 'o1', name: 'scan.jpg' }];
+const [f1, f2, f3, f4, f5, f6, f7, f8] = await many('files', () => [
+  run('F1. four files, two Arabic names, two of one name, slow upload', { job: true, loop: true, files: [pdf, two, same, same], slow: 6000, sarwa: old1, done: n(1) }, young),
+  run('F2. the link of one file has expired', { job: true, loop: true, again: 3, files: [pdf, { ...two, http: 400 }], done: n(1) }, young),
+  run('F3. a file is not in the storage', { job: true, loop: true, files: [pdf, { ...two, url: '' }], done: n(1) }, young),
+  run('F4. the portal keeps one of two files', { job: true, loop: true, files: [pdf, same], lose: ['scan.jpg'], sarwa: old1, done: n(1) }, young),
+  run('F5. the portal refuses the upload', { job: true, loop: true, files: [pdf, two], upFail: 2, done: n(1) }, young),
+  run('F6. only a part of the file came', { job: true, loop: true, files: [{ ...pdf, real: 1200 }], done: n(1) }, young),
+  run('F7. the line comes later: the files are still checked', { job: true, loop: true, again: 4, files: [pdf], sarwa: old1, save: () => 'late', done: (S) => S.results.some((x) => x.result === 'sent') || S.results.length >= 4 }, young),
+  run('F8. the form has no box for files any more', { job: true, loop: true, files: [pdf], noBox: true, done: (S) => S.results.length && (S.alerts || []).length }, young)]);
+if (part('files')) {
+ok(f1.saves === 1 && f1.atSave?.[0] === 4 && f1.results[0]?.result === 'sent' && f1.results[0].files?.checked && f1.results[0].files.missing.length === 0, 'Save waits for the whole upload; all four are there ' + JSON.stringify([f1.saves, f1.atSave, f1.results]));
+ok(f1.sarwa.slice(1).map((x) => x.name).sort().join('|') === ['scan.jpg', 'scan (2).jpg', pdf.name, two.name].sort().join('|'), 'the client sees the names as they were sent ' + JSON.stringify(f1.sarwa));
+for (const [x, w, m] of [[f2, /HTTP 400/, 'expired link'], [f3, /not in the storage/, 'missing file'], [f6, /1200 of 3000 bytes/, 'a cut file']]) ok(x.saves === 0 && x.results[0]?.result === 'retry' && /Nothing was sent: the file/.test(x.results[0].error) && w.test(x.results[0].error), m + ': nothing is saved, the reason names the file ' + JSON.stringify([x.saves, x.results]));
+ok(f4.saves === 1 && f4.results[0]?.result === 'sent' && f4.results[0].files?.missing.join() === 'scan.jpg', 'text confirmed, the missing file is named (an older file with that name does not count) ' + JSON.stringify([f4.saves, f4.results]));
+ok(f5.saves === 0 && f5.results[0]?.result === 'retry' && /did not take the files/.test(f5.results[0].error), 'a refused upload: no Save ' + JSON.stringify([f5.saves, f5.results]));
+ok(f7.saves === 1 && f7.results.at(-1)?.result === 'sent' && f7.results.at(-1).files?.checked && !f7.results.at(-1).files.missing.length, 'saved once; the files are checked at the later look too ' + JSON.stringify([f7.saves, f7.results.map((x) => [x.result, x.files])]));
+ok(f8.saves === 0 && (f8.alerts || []).some((x) => /form changed/i.test(x)), 'no box for files: nothing sent, the admins are alerted ' + JSON.stringify([f8.saves, f8.alerts, f8.results]));
+}
 // -
 const [q1, q2, q3, q4, q5, q6, q7] = await many('lost', () => [
   run('Q1. sent, but the server does not get the answer', { job: true, loop: true, again: 3, lost: 4, done: (S) => S.results.length >= 1 }, young),

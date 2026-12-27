@@ -744,6 +744,8 @@ const normDigits = s => String(s || '').replace(/[٠-٩]/g, d => d.charCodeAt(0)
 const extOf = n => { const m = String(n || '').toLowerCase().match(/\.([a-z0-9]{1,6})$/); return m ? m[1] : ''; };
 const rand = n => { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x => (x % 36).toString(36)).join(''); };
 const safeName = n => { const s = String(n || 'file'); const m = s.match(/(\.[A-Za-z0-9]{1,6})$/); const ext = m ? m[1].toLowerCase() : ''; const base = (m ? s.slice(0, -m[1].length) : s).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').replace(/^[_.]+|_+$/g, '').slice(-70); return (base || 'file') + ext; }; // storage keys must be plain ASCII
+// (27 Dec 2026) the place in the reply goes into the stored name: two Arabic names both become "file.pdf" and two pictures pasted in one second had one name – the second file replaced the first
+const upPath = (dir, id, i, f) => `${HD}/${dir}/${id}/${i + 1}_${safeName(f.name)}`;
 const clone = o => JSON.parse(JSON.stringify(o));
 function hashStr(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 const AVC = ['#0d6b6b', '#2f6fb0', '#8a4fb5', '#b0532f', '#2f8a4f', '#a0742a', '#3d5a99', '#b03a6b'];
@@ -1400,7 +1402,7 @@ async function nextNo() { const { data, error } = await SB.rpc('next_ticket'); i
 function newState() { return { tickets: new Map(), reqs: new Map(), ignored: new Map(), processed: new Set(), mids: new Set(), settings: clone(DEFAULTS), maxSeq: 0, avail: {}, presence: {}, team: [], midTicket: new Map(), convTicket: new Map(), outState: new Map() }; }
 // the Outlook PC's "sent / error" confirmation can be replayed BEFORE the reply itself (an agent PC clock ahead of the server, or a
 // slow save) – keep it and apply it whenever the reply shows up, so a sent reply never stays "Waiting for the Outlook PC"
-function applyOutState(m, st) { m.state = st.status; m.error = st.error || ''; m.sentAt = st.sentAt || st.ts; if (st.recips) { m.recips = st.recips; m.missing = st.missing || []; } if (st.mid) m.sentMid = st.mid; }
+function applyOutState(m, st) { m.state = st.status; m.error = st.error || ''; m.sentAt = st.sentAt || st.ts; if (st.recips) { m.recips = st.recips; m.missing = st.missing || []; } if (st.mid) m.sentMid = st.mid; if (st.files) m.files = st.files; }
 // conversation keys of a message -> its ticket (Message-ID like Outlook/Freshdesk, and Outlook's ConversationID)
 const normMid = s => String(s || '').trim().toLowerCase().replace(/^<|>$/g, '');
 function threadKeys(S, no, d) {
@@ -1557,7 +1559,7 @@ function applyEv(S, e) {
       if (!d.auto) clearCR(t); break;
     }
     case 'out.status': {
-      const st = { status: d.status, error: d.error || '', sentAt: d.sentAt || e.ts, ts: e.ts, ...(Array.isArray(d.recips) ? { recips: d.recips, missing: d.missing || [] } : {}), ...(d.mid ? { mid: d.mid } : {}) };
+      const st = { status: d.status, error: d.error || '', sentAt: d.sentAt || e.ts, ts: e.ts, ...(Array.isArray(d.recips) ? { recips: d.recips, missing: d.missing || [] } : {}), ...(d.files ? { files: d.files } : {}), ...(d.mid ? { mid: d.mid } : {}) };
       // 12 Dec 2026: the Message-ID of the email the helpdesk sent: its copy in Sent Items is then recognised exactly ("duplicate email")
       if (d.mid && d.status === 'sent') S.mids.add(String(d.mid).toLowerCase());
       if (d.outId) { const prev = S.outState && S.outState.get(d.outId); if (!prev || prev.status !== 'sent') (S.outState || (S.outState = new Map())).set(d.outId, st); }   // "sent" wins over an earlier error
@@ -1662,7 +1664,7 @@ function applyEv(S, e) {
     case 'mcc.update': { if (!t) return; t.mcc = { ...(t.mcc || {}), ...(d.mcc || {}) }; break; }   // Info Desk: the Call Center request as read now   // arrival checks + suggested decision (server rules engine)
     case 'portal.queued': {   // an agent sent a decision / message: it is on its way to the portal (shown as "Waiting for the portal")
       if (!t) return;
-      t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '', ...(d.replyId ? { replyId: d.replyId } : {}) });
+      t.msgs.push({ kind: 'out', portal: true, id: e.id, at: e.ts, by: e.by, state: 'queued', jobId: d.jobId, decision: d.decision, reason: d.reason || '', html: d.html, text: d.text, atts: d.atts || [], to: d.to || '', cc: d.cc || '', channel: d.channel || '', ...(d.replyId ? { replyId: d.replyId } : {}), ...(d.filesOf ? { filesOf: d.filesOf } : {}) });
       t.portalSync = { jobId: d.jobId, state: 'queued', decision: d.decision, at: e.ts, by: e.by, error: '' }; t.updated = e.ts;
       t.timeline.push({ ts: e.ts, by: e.by, text: (d.decision === 'Message' ? 'Message' : 'Decision ' + d.decision) + ' sent to the portal – waiting for the portal to confirm' });
       // (22l) the portal answered this job before the agent's “queued” event was written (CHR-001479: confirmed 2 s earlier): apply that answer now
@@ -1687,7 +1689,7 @@ function applyEv(S, e) {
 }
 // (22l) a portal answer on the out message (and on the ticket's portal state when t is given: the answer came before the “queued” event)
 function portalApplyStatus(m, t, { st, d, ts }) {
-  if (m) { m.state = st; m.error = d.error || ''; m.timeout = !!d.timeout; m.note = d.note || ''; if (st === 'queued' && d.status === 'requeued') m.waitFrom = ts; if (d.status === 'sent') { m.sentAt = d.sentAt || ts; m.delivered = d.delivered || null; } }
+  if (m) { m.state = st; m.error = d.error || ''; m.timeout = !!d.timeout; m.note = d.note || ''; if (st === 'queued' && d.status === 'requeued') m.waitFrom = ts; if (d.status === 'sent') { m.sentAt = d.sentAt || ts; m.delivered = d.delivered || null; if (d.files) m.files = d.files; } }
   if (t && t.portalSync && t.portalSync.jobId === d.jobId) t.portalSync = { ...t.portalSync, state: st, error: d.error || '', attempt: d.attempt || t.portalSync.attempt || 0, nextTry: d.nextTry || '' };
 }
 function fold() {
@@ -2801,7 +2803,7 @@ const VIEW_DEFS = {
   overdue: { label: 'Overdue tickets', f: (t, s) => s.overdue },
   today: { label: 'Due today', f: (t, s) => s.dueToday },
   responded: { label: 'Provider responded', f: t => openT(t) && !!t.lastIn && needsReply(t) && t.msgs.some(m => m.kind === 'in' && !m.initial) },
-  notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook – open the ticket and press Try again', f: t => replyFailed(t) },
+  notsent: { label: 'Replies not sent', desc: 'Our last reply could not be sent by Outlook, or it went without some of its files – open the ticket: the reply says what to do', f: t => replyFailed(t) || mailFilesFail(t) },
   noreply: { label: 'Finished without a reply', desc: 'Answered or closed in the last 14 days although the last email on the ticket has no reply after it, and nobody said why. Open the ticket: reopen it to reply, or say why no reply email was needed', f: t => noReplyOpen(t) },
   recipmiss: { label: 'Reply All check failed', desc: 'A reply did not reach everyone who was on the email (post-send check by the Outlook PC) – open, answered or closed tickets. Send it again to them, or mark it reviewed; nothing is re-sent automatically', f: t => recipFlagged(t) },
   attmiss: { label: 'Attachments missing', desc: 'The original email has a file that is not in the ticket, or a file failed to save – open the ticket › Retry (nothing is deleted: the email is still in the Chronic mailbox)', f: t => !t.mergedInto && openT(t) && attMissAt(t).length > 0 },
@@ -2832,7 +2834,7 @@ const VIEW_DEFS = {
   portal: { label: 'Portal – open requests', desc: 'Open tickets from the portal (Chronic Attach)', f: t => isPortal(t) && openT(t) && !t.mergedInto },
   infodesk: { label: 'Info Desk', desc: 'Call Center requests handed to the Chronic team (portal Call Center > Chronic / Approval, MCC-…, status In Progress) – open or waiting for the Call Center. Requests still Open at the Call Center are under “Call Center working”.', f: t => !!t.mcc && !t.mergedInto && !mccWithCallCenter(t) && !['Closed', 'Resolved'].includes(t.status) },
   portalwait: { label: 'Portal – waiting for confirmation', desc: 'A decision is on its way to the portal (not confirmed yet)', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && !!t.portalSync && ['queued', 'sending', 'retrying'].includes(t.portalSync.state) },
-  portalfail: { label: 'Portal – sync failed', desc: 'The portal did not take the decision – try again or check the request on the portal', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && t.status !== 'Closed' && !!t.portalSync && ['conflict', 'error', 'dead'].includes(t.portalSync.state) },
+  portalfail: { label: 'Portal – sync failed', desc: 'The portal did not take the decision, or the files of a reply did not arrive there – open the ticket and press the button on the reply', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && ((t.status !== 'Closed' && !!t.portalSync && ['conflict', 'error', 'dead'].includes(t.portalSync.state)) || (!t.mcc && portalFilesFail(t))) },
   portalundone: { label: 'Portal – decision not on the portal', desc: 'Answered here with a final decision, but the request is still open on the portal and nothing is on its way – open the ticket › Portal request › Post the decision', f: t => portalUnposted(t) },
   portaldirect: { label: 'Portal – changed on the portal', desc: 'Someone decided on the portal directly while the ticket was open here', f: t => isPortal(t) && !!t.portalDirect && openT(t) && !t.mergedInto },
   all: { label: 'All tickets', f: () => true }
@@ -3512,6 +3514,7 @@ function msgCard(m, t, fromNo) {
         m.error && failed ? el('div', { class: 'small', style: 'color:var(--bad)' }, m.error) : m.error && m.state === 'retrying' ? el('div', { class: 'small', style: 'color:#8a5200' }, String(m.error).split('\n')[0].slice(0, 200)) : null)),
       htmlBox(m),
       visAtts(m).length ? el('div', { class: 'atts' }, visAtts(m).map(attChip)) : null,
+      t.mcc ? null : portalFilesLine(t, m),
       failed ? el('div', { class: 'row', style: 'padding:0 14px 12px 54px;gap:6px' },
         // Try again only where it can succeed: a decided request needs a Message; a too-long comment needs a shorter text
         portalFinalConflict(m.error) && !t.mcc ? el('button', { class: 'btn sm primary', type: 'button', title: 'The member gets this text; the portal decision stays as it is', onclick: e => portalResendAs(e.target, t, m, 'message') }, 'Send as message')
@@ -3528,6 +3531,7 @@ function msgCard(m, t, fromNo) {
       el('div', { class: 'mh' }, avatar(m.by), el('div', { style: 'min-width:0' }, el('div', {}, el('span', { class: 'who' }, m.by), m.auto ? ' sent the ticket number ' : m.forward ? ' forwarded to ' + (m.to || '') + ' ' : m.newEmail ? ' sent a new email ' : ' replied ', m.forward ? el('span', { class: 'pill', style: 'background:#efe7fb;color:#6a3fb0' }, '↪ Forward') : null, state, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null), el('div', { class: 'small muted', dir: 'auto' }, 'To: ' + (m.to || '') + (m.cc ? ' · Cc: ' + m.cc : '') + ' · ' + fmtDate(m.at)))),
       htmlBox(m),
       visAtts(m).length ? el('div', { class: 'atts' }, visAtts(m).map(attChip)) : null,
+      mailFilesLine(m),
       // post-send check (Outlook PC): who really received it, and an alert if anyone of the Reply All list is missing
       m.recips && !recipsReadable(m) ? el('div', { class: 'small muted', style: 'padding:0 14px 8px 54px' }, 'ⓘ Outlook sent it, but its copy in Sent Items was read before the addresses were filled in – the Reply All check could not compare (not a missed reply).') : null,
       m.recips && recipsReadable(m) ? el('div', { class: 'small muted', style: 'padding:0 14px 8px 54px;overflow-wrap:anywhere' }, '✔ Outlook sent it to ' + m.recips.length + ': ' + m.recips.map(r => (r.type === 'cc' ? 'Cc: ' : r.type === 'bcc' ? 'Bcc: ' : '') + (r.name && r.name.toLowerCase() !== r.email ? r.name + ' <' + r.email + '>' : r.email || r.name)).join('; ')) : null,
@@ -4826,9 +4830,9 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
   const pk = fixedId ? '' : pendKey(['mail', t.no, ...[to, cc, bcc].map(x => pendText(x).toLowerCase()), pendText(htmlToPlain(html)), forward ? forward.msg.id : '', !!exact, !!newEmail, !!reminder, (files || []).map(pendFile), (inline || []).map(x => pendFile(x.file)), (reuseAtts || []).map(a => a.path)]);
   const tried = pk ? await pendResolve(t, pk, 'outbox', { auto }) : ''; if (pk) t = DB.tickets.get(t.no) || t;
   const outId = fixedId || tried || 'out_' + Date.now().toString(36) + rand(4); const atts = []; if (pk && !tried) pendSet(pk, outId);   // fixedId: New email keeps one id per draft (a retry can never queue it twice)
-  for (const f of files || []) { const p = `${HD}/outbox/${outId}/${safeName(f.name)}`; await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
+  for (const f of files || []) { const p = upPath('outbox', outId, atts.length, f); await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
   // pictures pasted into the text: inline attachments (Content-ID) that the HTML shows with <img src="cid:…">
-  for (const x of inline || []) { const p = `${HD}/outbox/${outId}/${safeName(x.file.name)}`; await FS.write(p, x.file); atts.push({ name: x.file.name, size: x.file.size, mime: x.file.type, path: p, cls: 'readable', inline: true, cid: x.cid }); }
+  for (const x of inline || []) { const p = upPath('outbox', outId, atts.length, x.file); await FS.write(p, x.file); atts.push({ name: x.file.name, size: x.file.size, mime: x.file.type, path: p, cls: 'readable', inline: true, cid: x.cid }); }
   for (const a of reuseAtts || []) atts.push(a);
   const lastIn = replyMid ? { mid: replyMid } : clientMails(t).pop();   // (23b) the thread of the client's newest real email – the same one replyAllOf answers
   // Forward: Outlook forwards the original email itself (with its attachments); if Outlook cannot find it, a new email carries a
@@ -5009,10 +5013,12 @@ function ticketView(r) {
   const filesBox = el('div', { class: 'row', style: 'padding:0 12px' });
   const totalSize = () => files.reduce((s, f) => s + f.size, 0) + [...inlineImgs.values()].reduce((s, f) => s + f.size, 0);
   function addFiles(list) {
-    for (const f of list) { if (!f || !f.size) continue; if (totalSize() + f.size > MAX_TOTAL) { toast('Too large: the email would be over 20 MB – ' + f.name + ' not added'); continue; } files.push(f); }
+    for (const f of list) { if (!f) continue; if (!f.size) { toast(f.name + ' is empty (0 bytes) – not added'); continue; } if (totalSize() + f.size > MAX_TOTAL) { toast('Too large: the email would be over 20 MB – ' + f.name + ' not added'); continue; } files.push(f); }
     drawFiles();
   }
-  window.__hdAttach = f => addFiles([f]); window.__hdAttachNo = no;   // "Attach to reply" of an email snapshot
+  window.__hdBox = { no, files: () => [...files, ...bodyForSend().inline.map(x => x.file)], clear: () => { files.length = 0; drawFiles(); } };   // the Decision window takes the files that wait here
+  const attBtn = el('button', { type: 'button', onclick: () => fileIn.click() }, '📎 Attach');
+  window.__hdAttach = f => addFiles([].concat(f)); window.__hdAttachNo = no;   // "Attach to reply" of an email snapshot
   function insertImage(file) {
     if (totalSize() + file.size > MAX_TOTAL) return toast('Too large: the email would be over 20 MB');
     const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg'); const cid = 'img' + Date.now().toString(36) + rand(4) + '@sarwa';
@@ -5054,7 +5060,7 @@ function ticketView(r) {
     el('button', { type: 'button', title: 'Right-to-left', onclick: () => { ce.dir = ce.dir === 'rtl' ? 'ltr' : 'rtl'; } }, '⇄ RTL'),
     // portal tickets get short texts: the portal wraps them in its own greeting and closing (no letter, no second greeting)
     cannedPicker({ t: () => DB.tickets.get(no), portal: () => isPortal(DB.tickets.get(no)), lang: () => DB.tickets.get(no).lang, onPick: html => insertAtCaret(html) }),
-    el('button', { type: 'button', onclick: () => fileIn.click() }, '📎 Attach'));
+    attBtn);
   // "Then set Pending – <reason>": the reply itself is the request to the customer, the reason files it in its Pending sub-folder
   const afterSel = el('select', { 'aria-label': 'Status after sending' }, opt('', 'Keep status'),
     DB.settings.statuses.filter(s => s !== 'Pending').map(s => opt(s, 'Then set ' + stName(s), '')),
@@ -5069,6 +5075,7 @@ function ticketView(r) {
   const fwdSubject = m => 'FW: ' + String((m && m.subject) || DB.tickets.get(no).subject).replace(/^\s*((RE|FW|FWD|TR)\s*:\s*)+/i, '');
   function drawEditor() {
     const t = DB.tickets.get(no);
+    attBtn.disabled = mode === 'reply' && !!t.mcc; attBtn.title = attBtn.disabled ? 'The Call Center form on the portal has no place for a file. A Private note can keep files.' : 'Attach files (20 MB together)';
     if (t && t.mergedInto && mode !== 'note') mode = 'note';   // 18 Dec 2026 (CHR-002309): a merged ticket sends nothing – work goes on in the ticket it was merged into
     const tab = (k, label) => el('button', { type: 'button', class: mode === k ? 'on' : '', onclick: () => { mode = k; drawEditor(); } }, label);
     tabs.replaceChildren(...(t && t.mergedInto ? [tab('note', '🔒 Private note')] : [tab('reply', t && t.waThread ? '💬 Reply on WhatsApp' : '↩ Reply'), tab('forward', '↪ Forward'), tab('note', '🔒 Private note')]));
@@ -5136,6 +5143,7 @@ function ticketView(r) {
         if (after) await setAfter();
         fwdTo.value = ''; toast('Forward queued – Outlook sends it within a minute');
       } else if (t.mcc) {   // Info Desk: Team Status (decision + comment) on the Call Center request
+        if (files.length || B.inline.length) { toast(MCC_NO_FILES, 9000); sendBtn.disabled = false; return; }   // before 27 Dec 2026 they were dropped and the toast said "sent"
         if (!mccDec.value) { toast('Choose the decision – the portal requires one on every reply'); mccDec.focus(); sendBtn.disabled = false; return; }
         const txt = htmlToPlain(body).trim(); if (!txt) { toast('Write the comment for the Call Center'); sendBtn.disabled = false; return; }
         if (await queueMcc(t, { teamStatus: mccDec.value, text: txt, after }) === 'cancelled') { sendBtn.disabled = false; return; }
@@ -5216,7 +5224,7 @@ function ticketView(r) {
         el('b', {}, h.file ? '⚠ Same request? ' : 'Possible duplicate: '), el('a', { href: '#/t/' + h.o.no }, h.o.no), ' (' + stName(h.o.status) + (isPortal(h.o) ? ' · portal #' + h.o.portal.requestId : '') + ') – ' + h.why + (h.file ? ' and a file of the same size ("' + h.file + '")' : ', within 3 days') + '.',
         h.bothPortal ? el('span', { class: 'small' }, ' Two portal requests: each needs its own answer on the portal (e.g. Rejected – "Duplicate request" on the newer one); not merged.')
           : el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', onclick: () => mergeDialog([t.no, h.o.no]) }, 'Merge…'))),
-      attMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Attachment missing or failed to load'), ' – ' + attMissAt(t).flatMap(m => attProblems(m).map(p => p.name)).join(', ') + '. See the email below (Retry), nothing was deleted.') : null,
+      attMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Attachment missing or failed to load'), ' – ' + attMissAt(t).flatMap(m => attProblems(m, t).filter(p => !p.big).map(p => p.name)).join(', ') + '. See the message below, nothing was deleted.') : null,
       el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'muted' }, t.no), el('span', { class: stCls(t.status) }, stName(t.status)), el('span', { class: 'pri pri-' + t.priority }, t.priority), t.tags.map(x => el('span', { class: 'tag' }, '#' + x))),
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
@@ -7650,7 +7658,7 @@ async function portalQueueRow(t, pk, row, line) {
   pendSet(pk, '');
 }
 // queue one decision / message for the portal (the only way a portal ticket answers the requester)
-async function queuePortal(t, { decision, text, reason = '', missing = [], files = [], ticketUpdate = {}, replyId = '' }) {
+async function queuePortal(t, { decision, text, reason = '', missing = [], files = [], ticketUpdate = {}, replyId = '', filesOf = '' }) {
   if (!isPortal(t)) throw new Error('Not a portal request');
   if (portalBusy(t)) throw new Error('A decision for ' + t.no + ' is already on its way to the portal – wait for the confirmation');
   // a request already decided on the portal takes no new decision (the bridge refuses it): say so BEFORE queuing (CHR-000898)
@@ -7660,14 +7668,15 @@ async function queuePortal(t, { decision, text, reason = '', missing = [], files
     if (!confirm('Request #' + t.portal.requestId + ' is already ' + now + ' on the portal' + portalFinalBy(t) + '.\n\nA decided request takes no new decision, so "' + decision + '" cannot be posted.\n\nSend your text to ' + portalRecipient(t) + ' as a Message instead? (The portal stays ' + now + '; your decision is recorded on this ticket.)')) return 'cancelled';
     decision = 'Message';
   }
+  if (!filesOf && !confirmNoFile(text, files.length)) return 'cancelled';
   const asked = !!portalSameText(t, text), same = confirmSameText(t, text, decision); if (!same) return 'cancelled';   // the same text already went in the last 30 min: asked first
   if (same === 'decision-only') text = '';   // the decision is posted without repeating the letter
   if (PORTAL_DRY || !portalLiveOk(t)) return portalDryRun(t, { decision, text, files, ticketUpdate });
   const pk = pendKey(['portal', t.no, t.portal.requestId, decision, pendText(text), reason, missing, files.map(pendFile)]), kept = await pendResolve(t, pk, 'portal_outbox', { asked }), id = kept || 'pd_' + Date.now().toString(36) + rand(4); if (!kept) pendSet(pk, id); const atts = [];
-  for (const f of files) { const p = `${HD}/portal/${id}/${safeName(f.name)}`; await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
+  for (const f of files) { const p = upPath('portal', id, atts.length, f); await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
   const html = textToHtml(text || '');
-  const job = { decision, text: text || '', html, reason, missing, lang: t.lang === 'EN' ? 'EN' : 'AR', agent: me(), agentEmail: (ME && ME.email) || '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), ticketUpdate, queuedAt: new Date().toISOString(), ...(replyId ? { replyId } : {}) };
-  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.portal.requestId, job, status: 'queued' }, { jobId: id, decision, reason, text: text || '', html, atts, to: portalRecipient(t), channel: t.portal.brokerMail ? 'email' : 'whatsapp', ...(replyId ? { replyId } : {}) })
+  const job = { decision, text: text || '', html, reason, missing, lang: t.lang === 'EN' ? 'EN' : 'AR', agent: me(), agentEmail: (ME && ME.email) || '', attachments: atts.map(a => a.path), attachmentNames: atts.map(a => a.name), attachmentSizes: atts.map(a => a.size), ticketUpdate, queuedAt: new Date().toISOString(), ...(replyId ? { replyId } : {}), ...(filesOf ? { filesOf } : {}) };
+  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.portal.requestId, job, status: 'queued' }, { jobId: id, decision, reason, text: text || '', html, atts, to: portalRecipient(t), channel: t.portal.brokerMail ? 'email' : 'whatsapp', ...(replyId ? { replyId } : {}), ...(filesOf ? { filesOf } : {}) })
     .catch(error => { throw error instanceof Error && !error.code ? error : new Error(/portal_outbox_one_open/.test(error.message) ? 'A decision for this ticket is already on its way to the portal' : 'Not queued: ' + error.message); });
   portalCall({ action: 'push' }).catch(e => console.warn('portal push', e));   // the server also retries on its own
   return id;
@@ -7690,9 +7699,11 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
   const prev = el('div', { dir: 'auto', style: 'white-space:pre-wrap;font-size:12.5px;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:220px;overflow:auto' });
   const drawPrev = () => { prev.textContent = portalPreview(t, PORTAL_STATUS_OF[d], msg.value.trim()); };
   msg.addEventListener('input', () => { edited = true; drawPrev(); });
-  const files = (opts.files || []).slice(); const filesBox = el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' });
-  const drawFiles = () => filesBox.replaceChildren(...files.map((f, i) => el('span', { class: 'tag' }, '📎 ' + f.name, el('button', { type: 'button', 'aria-label': 'Remove', onclick: () => { files.splice(i, 1); drawFiles(); } }, '×'))));
-  const fileIn = el('input', { type: 'file', multiple: true, onchange: e => { files.push(...e.target.files); e.target.value = ''; drawFiles(); } });
+  const BX = !opts.files && window.__hdBox && window.__hdBox.no === t.no ? window.__hdBox : null, fromBox = BX ? BX.files() : [];   // (27 Dec 2026) files already in the reply box go with the decision
+  const files = opts.files ? opts.files.slice() : fromBox.slice(); const filesBox = el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' });
+  const addF = L => { for (const f of L) { if (!f.size) { toast(f.name + ' is empty (0 bytes) – not added'); continue; } if (files.reduce((s, x) => s + x.size, 0) + f.size > 20 * 1048576) { toast('Too large: the files would be over 20 MB together – ' + f.name + ' not added'); continue; } files.push(f); } drawFiles(); };
+  const drawFiles = () => filesBox.replaceChildren(fromBox.some(f => files.includes(f)) ? el('span', { class: 'small muted' }, 'From the reply box:') : '', ...files.map((f, i) => el('span', { class: 'tag' }, '📎 ' + f.name, el('button', { type: 'button', 'aria-label': 'Remove', onclick: () => { files.splice(i, 1); drawFiles(); } }, '×'))));
+  const fileIn = el('input', { type: 'file', multiple: true, onchange: e => { addF([...e.target.files]); e.target.value = ''; } });
   drawFiles();
   const internal = () => d === 'Pending' && reason.value && !PR_CUSTOMER.includes(reason.value);
   const msgBox = el('div', { style: 'display:grid;gap:6px' });
@@ -7717,7 +7728,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
       el('span', {}, el('b', {}, '✉ Also by email (Reply All)'), ' to ' + MT.to + (MT.cc ? ' + ' + MT.cc.split(';').filter(x => x.trim()).length + ' in Cc' : '') + ' – only YOUR text below (the portal\'s own template stays on the portal), with our signature')),
     overlap ? el('div', { class: 'small', style: 'color:var(--bad);font-weight:600' }, '⚠ The portal already emails ' + overlap + ' with this decision – ticking this sends them a second copy.') : null) : null;
   const body = el('div', { style: 'display:grid;gap:8px' }, hint, opts.text ? el('div', { class: 'small', style: 'color:#1b7344;font-weight:600' }, 'Your letter from the reply box is the text below – it goes once, together with the decision.') : null, mailRow, d === 'Approved' ? null : el('label', {}, d === 'Pending' ? 'Pending reason' : 'Reason', reason), el('label', {}, 'Note', note), msgBox);
-  body.addEventListener('paste', e => { const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (!fl.length) return; e.preventDefault(); for (const f of fl) files.push(new File([f], f.name && !/^image\.\w+$/.test(f.name) ? f.name : 'screenshot-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + '.' + ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')), { type: f.type })); drawFiles(); });
+  body.addEventListener('paste', e => { const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (!fl.length) return; e.preventDefault(); addF(fl.map(f => new File([f], f.name && !/^image\.\w+$/.test(f.name) ? f.name : 'screenshot-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + '.' + ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')), { type: f.type }))); });
   refresh();
   openDialog(D.icon + ' ' + d + ' – ' + t.no + ' · portal #' + t.portal.requestId, [body],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), goBtn = el('button', { class: 'btn primary', type: 'button', style: 'background:' + D.c + ';border-color:' + D.c, onclick: async e => {
@@ -7725,6 +7736,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
       if (d === 'Rejected' && !note.value.trim()) { note.focus(); return toast('Write the justification – it is sent to the requester'); }
       if (d === 'Pending' && !internal() && !missing.value.trim()) { missing.focus(); return toast('List what is missing – it is sent to the requester'); }
       if (!internal() && d !== 'Approved' && !msg.value.trim()) { msg.focus(); return toast('Write the text for the requester'); }
+      if (internal() && files.some(f => !fromBox.includes(f))) return toast('This reason is internal: nothing is sent, so the files would be lost. Take them off, or keep them on the ticket as a Private note.', 9000);
       e.target.disabled = true;
       const at = new Date().toISOString();
       const dec = { decision: d, _decisionReason: reason.value || '', _decisionNote: note.value.trim(), _decisionAt: at, _decisionBy: me() };
@@ -7750,6 +7762,7 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
           try { await queueReply(t, { to: MT.to, cc: MT.cc, subject: replySubject(t), html: mailHtml, files: files.slice(), replyId }); }
           catch (x) { toast(x.queued ? 'Portal and email: both queued – but the email line is not on the ticket yet. Do not send it again' : 'Portal: queued. Email: not queued – ' + x.message + ' (send it from the reply box)', 9000); mailBad = true; }
         }
+        if (BX && fromBox.some(f => files.includes(f)) && window.__hdBox === BX) BX.clear();
         closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (wantMail && !mailBad ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
         if (opts.after) opts.after();
       } catch (x) { e.target.disabled = false; toast(x.message); }
@@ -7799,6 +7812,61 @@ function confirmOtherTicketNo(t, text) {
   const other = [...new Set(String(text || '').match(/CHR-\d{6}/g) || [])].filter(n => !own.has(n));
   return !other.length || confirm('This text mentions ' + other.join(', ') + ', but you are answering ' + t.no + '.\n\nIt may have been copied from another ticket (wrong member / wrong letter). Send it anyway?');
 }
+// (27 Dec 2026) 28 portal replies and 44 Call Center comments said "attached" and carried no file. Pure (tested)
+const saysAttached = s => /(^|[\s،,.:(])و?(مرفق(ا|اً|ة|ه)?|بالمرفق(ات)?|مرفقات?)(?=$|[\s،,.:)])/.test(String(s || '')) || /\b(please find|find|see|as|is|are|herewith|kindly find)\s+(the\s+)?(attached|enclosed)\b|\b(attached|enclosed)\s+(is|are|please|herewith|you will find)\b/i.test(String(s || ''));
+const confirmNoFile = (text, n) => !!n || !saysAttached(text) || confirm('This text says something is attached, but no file is attached to this reply.\n\nOK = send it without a file\nCancel = go back and attach the file');
+const MCC_NO_FILES = 'The Call Center form on the portal has no place for a file – nothing was sent. Your text and files are still here: take the files off to send the text, or keep them on the ticket as a Private note.';
+// (27 Dec 2026) the bridge looks in "Sarwa Attachments" of the request after each reply with files. '' = no files, 'way' = on its way, 'all' = every file is there,
+// 'some' = files are missing there, 'unknown' = sent, but nobody could look (also every reply before this change). Pure (tested)
+function portalFilesState(m) {
+  if (!m || !m.portal || m.mcc || !(m.atts || []).length) return '';
+  if (['queued', 'sending', 'retrying'].includes(m.state)) return 'way';
+  if (m.state !== 'sent') return ['cancelled', 'resolved'].includes(m.state) ? '' : 'not';
+  return !m.files || !m.files.checked ? 'unknown' : (m.files.missing || []).length ? 'some' : 'all';
+}
+// the files of this reply that still have to get there: a later "files only" reply (filesOf) takes its place
+function portalFilesLeft(t, m) {
+  if (portalFilesState(m) !== 'some') return [];
+  if ((t.msgs || []).some(x => x !== m && x.portal && x.filesOf === m.jobId && ['way', 'all', 'some', 'unknown'].includes(portalFilesState(x)))) return [];
+  const names = m.files.missing.slice(); return (m.atts || []).filter(a => { const i = names.indexOf(a.name); if (i < 0) return false; names.splice(i, 1); return true; });
+}
+// the same for an email: the files on the copy in Sent Items (the mail PC looks right after the send)
+function mailFilesLine(m) {
+  const f = m.files, A = 'padding:0 14px 8px 54px'; if (!f || !f.expected || m.state !== 'sent') return null;
+  if (!f.missing.length) return el('div', { class: 'small', style: A + ';color:#1b7344;font-weight:600' }, '✓ ' + (f.expected === 1 ? 'File' : 'All ' + f.expected + ' files') + ' went with the email');
+  const left = (m.atts || []).filter(a => a.path && !a.cid && f.missing.includes(a.name));
+  return el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 12px 54px' }, el('b', {}, '⚠ The email went, but ' + f.missing.length + ' of ' + f.expected + ' file(s) are not on it: '), f.missing.join(', '),
+    left.length && window.__hdAttach ? el('div', { style: 'margin-top:6px' }, el('button', { class: 'btn sm primary', type: 'button', title: 'Puts these files in the reply box – write one line and send', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { window.__hdAttach(await storedFiles(left)); toast('The files are in the reply box – write one line and press Send'); } catch (x) { toast(x.message); } b.disabled = false; } }, '📎 Put them in a new reply')) : null);
+}
+const mailFilesFail = t => !t.mergedInto && t.status !== 'Closed' && t.msgs.some(m => m.kind === 'out' && !m.portal && m.files && m.files.missing.length && !t.msgs.some(x => x !== m && x.kind === 'out' && x.at > m.at && m.files.missing.every(n => (x.atts || []).some(a => a.name === n))));   // until a later reply carries them
+let FILES_SEEN = null;   // files that did not arrive: said once to the ticket's agent (or to everybody when nobody has it)
+function filesAlert() {
+  const L = [...DB.tickets.values()].filter(t => (t.agent === me() || !t.agent) && (portalFilesFail(t) || mailFilesFail(t)));
+  if (FILES_SEEN === null) { FILES_SEEN = new Set(L.map(t => t.no)); return; }
+  for (const t of L) { if (FILES_SEEN.has(t.no)) continue; FILES_SEEN.add(t.no); toast('⚠ ' + t.no + ': the reply went, but some of its files did not arrive – open the ticket, a button sends them', 9000); }
+  for (const no of [...FILES_SEEN]) if (!L.some(t => t.no === no)) FILES_SEEN.delete(no);
+}
+const portalFilesFail = t => !!t && !t.mergedInto && (t.msgs || []).some(m => portalFilesLeft(t, m).length);
+function portalFilesLine(t, m) {
+  const s = portalFilesState(m), n = (m.atts || []).length, left = portalFilesLeft(t, m), A = 'padding:0 14px 8px 54px'; if (!s) return null;
+  if (s === 'all') return el('div', { class: 'small', style: A + ';color:#1b7344;font-weight:600' }, '✓ ' + (n === 1 ? 'File' : 'All ' + n + ' files') + ' on the portal request (Sarwa Attachments)');
+  if (s === 'way') return el('div', { class: 'small', style: A + ';color:#8a5200' }, '⏳ ' + n + ' file' + (n === 1 ? '' : 's') + ' on the way with this reply');
+  if (s === 'not') return el('div', { class: 'small', style: A + ';color:var(--bad)' }, '✕ ' + n + ' file' + (n === 1 ? '' : 's') + ' not sent – they go with the reply when you press Try again');
+  if (s === 'unknown') return m.files ? el('div', { class: 'small', style: A + ';color:#8a5200' }, '? The reply is on the portal, but its ' + (n === 1 ? 'file' : n + ' files') + ' could not be checked' + (m.files.error ? ' (' + m.files.error + ')' : '') + ' – look at Sarwa Attachments of the request') : null;
+  if (!left.length) return el('div', { class: 'small muted', style: A }, '↻ The files that did not arrive with this reply were sent again below');
+  return el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 12px 54px' }, el('b', {}, '⚠ The text is on the portal, but ' + left.length + ' of ' + n + ' file' + (n === 1 ? '' : 's') + ' did not arrive: '), left.map(a => a.name).join(', '),
+    el('div', { style: 'margin-top:6px' }, el('button', { class: 'btn sm primary', type: 'button', title: 'Sends only these files to ' + portalRecipient(t) + ' with one short line. The first text is not sent again.', onclick: e => portalSendFiles(e.target, t, m) }, '↻ Send the missing file' + (left.length === 1 ? '' : 's'))));
+}
+const storedFiles = async L => { const out = []; for (const a of L) { const f = await FS.file(a.path); out.push(new File([f], a.name, { type: a.mime || f.type })); } return out; };   // a new reply keeps its own copy of the files
+async function portalSendFiles(btn, t, m) {
+  btn.disabled = true;
+  try {
+    const left = portalFilesLeft(DB.tickets.get(t.no) || t, m); if (!left.length) return toast('These files were already sent again');
+    if (!confirm('Send ' + left.map(a => a.name).join(', ') + ' to ' + portalRecipient(t) + ' through the portal?\n\nOnly the file' + (left.length === 1 ? '' : 's') + ' with one short line – the first text is not repeated.')) return;
+    const text = t.lang === 'EN' ? 'Attached: the file(s) that belong to our previous reply.' : 'مرفق الملفات الخاصة بردنا السابق.';
+    const r = await queuePortal(t, { decision: 'Message', text, files: await storedFiles(left), ticketUpdate: {}, filesOf: m.jobId }); if (r && r !== 'dry' && r !== 'cancelled') toast('The files are on their way to the portal');
+  } catch (x) { toast(x.message); } finally { btn.disabled = false; }
+}
 // a failed portal reply sent again in the right form; the failed one leaves "Sync failed" with a note pointing to the new one
 // the panel's main button for a failed reply: Try again only where it can succeed
 function portalRetryBtn(t, s) {
@@ -7813,7 +7881,7 @@ async function portalResendAs(btn, t, m, how) {
     if (how === 'message') {
       if (!String(m.text || '').trim()) return toast('There is no text to send – Mark as resolved instead');
       if (!confirm('Send this text to ' + portalRecipient(t) + ' as a Message?\n\nThe portal request stays ' + (t.portal.statusName || 'as it is') + '. The member gets the text by ' + (t.portal.brokerMail ? 'email' : 'WhatsApp') + '.')) return;
-      id = await queuePortal(t, { decision: 'Message', text: m.text, ticketUpdate: {} }); if (!id || id === 'cancelled' || id === 'dry') return;
+      id = await queuePortal(t, { decision: 'Message', text: m.text, files: await storedFiles((m.atts || []).filter(a => a.path)), ticketUpdate: {} }); if (!id || id === 'cancelled' || id === 'dry') return;
       await portalCall({ action: 'resolve', id: m.jobId, note: 'Sent as a Message instead (the request was already decided on the portal)' });
     } else {   // too long for the Call Center's Team Comment: the shortened text goes into the reply box to check and send
       const s = mccShorten(m.text); CUR.view && CUR.view.insertReply && CUR.view.insertReply(textToHtml(s));
@@ -7839,10 +7907,12 @@ function portalWhy(err) {
 }
 const APPROVAL_MAIL = 'Approval@sarwa.life';
 const MCC_FORWARD_LIVE = false;   // the Approval forward template is waiting for the admin's approval: preview only until then
-async function queueMcc(t, { teamStatus, text, after }) {
+async function queueMcc(t, { teamStatus, text, after, files = 0 }) {
   if (!t.mcc) throw new Error('Not a Call Center request');
+  if (files) throw new Error(MCC_NO_FILES);
   if (!MCC_DECISIONS.includes(teamStatus)) throw new Error('Choose the decision – the portal requires one');
   const bytes = portalBytes(text); if (bytes > MCC_COMMENT_MAX) throw new Error('Too long for the portal: ' + bytes + ' of ' + MCC_COMMENT_MAX + ' bytes in the Team Comment (an Arabic letter counts as 2). Press "Shorten" above the text, or write a shorter comment.');
+  if (saysAttached(text) && !confirm('This text says something is attached. The Call Center form on the portal has no place for a file, so they will not find one.\n\nSend it anyway?')) return 'cancelled';
   const asked = !!portalSameText(t, text); if (!confirmSameText(t, text, teamStatus)) return 'cancelled';
   if (mccWithCallCenter(t) && !confirm(t.mcc.requestNo + ' is still Open at the Call Center – they are working on it and have not handed it to the Chronic team yet.\n\nSend this reply to the portal anyway?')) return 'cancelled';
   if (portalBusy(t)) throw new Error('A reply for ' + t.no + ' is already on its way to the portal – wait for the confirmation');
@@ -8279,9 +8349,9 @@ const recipMissAt = t => t.msgs.filter(m => recipMissing(m).length && !m.missFix
 const recipFlagged = t => !!t && !t.mergedInto && recipMissAt(t).length > 0;
 // attachments of an incoming email that are missing: a file that could not be saved, or one Outlook has that the ticket does not
 // (automatic check after the import, and the daily check by the Outlook PC). Pictures shown inside the email text are not counted.
-function attProblems(m) {
+function attProblems(m, T) {   // T = the ticket: a portal file that failed first and was stored later is no problem any more
   if (!m || m.kind !== 'in') return [];
-  const out = (m.atts || []).filter(a => a.failed).map(a => ({ name: a.name, size: a.size, why: a.why || 'could not be saved', failed: true }));
+  const out = (m.atts || []).filter(a => a.failed && !(a.portalId && T && T.msgs.some(x => (x.atts || []).some(b => b.path && b.portalId === a.portalId)))).map(a => ({ name: a.name, size: a.size, why: a.why || 'could not be saved', failed: true, ...(a.big ? { big: true } : {}) }));
   // 8 Dec 2026 (c): a file listed as missing only because its name was written differently (see attKey) IS in the ticket – it is
   // not shown as a problem. This also clears the warnings recorded before the fix; nothing in the ticket is changed. Each saved
   // file answers for one listed file only, and two files with exactly the same name are still counted one by one.
@@ -8294,13 +8364,13 @@ function attProblems(m) {
   }
   return out;
 }
-const attMissAt = t => t.msgs.filter(m => attProblems(m).length);
+const attMissAt = t => t.msgs.filter(m => attProblems(m, t).some(p => !p.big));   // over 20 MB never comes in: shown on the message, not in the queue
 function attProblemBox(m, t) {
-  const P = attProblems(m); if (!P.length) return null; const wa = !!m.wa || /^wa:/.test(m.key || '');   // (23b) a WhatsApp file: there is no email to load it from
+  const P = attProblems(m, t); if (!P.length) return null; const pt = !!(m.portal || m.mcc); const wa = !!m.wa || /^wa:/.test(m.key || '');   // (23b) a WhatsApp file: there is no email to load it from
   return el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 10px 54px' },
     el('b', {}, '⚠ Attachment missing or failed to load: '), P.map(p => p.name + (p.size ? ' (' + fmtSize(p.size) + ')' : '') + ' – ' + p.why).join('; '),
-    el('div', { style: 'margin-top:6px' }, m.key && !wa ? el('button', { class: 'btn sm', type: 'button', onclick: e => retryAtts(e.target, t, m) }, '↻ Retry – load it again from the email') : null,
-      el('span', { class: 'small muted', style: 'margin-left:8px' }, wa ? 'The Chronic PC sends the file again by itself; otherwise open WhatsApp on the team phone.' : 'Nothing is deleted – the email with its files is still in the Chronic mailbox.')));
+    el('div', { style: 'margin-top:6px' }, m.key && !wa && !pt ? el('button', { class: 'btn sm', type: 'button', onclick: e => retryAtts(e.target, t, m) }, '↻ Retry – load it again from the email') : null,
+      el('span', { class: 'small muted', style: 'margin-left:8px' }, pt && P.every(p => p.big) ? 'Too large to keep here – open it on the portal.' : pt ? 'The Chronic PC reads the portal again every 10 minutes and adds the file here by itself; until then open it on the portal.' : wa ? 'The Chronic PC sends the file again by itself; otherwise open WhatsApp on the team phone.' : 'Nothing is deleted – the email with its files is still in the Chronic mailbox.')));
 }
 // Retry: the original email (.msg kept in storage) is opened again and the missing files are saved from it
 async function retryAtts(btn, t, m) {
@@ -8604,6 +8674,7 @@ async function cycleHousekeeping() {
       } catch { }
     }
   }
+  filesAlert();
   // new customer responses on MY tickets (or unassigned ones, for everybody) – a toast and a desktop notification
   const cr = [...DB.tickets.values()].filter(t => t.custResp && openT(t) && (t.agent === me() || !t.agent));
   if (CR_SEEN === null) { CR_SEEN = new Set(cr.map(t => t.no + '|' + t.custResp.at)); return; }
