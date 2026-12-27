@@ -653,6 +653,7 @@ async function healthHtml(now: number) {
       + (setAside ? `<p><b>${setAside} email(s) set aside by a supervisor</b> (no ticket – listed under "Emails not turned into tickets" with the name and the reason)</p>` : '')
       + (mh.blocked.length ? `<p><b>${mh.blocked.length} email(s) held back by the antivirus of the mail PC in the last 7 days</b> (no ticket was made – read them in the mailbox): ${mh.blocked.slice(0, 8).map((x: any) => esc2(cairo(new Date(x.received || x.at)))).join(', ')}</p>` : '') : '')
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
+    + await slaModeHealth().catch((e) => '<p>SLA clock: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await portalAccountHealth().catch((e) => '<p>Portal account: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await mailJoinHealth(now).catch((e) => '<p>Emails added to tickets: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -1730,6 +1731,11 @@ async function pdfAttach(body: any) {
   if (error) { await db.storage.from(BUCKET).remove([path]); return { error: error.message }; }   // only the copy uploaded a moment ago
   await log({ direction: 'system', action: 'icare_pdf_attach', ok: true, actor: 'i-CARE pull', detail: { pull: w.pull, case: w.case, group: (data as any)?.group || '' } });
   return { ok: true, group: (data as any)?.group || '' };
+}
+async function slaModeHealth() {   // (27 Dec 2026) the daily report's line: the SLA clock (Admin › Business hours & SLA, hours.calendar_mode)
+  const { data, error } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'hours').order('seq', { ascending: false }).limit(1); if (error) throw new Error(error.message);
+  const h: any = ((data || [])[0] as any)?.d?.value || {}, m = h.calendar_mode === '24_7' ? '24/7' : h.calendar_mode === 'every_day' ? 'every day ' + (h.start ?? 9) + ':00–' + (h.end ?? 17) + ':00, weekends and holidays included' : 'business hours (weekends and holidays do not count)';
+  return `<p>SLA clock: <b>${m}</b>${(h.holidays || []).length ? ' · ' + h.holidays.length + ' holiday(s) saved' + (m.startsWith('business') ? '' : ', not applied to the SLA') : ''}</p>`;
 }
 async function portalAccountHealth() {   // (27 Dec 2026) the daily report's line
   const c: any = await config(), h: any = await getState('health'); if (c.mode !== 'browser') return '';

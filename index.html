@@ -1987,12 +1987,24 @@ function firstReplyAt(t) { let x = ''; for (const m of msgsWithMerged(t)) if (re
 // the team wrote first (New email): nobody asked anything yet, so no first reply is owed
 const teamStarted = t => { let f = null; for (const m of t.msgs || []) if ((m.kind === 'in' || m.kind === 'out') && (!f || (m.at || '') < (f.at || ''))) f = m; return !!(f && f.newEmail); };
 const DONE_ST = ['Resolved', 'Closed'];
+// (27 Dec 2026) the SLA clock in words. A missing calendar_mode = business_hours (every setting saved before that day)
+const CAL_MODES = { business_hours: 'Business hours: only the working days above, not on public holidays', every_day: 'Every day: the same hours on all 7 days, weekends and public holidays included', '24_7': '24/7: day and night, weekends and public holidays included' };
+const calMode = h => h && CAL_MODES[h.calendar_mode] ? h.calendar_mode : 'business_hours';
+// when the calendar was changed: [{ at, from, to }], oldest first
+function slaModeChanges() { const L = (DB.slaLog || []).filter(x => x.k === 'hours'); return L.map((x, i) => ({ at: x.until, from: calMode(x.v), to: calMode(i + 1 < L.length ? L[i + 1].v : DB.settings.hours) })).filter(x => x.from !== x.to); }
+// a report whose period contains a change of the calendar says so ('' = nothing to say)
+function slaModeNote(a, b) {
+  const L = slaModeChanges().filter(x => x.at >= a && x.at < b); if (!L.length) return '';
+  return 'The SLA clock changed in this period: ' + L.map(x => fmtDate(new Date(x.at).toISOString()) + ' – ' + CAL_MODES[x.to]).join('; then ') + '. Tickets created before a change keep the clock they started with, so the SLA figures before and after it are not measured the same way.';
+}
 function slaOf(t) {
   // historical imports (handled in Outlook before the helpdesk had them): no SLA timers, never late / overdue
   if (t.historical) return { frDue: 0, resDue: 0, done: true, isPaused: false, frAt: null, resAt: null, frLate: false, resLate: false, overdue: false, dueToday: false, frPending: false, exempt: true };
   // (24b) the targets and hours that were valid when the ticket was created (holidays: always the list as it is now)
   const S = DB.settings, created = Date.parse(t.created), rule = k => { const x = (DB.slaLog || []).find(l => l.k === k && created < l.until); return x ? x.v : S[k]; }, H0 = rule('hours');
-  const cal = H0 === S.hours ? H0 : { ...H0, holidays: S.hours.holidays }, sla = rule('sla'), cfg = sla[t.priority] || sla.Medium || { first: 4, resolve: 16 }, now = Date.now();
+  // (27 Dec 2026) hours.calendar_mode – the ONE setting of the SLA clock, read from the hours that were valid for this ticket. The office days and the
+  // holidays stay stored in every mode; only here they are left out. Auto-assign and the clients' reminders keep the office days
+  const mode = H0.calendar_mode, cal = mode === '24_7' ? { days: [], start: 0, end: 24, holidays: [] } : mode === 'every_day' ? { ...H0, days: [0, 1, 2, 3, 4, 5, 6], holidays: [] } : H0 === S.hours ? H0 : { ...H0, holidays: S.hours.holidays }, sla = rule('sla'), cfg = sla[t.priority] || sla.Medium || { first: 4, resolve: 16 }, now = Date.now();
   const resAt = t.resolvedAt ? Date.parse(t.resolvedAt) : null; let paused = 0;
   // the timer stands still while we wait for the client (paused statuses) and – (23a) – while the ticket was already answered /
   // closed before the client came back: that time is not the team's. Nothing after the final answer counts
@@ -2941,16 +2953,16 @@ function workloadStats(tickets, { from, to, keep, slaFn }) {
 // (23a) the columns of the table: label, group and what the number means (shown on the ⓘ and in the list under the table)
 const WL_COLS = [
   { k: 'open', g: 'now', l: 'Open', d: 'Tickets of this agent that are not Answered or Closed, right now. Merged tickets are not counted.' },
-  { k: 'overdue', g: 'now', l: 'Overdue', d: 'Open tickets past their resolution time right now, in working hours. Time in Pending or Waiting on provider, and time the ticket was already answered or closed, is not counted.' },
-  { k: 'frlate', g: 'now', l: 'No reply – late', d: 'Open tickets that still have no first reply and are past their first-reply time right now, in working hours.' },
+  { k: 'overdue', g: 'now', l: 'Overdue', d: 'Open tickets past their resolution time right now, in SLA hours. Time in Pending or Waiting on provider, and time the ticket was already answered or closed, is not counted.' },
+  { k: 'frlate', g: 'now', l: 'No reply – late', d: 'Open tickets that still have no first reply and are past their first-reply time right now, in SLA hours.' },
   { k: 'waiting', g: 'now', l: 'On hold', d: 'Open tickets with status Pending, On hold, Waiting on provider or Waiting on customer, right now.' },
   { k: 'answered', g: 'now', l: 'Waiting for client', d: 'Open tickets where our reply is the last message, right now. A finished ticket (status Answered) is under Closed, not here.' },
   { k: 'closedtoday', g: 'closed', l: 'Today', d: 'Tickets answered or closed since 00:00 today (' + BIZ_TZ + '), under the agent the ticket belongs to now. Tickets that closed by themselves are included.' },
   { k: 'closedweek', g: 'closed', l: '7 days', d: 'The same for today and the 6 days before it, from 00:00 (' + BIZ_TZ + '). It does not change with the period above.' },
   { k: 'replies', g: 'period', l: 'Replies', d: 'Replies this agent sent in the period above (days start at 00:00 ' + BIZ_TZ + '): email, portal, WhatsApp and SMS that really went out. The same answer by email and portal counts once. Automatic messages, forwards, new emails and private notes are not counted.' },
-  { k: 'fr', g: 'period', l: 'First reply', d: 'Middle value (median) of the working hours from the request to the first reply, for first replies this agent wrote in the period above (' + BIZ_TZ + ' working hours). 0 = answered outside working hours or at once.' },
-  { k: 'frok', g: 'period', l: 'On time', d: 'First replies in the period above sent within the first-reply time, out of all first replies plus tickets still unanswered and late (' + BIZ_TZ + ' working hours).' },
-  { k: 'sla', g: 'period', l: 'SLA met', d: 'Tickets finished in the period above within their resolution time, out of all finished in the period plus those overdue now (' + BIZ_TZ + ' working hours). A ticket without an agent counts for who replied last.' }
+  { k: 'fr', g: 'period', l: 'First reply', d: 'Middle value (median) of the SLA hours from the request to the first reply, for first replies this agent wrote in the period above (hours of the SLA clock, ' + BIZ_TZ + '). 0 = answered outside the SLA hours or at once.' },
+  { k: 'frok', g: 'period', l: 'On time', d: 'First replies in the period above sent within the first-reply time, out of all first replies plus tickets still unanswered and late (hours of the SLA clock, ' + BIZ_TZ + ').' },
+  { k: 'sla', g: 'period', l: 'SLA met', d: 'Tickets finished in the period above within their resolution time, out of all finished in the period plus those overdue now (hours of the SLA clock, ' + BIZ_TZ + '). A ticket without an agent counts for who replied last.' }
 ];
 function viewDef(view) {
   if (view && view.startsWith('a:')) { const i = view.indexOf(':', 2), kind = view.slice(2, i), name = view.slice(i + 1);
@@ -5436,6 +5448,7 @@ function dashboard() {
           el('select', { 'aria-label': 'Policy holder', style: 'max-width:240px', onchange: e => { holderF = e.target.value; lsSet('hd-dash-holder', holderF); draw(); } }, opt('', 'All policy holders', holderF), holderOpts.map(([h, x]) => opt(h, h + ' (' + (x.req + x.open) + ')', holderF))),
           el('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, RANGES.map(([v, l]) => el('button', { type: 'button', class: range === v ? 'on' : '', 'aria-pressed': range === v ? 'true' : 'false', onclick: () => { range = v; lsSet('hd-dash-range', String(v)); draw(); } }, l))))),
       holderF ? el('div', { class: 'small', style: 'margin:-4px 0 10px' }, '🏢 Showing ', el('b', {}, holderF), (() => { const hd = holderDay(holderF); return hd ? ' · starting day ' + hd.day + (hd.manual ? ' (set by the team)' : hd.share != null ? ' (' + Math.round(hd.share * 100) + '% of members)' : '') + ' · current cycle from ' + dmy(cycleStart(hd.day)) : ''; })(), ' · ', el('a', { href: '#', onclick: e => { e.preventDefault(); holderF = ''; lsSet('hd-dash-holder', ''); draw(); } }, 'show all')) : null,
+      (n => n ? el('div', { class: 'slabox small', style: 'border-left:4px solid #c98a00;margin:-2px 0 10px' }, '⏱ ' + n) : '')(slaModeNote(prevFrom, now + 1)),   // the arrows compare with the period before
       el('div', { class: 'kpis' },
         kpi({ label: 'Open now', value: open.length, href: dh('open'), hint: 'Every ticket not Answered or Closed – Pending and waiting ones included', spark: spark(backlog, 'var(--accent)') }),
         kpi({ label: 'Overdue', value: overdue.length, href: dh('overdue'), tone: overdue.length ? 'bad' : 'ok' }),
@@ -5444,8 +5457,8 @@ function dashboard() {
         kpi({ label: 'Received', value: created.length, href: dh('received', range), delta: chg(created.length, createdPrev.length), deltaGood: true, spark: spark(cr, 'var(--accent)') }),
         kpi({ label: 'Answered / closed', value: closed.length, href: dh('done', range), delta: chg(closed.length, closedPrev.length), deltaGood: true, spark: spark(rs, '#2f8a4f'), tone: 'ok' }),
         kpi({ label: 'SLA met (resolution)', value: slaN ? pct(slaOk, slaN) + '%' : null, tone: slaN && pct(slaOk, slaN) < 85 ? 'warn' : 'ok', hint: '%', delta: closed.length && closedPrev.length ? pct(slaOkC, closed.length) - pct(slaOkPrev, closedPrev.length) : null }),   // the arrow compares finished tickets with finished tickets
-        kpi({ label: 'First reply (median, working hours)', value: durW(median(fr)), delta: median(frPrev) && fr.length ? chg(median(fr), median(frPrev)) : null, deltaGood: false, hint: 'Middle value of the working hours from the request to our first reply, for first replies in the period' }),
-        kpi({ label: 'Resolution time (median, calendar)', value: dur(median(rt)), delta: median(rtPrev) && rt.length ? chg(median(rt), median(rtPrev)) : null, deltaGood: false, hint: 'Middle value of the calendar time from the request to the answer / closing, for tickets finished in the period. Nights, weekends and Pending time are included; Reports shows the average in working hours' }),
+        kpi({ label: 'First reply (median, SLA hours)', value: durW(median(fr)), delta: median(frPrev) && fr.length ? chg(median(fr), median(frPrev)) : null, deltaGood: false, hint: 'Middle value of the SLA hours (Admin › Business hours & SLA) from the request to our first reply, for first replies in the period' }),
+        kpi({ label: 'Resolution time (median, calendar)', value: dur(median(rt)), delta: median(rtPrev) && rt.length ? chg(median(rt), median(rtPrev)) : null, deltaGood: false, hint: 'Middle value of the calendar time from the request to the answer / closing, for tickets finished in the period. Nights, weekends and Pending time are included; Reports shows the average in SLA hours' }),
         kpi({ label: 'Provider replied – needs our answer', tone: open.some(t => VIEW_DEFS.responded.f(t)) ? 'warn' : '', value: dl('responded').length, href: dh('responded'), hint: 'Provider wrote back and nobody answered yet' })),
       el('div', { class: 'dgrid' },
         el('section', { class: 'panel span2' }, el('div', { class: 'phead' }, el('h3', {}, 'Requests received vs answered / closed'), el('span', { class: 'small muted' }, 'dashed line = open backlog at day end')),
@@ -5651,13 +5664,14 @@ function reportsView() {
       const rsl = resolved.map(slaOf); const resMet = rsl.length ? Math.round(rsl.filter(s => !s.resLate).length / rsl.length * 100) + '%' : '—';
       return [k, created.length, resolved.length, avgH(fr), avgH(rt), frMet, resMet, ts.reduce((n, t) => n + reopensIn(t, a, b), 0)];
     }).sort((x, y) => x[0] === 'All agents' ? -1 : y[0] === 'All agents' ? 1 : y[1] - x[1]);
-    box.replaceChildren(lastRows.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Agent', 'Created', 'Resolved', 'Avg first response (business h)', 'Avg resolution (business h)', 'First response SLA met', 'Resolution SLA met', 'Reopened (times)'].map(h => el('th', {}, h)))),
+    const note = slaModeNote(a, b);
+    box.replaceChildren(note ? el('div', { class: 'slabox small', style: 'border-left:4px solid #c98a00;margin:0 0 8px' }, '⏱ ' + note) : '', lastRows.length ? el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Agent', 'Created', 'Resolved', 'Avg first response (SLA h)', 'Avg resolution (SLA h)', 'First response SLA met', 'Resolution SLA met', 'Reopened (times)'].map(h => el('th', {}, h)))),
       el('tbody', {}, lastRows.map(r => el('tr', { style: r[0] === 'All agents' ? 'font-weight:650' : '' }, r.map((c, i) => el('td', { class: i ? 'n' : '' }, c))))))) : el('div', { class: 'empty' }, 'No tickets in this period.'));
   }
   root.append(el('div', { class: 'row', style: 'margin-bottom:12px' }, el('h2', { style: 'margin:0;font-size:18px' }, 'Reports'), el('label', { class: 'small' }, 'From ', from), el('label', { class: 'small' }, 'To ', to),
     el('button', { class: 'btn sm', type: 'button', onclick: () => downloadCsv('report', [['Agent', 'Created', 'Resolved', 'Avg first response h', 'Avg resolution h', 'First response SLA met', 'Resolution SLA met', 'Reopened (times)'], ...lastRows]) }, 'Export CSV'),
     el('button', { class: 'btn sm', type: 'button', title: 'Every ticket created in the period, also the ones the table leaves out: merged (column “Merged into”) and historical (tag “Historical Import”)', onclick: () => exportCsv([...DB.tickets.values()].filter(t => { const x = Date.parse(t.created); return x >= day0(from.value) && x < day0(to.value, 1); })) }, 'Export tickets (CSV)')),
-    el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Times count business hours only (Admin › Business hours & SLA), ' + BIZ_TZ + ' time. Tickets are listed under the agent they belong to now; the Dashboard credits first replies to the person who wrote them.'), box,
+    el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Times count the hours of the SLA clock (Admin › Business hours & SLA; now: ' + CAL_MODES[calMode(DB.settings.hours)].split(':')[0].toLowerCase() + '), ' + BIZ_TZ + ' time. Tickets are listed under the agent they belong to now; the Dashboard credits first replies to the person who wrote them.'), box,
     accuracyReport(from, to),
     el('div', { class: 'panel', style: 'margin-top:16px' }, el('h2', {}, 'GlobeMed upload (approved medicines)'),
       el('p', { class: 'small muted' }, 'Approved items of resolved/closed tickets that were validated. Columns: Individual number · Item · Units per day · Quantity per month · Start date · Expiry date.'),
@@ -6038,12 +6052,17 @@ function adminView(r) {
     },
     sla() {
       const hol = el('textarea', { rows: 5, style: 'width:100%', placeholder: 'One per line: 07/01/2027' }, (S.hours.holidays || []).map(dmy).join('\n'));
+      const m0 = calMode(S.hours), chg = slaModeChanges(), modeSel = el('select', { 'aria-label': 'SLA clock', style: 'max-width:100%' }, Object.entries(CAL_MODES).map(([k, l]) => opt(k, l, m0)));
       const h = clone(S.hours), sla = clone(S.sla); const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       return [el('h2', {}, 'Business hours'),
         el('div', { class: 'row', style: 'margin-bottom:8px' }, DAYS.map((d, i) => el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', checked: h.days.includes(i), onchange: e => { h.days = e.target.checked ? [...new Set([...h.days, i])] : h.days.filter(x => x !== i); } }), d))),
         el('div', { class: 'row', style: 'margin-bottom:14px' }, el('label', {}, 'From ', el('input', { type: 'number', min: 0, max: 23, value: h.start, style: 'width:70px', onchange: e => h.start = +e.target.value })), el('label', {}, 'to ', el('input', { type: 'number', min: 1, max: 24, value: h.end, style: 'width:70px', onchange: e => h.end = +e.target.value })), el('span', { class: 'small muted' }, 'hour of day (24h)')),
-        el('h2', {}, 'Public holidays'), el('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'Days the office is closed, one per line. They are not counted in the SLA, the reminders of pending tickets and the working hours of the team queues. Empty = no holidays. The PSP register keeps its own list (Admin › PSP register).'), hol,
-        el('h2', { style: 'margin-top:14px' }, 'SLA targets (business hours)'),
+        el('h2', {}, 'SLA clock'), el('label', { class: 'blk' }, 'The SLA counts', modeSel),
+        el('p', { class: 'small muted', style: 'margin:4px 0 14px' }, 'A change counts for tickets created after it; older tickets keep the clock they started with. The targets below stay as they are. Setting: hours.calendar_mode.' + (chg.length ? ' Last change: ' + fmtDate(new Date(chg[chg.length - 1].at).toISOString()) + '.' : '')),
+        el('h2', {}, 'Public holidays'),
+        m0 !== 'business_hours' ? el('div', { class: 'slabox', style: 'border-left:4px solid #c98a00;margin:0 0 6px' }, el('b', {}, 'Holidays are currently not applied to SLA – calendar mode is ' + (m0 === '24_7' ? '24/7' : 'every day') + '.'), ' The list stays here and is used again when “SLA clock” (hours.calendar_mode) is set back to Business hours.') : null,
+        el('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'Days the office is closed, one per line. ' + (m0 === 'business_hours' ? 'They are not counted in the SLA, the reminders of pending tickets and the working hours of the team queues.' : 'They are still skipped in the reminders of pending tickets, the automatic close and the working hours of the team queues.') + ' Empty = no holidays. The PSP register keeps its own list (Admin › PSP register).'), hol,
+        el('h2', { style: 'margin-top:14px' }, 'SLA targets (hours of the SLA clock)'),
         el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Priority', 'First response within', 'Resolve within'].map(x => el('th', {}, x)))),
           el('tbody', {}, S.priorities.map(p => { sla[p] = sla[p] || { first: 4, resolve: 16 }; return el('tr', {}, el('td', {}, el('span', { class: 'pri pri-' + p }, p)), el('td', {}, el('input', { type: 'number', min: 0, step: .5, value: sla[p].first, style: 'width:90px', onchange: e => sla[p].first = +e.target.value }), ' h'), el('td', {}, el('input', { type: 'number', min: 0, step: .5, value: sla[p].resolve, style: 'width:90px', onchange: e => sla[p].resolve = +e.target.value }), ' h')); })))),
         el('p', { class: 'small muted' }, 'The resolution timer pauses while a ticket is Pending or Waiting on provider.'),
@@ -6051,7 +6070,13 @@ function adminView(r) {
           const HD2 = dlvParseDays(hol.value), old = (DB.settings.hours || {}).holidays || [], today = bizParts(Date.now()).iso, past = [...HD2.days.filter(x => !old.includes(x)), ...old.filter(x => !HD2.days.includes(x))].filter(x => x < today);
           if (HD2.bad.length) return toast('Not a date: ' + HD2.bad.slice(0, 3).join(', ') + ' – write 07/01/2027');
           if (past.length && !confirm('You changed a day that has passed (' + past.map(dmy).join(', ') + ').\n\nThe SLA results of tickets around it change in the reports. Save?')) return;
-          if (HD2.days.length || old.length || h.holidays) h.holidays = HD2.days; await save('hours', h); await save('sla', sla); } }, 'Save')];
+          if (HD2.days.length || old.length || h.holidays) h.holidays = HD2.days;
+          // the clock: what is saved NOW, unless this form changed it (a form that was open before never undoes another Admin's change)
+          const cur = DB.settings.hours.calendar_mode, to = modeSel.value !== m0 ? modeSel.value : calMode({ calendar_mode: cur });
+          if (to !== calMode({ calendar_mode: cur }) && !confirm('Change the SLA clock?\n\n' + CAL_MODES[to] + '\n\nIt counts for tickets created from now on. Tickets that exist already keep the clock they started with, also when you change it back later.')) return;
+          if (to === 'business_hours' && !cur) delete h.calendar_mode; else h.calendar_mode = to;
+          if (JSON.stringify(sla) !== JSON.stringify(DB.settings.sla)) await save('sla', sla);
+          if (JSON.stringify(h) !== JSON.stringify(DB.settings.hours)) await save('hours', h); else toast('Saved for the whole team'); } }, 'Save')];
     },
     canned() {
       const list = clone(S.canned || []); const box = el('div');
