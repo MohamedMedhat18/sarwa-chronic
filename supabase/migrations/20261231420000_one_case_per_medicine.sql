@@ -3,10 +3,10 @@
 -- cases only the i-CARE Snapshot check stood in the way of a second approval. Now an item whose exact code is already asked, approved or sent to a
 -- pharmacy in another case of the same member and month is not asked again: the first one asked keeps it, the team is told (and again every day), and a
 -- person corrects one of the two cases. Nothing is corrected by itself; codes only, never names.
--- Seven new functions + one trigger; five functions are created again with only these lines added. No table, no row.
+-- Eight new functions + one trigger; five functions are created again with only these lines added. No table, no row.
 -- Undo: drop trigger dlv_case_twin on public.dlv_case; create icare_pull_left again from 20261231380000, icare_pull_request_by from 20261231390000,
 --   icare_pull_auto from 20261231190000, icare_pull_waiting and dlv_remind_waiting from 20261231400000; then drop the new functions
---   dlv_twin_freed(bigint, bigint), dlv_case_twin_guard(), dlv_twin_out(bigint, int), dlv_twins_of(bigint), dlv_twin_tell(dlv_case, text), dlv_twin_text(dlv_case), dlv_case_twins(dlv_case).
+--   dlv_twin_freed(bigint, bigint), dlv_twin_ask(bigint, text, text), dlv_case_twin_guard(), dlv_twin_out(bigint, int), dlv_twins_of(bigint), dlv_twin_tell(dlv_case, text), dlv_twin_text(dlv_case), dlv_case_twins(dlv_case).
 
 -- the agreed items of this case (not approved here yet) that another case of the same member and month has too, by the exact code.
 -- hard = the other case has it already: its withdrawal is open (the older one of two), an approval is out, or the case is at a pharmacy.
@@ -17,17 +17,17 @@ create or replace function public.dlv_case_twins(c public.dlv_case) returns json
     cross join lateral (select upper(btrim(coalesce(i->>'med_code', ''))) as code) k
     join dlv_case o on o.member = c.member and o.cycle = c.cycle and o.id <> c.id
     cross join lateral (
-      select dlv_pull_alive(o) and exists (select 1 from jsonb_array_elements(o.items) with ordinality t(y, m) where upper(btrim(coalesce(y->>'med_code', ''))) = k.code
-                 and (jsonb_array_length(coalesce(o.chosen, '[]'::jsonb)) = 0 or o.chosen @> to_jsonb((m - 1)::int))) as has) a
+      select dlv_pull_alive(o) and z.item as has, z.item from (select exists (select 1 from jsonb_array_elements(o.items) with ordinality t(y, m) where upper(btrim(coalesce(y->>'med_code', ''))) = k.code
+                 and (jsonb_array_length(coalesce(o.chosen, '[]'::jsonb)) = 0 or o.chosen @> to_jsonb((m - 1)::int))) as item) z) a
     cross join lateral (
-      select a.has and (o.stage in ('at_provider', 'received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivery_failed', 'delivered', 'rated', 'closed')
-               or (o.approval_path is not null and not exists (select 1 from icare_pull p where p.case_id = o.id and not p.dry and p.got is not null))) as sent,   -- or it has an approval the pharmacy made itself
+      select (a.has and o.stage in ('at_provider', 'received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivery_failed', 'delivered', 'rated', 'closed'))
+               or (a.item and o.approval_path is not null and not exists (select 1 from icare_pull p where p.case_id = o.id and not p.dry and p.got is not null)) as sent,   -- or it has an approval the pharmacy made itself, also when the case was stopped
         exists (select 1 from icare_pull p where p.case_id = o.id and not p.dry and (
             (p.status in ('queued', 'preparing', 'waiting', 'approved', 'cancel') and exists (select 1 from jsonb_array_elements(p.items) y where upper(btrim(coalesce(y->>'med_code', ''))) = k.code)
                and p.id < coalesce((select min(q.id) from icare_pull q where q.case_id = c.id and not q.dry and q.status in ('queued', 'preparing', 'waiting', 'approved', 'cancel')), 9223372036854775807))
          or (p.status in ('done', 'skipped') and p.alert is distinct from 'reversed' and exists (select 1 from jsonb_array_elements(case when jsonb_typeof(p.got) = 'array' then p.got else '[]'::jsonb end) g
                where upper(btrim(coalesce(g->>'code', ''))) = k.code or exists (select 1 from jsonb_array_elements(p.items) y where y->>'n' = g->>'n' and upper(btrim(coalesce(y->>'med_code', ''))) = k.code))))) as pull) h
-   where k.code <> '' and (a.has or h.pull)
+   where k.code <> '' and (a.has or h.pull or h.sent)
 $$;
 revoke all on function public.dlv_case_twins(public.dlv_case) from public, anon, authenticated;
 grant execute on function public.dlv_case_twins(public.dlv_case) to service_role;
@@ -39,6 +39,21 @@ create or replace function public.dlv_twin_text(c public.dlv_case) returns text 
 $$;
 revoke all on function public.dlv_twin_text(public.dlv_case) from public, anon, authenticated;
 grant execute on function public.dlv_twin_text(public.dlv_case) to service_role;
+
+-- a medicine is free again: this case asks for it now. A withdrawal that is still planned takes it along; a running one is left alone (tried again later)
+create or replace function public.dlv_twin_ask(p_case bigint, p_why text, p_who text) returns boolean language plpgsql security definer set search_path = public as $$
+declare c dlv_case; its jsonb;
+begin
+  select * into c from dlv_case where id = p_case for update;
+  if not dlv_pull_alive(c) then return false; end if;
+  its := icare_pull_left(c, false);
+  if jsonb_array_length(its) > 0 then
+    update icare_pull set items = its, rest = false where case_id = c.id and not dry and status = 'queued' and items is distinct from its;
+    if found then perform dlv_pull_event(c.id, 'the planned withdrawal now asks for: ' || icare_pull_items_text(its, ' + ') || ' (' || p_why || ')'); return true; end if;
+  end if;
+  return icare_pull_auto(c.id, p_why, p_who);
+end $$;
+revoke all on function public.dlv_twin_ask(bigint, text, text) from public, anon, authenticated;
 
 -- the team only, in the app
 create or replace function public.dlv_twin_tell(c public.dlv_case, p_key text) returns boolean language plpgsql security definer set search_path = public as $$
@@ -156,11 +171,13 @@ create or replace function public.dlv_remind_waiting() returns int language plpg
 declare x record; tc dlv_case; cai timestamp := now() at time zone 'Africa/Cairo'; k text := to_char(now() at time zone 'Africa/Cairo', 'YYYYMMDD'); n int := 0;
 begin
   -- the other case does not have it any more (cancelled, taken out): this one is asked now, as after any change; the agent's ✓ stays
-  for tc in select d.* from dlv_case d where exists (select 1 from dlv_notice o where o.kind = 'twin_item' and o.seen_by is distinct from '(no longer waiting)' and o.case_id = d.id) and dlv_pull_alive(d) and dlv_twin_text(d) is null loop
-    perform icare_pull_auto(tc.id, 'the other case does not have the medicine any more', null);
+  for tc in select d.* from dlv_case d where exists (select 1 from dlv_notice o where o.kind = 'twin_item' and o.seen_by is distinct from '(no longer waiting)' and o.case_id = d.id) and dlv_pull_alive(d) and dlv_twin_text(d) is null
+             and not exists (select 1 from icare_pull p where p.case_id = d.id and not p.dry and p.status in ('preparing', 'waiting', 'approved', 'cancel')) loop
+    perform dlv_twin_ask(tc.id, 'the other case does not have the medicine any more', null);
   end loop;
   update dlv_notice o set seen_at = coalesce(o.seen_at, now()), seen_by = '(no longer waiting)' where o.kind = 'twin_item' and o.seen_by is distinct from '(no longer waiting)'
-     and not exists (select 1 from dlv_case d where d.id = o.case_id and dlv_pull_alive(d) and dlv_twin_text(d) is not null);
+     and not exists (select 1 from dlv_case d where d.id = o.case_id and dlv_pull_alive(d) and (dlv_twin_text(d) is not null
+           or exists (select 1 from icare_pull p where p.case_id = d.id and not p.dry and p.status in ('preparing', 'waiting', 'approved', 'cancel'))));
   if coalesce((icare_pull_cfg()->>'remind')::boolean, true) is not true or extract(hour from cai) not between 9 and 21 then return 0; end if;
   -- a reminder nobody opened, and the item does not wait any more
   update dlv_notice o set seen_at = now(), seen_by = '(no longer waiting)' where o.kind = 'pull_left' and o.seen_at is null
@@ -227,7 +244,7 @@ begin
   update dlv_case set chosen = ch where id = c.id;
   perform dlv_pull_event(c.id, (w->>'medicine') || ' (' || (w->>'code') || ') taken out of this case by ' || coalesce(me, '?') || ': case #' || (w->>'case') || ' has it');
   if c.pharmacy_id is not null then perform dlv_notify('pharmacy', c.id, null, 'item_out', 'warn', 'طلب #' || c.id || ': صنف اتشال من الطلب', 'ما تجهزش وما تصرفش: ' || (w->>'medicine') || '. باقي الأصناف زي ما هي.', 'itemout:' || c.id || ':' || p_n || ':' || to_char(now(), 'YYYYMMDDHH24MI')); end if;
-  perform icare_pull_auto(x.id, 'case #' || c.id || ' gave the medicine up', me) from (select distinct (y->>'case')::bigint as id from jsonb_array_elements(tw) y where (y->>'n')::int = p_n) x;   -- the case that keeps it is asked, when it was waiting for this
+  perform dlv_twin_ask(x.id, 'case #' || c.id || ' gave the medicine up', me) from (select distinct (y->>'case')::bigint as id from jsonb_array_elements(tw) y where (y->>'n')::int = p_n) x;   -- the case that keeps it is asked, when it was waiting for this
   update dlv_notice o set seen_at = now(), seen_by = me where o.case_id = c.id and o.kind = 'twin_item' and o.seen_at is null and (select dlv_twin_text(d) from dlv_case d where d.id = c.id) is null;
 end $$;
 revoke all on function public.dlv_twin_out(bigint, int) from public, anon;
@@ -247,9 +264,10 @@ begin
     raise exception 'Case #% does not hold a medicine of this case any more, or it is still open: correct it there', p_other; end if;
   select string_agg(nullif(btrim(ssnbr), ''), ' ') into nos from icare_pull where case_id = o.id and not dry and status in ('done', 'skipped') and alert is distinct from 'reversed';
   update icare_pull set alert = 'reversed', error = 'cancelled in i-CARE – ' || coalesce(me, '?') where case_id = o.id and not dry and status in ('done', 'skipped') and alert is distinct from 'reversed';
+  update dlv_case set approval_path = null, approval_at = null, approval_by = null where id = o.id and approval_path is not null;   -- a cancelled approval is not used after a restore
   perform dlv_pull_event(o.id, 'its approval' || coalesce(' No. ' || nos, '') || ' is cancelled in i-CARE, said by ' || coalesce(me, '?') || ' on case #' || c.id);
   perform dlv_pull_event(c.id, 'the approval of case #' || o.id || coalesce(' (No. ' || nos || ')', '') || ' is cancelled in i-CARE, said by ' || coalesce(me, '?'));
-  perform icare_pull_auto(c.id, 'the approval of case #' || o.id || ' was cancelled', me);
+  perform dlv_twin_ask(c.id, 'the approval of case #' || o.id || ' was cancelled', me);
 end $$;
 revoke all on function public.dlv_twin_freed(bigint, bigint) from public, anon;
 grant execute on function public.dlv_twin_freed(bigint, bigint) to authenticated;
