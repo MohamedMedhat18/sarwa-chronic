@@ -1791,6 +1791,18 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(G.find(c => c.member === 'TST-3').items[0].late === true && one.items.every(i => !i.late), 'a medicine already past its due date is marked');
   ok(one.renewals.length === 1 && one.renewals[0].kind === 'rx' && G.find(c => c.member === 'TST-3').renewals[0].kind === 'approval' && !G.find(c => c.member === 'TST-5').renewals.length, 'renewals one cycle ahead: Rx / approval ending by the end of next month');
   ok(F.dlvGroupPlans(rows, '2027-01', new Set([F.dlvKey('TST-1', 'PHARMACY A')])).length === 3, 'Prepare again: existing cases are left alone');
+  // 27 Dec 2026: the medicine's GlobeMed code goes with it into the case (the approval pull works by the exact code only)
+  { const C = F.dlvGroupPlans([P(1, 'TST-9', 'Pharmacy A', '2027-01-05', { item_code: ' humir4 ' }), P(2, 'TST-9', 'Pharmacy A', '2027-01-06')], '2027-01')[0].items;
+    ok(C[0].med_code === 'HUMIR4' && !('med_code' in C[1]), 'PSP code: the case item carries the plan’s code; without one nothing is invented');
+    let O = null; try { O = load(app, ['normDigits', 'medNorm', 'pspBrand', 'pspCodeOf', 'pspOwnCodes', 'pspCodeState']); } catch { }
+    const plan = (medicine, item_code) => ({ member: '1', medicine, item_code }), gm = [{ member: '1', med_code: 'HUMIR3', med_desc: 'HUMIRA Inj 40 mg 1 amp', last_dist: '2026-10-02' }, { member: '1', med_code: 'PANAD1', med_desc: 'PANADOL 500 MG', last_dist: '2026-12-01' }, { member: '2', med_code: 'HUMIR9', med_desc: 'HUMIRA X', last_dist: '2026-12-01' }],
+      ic = [{ member: '1', code: 'HUMIR2', item: 'HUMIR2-HUMIRA Inj 40MG/0.4ML 2 amp(Box)', date: '2026-12-03' }, { member: '1', code: 'HUMIR2', item: 'HUMIR2-HUMIRA Inj 40MG/0.4ML 2 amp(Box)', date: '2026-11-03' }];
+    const own = O ? O.pspOwnCodes(plan('HUMIRA Inj 40MG/0.4ML 2 amp'), gm, ic) : [];
+    ok(own.length === 2 && own[0].code === 'HUMIR2' && own[0].ic === '2026-12-03' && own[1].code === 'HUMIR3' && own[1].gm === '2026-10-02' && !own.some((x) => /PANAD|HUMIR9/.test(x.code)), 'PSP code: only what THIS member had of this medicine, the newest first');
+    ok(O && O.pspCodeState(plan('HUMIRA', ''), own) === 'none' && O.pspCodeState(plan('HUMIRA', 'HUMIR4'), own) === 'other' && O.pspCodeState(plan('HUMIRA', 'humir3'), own) === '' && O.pspCodeState(plan('HUMIRA', 'HUMIR4'), []) === '', 'PSP code: missing / another code than the member ever had → a person looks; nothing to compare with → no alarm');
+    const link = app.slice(app.indexOf("pfilter === 'link'"), app.indexOf("pfilter === 'link'") + 5200);
+    ok(/pspUpdate\('psp_plan', p\.id, \{ item_code: /.test(link) && !/for \(const p of n\)/.test(link) && /opt\('', '— choose —', ''\)/.test(link), 'PSP code: saved on the one plan that was confirmed, never on every plan with that name, and nothing is chosen in advance');
+    ok(/no GlobeMed code/.test(app.slice(app.indexOf('async function dlvPrepareDialog'), app.indexOf('/* ---- Chronic Delivery v2, step 1'))), 'PSP code: Prepare says how many medicines have no code, before the cases are made'); }
   // scorecard from the history
   F.DLV.events = new Map([[1, [{ to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { to_stage: 'received', at: '2027-01-02T10:00:00Z' }, { to_stage: 'ready', at: '2027-01-03T10:00:00Z' }, { to_stage: 'delivered', at: '2027-01-04T10:00:00Z' }]],
     [2, [{ to_stage: 'at_provider', at: '2027-01-02T08:00:00Z' }, { to_stage: 'received', at: '2027-01-02T12:00:00Z' }, { to_stage: 'item_missing', at: '2027-01-03T08:00:00Z' }, { to_stage: 'ready', at: '2027-01-05T12:00:00Z' }, { to_stage: 'delivered', at: '2027-01-08T10:00:00Z' }]]]);
