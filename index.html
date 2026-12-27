@@ -10105,7 +10105,7 @@ function dlvDash(cases, pulls, msgs, notices, now = Date.now()) {
         prepH: dlvAvg(L.map(x => x.prepH)), delH: dlvAvg(L.map(x => x.delH)), respH: dlvAvg(L.map(x => x.respH)), sla: pct(d.filter(x => x.ontime).length, d.length), rating: dlvAvg(L.map(x => +x.c.rating || null)) }; }).sort((a, b) => b.cases - a.cases); };
   const caseOf = m => +(String(m.ref || '').match(/^dlv:(\d+)/) || [])[1] || 0, D = rows.filter(x => x.ontime != null), nOff = n(x => x.offered);
   const log = [...(msgs || []).filter(m => ids.has(caseOf(m))).map(m => ({ at: m.sent_at || m.created_at, ch: 'WhatsApp', to: DLV_WA_WHO[m.kind] || m.kind, what: String(m.purpose || '').replace(/^dlv_/, '').replace(/_/g, ' '), st: m.status === 'sent' ? 'sent' : ['queued', 'sending'].includes(m.status) ? 'waiting' : 'failed', why: m.error || '', case: caseOf(m) })),
-    ...(notices || []).filter(x => ids.has(x.case_id)).map(x => ({ at: x.at, ch: x.audience === 'pharmacy' ? 'Portal' : 'In the app', to: x.audience === 'pharmacy' ? 'pharmacy' : x.agent || 'the team', what: x.title, st: x.seen_at ? 'read' : 'sent', why: '', case: x.case_id }))].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    ...(notices || []).filter(x => ids.has(x.case_id)).map(x => ({ at: x.at, ch: x.audience === 'pharmacy' ? 'Portal' : 'In the app', to: x.audience === 'pharmacy' ? 'pharmacy' : x.agent || 'the team', what: x.title, st: x.seen_at && !/^\(/.test(x.seen_by || '') ? 'read' : 'sent', why: '', case: x.case_id }))].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const chan = ['WhatsApp', 'Portal', 'In the app'].map(ch => { const L = log.filter(x => x.ch === ch), k = s => L.filter(x => x.st === s).length; return { ch, all: L.length, sent: k('sent') + k('read'), read: k('read'), waiting: k('waiting'), failed: k('failed') }; });
   const segs = group(x => x.seg, k => DLV_SEG[k]);
   return { rows, steps, real, state: k => real.filter(r => dlvPullState(r, now) === k), why: [...why].sort((a, b) => b[1] - a[1]), log, chan, today,
@@ -10117,8 +10117,9 @@ const DLV_DASH = { month: '', at: 0, pulls: [], msgs: [], notices: [], busy: nul
 async function dlvDashLoad(month, cases) {
   const pulls = [], notices = [], msgs = [];
   for (const part of dlvChunks(cases.map(c => c.id), 200)) {
+    const notes = async () => { const L = []; for (let k = 0; k < 20; k++) { const x = await SB.from('dlv_notice').select('id,at,audience,agent,case_id,kind,level,title,seen_at,seen_by').in('case_id', part).order('id', { ascending: false }).range(k * 1000, k * 1000 + 999); if (x.error) return x; L.push(...x.data); if (x.data.length < 1000) break; } return { data: L }; };
     const [a, b] = await Promise.all([SB.from('icare_pull').select('id,case_id,created_at,pharmacy_id,plan_day,due_at,status,mode,dry,code,alert,rest,hist,done_at,error,ssnbr,got,missing').in('case_id', part).order('id').limit(1000),
-      SB.from('dlv_notice').select('id,at,audience,agent,case_id,kind,level,title,seen_at').in('case_id', part).order('id', { ascending: false }).limit(1000)]);
+      notes()]);
     if (a.error || b.error) throw new Error((a.error || b.error).message); pulls.push(...a.data); notices.push(...b.data);
   }
   if (cases.length) {
@@ -10196,13 +10197,15 @@ const NOTI = { rows: [], seen: null, all: false };
 const notiMine = n => !n.agent || n.agent === me();
 async function notiPoll() {
   if (!SB || !ME || !DB) return;
-  const { data, error } = await SB.from('dlv_notice').select('*').eq('audience', 'team').order('id', { ascending: false }).limit(150); const b = $('#bellBtn');
-  if (error) { b.hidden = true; return; }
-  NOTI.rows = data || []; const fresh = NOTI.rows.filter(n => notiMine(n) && !n.seen_at), badge = $('#bellN');
+  // the newest of the team, and all of mine that are not read yet (a morning of reminders never pushes one out of the list)
+  const team = () => SB.from('dlv_notice').select('*').eq('audience', 'team'), mineQ = 'agent.is.null,agent.eq."' + String(me()).replace(/[\\"]/g, '\\$&') + '"';
+  const [{ data, error }, un] = await Promise.all([team().order('id', { ascending: false }).limit(150), team().is('seen_at', null).or(mineQ).order('id', { ascending: false }).limit(300)]); const b = $('#bellBtn');
+  if (error || un.error) { b.hidden = true; return; }
+  NOTI.rows = [...new Map([...(data || []), ...(un.data || [])].map(n => [n.id, n])).values()].sort((a, b) => b.id - a.id); const fresh = NOTI.rows.filter(n => notiMine(n) && !n.seen_at), badge = $('#bellN');
   b.hidden = false; badge.hidden = !fresh.length; badge.textContent = fresh.length > 99 ? '99+' : fresh.length; b.setAttribute('aria-label', 'Notices' + (fresh.length ? ' – ' + fresh.length + ' new' : ''));
-  if (NOTI.seen === null) { NOTI.seen = new Set(NOTI.rows.map(n => n.id)); return; }
+  if (NOTI.seen === null) { NOTI.seen = new Set(NOTI.rows.map(n => n.id)); NOTI.top = NOTI.rows.length ? NOTI.rows[0].id : 0; return; }
   for (const n of fresh) {
-    if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.level === 'info') continue;
+    if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.level === 'info' || n.id <= NOTI.top) continue;   // an old one that came into the list is not news
     toast(n.title + (n.case_id ? ' (#' + n.case_id + ')' : ''));
     try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(n.title, { body: (n.case_id ? 'Case #' + n.case_id + ' · ' : '') + (n.body || ''), tag: 'dlv' + n.id }); x.onclick = () => { window.focus(); if (n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; }; } } catch { }
   }
@@ -11709,7 +11712,7 @@ async function dlvNoticeOpen(id) {
 }
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
-  let timer = null, last = '';
+  let timer = null, last = ''; const draft = { t: '' };   // the reason being typed survives a redraw
   const pic = async (path) => { const { data, error } = await SB.storage.from('chronic').createSignedUrl(path, 300); if (error || !data) return toast('Could not open: ' + (error ? error.message : 'no file')); window.open(data.signedUrl, '_blank', 'noopener'); };
   const draw = async () => {
     if (!box.isConnected && timer) { clearInterval(timer); return; }
@@ -11720,10 +11723,13 @@ function dlvPullBox(c, reopen) {
     const own = P.find(x => dlvPullOut(x) && x.eob_path); if (own && !c.approval_path) { c.approval_path = own.eob_path; DLV.at = 0; }   // (22e) it came by itself while the window is open
     const live = P.some(x => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(x.status)), openQ = P.find(x => x.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed'].includes(x.alert));
     const part = P.some(x => !x.dry && (x.missing || []).length);   // some agreed items are still without an approval
+    let wait = null, waitErr = ''; if (P.some(x => !x.dry && x.done_at)) { const w = await SB.rpc('icare_pull_waiting_of', { p_case: c.id }); 
+      if (last !== now) return;   // a newer state is already on the screen
+      if (w.error) { waitErr = w.error.message; if (r.status !== 'waiting') last = ''; } else wait = w.data; }   // (27 Dec 2026) what is reminded every day
     const has = c.approval_path || P.some(dlvPullOut);   // (22c) withdrawn and confirmed counts, also when i-CARE gave no PDF
-    const can = cfg.on === true && (!has || part) && c.decision === 'agreed' && !['cancelled', 'not_needed'].includes(c.stage) && !live && !(openQ && openQ.alert !== 'items_changed');
+    const can = cfg.on === true && (!has || part || (wait && wait.items)) && !(wait && wait.handled && !wait.items) && c.decision === 'agreed' && !['cancelled', 'not_needed'].includes(c.stage) && !live && !(openQ && openQ.alert !== 'items_changed');
     const ask = can ? el('button', { class: 'btn sm primary', type: 'button', style: 'justify-self:start;margin-top:6px', onclick: async e => {
-      const chosen = (c.chosen || []).length ? c.items.filter((_, k) => c.chosen.includes(k)) : c.items;
+      const no = new Set(((wait && wait.handled) || []).map(h => +h.n)), chosen = c.items.filter((_, k) => (!(c.chosen || []).length || c.chosen.includes(k)) && !no.has(k));   // “no approval needed” is not asked
       if (!confirm('Only what the member agreed to:\n' + chosen.map(i => '• ' + i.medicine).join('\n') + '\n\n' + (cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
       e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_request', { p_case: c.id }); if (e2) { e.target.disabled = false; return toast('Not asked: ' + e2.message); } toast('Asked – the Chronic PC takes it next'); draw(); } },
       '🧾 ' + (cfg.dry !== false ? 'Dry run in i-CARE' : 'Pull the approval in i-CARE')) : null;
@@ -11779,11 +11785,24 @@ function dlvPullBox(c, reopen) {
       r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, r.error) : null,
       cfg.notice !== false && P.some(x => dlvPullOut(x) && x.ssnbr) ? el('div', { style: 'margin-top:4px' }, el('button', { class: 'btn sm', type: 'button', title: 'The PDF the member gets: the approval number and the items, with the Sarwa Life logo', onclick: () => dlvNoticeOpen(c.id) }, '🧾 Sarwa Life approval notice')) : null,
       own ? el('div', { class: 'small' }, el('a', { href: '#', onclick: e => { e.preventDefault(); pic(own.eob_path); } }, '📄 Open the approval PDF')) : null,
-      qBox, noPdf.length ? dlvEobBox(c, noPdf, () => reopen ? reopen() : draw()) : null, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
+      qBox, waitErr ? el('div', { class: 'small', style: 'color:var(--bad)' }, 'Items without an approval could not be read: ' + waitErr) : dlvWaitBox(c, wait, cfg, draw, draft), noPdf.length ? dlvEobBox(c, noPdf, () => reopen ? reopen() : draw()) : null, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
     if (r.status === 'done' && reopen) DLV.at = 0;   // (22c) it keeps looking while the window is open: the next pull's ✓ has 10 minutes only
   };
   draw(); timer = setInterval(draw, 5000);
   return box;
+}
+// (27 Dec 2026) agreed items still without an approval: how long, why, and the way to stop the daily reminder (with a reason, in the history)
+function dlvWaitBox(c, w, cfg, done, draft = { t: '' }) {
+  if (!w || !(w.items || w.handled)) return null;
+  const names = L => L.map(i => i.medicine + (i.why ? ' (' + i.why + ')' : '')).join(' + ');
+  const go = async (note, off) => { const { error } = await SB.rpc('icare_pull_left_ok', { p_case: c.id, p_note: note, p_off: off }); if (error) { toast(error.message); return false; } toast('Saved – in the case history'); draft.t = ''; await done(); return true; };
+  const note = el('input', { type: 'text', maxlength: 300, placeholder: 'Why is no approval needed any more?', style: 'flex:1;min-width:200px', 'aria-label': 'Why no approval is needed any more', value: draft.t, oninput: () => { draft.t = note.value; } });
+  return el('div', { class: 'pspx-pbox' + (w.items ? ' bad' : ''), style: 'margin:6px 0 0' },
+    w.items ? el('div', { dir: 'auto' }, el('b', {}, '⏰ Without an approval' + (w.days > 0 ? ' for ' + w.days + ' day' + (w.days > 1 ? 's' : '') : '') + ': '), names(w.items)) : null,
+    w.items ? el('div', { class: 'small muted' }, cfg.remind !== false ? 'The team is reminded every day until it is withdrawn, the case is closed, or you write here why it is not needed.' : 'The daily reminder is switched off (Admin › Pharmacy portal).') : null,
+    w.items ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:6px' }, note, el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (note.value.trim().length < 3) return toast('Write the reason first'); e.target.disabled = true; if (!await go(note.value.trim(), false)) e.target.disabled = false; } }, 'Not needed – stop reminding')) : null,
+    w.items && w.items.length > 1 ? el('div', { class: 'small muted' }, 'The reason is for all of these items.') : null,
+    w.handled ? el('div', { class: 'small', dir: 'auto', style: 'margin-top:4px' }, 'No approval needed: ' + names(w.handled) + ' – ' + (w.handled[0].by || '?') + ' ' + fmtDate(w.handled[0].at) + ' (not asked in i-CARE either) ', el('button', { class: 'btn sm', type: 'button', onclick: () => go(null, true) }, 'Remind again')) : null);
 }
 // Admin › Pharmacy portal: the approval pull switch (off by default; dry run until an Admin turns it off; automatic only after the pilot)
 function dlvPullAdmin(save) {
@@ -11792,6 +11811,7 @@ function dlvPullAdmin(save) {
   const auto = el('input', { type: 'checkbox', checked: cfg.auto === true, disabled: !isAdm }), cap = el('input', { type: 'number', min: 1, max: 500, value: cfg.cap || 150, disabled: !isAdm, style: 'width:90px' });
   const tell = el('input', { type: 'checkbox', checked: cfg.tellMember !== false, disabled: !isAdm });
   const ntc = el('input', { type: 'checkbox', checked: cfg.notice !== false, disabled: !isAdm });
+  const rem = el('input', { type: 'checkbox', checked: cfg.remind !== false, disabled: !isAdm });
   const pAuto = el('input', { type: 'checkbox', checked: cfg.pdfAuto !== false, disabled: !isAdm }), pGrp = el('input', { type: 'checkbox', checked: cfg.pdfGroup === true, disabled: !isAdm });
   const pilot = el('span', { class: 'small muted' }, 'pilot: …');
   SB.rpc('icare_pull_pilot_done').then(({ data }) => { pilot.textContent = 'pilot: ' + (+data || 0) + ' of 20 pulls approved by an agent' + ((+data || 0) >= 20 ? ' – automatic may be turned on' : ' – automatic stays off until 20'); });
@@ -11804,9 +11824,10 @@ function dlvPullAdmin(save) {
     el('label', { class: 'row', style: 'gap:6px' }, ntc, 'Sarwa Life approval notice – a PDF with our logo, the approval number and the items goes with that WhatsApp (instead of the i-CARE EOB)'),
     el('label', { class: 'row', style: 'gap:6px' }, pAuto, 'Attach the approval PDF by itself – press Print in i-CARE and download on the Chronic PC; the number and the card must match the case'),
     el('label', { class: 'row', style: 'gap:6px' }, pGrp, 'Send that PDF to the pharmacy’s WhatsApp group too'),
+    el('label', { class: 'row', style: 'gap:6px' }, rem, 'Daily reminder to the team (🔔, from 09:00) of agreed items still without an approval – nothing goes to the member or the pharmacy'),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' pulls a day'),
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
-      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
+      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, remind: rem.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
       if (v.on && !v.dry && !confirm('The pull will make REAL approvals in i-CARE after an agent’s ✓. Save?')) return;
       if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot). Save?')) return;
       await save('icarePull', v); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
