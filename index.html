@@ -9294,7 +9294,7 @@ function pspPricesView(match, pfilter, setP) {
   for (const x of cur) addItem(x.item_code, x.medicine);
   const linesOf = it => cur.filter(x => pspLineIs(x, it.code, it.med));
   const alarms = pspPriceAlarms(180); const learned = pspLearnedLines(bench, (it, b) => PSP.prices.some(x => pspLineIs(x, it.code, it.med) && (!x.provider || pspProvKey(x.provider) === pspProvKey(b.provider))));
-  const noCode = [...new Map(PSP.plans.filter(p => p.status !== 'removed' && !(p.item_code && String(p.item_code).trim())).map(p => [pspKey(p.medicine), p.medicine])).values()];
+  const noCode = PSP.plans.filter(p => ['active', 'paused'].includes(p.status) && !pspCodeOf(p.item_code));
   const F = { list: ['💲 Price list', items.size], alarms: ['⛔ Price alarms', alarms.length], bench: ['📈 What the approvals cost', bench.size], link: ['🔗 Link to GlobeMed items', noCode.length] };
   const bar = el('div', { class: 'pspx-tbar' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Prices' }, Object.entries(F).map(([k, [l, n]]) => el('button', { type: 'button', class: k === pfilter ? 'on' : '', onclick: () => setP(k) }, l, el('span', { class: 'pspx-n' }, n)))),
     el('button', { class: 'btn sm primary', type: 'button', onclick: () => pspPriceDialog({}) }, '+ Price / offer'),
@@ -9315,11 +9315,20 @@ function pspPricesView(match, pfilter, setP) {
       pspT(['Item', 'Provider', ['Approvals', 'num'], ['Drug Eye / unit', 'num'], ['Charged / unit', 'num'], ['Offer', 'num'], 'Last', ''], rowsB, 'No approvals with amounts yet.')];
   } else if (pfilter === 'link') {
     const box = el('div', {}, el('p', { class: 'small muted' }, 'Loading the GlobeMed list…'));
-    loadMedCat().then(() => box.replaceChildren(el('p', { class: 'small muted' }, 'Choose the GlobeMed item of each medicine in the register. Saved on every plan with that medicine (audit log) – prices, alarms and “what the approvals cost” then use the item code.'),
-      pspT(['Medicine in the register', 'Plans', 'GlobeMed item', ''], noCode.filter(m => match(m)).map(med => { const sug = medSearch(med, 6); const sel = el('select', { style: 'max-width:420px' }, opt('', '— choose —', sug[0] ? String(sug[0].med_code) : ''), sug.filter(s => s.med_code != null && String(s.med_code).trim()).map(s => opt(String(s.med_code), s.med_code + ' · ' + s.med_desc + (s.members ? ' (' + s.members.toLocaleString() + ' members)' : ''), sug[0] ? String(sug[0].med_code) : '')));
-        const n = PSP.plans.filter(p => pspKey(p.medicine) === pspKey(med) && p.status !== 'removed');
-        return el('tr', {}, el('td', { dir: 'auto' }, el('div', { class: 'pspx-main' }, med)), el('td', { class: 'num' }, n.length), el('td', {}, sel), el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => { if (!sel.value) return toast('Choose the item'); ev.target.disabled = true;
-          try { for (const p of n) await pspUpdate('psp_plan', p.id, { item_code: sel.value }); await pspLoad(true); toast(med + ' → GlobeMed ' + sel.value + ' (' + n.length + ' plan(s))'); pspRedraw(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Save'))); }), 'Every medicine has its GlobeMed item code. 👍')),
+    // (27 Dec 2026) one plan at a time: the same name has several codes (pack, strength), and the approval pull works by the exact code only. The
+    // codes this member really had come first; nothing is chosen in advance and nothing is saved for other plans
+    Promise.all([loadMedCat(), pspOwnLoad()]).then(([, own]) => {
+      const rank = p => ['active', 'paused'].includes(p.status) ? 0 : 1, L = PSP.plans.filter(p => p.status !== 'removed').map(p => { const o = pspOwnCodes(p, own.gm, own.ic); return { p, o, st: pspCodeState(p, o) }; })
+        .filter(x => x.st && (x.st === 'none' || !rank(x.p)) && match(x.p.medicine, x.p.member_name, x.p.member, x.p.item_code)).sort((x, y) => rank(x.p) - rank(y.p) || pspKey(x.p.medicine).localeCompare(pspKey(y.p.medicine)));
+      box.replaceChildren(el('p', { class: 'small muted' }, 'The approval pull works by the exact GlobeMed code only: a medicine without a code stops every time until a person looks. Choose the item of each plan. One name can have several codes, so check the strength and the pack. The codes this member already had are shown first. Saved on this plan only (audit log).'),
+        pspT(['Medicine in the register', 'Member', 'What this member had', 'GlobeMed item', ''], L.map(({ p, o, st }) => {
+          const said = x => [x.ic ? 'i-CARE ' + dmy(x.ic) : '', x.gm ? 'GlobeMed ' + dmy(x.gm) : ''].filter(Boolean).join(' · '), seen = new Set(o.map(x => x.code)), sug = medSearch(p.medicine, 6).filter(m => m.med_code != null && String(m.med_code).trim() && !seen.has(pspCodeOf(m.med_code)));
+          const sel = el('select', { style: 'max-width:420px', 'aria-label': 'GlobeMed item' }, opt('', '— choose —', ''), o.map(x => opt(x.code, '★ ' + x.code + ' · ' + x.name, '')), sug.map(m => opt(String(m.med_code).trim(), m.med_code + ' · ' + m.med_desc, '')));
+          const act = el('td', { class: 'pspx-act' }, el('button', { class: 'btn sm primary', type: 'button', onclick: async ev => { if (!sel.value) return toast('Choose the item'); if (p.item_code && !confirm('Change the code of ' + p.medicine + ' from ' + p.item_code + ' to ' + sel.value + '?')) return; ev.target.disabled = true;
+            try { await pspUpdate('psp_plan', p.id, { item_code: sel.value }); p.item_code = sel.value; PSP.at = 0; sel.disabled = true; act.replaceChildren(el('span', { class: 'pill p-ok' }, '✓ ' + sel.value)); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'Save'));
+          return el('tr', {}, el('td', { dir: 'auto' }, el('div', { class: 'pspx-main' }, p.medicine), el('div', { class: 'pspx-sub' }, (p.qty ?? '') + ' ' + (p.qty_type || '') + (rank(p) ? ' · ' + p.status : ''), st === 'other' ? el('span', { style: 'color:var(--warn)' }, ' · has ' + p.item_code + ', but this member had another code') : null)),
+            el('td', { dir: 'auto' }, el('div', {}, p.member_name || '—'), el('div', { class: 'pspx-sub pspx-mono' }, p.member)), el('td', { class: 'small', dir: 'auto' }, o.length ? o.map(x => el('div', {}, el('b', {}, x.code), ' ' + x.name, el('div', { class: 'pspx-sub' }, said(x)))) : el('span', { class: 'muted' }, 'nothing found')), el('td', {}, sel), act); }), 'Every medicine has its GlobeMed item code. 👍'));
+    },
       x => box.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'GlobeMed list not available: ' + x.message)));
     content = box;
   } else {
@@ -10003,7 +10012,8 @@ function dlvGroupPlans(rows, month, have = new Set()) {
     const k = dlvKey(p.member, p.provider); if (have.has(k)) continue;
     if (!by.has(k)) by.set(k, { cycle: start, member: String(p.member).trim(), member_name: p.member_name || null, holder: p.holder || null, mobile: p.mobile || null, provider: String(p.provider || '').trim(), plan_ids: [], items: [], renewals: [] });
     const c = by.get(k); c.plan_ids.push(p.id); if (!c.mobile && p.mobile) c.mobile = p.mobile; if (!c.member_name && p.member_name) c.member_name = p.member_name;
-    c.items.push({ plan_id: p.id, medicine: p.medicine, qty: p.qty ?? null, qty_type: p.qty_type || '', due: N.due, late: N.due < start });
+    const code = String(p.item_code || '').trim().toUpperCase();   // (27 Dec 2026) the approval pull works by the exact code only
+    c.items.push({ plan_id: p.id, medicine: p.medicine, ...(code ? { med_code: code } : {}), qty: p.qty ?? null, qty_type: p.qty_type || '', due: N.due, late: N.due < start });
     if (p.end_date && p.end_date <= ahead) c.renewals.push({ kind: 'approval', medicine: p.medicine, by: p.end_date });
     if (p.rx_until && p.rx_until <= ahead) c.renewals.push({ kind: 'rx', medicine: p.medicine, by: p.rx_until });
   }
@@ -10975,11 +10985,12 @@ async function dlvPrepareDialog(month, done) {
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin prepares a cycle');
   let rows; try { await pspLoad(true); await dlvLoad(month, true); const today = pspToday(); rows = dlvGroupPlans(PSP.plans.map(p => ({ p, N: pspNext(p, today) })), month, new Set(DLV.cases.map(c => dlvKey(c.member, c.provider)))); }
   catch (x) { return toast(x.message); }
-  const late = rows.filter(c => c.items.some(i => i.late)).length, ren = rows.filter(c => c.renewals.length).length;
+  const late = rows.filter(c => c.items.some(i => i.late)).length, ren = rows.filter(c => c.renewals.length).length, bare = rows.flatMap(c => c.items).filter(i => !i.med_code).length;
   openDialog('Prepare ' + dmyMonth(month), [
     el('p', { style: 'margin:0' }, rows.length ? [el('b', {}, rows.length), ' new case(s) for ', el('b', {}, new Set(rows.map(c => c.member)).size), ' member(s): every active PSP plan due by ', dmy(dlvMonthEnd(month)), ', one case per member and provider.'] : 'Nothing new: every plan due this month already has its case.'),
     rows.length ? el('p', { class: 'small muted' }, (DLV.cases.length ? DLV.cases.length + ' case(s) of this month already exist and are not touched. ' : '') + (late ? late + ' case(s) include a medicine already past its due date (⛔). ' : '') + (ren ? ren + ' case(s) have a renewal due by the end of next month.' : '') + ' Nothing is sent to anyone.') : null,
-    rows.length ? el('div', { style: 'max-height:300px;overflow:auto' }, pspT(['Member', 'Medicines', 'Provider'], rows.slice(0, 200).map(c => el('tr', {}, el('td', { dir: 'auto' }, (c.member_name || '—') + ' · ' + c.member), el('td', { dir: 'auto' }, c.items.map(i => i.medicine).join(' · ')), el('td', { dir: 'auto' }, pspProv(c.provider) || c.provider || '—'))))) : null],
+    bare ? el('div', { class: 'slabox small', style: 'border-left:4px solid #c98a00' }, '⚠ ' + bare + ' medicine(s) have no GlobeMed code. Their approval pull stops for a person every time. Link them first in PSP register › Prices › 🔗 Link to GlobeMed items: a case keeps the codes it was made with.') : null,
+    rows.length ? el('div', { style: 'max-height:300px;overflow:auto' }, pspT(['Member', 'Medicines', 'Provider'], rows.slice(0, 200).map(c => el('tr', {}, el('td', { dir: 'auto' }, (c.member_name || '—') + ' · ' + c.member), el('td', { dir: 'auto' }, c.items.map(i => i.medicine + (i.med_code ? '' : ' ⚠ no code')).join(' · ')), el('td', { dir: 'auto' }, pspProv(c.provider) || c.provider || '—'))))) : null],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), rows.length ? el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       e.target.disabled = true; let made = 0; const errs = [];
       for (let i = 0; i < rows.length; i += 100) {
@@ -12787,6 +12798,25 @@ function pspBrandSet() {
   const S = (DB && DB.settings && DB.settings.psp) || {}; const off = new Set((S.notBrands || []).map(x => String(x).toUpperCase()));
   const set = new Set([...PSP_BRANDS_SEED, ...(S.brands || []).map(x => String(x).toUpperCase().trim()), ...PSP.plans.map(p => pspBrand(p.medicine)), ...PSP.prices.map(p => pspBrand(p.medicine))].filter(Boolean));
   for (const x of off) set.delete(x); return set;
+}
+// (27 Dec 2026) the codes THIS member really had of a plan's medicine (same brand), newest first: gm = member_meds rows, ic = i-CARE Snapshot lines
+// { member, code, item: "CODE-NAME(Box)", date } (pure; tested). Only shown to the person who chooses; nothing is filled from it
+const pspCodeOf = c => String(c ?? '').trim().toUpperCase();
+function pspOwnCodes(p, gm, ic) {
+  const b = pspBrand(p.medicine), by = new Map(); if (!b) return [];
+  const add = (code, name, k, date) => { const c = pspCodeOf(code), d = String(date || '').slice(0, 10); if (!c || pspBrand(name) !== b) return; const o = by.get(c) || { code: c, name: String(name).trim(), gm: '', ic: '' }; if (d > o[k]) o[k] = d; by.set(c, o); };
+  for (const r of ic) if (r.member === p.member) add(r.code, String(r.item || '').replace(/^[A-Za-z0-9]{2,15}-/, ''), 'ic', r.date);
+  for (const r of gm) if (r.member === p.member) add(r.med_code, r.med_desc, 'gm', r.last_dist);
+  const at = o => o.ic > o.gm ? o.ic : o.gm; return [...by.values()].sort((x, y) => at(y).localeCompare(at(x)));
+}
+// 'none' = no code · 'other' = a code this member never had, although he had others of this medicine · '' = fine
+const pspCodeState = (p, own) => !pspCodeOf(p.item_code) ? 'none' : own.length && !own.some(x => x.code === pspCodeOf(p.item_code)) ? 'other' : '';
+async function pspOwnLoad() {
+  const need = [...new Set(PSP.plans.filter(p => p.status !== 'removed' && p.member).map(p => p.member))], gm = [], ic = [];
+  for (let i = 0; i < need.length; i += 80) { const part = need.slice(i, i + 80);
+    const [g, r] = await Promise.all([allRows(() => SB.from('member_meds').select('member,med_code,med_desc,last_dist').in('member', part).order('member').order('med_code')), SB.from('member_icare').select('member,meds:d->meds').in('member', part)]);
+    if (r.error) throw new Error(r.error.message); gm.push(...g); for (const x of r.data || []) for (const m of Array.isArray(x.meds) ? x.meds : []) ic.push({ member: x.member, code: m.code, item: m.item, date: m.date }); }
+  return { gm, ic };
 }
 // the GlobeMed item code of a medicine (pure; tested): the row picked from the list, the exact name, else only the closest name (no code filled)
 function pspItemCode(name, m) {
