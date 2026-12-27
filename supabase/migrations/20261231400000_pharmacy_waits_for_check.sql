@@ -274,7 +274,7 @@ language sql stable security definer set search_path = public as $$
                  from icare_pull h where h.case_id = c.id and not h.dry and h.pharmacy_id = coalesce(c.pharmacy_id, c.pref_pharmacy) and (h.have_here is not null or h.missing is not null)
                   and exists (select 1 from jsonb_array_elements(h.items) y where y->>'n' = i->>'n' and y->>'medicine' is not distinct from i->>'medicine') order by h.id desc limit 1), false)) w
     left join lateral (   -- ✓ was pressed but the approval is not usable until a person answers on the case (asked once before)
-      select p.id, p.alert, (coalesce((select min(d.at) from dlv_notice d where d.case_id = c.id and d.pull_id = p.id and d.kind = 'pull_' || p.alert), p.done_at, p.created_at) at time zone 'Africa/Cairo')::date as at
+      select p.id, p.alert, (coalesce((select max(d.at) from dlv_notice d where d.case_id = c.id and d.pull_id = p.id and d.kind = 'pull_' || p.alert), p.done_at, p.created_at) at time zone 'Africa/Cairo')::date as at
         from icare_pull p where p.case_id = c.id and not p.dry and p.status = 'done' and p.alert in ('unconfirmed', 'wrong_pharmacy', 'items_differ', 'items_changed') order by p.id desc limit 1) qs on true
     cross join lateral (select coalesce(least(w.since, qs.at), (z.at at time zone 'Africa/Cairo')::date) as since) x
    where (p_case is null or c.id = p_case) and dlv_pull_alive(c) and (c.stage <> 'closed' or (p_case is not null and w.handled is not null)) and   -- closed: nothing waits; its window still shows what was marked not needed
