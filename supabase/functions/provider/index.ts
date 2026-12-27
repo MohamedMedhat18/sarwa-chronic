@@ -230,8 +230,8 @@ export function pullView(r: any) {
   if ((r.status === 'done' && !r.alert) || (r.status === 'skipped' && r.code === 'here')) return { state: 'done', no: r.ssnbr || '' };   // (22c) withdrawn; its PDF may be missing
   if (r.status === 'failed') return { state: 'late' };
   if (r.status === 'skipped' && r.code === 'elsewhere') return { state: 'stop' };
-  // (27 Dec 2026) ✓ was pressed and our team has a question on the approval: the pharmacy waits – it makes no second approval. elsewhere: it is on another pharmacy
-  if (r.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed', 'items_differ'].includes(r.alert)) return { state: 'check', ...(r.alert === 'wrong_pharmacy' ? { elsewhere: true } : {}) };
+  // (27 Dec 2026) ✓ was pressed and our team has a question on the approval: the pharmacy waits – it makes no second approval
+  if (r.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed', 'items_differ'].includes(r.alert)) return { state: 'check' };
   return null;
 }
 // one case's pulls, oldest first: the last one counts; an approval that is out stays. got = what all its approvals have (26 Dec 2026):
@@ -244,12 +244,15 @@ export function pullSum(rows: any[]) {
       for (const m of Array.isArray(r.missing) ? r.missing : []) if (m && /^already approved/.test(String(m.why || ''))) { if (m.here === true) got.push({ n: m.n, medicine: m.medicine, qty: m.here_qty ?? m.qty, unit: m.unit }); else if (m.here !== false) got.push({ n: null }); }
     }
     // an open question stays until a clean approval follows (27 Dec 2026): a later cancelled, failed or planned withdrawal does not answer it
-    if (!v || (v.state !== 'done' && (v.state !== 'check' || (x && ['done', 'check'].includes(x.state))))) v = x && v && v.elsewhere ? { ...x, elsewhere: true } : x; }
+    if (!v || (v.state !== 'done' && (v.state !== 'check' || (x && ['done', 'check'].includes(x.state))))) v = x; }
+  // foreign: the PDFs of approvals that are on another pharmacy (a moved case) – never shown, used or sent as this one's
+  const foreign = rows.filter((r) => !r.dry && r.status === 'done' && r.alert === 'wrong_pharmacy' && r.eob_path).map((r) => r.eob_path);
+  if (v && foreign.length) v = { ...v, foreign };
   return v && v.state === 'done' ? { ...v, got } : v;
 }
-// (27 Dec 2026) the approval on the case is this pharmacy's: its own upload, or our withdrawal unless that one came out on another pharmacy (a moved case)
+// (27 Dec 2026) the approval on the case is this pharmacy's: not the file of an approval that is on another pharmacy
 const apprOurs = (c: any) => /^i-CARE pull| · No\. \d/.test(String(c.approval_by || ''));
-const apprHere = (c: any, pull: any) => !!c.approval_path && !(pull && pull.elsewhere && apprOurs(c));
+const apprHere = (c: any, pull: any) => !!c.approval_path && !(pull && Array.isArray(pull.foreign) && pull.foreign.includes(c.approval_path));
 // why the pharmacy may not dispense or upload now ('' = it may); pure, tested
 export function apprHold(c: any, pull: any) {
   if (!pull || apprHere(c, pull)) return '';
@@ -258,7 +261,7 @@ export function apprHold(c: any, pull: any) {
 }
 async function pullsFor(ids: number[]) {
   const out = new Map<number, any>(); if (!ids.length) return out;
-  const { data } = await db.from('icare_pull').select('id,case_id,status,code,alert,ssnbr,dry,due_at,plan_day,hist,got,missing').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
+  const { data } = await db.from('icare_pull').select('id,case_id,status,code,alert,ssnbr,dry,due_at,plan_day,hist,got,missing,eob_path').in('case_id', ids.slice(0, 1000)).eq('dry', false).order('id', { ascending: true }).limit(3000);
   const by = new Map<number, any[]>(); for (const r of (data || []) as any[]) by.set(r.case_id, [...(by.get(r.case_id) || []), r]);
   for (const [id, rows] of by) out.set(id, pullSum(rows));
   return out;
@@ -266,7 +269,7 @@ async function pullsFor(ids: number[]) {
 export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
   // what was approved for each item, when Sarwa Life withdrew the approval: the pharmacy dispenses that, not what was agreed. "No approval" is said
   // only when it is sure: not with a row a person ticked by hand (its item is not known), nor when the pharmacy uploaded an approval itself
-  const { got, ...pv } = pullIn || {}, pull = pullIn ? pv : null, G: any[] = Array.isArray(got) ? got.filter((g: any) => g) : [], all: any[] = Array.isArray(c.items) ? c.items : [];
+  const { got, foreign, ...pv } = pullIn || {}, pull = pullIn ? pv : null, mineAppr = apprHere(c, pullIn), G: any[] = Array.isArray(got) ? got.filter((g: any) => g) : [], all: any[] = Array.isArray(c.items) ? c.items : [];
   const sure = G.length > 0 && G.every((g) => g.n != null) && (!c.approval_path || apprOurs(c));
   const appOf = (i: any) => { const m = G.filter((g) => g.n != null && +g.n === all.indexOf(i) && g.medicine === i.medicine);
     const u = (x: unknown) => String(x || '').toUpperCase().replace(/[^A-Z]/g, '').replace(/XES$/, 'X').replace(/S$/, '').replace(/^TABLET$/, 'TAB').replace(/^CAPSULE$/, 'CAP');   // Boxes = Box
@@ -280,7 +283,7 @@ export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day
     area: c.area || '',
     // (19 Dec 2026) the i-CARE approval this pharmacy uploaded (yes / when – the file itself is not sent back)
-    approval: apprHere(c, pull), approval_at: apprHere(c, pull) ? c.approval_at || null : null, pull,
+    approval: mineAppr, approval_at: mineAppr ? c.approval_at || null : null, pull,
   };
   if (addr) Object.assign(v, { full_phone: c.mobile || '', address: c.address || '', map_link: c.map_link || '', area: c.area || '', receiver: c.receiver || '', receiver_phone: c.receiver_phone || '' });
   return v;
