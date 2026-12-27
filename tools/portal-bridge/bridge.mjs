@@ -424,7 +424,7 @@ function fileNames(job) {
 async function takeFiles(job) {
   const out = [], names = fileNames(job);
   for (const [i, x] of (job.files || []).entries()) {
-    let buf = null, type = '', why = x.url ? '' : 'it is not in the storage';
+    let buf = null, type = '', why = x.url ? '' : job.files_error ? 'no answer from the storage' : 'it is not in the storage';
     for (let k = 0; x.url && k < 3 && !buf; k++) {
       if (k) await new Promise((r) => setTimeout(r, 2000 * k)); alive();
       try { const r = await fetch(x.url, { signal: AbortSignal.timeout(120000) }); const b = Buffer.from(await r.arrayBuffer());
@@ -467,7 +467,7 @@ async function filesThere(page, job, url, before) {
   if (!url || !Array.isArray(before)) return { checked: false, error: 'the list before the reply is not known' };
   let miss = names, err = '', seen = false;
   for (let i = 0; i < 6; i++) {
-    if (i) await page.waitForTimeout(2500);
+    if (i) await page.waitForTimeout(2500); alive();
     try { miss = filesMissing(names, before, await sarwaNow(page, url, job.request_id)); seen = true; err = ''; if (!miss.length) break; } catch (e) { err = String(e.message || e).slice(0, 150); }
   }
   const at = names.map((n, i) => [n, (job.files[i] || {}).name || n]), back = miss.map((n) => (at.find((x) => x[0] === n) || [n, n])[1]);   // the names as the ticket knows them
@@ -530,7 +530,7 @@ const afterSave = (mark, n, asked, unseen, extra) => !mark ? (!unseen ? 'go' : e
 const oldExtra = (ids, mine) => ids.length > new Set(ids.filter((x) => mine.includes(x))).size;
 const NOT_SEEN = (closed) => `${closed === false ? 'the Reply form stayed open after Save' : 'saved on the portal'}, but the Request Timeline does not show this reply. It is not saved again by itself, so it cannot go twice. Look at the request on the portal: if the reply is there, press Mark as resolved; if it is not, press Try again.`;
 // nothing was saved and the reply is not the reason: the sign-in has to wait, or the portal / network did not answer -> back in line without using one of its 3 tries (pure; tested)
-const notItsFault = (e) => /sign-in attempts in the last hour|sign-in did not complete|login page not recognised|session ended|did not load|did not answer|Timeout \d+ ?ms exceeded|net::ERR_|Failed to fetch|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|signal timed out|aborted due to timeout/i.test(e);
+const notItsFault = (e) => /sign-in attempts in the last hour|sign-in did not complete|login page not recognised|session ended|did not load|did not answer|Timeout \d+ ?ms exceeded|net::ERR_|Failed to fetch|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|signal timed out|aborted due to timeout|no answer from the storage|could not be read \(HTTP 5\d\d\)/i.test(e);
 const portalAnswers = () => fetch(LOGIN, { redirect: 'manual', signal: AbortSignal.timeout(10000) }).then((r) => r.status < 500, () => false);   // no sign-in, one plain GET
 // wait for the report's result itself (rows, or the portal's "no data found") - not for a spinner class
 async function waitReport(page, secs = 90) {
@@ -592,7 +592,7 @@ async function submitReply(page, job) {
     step('saved');
     // confirm: the same Timeline address, fetched again (1 GET, no report refresh) - quick retries, then one slow check
     for (let i = 0; i < 10; i++) {
-      await page.waitForTimeout(i < 3 ? 1500 : 3000);
+      await page.waitForTimeout(i < 3 ? 1500 : 3000); alive();
       const after = await page.evaluate((u) => window.SarwaPortalReader ? window.SarwaPortalReader.timelineAt(u) : null, tlUrl).catch(() => null);
       if (!after) { await page.addScriptTag({ path: READER }).catch(() => { }); continue; }
       const hit = arrived(after);
@@ -631,6 +631,14 @@ const canWrite = (job) => DRY ? 'DRY_RUN is on' : !(ALLOW.has('*') || ALLOW.has(
 // the files Sarwa Chronic has now; one it says it still needs is downloaded again on the next full pass (pure; tested)
 const keepFiles = (s, atts, res) => { s.files = [...new Set([...s.files, ...(atts || []).filter((a) => a.content_base64 || a.staged).map((a) => a.id)])].filter((x) => !((res && res.need) || []).includes(x)); };
 // ---------------- one cycle ----------------
+// which requests that are not on the list are looked at now (~15 s each): 2 whose time has come, and always one more place for a request closed until the
+// papers come (every 6 hours, the one not seen for longest first). Pure (tested)
+function lookNow(away, papers, look, miss, now) {
+  const num = (L) => (L || []).map(String).filter((x) => /^\d+$/.test(x)), due = (x, h) => now - (look[x] || 0) >= h * 3600000;
+  const A = num(away).filter((x) => due(x, (miss[x] || 0) >= 2 ? 6 : 0.5)).slice(0, 2);   // not found twice -> only every 6 h
+  const P = num(papers).filter((x) => !A.includes(x) && due(x, 6)).sort((a, b) => (look[a] || 0) - (look[b] || 0)).slice(0, 1);
+  return [...A, ...P];
+}
 async function cycle(page, full) {
   const t0 = Date.now();
   await openChronicAttach(page);
@@ -704,18 +712,13 @@ async function cycle(page, full) {
   // requests that left the list (decided / changed directly on the portal): look each one up and send its current state
   // in - the server marks the ticket "Changed on the portal" and never overwrites. At most 5 per cycle, each every 30 min.
   state._lookup ||= {};
-  const gone = (rec.closed_on_portal_still_open_here || []).filter((x) => /^\d+$/.test(x)).slice(0, 2);   // ~15 s each: 2 per cycle
-  // closed until the papers come: one per cycle, each every 6 hours, the one not seen for longest first
-  const papers = (rec.waiting_for_papers || []).map(String).filter((x) => /^\d+$/.test(x) && !gone.includes(x) && Date.now() - (state._lookup[x] || 0) > 6 * 3600000).sort((a, b) => (state._lookup[a] || 0) - (state._lookup[b] || 0))[0]; if (papers && gone.length < 2) gone.push(papers);
+  state._miss ||= {}; const gone = lookNow(rec.closed_on_portal_still_open_here, rec.waiting_for_papers, state._lookup, state._miss, Date.now());
   let cards = {};
   if (gone.length) {
     const r = await fetch(SB + '/functions/v1/portal-info', { method: 'POST', headers: { 'content-type': 'application/json', 'x-portal-token': TOKEN }, body: JSON.stringify({ request_ids: gone }) }).catch(() => null);
     cards = (r && r.ok ? (await r.json().catch(() => ({}))).members : null) || {};
   }
   for (const id of gone) {
-    state._miss ||= {};
-    const wait = (state._miss[id] || 0) >= 2 ? 6 * 3600000 : 30 * 60000;   // not found twice -> look again only every 6 h
-    if (Date.now() - (state._lookup[id] || 0) < wait) continue;
     state._lookup[id] = Date.now(); saveState();
     try { const out = await lookupRequest(page, id, cards[id]); state._miss[id] = /^not found/.test(out) ? (state._miss[id] || 0) + 1 : 0; saveState(); log('changed on the portal?', id, out.slice(0, 120)); }
     catch (e) { log('lookup failed', id, String(e.message || e).slice(0, 200)); if (e instanceof Blocked) throw e; }

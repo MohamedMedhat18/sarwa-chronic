@@ -61,7 +61,7 @@
     if (!a) throw new Error('actions link not found for ' + id);
     const drawer = await getDoc(dialogUrl(a.getAttribute('href')));
     if ((drawer.querySelector('#P173_CHRONIC_ID') || {}).value !== String(id)) throw new Error('drawer opened for another request');
-    const out = []; const seen = { broker: 0, sarwa: 0 };
+    const out = []; const seen = { broker: 0, sarwa: 0 }; let silent = false;   // one file without an answer: the others are asked for on the next full pass (6 x 90 s would look like a frozen bridge)
     for (const [src, label] of [['Broker', /^Broker Attachment$/], ['Sarwa', /^Sarwa Attachment$/]]) {
       const btn = [...drawer.querySelectorAll('button, a')].find((b) => label.test(b.textContent.trim()));
       if (!btn) throw new Error(src + ' Attachment button not found (page structure changed?)');
@@ -73,7 +73,7 @@
         if (!skip.has(att.id)) {
           // (27 Dec 2026) one file that does not come never holds the request back: it is reported as failed and asked for again on the next full pass
           let res = null, buf = new Uint8Array(0);
-          try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
+          if (silent) att.error = 'no answer from the portal (not tried)'; else try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; silent = true; att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
           const type = res ? (res.headers.get('content-type') || '').split(';')[0] : ''; if (res && res.ok) att.size = buf.length;
           if (!res) { /* said above */ }
           else if (!res.ok) att.error = 'HTTP ' + res.status;

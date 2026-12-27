@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
         }
         case '/_test/fault': { const { error } = await db.from('portal_mock_faults').insert({ path_like: b.path_like, http: +b.http, remaining: +b.remaining || 1 }); return json({ ok: !error, error: error?.message }); }
         case '/_test/decide': {  // exactly what the app does when an agent sends a decision on a portal ticket
-          const { data: link } = await db.from('portal_links').select('request_id').eq('ticket', String(b.ticket)).maybeSingle();
+          const { data: link } = await db.from('portal_links').select('request_id').eq('ticket', String(b.ticket)).order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (!link) return json({ error: 'ticket not linked' }, 404);
           const id = 'pd_' + Date.now().toString(36) + rand(4); const paths: string[] = [], names: string[] = [];
           for (const f of b.files || []) { const p = `hd/portal/${id}/${f.name}`; const bytes = Uint8Array.from(atob(f.content_b64), (ch) => ch.charCodeAt(0)); await db.storage.from('chronic').upload(p, bytes, { contentType: f.mime, upsert: true }); paths.push(p); names.push(f.name); }
