@@ -405,7 +405,7 @@ function statusFor(job, currentCode) {
   return MAP.statusesTheFormAccepts.includes(want) ? want : '3';
 }
 // fill the Reply form; returns the exact text and files. Saves only when `save` is true, otherwise Cancel.
-async function fillReply(page, job, currentCode, save) {
+async function fillReply(page, job, currentCode, save, beforeSave = () => { }) {
   const drawer = await openDrawer(page, job.request_id);
   await drawer.getByRole('button', { name: MAP.drawer.replyButton }).click();
   const f = await frameForPage(page, F.page);
@@ -424,22 +424,40 @@ async function fillReply(page, job, currentCode, save) {
   if (!save) { await f.getByRole('button', { name: F.cancelButton }).click(); await closeDialogs(page); return { status, lang, text, files: (job.files || []).map((x) => x.name), template }; }
   // Save exactly as the page's own Save button does (validated APEX submit). A plain click on the button did not always
   // fire on page 168 (seen on 38218), so the submit is called directly; the confirmation still comes from the Timeline.
+  beforeSave();   // from here on the reply may be on the portal, whatever happens next
   const submitted = await f.evaluate(() => { const a = (window).apex; if (!a || !a.submit) return false; a.submit({ request: 'SAVE', validate: true }); return true; });
   if (!submitted) await f.getByRole('button', { name: F.saveButton }).click();
   // saved when the Reply form closes (instead of a fixed 3-5 s wait); a validation error keeps it open
+  let closed = false;
   for (let i = 0; i < 40; i++) {
     await page.waitForTimeout(500);
     const open = page.frames().some((fr) => { try { return fr.url().includes('chronis-status') || fr.url().includes('p168'); } catch { return false; } });
-    if (!open) break;
+    if (!open) { closed = true; break; }
     const err = await f.locator('.t-Alert--danger, .a-Notification--error, .apex-page-error').first().textContent({ timeout: 200 }).catch(() => '');
-    if (norm(err)) throw new Error('the portal refused the reply: ' + norm(err).slice(0, 200));
+    if (norm(err)) { forgetSave(job); throw new Error('the portal refused the reply: ' + norm(err).slice(0, 200)); }   // the portal says so itself: nothing was saved
   }
-  return { status, lang, text, files: (job.files || []).map((x) => x.name), template };
+  return { status, lang, closed, text, files: (job.files || []).map((x) => x.name), template };
 }
 function matchOurs(r, job, statusName, core) {
   if (STATUS[r['Chronic Status Name']] !== STATUS[statusName] && r['Chronic Status Name'] !== statusName) return false;
   return core ? norm(r['Chronic Comment']).includes(norm(core).slice(0, 40)) : true;
 }
+// ---- one reply = one save (27 Dec 2026) ----
+// A Timeline line has no id and no time of its own: its date is the date of the REQUEST. A reply with the same text and status as an earlier one therefore looks
+// like the same line; the bridge did not count it, reported "saved, but the Timeline did not show it" and saved it again on every try (CHR-003892, CHR-003743,
+// CHR-001908 and 10 more). Now the matching lines are COUNTED: how many there were is written to state.json right before the save, and one more = it arrived.
+// A reply that was saved and is not seen is only looked for again; it is saved a second time only after a person pressed Try again (job.asked_at).
+function noteSave(job, n, status) { (state._saves ||= {})[job.id] = { n, status, asked: job.asked_at || '', at: Date.now() }; for (const [k, v] of Object.entries(state._saves)) if (Date.now() - v.at > 60 * 86400000) delete state._saves[k]; saveState(); }
+function forgetSave(job) { if (state._saves && state._saves[job.id]) { delete state._saves[job.id]; saveState(); } }
+function savedHow(job, closed) { const m = (state._saves || {})[job.id]; if (m) { m.closed = closed; saveState(); } }   // for the words the team reads
+// what an earlier save of this reply means now: 'sent' = its line is there, 'wait' = look again later, never save, 'go' = it may be saved (pure; tested)
+const afterSave = (mark, n, asked) => !mark ? 'go' : n > mark.n ? 'sent' : (asked || '') === (mark.asked || '') ? 'wait' : 'go';
+// a reply tried by the program before 27 Dec 2026 has no note of its saves: more matching lines than replies confirmed = one of its saves did arrive (pure; tested)
+const oldExtra = (ids, mine) => ids.length > new Set(ids.filter((x) => mine.includes(x))).size;
+const fromBefore = (job) => +job.attempt > 1 && !!job.created_at && Date.parse(job.created_at) < state._notesSince;
+const NOT_SEEN = (closed) => `${closed === false ? 'the Reply form stayed open after Save' : 'saved on the portal'}, but the Request Timeline does not show this reply. It is not saved again by itself, so it cannot go twice. Look at the request on the portal: if the reply is there, press Mark as resolved; if it is not, press Try again.`;
+// nothing was saved and the reply is not the reason: the sign-in has to wait, or the portal / network did not answer -> back in line without using one of its 3 tries (pure; tested)
+const notItsFault = (e) => /sign-in attempts in the last hour|sign-in did not complete|login page not recognised|session ended|page\.(goto|reload|waitForLoadState): Timeout|net::ERR_|Failed to fetch|signal timed out|aborted due to timeout/i.test(e);
 // wait for the report's result itself (rows, or the portal's "no data found") - not for a spinner class
 async function waitReport(page, secs = 90) {
   for (let i = 0; i < secs; i++) {
@@ -465,12 +483,12 @@ async function findAnywhere(page, id, card) {
   return row || null;
 }
 async function submitReply(page, job) {
-  const id = String(job.request_id); const T = { start: Date.now() }; const mark = (k) => { T[k] = Date.now(); };
+  const id = String(job.request_id); const T = { start: Date.now() }; const step = (k) => { T[k] = Date.now(); };
   try {
     let row = await findAnywhere(page, id, '');
     let card = row ? (row['Individual Number'] || row._indiv || '') : await cardOf(id);
     if (!row) row = await findAnywhere(page, id, card);
-    mark('found');
+    step('found');
     if (!row) return { result: 'conflict', error: 'the request was not found on the portal (Chronic Attach, all statuses)' };
     card = card || row['Individual Number'] || row._indiv || '';
     const curCode = STATUS[row['Chronic Status Name']] ?? 3; const core = coreOf(job);
@@ -480,27 +498,34 @@ async function submitReply(page, job) {
     if (!(await page.evaluate(() => !!window.SarwaPortalReader).catch(() => false))) await page.addScriptTag({ path: READER });
     const tlUrl = await page.evaluate((x) => window.SarwaPortalReader.timelineUrl(x), id);   // kept: confirm with one GET
     const before = await page.evaluate((u) => window.SarwaPortalReader.timelineAt(u), tlUrl);
-    mark('timeline');
+    step('timeline');
     // an earlier attempt of THIS job already went through (retry, or the request is already in the target final status)
-    const already = before.find((r) => !st(id).mine.includes(tlId(id, r)) && (job.attempt > 1 || FINAL.has(curCode)) && matchOurs(r, job, targetName, core));
+    const mark = (state._saves || {})[job.id], ours = (lines, name) => lines.filter((r) => matchOurs(r, job, name, core));
+    // the line of this reply among the matching ones: one the bridge has not confirmed yet, or (same text as an earlier reply) any of them
+    const pick = (lines) => lines.find((r) => !st(id).mine.includes(tlId(id, r))) || lines[0];
+    const seen = ours(before, mark ? mark.status : targetName), next = afterSave(mark, seen.length, job.asked_at);
+    if (next === 'sent') return confirmed(job, pick(seen), row);
+    if (next === 'wait') return { result: 'retry', error: NOT_SEEN(mark.closed) };
+    if (!mark && fromBefore(job) && oldExtra(seen.map((r) => tlId(id, r)), st(id).mine)) return confirmed(job, pick(seen), row);
+    const already = !mark && FINAL.has(curCode) && seen.find((r) => !st(id).mine.includes(tlId(id, r)));
     if (already) return confirmed(job, already, row);
     if (FINAL.has(curCode) && job.decision !== 'Message') return { result: 'conflict', error: `the request is already ${row['Chronic Status Name']} on the portal` };
     if (job.portal_status_now && row['Chronic Status Name'] !== job.portal_status_now && FINAL.has(curCode)) return { result: 'conflict', error: `status changed on the portal to ${row['Chronic Status Name']}` };
-    const sent = await fillReply(page, job, curCode, true);
-    mark('saved');
-    const known = new Set(before.map((b) => tlId(id, b)));
+    const had = ours(before, targetName).length, arrived = (lines) => { const now = ours(lines, targetName); return now.length > had ? pick(now) : null; };
+    const sent = await fillReply(page, job, curCode, true, () => noteSave(job, had, targetName));
+    step('saved');
     // confirm: the same Timeline address, fetched again (1 GET, no report refresh) - quick retries, then one slow check
     for (let i = 0; i < 10; i++) {
       await page.waitForTimeout(i < 3 ? 1500 : 3000);
       const after = await page.evaluate((u) => window.SarwaPortalReader ? window.SarwaPortalReader.timelineAt(u) : null, tlUrl).catch(() => null);
       if (!after) { await page.addScriptTag({ path: READER }).catch(() => { }); continue; }
-      const hit = after.find((r) => !known.has(tlId(id, r)) && matchOurs(r, job, targetName, core));
-      if (hit) { mark('confirmed'); timing(job, T); return confirmed(job, hit, row, sent); }
+      const hit = arrived(after);
+      if (hit) { step('confirmed'); timing(job, T); return confirmed(job, hit, row, sent); }
     }
     const row2 = await findAnywhere(page, id, card);
-    if (row2) { const hit = (await readTimeline(page, id)).find((r) => !known.has(tlId(id, r)) && matchOurs(r, job, targetName, core)); if (hit) { mark('confirmed'); timing(job, T); return confirmed(job, hit, row2, sent); } }
-    timing(job, T);
-    return { result: 'retry', error: 'saved, but the Request Timeline did not show the reply yet - it is checked again before any resend' };
+    if (row2) { const hit = arrived(await readTimeline(page, id)); if (hit) { step('confirmed'); timing(job, T); return confirmed(job, hit, row2, sent); } }
+    timing(job, T); savedHow(job, sent.closed);
+    return { result: 'retry', error: NOT_SEEN(sent.closed) };
   } finally {
     await resetReport(page).catch(() => { });
   }
@@ -512,7 +537,7 @@ function timing(job, T) {
 }
 function confirmed(job, entry, row, sent) {
   const tid = tlId(job.request_id, entry); const s = st(job.request_id);
-  if (!s.mine.includes(tid)) s.mine.push(tid); saveState();
+  if (!s.mine.includes(tid)) s.mine.push(tid); forgetSave(job); saveState();
   const sName = entry['Chronic Status Name'] || row['Chronic Status Name'];
   return { result: 'sent', portal: { status_code: STATUS[sName] ?? null, status_name: sName, timeline_id: tid, last_update: iso(entry['Creation Date']) || new Date().toISOString(),
     delivered: row['Broker Mail'] ? { channel: 'email', to: row['Broker Mail'] } : { channel: 'whatsapp', to: row['Creation User'] }, text: sent ? sent.text.slice(0, 2000) : undefined } };
@@ -690,7 +715,9 @@ async function lateConfirm(page) {
     const targetName = Object.keys(STATUS).find((k) => STATUS[k] === +statusFor(job, STATUS[row['Chronic Status Name']] ?? 3) && !k.includes(' ')) || row['Chronic Status Name'];
     const day = String(job.queued_at || '').slice(0, 10);
     const dayOf = (s) => { const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '9999'; };
-    const hit = tl.find((r) => !st(id).mine.includes(tlId(id, r)) && matchOurs(r, job, targetName, core) && (!day || dayOf(r['Creation Date']) >= day));
+    const mark = (state._saves || {})[job.id], seen = mark ? tl.filter((r) => matchOurs(r, job, mark.status, core)) : [];
+    const hit = mark ? (seen.length > mark.n ? seen.find((r) => !st(id).mine.includes(tlId(id, r))) || seen[0] : null)
+      : tl.find((r) => !st(id).mine.includes(tlId(id, r)) && matchOurs(r, job, targetName, core) && (!day || dayOf(r['Creation Date']) >= day));
     await resetReport(page).catch(() => { });
     if (!hit) { log('late check', job.id, id, 'not on the portal - stays Sync failed (Try again in the ticket)'); continue; }
     await reportResult(job.id, { ...confirmed(job, hit, row), late_check: true });
@@ -748,6 +775,7 @@ async function outboundNow(page) {
       writeFileSync(join(DATA, 'previews', `${j.id}.json`), JSON.stringify({ job: j.id, ticket: j.ticket, request: j.request_id, decision: j.decision, ...p, not_submitted_because: why, at: new Date().toISOString() }, null, 2));
       log('preview only', j.id, j.request_id, '-', why); continue;
     }
+    await ensureLoggedIn(page);   // before the reply is taken: while the sign-in has to wait, it stays in line and keeps its 3 tries
     const claimed = ((await call('bridge_jobs', { limit: 1, id: j.id })).jobs || []).find((x) => x.id === j.id);
     if (!claimed) continue;
     claimed.queued_s = ((Date.now() - firstSeen[j.id]) / 1000).toFixed(1);
@@ -759,7 +787,7 @@ async function outboundNow(page) {
         if (!(e instanceof NotOpened) || !(await renewSession(page, e.message))) throw e;
         try { res = await submit(); } catch (e2) { throw e2 instanceof NotOpened ? new Error(e2.message + ' after a fresh sign-in (page structure changed?)') : e2; }
       }
-    } catch (e) { res = e instanceof Blocked ? { result: 'error', error: e.message } : { result: 'retry', error: String(e.message || e).slice(0, 300) }; }
+    } catch (e) { res = e instanceof Blocked ? { result: 'error', error: e.message } : { result: notItsFault(String(e.message || e)) ? 'hold' : 'retry', error: String(e.message || e).slice(0, 300) }; }
     if (/session ended/i.test(res.error || '')) { delete state._sess; saveState(); }   // the next step signs in first
     // a changed portal form / page is a problem for a person NOW (alert), not only after 3 tries
     if (res.error && /form changed|structure changed|not found on the portal form/i.test(res.error)) await call('bridge_health', { ok: false, loggedIn: true, pageOk: false, error: 'Portal form changed: ' + res.error.slice(0, 200), pc: env.COMPUTERNAME || '' }).catch(() => { });
@@ -1076,7 +1104,9 @@ async function submitMcc(page, job) {
     // the portal writes "Partially_Approved_Rejected" (underscores) for "Partially Approved Rejected": compared without them
     // (26 Nov 2026, CHR-000917: the saved line was never recognised, so every retry saved again)
     const mine = (l) => mccStatusKey(l['Team Action Status']) === mccStatusKey(job.teamStatus) && (!core || norm(l['Team Comment']).includes(core.slice(0, 40)));
-    if (job.attempt > 1) { const hit = tl0.find(mine); if (hit) return { result: 'sent', portal: { team_status: job.teamStatus, status_name: job.teamStatus, line_id: mccLineIdOf(no, hit), last_update: new Date().toISOString() } }; }
+    const mark = (state._saves || {})[job.id], seen = tl0.filter(mine), next = afterSave(mark, seen.length, job.asked_at);
+    if (next === 'wait') return { result: 'retry', error: NOT_SEEN(mark.closed) };
+    if (next === 'sent' || (!mark && fromBefore(job) && seen.length)) { const hit = seen[0]; forgetSave(job); return { result: 'sent', portal: { team_status: job.teamStatus, status_name: job.teamStatus, line_id: mccLineIdOf(no, hit), last_update: new Date().toISOString() } }; }
     // the row's own Actions link (its page must be on screen)
     let el = null;
     for (let i = 0; i < 31 && !el; i++) {
@@ -1095,25 +1125,26 @@ async function submitMcc(page, job) {
     }
     if (await f.$eval('#P6_REQ_NO', (e) => e.value) !== no) { await closeDialogs(page); throw new Error('the Team Status form opened for another request - stopped'); }
     await f.evaluate(([v, t]) => { apex.item('P6_STATUS').setValue(v); apex.item('P6_COMMENT').setValue(t); }, [value, String(job.message || '').slice(0, 3900)]);
+    noteSave(job, seen.length, job.teamStatus); let closed = false;
     await f.evaluate(() => apex.submit({ request: 'SAVE', validate: true }));
     for (let i = 0; i < 40; i++) {
       await page.waitForTimeout(500);
       const open = page.frames().some((fr) => { try { return /team-status/.test(fr.url()); } catch { return false; } });
       const err = norm(await f.locator('.t-Alert--danger, .a-Notification--error, .apex-page-error, .t-Form-error, .a-Form-error').allInnerTexts().catch(() => []).then((a) => a.join(' ')));
-      if (err) { await closeDialogs(page); return { result: 'error', error: 'the portal refused the reply: ' + err.slice(0, 200) }; }
-      if (!open) break;
+      if (err) { forgetSave(job); await closeDialogs(page); return { result: 'error', error: 'the portal refused the reply: ' + err.slice(0, 200) }; }
+      if (!open) { closed = true; break; }
     }
     await closeDialogs(page); T.saved = Date.now();
     // confirmed when there is ONE MORE matching line than before the save (the line date has no time, so an identical earlier
     // line of the same day has the same id – the count tells them apart)
-    const before = tl0.filter(mine).length;
+    const before = seen.length;
     for (let i = 0; i < 10; i++) {
       await page.waitForTimeout(i < 3 ? 1500 : 3000);
       const tl1 = await mccTimeline(page, row._timeline).catch(() => []);
       const hit = tl1.filter(mine).length > before ? tl1.find(mine) : null;
-      if (hit) { log('timing', job.id, JSON.stringify({ find: ((T.found - T.start) / 1000).toFixed(1), save: ((T.saved - T.found) / 1000).toFixed(1), total: ((Date.now() - T.start) / 1000).toFixed(1), info_desk: true })); return { result: 'sent', portal: { team_status: job.teamStatus, status_name: job.teamStatus, line_id: mccLineIdOf(no, hit), last_update: new Date().toISOString() } }; }
+      if (hit) { forgetSave(job); log('timing', job.id, JSON.stringify({ find: ((T.found - T.start) / 1000).toFixed(1), save: ((T.saved - T.found) / 1000).toFixed(1), total: ((Date.now() - T.start) / 1000).toFixed(1), info_desk: true })); return { result: 'sent', portal: { team_status: job.teamStatus, status_name: job.teamStatus, line_id: mccLineIdOf(no, hit), last_update: new Date().toISOString() } }; }
     }
-    return { result: 'retry', error: 'saved, but the Request Timeline did not show it yet - it is checked again before any resend' };
+    savedHow(job, closed); return { result: 'retry', error: NOT_SEEN(closed) };
   } finally { await clickTab(page, 'Chronic Attach').catch(() => { }); }
 }
 // the ONE approved test (25 Nov 2026, MCC-2026-05976): a comment only, no status; stops without saving if that could
@@ -1176,6 +1207,7 @@ async function main() {
   // after "needs a person" (the portal itself refused the sign-in, captcha, second factor) wait an hour before trying again
   // – unless an Admin changed the account or asked to try now (asked at every start, every 5 minutes)
   ACCT = state._acct === 'backup' ? 'backup' : 'main';
+  if (!state._notesSince) { state._notesSince = Date.now(); saveState(); }   // from now on every save of a reply is noted before it is made
   useConfig(await call('bridge_config').catch(() => null)); beat = Date.now();
   const until = state[acctKey('_blockedUntil')];
   if (!once && until && Date.now() < until) { log('waiting until', new Date(until).toISOString().slice(11, 16), 'UTC before the next sign-in (portal refused it earlier)'); process.exit(10); }
