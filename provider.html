@@ -370,7 +370,7 @@ const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'done' ? e
 const pullBox = c => c.approval || !c.pull ? (c.items.some(i => i.no_approval) ? el('div', { class: 'box warn' }, el('b', {}, '⛔ ' + t('pullPart'))) : null) : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', done: 'pullDone', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'done' ? pullNo(c) : '') + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', done: 'pullDoneD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])), c.items.some(i => i.no_approval) ? el('b', {}, '⛔ ' + t('pullPart')) : null);
 // the approved quantity when there is one (the agreed one next to it when it differs); an unknown quantity is never shown as 1
 const itemTxt = i => { const a = i.qty ? (i.qty + ' ' + (i.qty_type || '')).trim() : '', diff = a && i.other;
-  return i.medicine + ' × ' + (i.approved ? i.approved + (diff ? ' (' + t('agreedQ') + ' ' + a + ')' : '') : (a || t('noQty')) + (i.no_approval ? ' – ⛔ ' + t('noAppr') : '')); };
+  return i.medicine + ' × ' + (i.approved ? i.approved + (diff ? ' (' + t('agreedQ') + ' \u2066' + a + '\u2069)' : '') : (a || t('noQty')) + (i.no_approval ? ' – ⛔ ' + t('noAppr') : '')); };
 function card(c, selectable) {
   const [label, tone] = stLabel(c);
   const cb = selectable ? el('input', { type: 'checkbox', 'aria-label': t('selected'), checked: S.sel.has(c.id), onclick: e => { e.stopPropagation(); e.target.checked ? S.sel.add(c.id) : S.sel.delete(c.id); draw(); } }) : null;
