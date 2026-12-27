@@ -59,6 +59,32 @@ export function pullMatch(items: Item[], others: Item[], rows: any[], parts: any
   if (rest.length) for (const x of out) if (x.m === 'check' || (!some && x.m === 'agreed')) { x.m = 'check'; x.want = 0; x.why = [...rest, x.why].filter(Boolean).join(' · '); }
   return { rows: out, want: out.map((x) => x.want), check: out.some((x) => x.m === 'check'), none: !out.some((x) => x.want > 0 || x.m === 'check') };
 }
+// (27 Dec 2026) after ✓: is what i-CARE approved the same as what was asked? By the exact code and the exact number; nothing is guessed or converted.
+// rows / asked: the medicines screen and the quantities of ✓ · seen: the Snapshot lines of the new approval ({ item: "CODE-NAME", qty, st }).
+// diff: every difference in words (empty = the same) · qty: per row, what i-CARE approved (a row without a code cannot be compared: as asked, and said)
+export function pullSeen(rows: any[], asked: any[], seen: any[]) {
+  const nm = (x: unknown) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), real = new Map<string, { q: number; item: string }>(), diff: string[] = [];
+  for (const s of seen || []) {
+    const item = String(s.item || ''), c = codeOf((item.match(/^([A-Za-z0-9]{2,15})-/) || [])[1]), q = /approved/i.test(String(s.st || '')) ? +s.qty || 0 : 0;
+    if (!c) { if (q > 0) diff.push('“' + nm(item) + '” × ' + q + ' is in the approval with no code – it cannot be compared'); continue; }
+    const o = real.get(c) || { q: 0, item: nm(item.slice(c.length + 1)) }; o.q += q; real.set(c, o);
+  }
+  const want = new Map<string, { q: number; name: string; at: number[] }>(), qty = (rows || []).map((_: any, k: number) => +(asked || [])[k] || 0);
+  (rows || []).forEach((r: any, k: number) => { if (!(qty[k] > 0)) return; const c = codeOf(r.code);
+    if (!c) { diff.push('“' + nm(r.name) + '” has no code on the i-CARE screen – it cannot be compared (asked ' + qty[k] + ')'); return; }
+    const o = want.get(c) || { q: 0, name: nm(r.name), at: [] }; o.q += qty[k]; o.at.push(k); want.set(c, o); });
+  for (const [c, w] of want) {
+    const got = real.get(c)?.q || 0; if (got === w.q) continue;
+    diff.push('“' + w.name + '” (' + c + '): asked ' + w.q + ', ' + (got > 0 ? 'approved ' + got : 'not in the approval'));
+    let left = got; w.at.forEach((k, i) => { const v = i === w.at.length - 1 ? left : Math.min(left, qty[k]); qty[k] = v; left -= v; });
+  }
+  for (const [c, s] of real) if (s.q > 0 && !want.has(c)) {
+    diff.push('“' + s.item + '” (' + c + ') × ' + s.q + ' is approved, but it was not asked');
+    // one of the case's agreed items that was left at 0: it has an approval now, so it is never told as "no approval"
+    const k = (rows || []).findIndex((r: any) => codeOf(r.code) === c && r.n != null && r.m !== 'other'); if (k >= 0) qty[k] = s.q;
+  }
+  return { diff, qty };
+}
 // the agreed items the Snapshot already shows approved in this period, by their code. meds: [{ code, item, prov, qty, date }] · here: the rows of OUR
 // pharmacy · others: the case's other medicines (an approval of theirs is no question). Only alike (another code / no code / another strength in the
 // name): part + alike = why – it is not skipped in silence and not asked a second time in silence: a person looks.

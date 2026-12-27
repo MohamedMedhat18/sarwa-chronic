@@ -124,7 +124,7 @@ const L = {
     pullPlan: 'الموافقة هتتسحب تلقائياً', pullPlanD: 'ثروة لايف بتسحب الموافقة. جهّز الطلب واصرفه ووصّله عادي في معاده – الموافقة هتظهر هنا لوحدها، ومش محتاج ترفعها.',
     agreedQ: 'المتفق عليه', noQty: 'الكمية غير محددة، اسأل فريق ثروة لايف', noAppr: 'لسه من غير موافقة، ما تتصرفش دلوقتي', pullPart: 'اصرف بس الأصناف اللي عليها موافقة.',
     pullDone: 'الموافقة اتسحبت', pullDoneD: 'ثروة لايف سحبت الموافقة على صيدليتك في i-CARE. اصرف الطلب عادي، ومش لازم ترفع ملف.',
-    pullLate: 'الموافقة لسه ما اتسحبتش', pullLateD: 'فريق ثروة لايف بيتابعها. كمّل التجهيز، ولو سحبت الموافقة بنفسك ارفعها هنا.', pullStop: 'وقّف الطلب', pullStopD: 'العميل صرف نفس الأصناف من مكان تاني. ما تصرفش الطلب لحد ما فريق ثروة لايف يكلمك.' },
+    pullLate: 'الموافقة لسه ما اتسحبتش', pullLateD: 'فريق ثروة لايف بيتابعها. كمّل التجهيز، ولو سحبت الموافقة بنفسك ارفعها هنا.', pullStop: 'وقّف الطلب', pullStopD: 'العميل صرف نفس الأصناف من مكان تاني. ما تصرفش الطلب لحد ما فريق ثروة لايف يكلمك.', pullCheck: 'فريق ثروة لايف بيراجع الموافقة', pullCheckD: 'كمّل التجهيز، بس ما تصرفش وما تسحبش موافقة تانية لحد ما المراجعة تخلص. هتظهر هنا لوحدها.' },
   en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
     badPhone: 'The username here is the pharmacy mobile number only (01xxxxxxxxx).', user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
     needPhone: 'Type the mobile number first, then press "First sign-in or forgot password".', needBoth: 'Type the mobile number and the password',
@@ -154,7 +154,7 @@ const L = {
     pullPlan: 'The approval comes by itself', pullPlanD: 'Sarwa Life withdraws the approval. Prepare, dispense and deliver as usual – the approval appears here by itself, nothing to upload.',
     agreedQ: 'agreed', noQty: 'quantity not given, ask Sarwa Life', noAppr: 'no approval yet, do not dispense', pullPart: 'Dispense only the items that have an approval.',
     pullDone: 'The approval is withdrawn', pullDoneD: 'Sarwa Life withdrew it on your pharmacy in i-CARE. Dispense as usual; no file is needed.',
-    pullLate: 'The approval is not withdrawn yet', pullLateD: 'The Sarwa Life team is on it. Go on preparing; if you withdrew it yourself, upload it here.', pullStop: 'Stop this order', pullStopD: 'The member already dispensed the same items elsewhere. Do not dispense until the Sarwa Life team contacts you.' } };
+    pullLate: 'The approval is not withdrawn yet', pullLateD: 'The Sarwa Life team is on it. Go on preparing; if you withdrew it yourself, upload it here.', pullStop: 'Stop this order', pullStopD: 'The member already dispensed the same items elsewhere. Do not dispense until the Sarwa Life team contacts you.', pullCheck: 'The Sarwa Life team is checking the approval', pullCheckD: 'Go on preparing, but do not dispense and do not make another approval until the check is done. It shows here by itself.' } };
 // the server answers in Arabic; the same messages in English
 const SRV_EN = { 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
   'طلبات كثيرة – حاول بعد قليل': 'Too many requests – try again shortly', 'رقم الموبايل أو كلمة السر غير صحيح': 'The mobile number or the password is wrong', 'محاولات كثيرة – حاول بعد قليل': 'Too many attempts – try again shortly',
@@ -366,8 +366,8 @@ function draw() {
 const stLabel = c => { const s = ST[c.stage] || [c.stage, c.stage, '']; return [en() ? s[1] : s[0], s[2]]; };
 // (22a) the approval that Sarwa Life withdraws: planned → the pharmacy just goes on; late / stop → the team is on it
 const pullNo = c => c.pull.no ? ' · ' + c.pull.no : '';
-const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'done' ? el('span', { class: 'pill ok' }, '🧾 ' + t('pullDone') + pullNo(c)) : c.pull.state === 'planned' ? el('span', { class: 'pill info' }, '🧾 ' + t('pullPlan') + (c.pull.day ? ' · ' + dm(c.pull.day) : '')) : el('span', { class: 'pill ' + (c.pull.state === 'stop' ? 'bad' : 'warn') }, t(c.pull.state === 'stop' ? 'pullStop' : 'pullLate'));
-const pullBox = c => c.approval || !c.pull ? (c.items.some(i => i.no_approval) ? el('div', { class: 'box warn' }, el('b', {}, '⛔ ' + t('pullPart'))) : null) : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', done: 'pullDone', late: 'pullLate', stop: 'pullStop' }[c.pull.state]) + (c.pull.state === 'done' ? pullNo(c) : '') + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', done: 'pullDoneD', late: 'pullLateD', stop: 'pullStopD' }[c.pull.state])), c.items.some(i => i.no_approval) ? el('b', {}, '⛔ ' + t('pullPart')) : null);
+const pullPill = c => c.approval || !c.pull ? null : c.pull.state === 'done' ? el('span', { class: 'pill ok' }, '🧾 ' + t('pullDone') + pullNo(c)) : c.pull.state === 'planned' ? el('span', { class: 'pill info' }, '🧾 ' + t('pullPlan') + (c.pull.day ? ' · ' + dm(c.pull.day) : '')) : el('span', { class: 'pill ' + (c.pull.state === 'stop' ? 'bad' : 'warn') }, t({ stop: 'pullStop', check: 'pullCheck' }[c.pull.state] || 'pullLate'));
+const pullBox = c => c.approval || !c.pull ? (c.items.some(i => i.no_approval) ? el('div', { class: 'box warn' }, el('b', {}, '⛔ ' + t('pullPart'))) : null) : el('div', { class: 'box ' + ({ planned: '', late: 'warn', stop: 'bad', check: 'warn' }[c.pull.state] || '') }, el('b', {}, t({ planned: 'pullPlan', done: 'pullDone', late: 'pullLate', stop: 'pullStop', check: 'pullCheck' }[c.pull.state]) + (c.pull.state === 'done' ? pullNo(c) : '') + (c.pull.state === 'planned' && c.pull.day ? ' – ' + dayName(c.pull.day) : '')), el('div', {}, t({ planned: 'pullPlanD', done: 'pullDoneD', late: 'pullLateD', stop: 'pullStopD', check: 'pullCheckD' }[c.pull.state])), c.items.some(i => i.no_approval) ? el('b', {}, '⛔ ' + t('pullPart')) : null);
 // the approved quantity when there is one (the agreed one next to it when it differs); an unknown quantity is never shown as 1
 const itemTxt = i => { const a = i.qty ? (i.qty + ' ' + (i.qty_type || '')).trim() : '', diff = a && i.other;
   return i.medicine + ' × ' + (i.approved ? i.approved + (diff ? ' (' + t('agreedQ') + ' \u2066' + a + '\u2069)' : '') : (a || t('noQty')) + (i.no_approval ? ' – ⛔ ' + t('noAppr') : '')); };
@@ -390,7 +390,7 @@ function details(c) {
   // ready: with our withdrawal planned (or already attached) "dispensed" needs no upload; when we said "stop" there is no button
   const next = c.stage === 'ready' && (c.approval || (c.pull && c.pull.state === 'planned')) ? [['dispensed', 'تم الصرف', 'Dispensed', 'pri']]
     : c.stage === 'ready' && c.pull && c.pull.state === 'done' ? [['dispensed', 'تم الصرف', 'Dispensed', 'pri'], ['upload', '📎 رفع الموافقة وتم الصرف', '📎 Upload the approval & dispensed']]   // withdrawn without its PDF: the file is optional
-    : c.stage === 'ready' && c.pull && c.pull.state === 'stop' ? [] : NEXT[c.stage] || [];
+    : c.stage === 'ready' && c.pull && ['stop', 'check'].includes(c.pull.state) ? [] : NEXT[c.stage] || [];
   const moves = next.filter(m => S.delivers || !DELIVERY.includes(m[0]));
   const fr = FAIL.find(f => String(c.fail_reason || '').startsWith(f[0]));
   dialog(c.full_name || c.name || '—',

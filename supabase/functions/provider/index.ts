@@ -230,6 +230,7 @@ export function pullView(r: any) {
   if ((r.status === 'done' && !r.alert) || (r.status === 'skipped' && r.code === 'here')) return { state: 'done', no: r.ssnbr || '' };   // (22c) withdrawn; its PDF may be missing
   if (r.status === 'failed') return { state: 'late' };
   if (r.status === 'skipped' && r.code === 'elsewhere') return { state: 'stop' };
+  if (r.status === 'done' && r.alert === 'items_differ') return { state: 'check' };   // (27 Dec 2026) an approval is out, but not what was asked: our team answers first – the pharmacy makes no second one
   return null;
 }
 // one case's pulls, oldest first: the last one counts; an approval that is out stays. got = what all its approvals have (26 Dec 2026):

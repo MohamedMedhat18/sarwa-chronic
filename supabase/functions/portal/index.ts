@@ -11,7 +11,7 @@
 // Callers: signed-in team members (tick / push / retry / status), admins (settings, sync now), and a scheduler or test
 // script with the portal token (x-portal-token; only its SHA-256 is stored).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { pullMatch, pullHave } from './pull-match.ts';
+import { pullMatch, pullHave, pullSeen } from './pull-match.ts';
 
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 const db = createClient(SB_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -1686,7 +1686,7 @@ async function dlvGroupCheck(r: any): Promise<string> {
   return '';
 }
 async function pullResult(body: any) {
-  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,dry,steps').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,dry,steps,rows,qty').eq('id', id).maybeSingle(); if (!r) return { error: 'no pull' };
   const p: any = r; let path: string | null = null;
   if (!['done', 'failed', 'skipped', 'cancelled', 'queued'].includes(p.status) && !p.dry && typeof body.eob === 'string' && body.eob.length > 100 && body.eob.length < 9_000_000) {
     const bytes = Uint8Array.from(atob(body.eob), (ch) => ch.charCodeAt(0));
@@ -1698,10 +1698,13 @@ async function pullResult(body: any) {
   // nothing to withdraw on the screen, but the Snapshot had an approval of something alike: not "not posted yet" again and again – a person now ('alike' has no next try)
   // any other failure keeps its own code and reason; the approval is added to it
   const none = body.code === 'not_posted', alike = body.status === 'failed' ? pullItems(p.steps).filter((s: any) => s.step === PULL_ALIKE).flatMap((s: any) => pullItems(s.page?.alike)) : [];
-  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: alike.length && none ? 'alike' : str(body.code, 30) || null, p_error: str((none ? [...new Set(alike), body.error] : [body.error, ...new Set(alike)]).filter(Boolean).join(' · '), 1200) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
+  // (27 Dec 2026) ✓ was given: what i-CARE's Snapshot has now against what was asked. A difference is a question for a person (alert items_differ), never corrected here
+  const cmp = body.status === 'done' && str(body.ssnbr, 40) && Array.isArray(body.seen) && Array.isArray(p.rows) ? pullSeen(p.rows, pullItems(body.qty).length ? body.qty : pullItems(p.qty), pullItems(body.seen).slice(0, 80)) : null;
+  const differ = !!cmp && cmp.diff.length > 0 && !str(body.code, 30); if (cmp && differ) { body.qty = cmp.qty; body.error = ['asked and approved are not the same: ' + cmp.diff.join(' · ').slice(0, 900), body.error].filter(Boolean).join(' · '); }
+  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: differ ? 'items_differ' : alike.length && none ? 'alike' : str(body.code, 30) || null, p_error: str((none ? [...new Set(alike), body.error] : [body.error, ...new Set(alike)]).filter(Boolean).join(' · '), 1200) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
     p_qty: Array.isArray(body.qty) ? body.qty.slice(0, 40).map((v: any) => +v || 0) : null, p_have: Array.isArray(body.have) ? body.have.slice(0, 40) : null });
   if (error) return { error: error.message };
-  await log({ direction: 'system', action: 'icare_pull', ok: (data as any)?.status !== 'failed' && !(data as any)?.error, actor: 'i-CARE pull', detail: { id, case: p.case_id, asked: str(body.status, 20), dry: p.dry, ...(data as any), got: undefined, missing: undefined } });
+  await log({ direction: 'system', action: 'icare_pull', ok: (data as any)?.status !== 'failed' && !(data as any)?.error, actor: 'i-CARE pull', detail: { id, case: p.case_id, asked: str(body.status, 20), dry: p.dry, compared: cmp ? (cmp.diff.length ? 'different' : 'the same') : undefined, ...(data as any), got: undefined, missing: undefined } });
   return data;
 }
 // ---- (22e, 21 Dec 2026) the approval PDF a person downloaded from i-CARE: the Chronic PC asks which cases wait for one, and sends it ----
@@ -1731,7 +1734,7 @@ async function dlvPullHealth(now: number) {   // (22a) the daily report's line
   const cfg = await pullCfg(), since = new Date(now - DAY).toISOString();
   const { data, error } = await db.from('icare_pull').select('status,code,alert,dry,due_at,done_at,missing').or('done_at.gte.' + since + ',status.in.(queued,preparing,waiting,approved,cancel)').limit(3000); if (error) throw new Error(error.message);
   const L = ((data || []) as any[]).filter((x) => !x.dry), dn = L.filter((x) => x.done_at), open = L.filter((x) => !x.done_at);
-  const late = open.filter((x) => x.status === 'queued' && Date.parse(x.due_at) < now - 30 * 60000).length, bad = dn.filter((x) => x.status === 'failed' || ['unconfirmed', 'wrong_pharmacy'].includes(x.alert)).length;
+  const late = open.filter((x) => x.status === 'queued' && Date.parse(x.due_at) < now - 30 * 60000).length, bad = dn.filter((x) => x.status === 'failed' || ['unconfirmed', 'wrong_pharmacy', 'items_differ'].includes(x.alert)).length;
   const { count: un } = await db.from('dlv_notice').select('id', { count: 'exact', head: true }).eq('audience', 'team').eq('level', 'bad').is('seen_at', null);
   const noPdf = cfg.pdfAuto === false ? -1 : (await pdfWaits()).length;
   const { data: wt, error: wErr } = await db.rpc('icare_pull_waiting'), W = ((wt || []) as any[]).filter((x) => (x.items !== null || x.question) && !(+x.days < 0)), oldest = Math.max(0, ...W.map((x) => +x.days || 0));   // (27 Dec 2026)

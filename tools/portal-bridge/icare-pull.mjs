@@ -50,7 +50,7 @@ export function pulledRows(aaData, code, since) {
     const a = [...String(r[13]).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
     const when = String(r[9] || '').slice(0, 19), ssnbr = String(r[10] || '').replace(/\D/g, '');
     if (a.length < 11 || (code && a[6] !== code) || !ssnbr || when < since || /reject/i.test(String(r[6]))) continue;
-    out.push({ ssnbr, when, item: String(r[3] || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 120), qty: +String(r[5]).replace(/<[^>]*>/g, '') || 0,
+    out.push({ ssnbr, when, item: String(r[3] || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 120), qty: +String(r[5]).replace(/<[^>]*>/g, '') || 0, st: String(r[7] || '').split('<')[0].trim().slice(0, 30),
       print: { network: a[0], key: a[1], user: a[2], country: a[4], discount: a[5], npcod: a[6], db: a[7], lang: a[9] } });
   }
   return out;
@@ -305,22 +305,24 @@ export async function runPull(page, job, h) {
     if (J5) await J5.f.click('[id^=jqi_state0_button]', { timeout: 5000 }).catch(() => { });
     page.off('dialog', onDialog);
     // 6. the truth: i-CARE's Snapshot – this pharmacy's approval since ✓, its SSNBR; the EOB by "Print" if the window failed
+    // (27 Dec 2026) never an approval that was there before we started, also when it is only minutes old; every asked medicine gets the time to appear
+    const before = new Set(pulledRows(sn.rows, '', '').map((x) => x.ssnbr)), fresh = (rows, code) => pulledRows(rows, code, pressAt).filter((x) => !before.has(x.ssnbr)), wanted = qty.filter((v) => v > 0).length;
     let mine = [];
-    for (let i = 0; i < 4 && !mine.length; i++) {
+    for (let i = 0; i < 4 && mine.length < wanted; i++) {
       const sn2 = await readSnapshot(page, job.member, m[2]).catch(() => ({ error: 'x' }));
-      if (sn2 && Array.isArray(sn2.rows)) mine = pulledRows(sn2.rows, job.code, pressAt);
-      if (!mine.length) await sleep(4000);
+      if (sn2 && Array.isArray(sn2.rows)) { const f = fresh(sn2.rows, job.code); if (f.length >= mine.length) mine = f; }   // a later, shorter answer never takes away what was seen
+      if (mine.length < wanted) await sleep(4000);
     }
     // nothing on our pharmacy: is it on another one? (then a person cancels it in i-CARE and it is asked again)
     let wrong = [];
-    if (!mine.length) { const sn3 = await readSnapshot(page, job.member, m[2]).catch(() => null); if (sn3 && Array.isArray(sn3.rows)) wrong = pulledRows(sn3.rows, '', pressAt); }
+    if (!mine.length) { const sn3 = await readSnapshot(page, job.member, m[2]).catch(() => null); if (sn3 && Array.isArray(sn3.rows)) { wrong = fresh(sn3.rows, ''); mine = wrong.filter((x) => x.print.npcod === job.code); if (mine.length) wrong = []; } }
     const ssnbr = [...new Set(mine.map((x) => x.ssnbr))].join(' ');
     if (mine.length && !eob.pdf && eob.why !== 'blocked') eob = await eobByPrint(page, mine[0].print, mine[0].ssnbr).catch(noEob);
     await leave();
     if (wrong.length) return result('done', { code: 'wrong_pharmacy', qty, ssnbr: wrong[0].ssnbr, error: 'the approval went to provider ' + wrong[0].print.npcod + ' instead of ' + job.code });
     if (!mine.length && ans5 === 'rule') return result('failed', { code: 'refused', error: '✓ was pressed, i-CARE refused it (' + J5.msg.slice(0, 120) + ') and the Snapshot shows no new approval – nothing approved' });
     if (!mine.length) return result('done', { code: 'unconfirmed', qty, error: '✓ was pressed but the Snapshot shows no new approval for this pharmacy – check i-CARE by hand (never pulled again by itself)' });
-    return result('done', { qty, ssnbr, eob: eob.pdf, error: eob.pdf ? '' : eobNote(ssnbr, eob.why) });
+    return result('done', { qty, ssnbr, seen: mine.map((x) => ({ item: x.item, qty: x.qty, st: x.st, ssnbr: x.ssnbr })), eob: eob.pdf, error: eob.pdf ? '' : eobNote(ssnbr, eob.why) });
   } catch (e) {
     const msg = String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 200);
     page.off('dialog', onDialog);
