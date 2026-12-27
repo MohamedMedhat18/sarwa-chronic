@@ -61,7 +61,11 @@
     if (!a) throw new Error('actions link not found for ' + id);
     const drawer = await getDoc(dialogUrl(a.getAttribute('href')));
     if ((drawer.querySelector('#P173_CHRONIC_ID') || {}).value !== String(id)) throw new Error('drawer opened for another request');
-    const out = []; const seen = { broker: 0, sarwa: 0 }; let silent = false;   // one file without an answer: the others are asked for on the next full pass (6 x 90 s would look like a frozen bridge)
+    const out = []; const seen = { broker: 0, sarwa: 0 }; const wait = [];
+    // one file without an answer ends the downloads of this read (6 x 90 s would look like a frozen bridge). It is remembered in this browser and asked for
+    // last next time, so it never keeps the other files away
+    let silent = false, slow = []; try { slow = JSON.parse(localStorage.getItem('sarwaSlowFiles') || '[]'); } catch { }
+    const remember = () => { try { localStorage.setItem('sarwaSlowFiles', JSON.stringify(slow.slice(-200))); } catch { } };
     for (const [src, label] of [['Broker', /^Broker Attachment$/], ['Sarwa', /^Sarwa Attachment$/]]) {
       const btn = [...drawer.querySelectorAll('button, a')].find((b) => label.test(b.textContent.trim()));
       if (!btn) throw new Error(src + ' Attachment button not found (page structure changed?)');
@@ -70,21 +74,21 @@
       for (const r of irRows(page.body).filter((x) => x._blob)) {
         seen[src.toLowerCase()]++;
         const att = { id: (src === 'Broker' ? 'b-' : 's-') + r._fileId, file_name: r['File Name'] || ('file-' + r._fileId), source: src, uploaded_at: iso(r['Creation Date']), extra_comment: r['Extra Comment'] || '' };
-        if (!skip.has(att.id)) {
+        out.push(att); if (skip.has(att.id)) continue;
+        wait.push({ att, get: async () => {
           // (27 Dec 2026) one file that does not come never holds the request back: it is reported as failed and asked for again on the next full pass
           let res = null, buf = new Uint8Array(0);
-          if (silent) att.error = 'no answer from the portal (not tried)'; else try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; silent = true; att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
+          if (silent) att.error = 'no answer from the portal (not tried)'; else try { res = await fetch(new URL(r._blob, base).href, { credentials: 'include', signal: AbortSignal.timeout(90000) }); buf = new Uint8Array(await res.arrayBuffer()); } catch (e) { res = null; silent = true; if (!slow.includes(att.id)) slow.push(att.id); remember(); att.error = 'no answer from the portal (' + String(e.message || e).slice(0, 80) + ')'; }
           const type = res ? (res.headers.get('content-type') || '').split(';')[0] : ''; if (res && res.ok) att.size = buf.length;
           if (!res) { /* said above */ }
           else if (!res.ok) att.error = 'HTTP ' + res.status;
           else if (/text\/html/.test(type)) att.error = 'the portal returned a page instead of the file';
           else if (!buf.length) att.error = 'the file came empty';
-          else if (buf.length <= MAX_FILE) { let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000)); att.content_base64 = btoa(s); att.mime_type = type; }
-        }
-        out.push(att);
-        await sleep(300);
+          else if (buf.length <= MAX_FILE) { let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000)); att.content_base64 = btoa(s); att.mime_type = type; if (slow.includes(att.id)) { slow = slow.filter((x) => x !== att.id); remember(); } }
+        } });
       }
     }
+    for (const w of [...wait.filter((x) => !slow.includes(x.att.id)), ...wait.filter((x) => slow.includes(x.att.id))]) { await w.get(); await sleep(300); }
     return { files: out, seen };
   }
   // our own side (Sarwa Attachments, page 166): names and ids only, nothing is downloaded. The drawer's signed address stays valid for the

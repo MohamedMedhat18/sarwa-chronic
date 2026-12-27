@@ -5137,7 +5137,8 @@ function ticketView(r) {
       const setAfter = () => emit('update', no, after).then(() => true, x => { after = null; setTimeout(() => toast('Sent – but the status was not changed (' + x.message + '). Set it by hand; do not send again'), 50); return false; });
       // "Then set Pending" on a request that waits for the client: it is closed on the portal, so the list of what is needed is asked first
       const pendingAsk = o => { if (!after || after.status !== 'Pending' || portalBusy(t) || !portalPendingCloses(t, after.pendingReason)) return false; portalDecisionDialog(t, 'Pending', after.pendingReason, { text: htmlToPlain(body).trim(), html: body.replace(/<img\b[^>]*\bcid:[^>]*>/gi, ''), files: [...files, ...B.inline.map(x => x.file)], after: clearBox, ...o }); return true; };
-      const clearBox = () => { portalWent = null; ce.innerHTML = ''; files.length = 0; inlineImgs.clear(); drawFiles(); afterSel.value = ''; fillRecipients(true); };
+      const clearBox = keep => { if (keep === true) return;   // the email part did not go: its text and files stay here
+        portalWent = null; ce.innerHTML = ''; files.length = 0; inlineImgs.clear(); drawFiles(); afterSel.value = ''; fillRecipients(true); };
       if (mode === 'note') {
         const fl = []; for (const f of files) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(f.name)}`; await FS.write(p, f); fl.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
         for (const x of B.inline) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(x.file.name)}`; await FS.write(p, x.file); fl.push({ name: x.file.name, size: x.file.size, mime: x.file.type, path: p, cls: 'readable', inline: true, cid: x.cid }); }
@@ -7795,14 +7796,14 @@ function portalDecisionDialog(t, d, preset, opts = {}) {
         const q = await queuePortal(t, { decision: d, text: own, close, reason: [reason.value, note.value.trim()].filter(Boolean).join(' – '), missing: missing.value.split('\n').map(x => x.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), files: files.slice(), ticketUpdate, replyId });
         if (q === 'dry') return;   // the dry-run preview replaced this dialog; nothing was sent
         if (q === 'cancelled') { e.target.disabled = false; return; }   // same text already sent: the agent chose not to send it again
-        let mailBad = false;
+        let mailBad = false, keepBox = false;   // keepBox: the email did not go, so its text and files stay in the reply box
         if (wantMail) {
           try { await queueReply(t, { to: MT.to, cc: MT.cc, subject: replySubject(t), html: mailHtml, files: files.slice(), replyId }); }
-          catch (x) { toast(x.queued ? 'Portal and email: both queued – but the email line is not on the ticket yet. Do not send it again' : 'Portal: queued. Email: not queued – ' + x.message + ' (send it from the reply box)', 9000); mailBad = true; }
+          catch (x) { toast(x.queued ? 'Portal and email: both queued – but the email line is not on the ticket yet. Do not send it again' : 'Portal: queued. Email: not queued – ' + x.message + ' (send it from the reply box)', 9000); mailBad = true; keepBox = !x.queued; }
         }
-        if (BX && !mailBad && window.__hdBox === BX) BX.clear(fromBox.filter(f => files.includes(f)));   // only what went; the email failed = they stay there for it
+        if (BX && !keepBox && window.__hdBox === BX) BX.clear(fromBox.filter(f => files.includes(f)));   // only what went; the email failed = they stay there for it
         closeDialog(); toast(t.no + ': ' + d + ' sent to the portal' + (close ? ' (the request closes there)' : '') + (wantMail && !mailBad ? ' and by email' : '') + ' – the ticket updates when the portal confirms');
-        if (opts.after) opts.after();
+        if (opts.after) opts.after(keepBox);
       } catch (x) { e.target.disabled = false; toast(x.message); }
     } }, (PORTAL_DRY && !internal() ? 'Preview (dry run) – ' : 'Send – ') + d)]);
   refresh();   // label of the main button follows the chosen reason (internal Pending is applied, not previewed)
@@ -7868,7 +7869,8 @@ function portalFilesLeft(t, m) {
   if (portalFilesState(m) !== 'some') return [];
   if ((t.msgs || []).some(x => x !== m && x.portal && x.filesOf === m.jobId && ['way', 'all', 'some', 'unknown'].includes(portalFilesState(x)))) return [];
   const later = (t.msgs || []).filter(x => x !== m && x.kind === 'out' && x.portal && x.at > m.at && ['way', 'all'].includes(portalFilesState(x)));   // also an ordinary reply that carried the same file
-  const names = m.files.missing.filter(n => !later.some(x => (x.atts || []).some(a => a.name === n))); return (m.atts || []).filter(a => { const i = names.indexOf(a.name); if (i < 0) return false; names.splice(i, 1); return true; });
+  const went = later.flatMap(x => (x.atts || []).slice()), names = m.files.missing.slice();   // the same file = the same name and size; each later file stands for one
+  return (m.atts || []).filter(a => { const i = names.indexOf(a.name); if (i < 0) return false; names.splice(i, 1); const w = went.findIndex(b => b.name === a.name && (!a.size || !b.size || a.size === b.size)); if (w >= 0) went.splice(w, 1); return w < 0; });
 }
 // the same for an email: the files on the copy in Sent Items (the mail PC looks right after the send)
 function mailFilesLine(m) {
