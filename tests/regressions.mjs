@@ -5745,4 +5745,32 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
     ok(rd('tab=dash&dv=biz').dv === 'biz' && rd('tab=dash&dv=__proto__').dv === '' && P.dlvPlaceWrite(rd('tab=dash&dv=biz')) === 'tab=dash&dv=biz' && P.dlvPlaceWrite(rd('tab=dash')) === 'tab=dash' && P.dlvPlaceWrite(rd('tab=dash&dph=3&dca=200&dag=-&dst=agreed&dseg=posted')) === 'tab=dash&dca=200&dph=3&dag=-&dseg=posted&dst=agreed' && !/dph/.test(P.dlvPlaceWrite(rd('tab=board&dph=3'))) && rd('tab=dash&dst=__proto__&dca=%3Cb%3E').dca === '' && P.DLV_REPORTS.providers === 'pharm', 'r7: each dashboard has its own link'); ok(app.indexOf('if (S.dv) dsSt.view = S.dv;') > app.indexOf("dsSt = { view: 'ops'"), 'r7: the page opens (the place is read before it is used)'); }
 }
 
+// ---- 28 Dec 2026 (28g): the cost of a medicine for a month = quantity × unit price (“Monthly” is the number of months) ----
+{
+  const asked = [], mk = (res) => ({ from: (t) => ({ select: () => ({ in: async (k, v) => { asked.push([t, v]); return res; } }) }) });
+  const src = grab(app, 'medMonth') + '\n' + grab(app, 'loadMedCosts') + '\n' + grab(app, 'treatmentCost');
+  const run = (res) => new Function('SB', 'histMatch', 'const MEDCOST = new Map();\n' + src + '\nreturn { medMonth, loadMedCosts, treatmentCost, MEDCOST };')(mk(res), (n, h) => h.find((x) => x.med_desc === n) || null);
+  const C = run({ data: [{ med_code: 'A', monthly_cost: 450 }] });
+  ok(C.medMonth(3, 150, 1) === 450 && C.medMonth('3', '150', null) === 450 && C.medMonth(6, 100, 2) === 300, '28g: one month = quantity × price ÷ months');
+  ok(C.medMonth(null, 150, 1) === null && C.medMonth(3, 0, 1) === null && C.medMonth(0, 5, 1) === null, '28g: no quantity or no price = not known, never 0');
+  await C.loadMedCosts(['A', 'B']); ok(asked[0][0] === 'med_cost' && C.MEDCOST.get('A') === 450 && C.MEDCOST.get('B') === null, '28g: the usual cost comes from the nightly count of every line');
+  const R = [{ final: 'APPROVED', name: 'M1', code: 'Z' }, { final: 'APPROVED', name: 'M2', code: 'A' }, { final: 'APPROVED', name: 'M3', code: 'B' }, { final: 'NOT_COVERED', name: 'M4', code: 'A' }], T = C.treatmentCost(R, [{ med_desc: 'M1', qty: 2, unit_price: 100, monthly: 1 }, { med_desc: 'M2', qty: null, unit_price: 9, monthly: 1 }]);
+  ok(T.total === 650 && T.unknown.join() === 'M3', '28g: the member’s own line first, else the usual cost, else named as without a price');
+  { const X = run({ error: { message: 'down' } }); let e = ''; try { await X.loadMedCosts(['A']); } catch (x) { e = x.message; } ok(e === 'down' && !X.MEDCOST.has('A'), '28g: a failed read is asked again, not kept as “no price”'); }
+  ok(!/monthly \* \+?[a-z.]*unit_price|\.mo \* x\.p/.test(app), '28g: the old rule is gone from the app');
+  const S = fs.readFileSync(path.join(root, 'supabase/migrations/20261231460000_medicine_month_cost.sql'), 'utf8').replace(/^\s*--.*$/gm, '');
+  ok(/p_qty > 0 and p_price > 0 then p_qty \* p_price \/ greatest\(coalesce\(p_months, 1\), 1\) end/.test(S) && /delete from med_cost m where not exists/.test(S), '28g: the database rule is the same rule; a medicine without a priced quantity keeps no old cost');
+  ok(!/monthly \+ '\/month'|r\.monthly \?\?/.test(app) && /pspLoadCosts\(codes\)\.catch\(\(\) => null\)\]\)/.test(app), '28g: the validation shows the real monthly quantity; the PSP panel waits for the register when the costs fail');
+  {
+    let calls = [], redrawn = 0; const node = (t, a, ...k) => ({ t, a, k: k.flat(9) });
+    const psp = grab(app, 'PSP_COST_ASKED') + '\n' + grab(app, 'pspValItem') + '\n' + grab(app, 'pspValBanner');
+    const B = new Function('MEDCOST', 'medCode', 'pspLoadCosts', 'pspLikely', 'el', 'fmtEgp', 'pspCostMin', psp + '\nreturn pspValBanner;')(
+      new Map(), (n) => ({ Big: { med_code: 'C1', exact: true }, New: { med_code: 'C2', exact: false } })[n] || null, async (c) => { calls.push(c.join()); }, (x) => x.code === 'C1' ? { why: 'cost', cost: 6000 } : null, node, String, () => 5000);
+    const V = { items: [{ name: 'Big' }, { name: 'Plain' }] }, b = B(V, () => redrawn++); await null; await null;
+    ok(calls.join('|') === 'C1' && redrawn === 1 && b && /Big/.test(JSON.stringify(b)) && /checkbox/.test(JSON.stringify(b)), '28g: an item that is PSP by its cost is shown with its tick before the save marks it');
+    B(V, () => { }); V.items.push({ name: 'New' }); B(V, () => { }); ok(calls.join('|') === 'C1|C2', '28g: each code is asked once; an item added later is asked too');
+  }
+  ok((S.match(/med_month_cost\(qty, unit_price, monthly\)/g) || []).length === 2 && !/monthly \* unit_price/.test(S) && !/drop table|truncate|alter table|update public\.member_meds/i.test(S), '28g: both nightly counts use the one rule; no table is changed');
+}
+
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

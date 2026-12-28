@@ -6641,20 +6641,21 @@ function useLimitReply(t, kind, lang, o) {
   if (!(CUR.view && CUR.view.insertReply)) return toast('Open the ticket first');
   CUR.view.insertReply(limitReplyHtml(t, kind, lang, o)); toast('Reply placed in the reply box – check it and press Send');
 }
-// the usual monthly cost of a medicine (GlobeMed files: median of monthly quantity × unit price over the members who take it)
+// one month of a medicine: Quantity × Unit Price (28 Dec 2026). GlobeMed's “Monthly” is the number of months, 1 on every line – not a quantity. Null = not known
+const medMonth = (qty, price, months) => +qty > 0 && +price > 0 ? +qty * +price / Math.max(+months || 1, 1) : null;
+// the usual monthly cost of a medicine (the median over the members who take it, counted every night: med_cost)
 const MEDCOST = new Map();
 async function loadMedCosts(codes) {
   const need = [...new Set(codes.filter(c => c && !MEDCOST.has(c)))].slice(0, 60); if (!need.length) return;
-  const { data } = await SB.from('member_meds').select('med_code,monthly,unit_price').in('med_code', need).gt('unit_price', 0).gt('monthly', 0).limit(4000);
-  const by = new Map(); for (const r of data || []) (by.get(r.med_code) || by.set(r.med_code, []).get(r.med_code)).push(+r.monthly * +r.unit_price);
-  for (const c of need) { const v = (by.get(c) || []).sort((a, b) => a - b); MEDCOST.set(c, v.length ? v[Math.floor(v.length / 2)] : null); }
+  const { data, error } = await SB.from('med_cost').select('med_code,monthly_cost').in('med_code', need); if (error) throw new Error(error.message);   // not read = asked again, never “no price”
+  const by = new Map((data || []).map(r => [String(r.med_code), +r.monthly_cost])); for (const c of need) MEDCOST.set(c, by.get(String(c)) || null);
 }
 // estimated monthly cost of the approved items: the member's own line in the files, else the medicine's usual cost
 function treatmentCost(R, hist) {
   let total = 0; const unknown = [];
   for (const x of R.filter(y => y.final === 'APPROVED')) {
     const m = hist && x.name ? histMatch(x.name, hist) : null;
-    const c = m && +m.monthly > 0 && +m.unit_price > 0 ? +m.monthly * +m.unit_price : MEDCOST.get(x.code);
+    const c = (m && medMonth(m.qty, m.unit_price, m.monthly)) || MEDCOST.get(x.code);
     if (c > 0) total += c; else unknown.push(x.name);
   }
   return { total, unknown };
@@ -11346,7 +11347,7 @@ function chrMemberCard(r, month, refresh) {
         el('td', { class: 'small', dir: 'auto' }, note ? el('span', { class: 'pspx-flag ' + (i.live === 'cancelled' ? 'warn' : 'ok'), style: 'margin:0', title: 'GlobeMed file: ' + (x.g || '') + ' – i-CARE seen ' + (x.la ? fmtDate(x.la) : '') }, note)
           : unseen ? el('span', { class: 'muted', title: 'GlobeMed says dispensed; the i-CARE Snapshot (70 days) has no approval of it – the state stays as GlobeMed says' }, '· not on the Snapshot') : IM ? el('span', { class: 'muted' }, '✓ matches') : el('span', { class: 'muted' }, '—')),
         el('td', { class: 'num' }, i.qty != null ? i.qty + ' ' + i.qty_type : ''),
-        el('td', {}, i.last_dist ? dmy(i.last_dist) : ''), el('td', {}, i.cov_end ? dmy(i.cov_end) : ''), el('td', { class: 'num' }, +x.mo > 0 && +x.p > 0 ? fmtEgp(Math.round(x.mo * x.p)) : '')); }), 'No medicine lines in the last three months.');
+        el('td', {}, i.last_dist ? dmy(i.last_dist) : ''), el('td', {}, i.cov_end ? dmy(i.cov_end) : ''), el('td', { class: 'num' }, (v => v ? fmtEgp(Math.round(v)) : '')(medMonth(x.q, x.p, x.mo)))); }), 'No medicine lines in the last three months.');
     const caseL = cases.length ? el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, cases.slice(0, 12).map(c => el('button', { class: 'btn sm', type: 'button', title: 'Open the case', onclick: () => {
         const x = (DLV.cases || []).find(y => y.id === c.id); if (x) return dlvCaseDialog(x); closeDialog(); location.hash = '#/delivery?tab=board&month=' + String(c.cycle).slice(0, 7) + '&case=' + c.id; } },
       dmyMonth(String(c.cycle).slice(0, 7)) + ' · ', el('span', { class: 'pill ' + ((DLV_ST[c.stage] || [])[1] || 'p-muted') }, (DLV_ST[c.stage] || [c.stage])[0])))) : el('div', { class: 'small muted' }, 'No delivery case yet.');
@@ -13255,7 +13256,7 @@ function pspItemsPanel(t) {
       }), el('div', { class: 'small muted' }, 'A PSP item = a PSP medicine, or an item above ' + fmtEgp(pspCostMin()) + ' EGP a month (Admin › PSP). Registered items appear in the 💊 PSP register at once.')));
   };
   const codes = ((t.validation || {}).result || []).map(x => x.code).filter(Boolean);
-  Promise.all([pspLoad(), pspLoadCosts(codes)]).then(draw, draw);
+  Promise.all([pspLoad(), pspLoadCosts(codes).catch(() => null)]).then(draw, draw);   // no costs: still wait for the register (else a planned item looks new)
   return box;
 }
 function pspRegisterItem(t, x, then) {
@@ -13593,10 +13594,13 @@ function pspReplySection(items, AR) {
       + `<p>Approved treatment period: from ${mo(from)} to ${mo(to)} (${n} month${n > 1 ? 's' : ''}); an approval is issued every month before the dispensing date – no new request is needed during this period.</p>`;
 }
 // the banner in the validation: which requested items are PSP medicines (tick off one that is not)
-const PSP_COST_ASKED = new WeakSet();
+const PSP_COST_ASKED = new WeakMap();   // the codes already asked for in this validation (an item can be added or renamed later)
+// the item with the code the save uses (28g: the rows carry no code, so an item that is PSP by its cost was marked without being shown here)
+const pspValItem = it => ({ name: it.name, code: it.code || (medCode(it.name) || {}).med_code || '' });
 function pspValBanner(V, redraw) {
-  const miss = V.items.map(x => x.code).filter(c => c && !MEDCOST.has(String(c))); if (miss.length && !PSP_COST_ASKED.has(V)) { PSP_COST_ASKED.add(V); pspLoadCosts(miss).then(redraw, () => null); }
-  const hits = V.items.map((it, i) => ({ it, i, L: pspLikely(it) })).filter(x => x.L); if (!hits.length) return null;
+  const asked = PSP_COST_ASKED.get(V) || new Set(); PSP_COST_ASKED.set(V, asked);
+  const miss = V.items.map(x => String(pspValItem(x).code || '')).filter(c => c && !MEDCOST.has(c) && !asked.has(c)); if (miss.length) { miss.forEach(c => asked.add(c)); pspLoadCosts(miss).then(redraw, () => null); }
+  const hits = V.items.map((it, i) => ({ it, i, L: pspLikely(pspValItem(it)) })).filter(x => x.L); if (!hits.length) return null;
   return el('div', { class: 'slabox', style: 'display:grid;gap:4px;border-left:4px solid #6a4fb3' },
     el('b', { style: 'color:#6a4fb3' }, '💊 PSP medicine in this request'),
     el('div', { class: 'small muted' }, 'A PSP medicine, or an item above ' + fmtEgp(pspCostMin()) + ' EGP a month (95% of those are PSP). Approved PSP items are answered as a Patient Support Program treatment (monthly approvals, from – to, the provider contacts the member) and added to the PSP register automatically when you save. Untick an item that is not PSP here.'),
@@ -14352,7 +14356,7 @@ function validationDialog(no) {
       changed ? el('div', { dir: 'auto' }, '✏️ AI read ', el('s', { class: 'muted' }, it.aiOrig.name), ' → corrected by you (Claude learns it)') : null,
       showSug ? el('div', { class: 'sugg', dir: 'auto' }, '💡 Did you mean ', el('b', {}, sug.med_desc), '? ', el('span', { class: 'muted' }, '(' + sug.members.toLocaleString() + ' members' + (sug.daily ? ', usual ' + sug.daily + '/day' : '') + ') '),
         el('button', { class: 'btn sm', type: 'button', onclick: () => { it.name = sug.med_desc; it.catalog = true; draw(); } }, 'Use'), ' ', el('button', { class: 'btn sm ghost', type: 'button', onclick: () => openDrugEye(it.name) }, '🔎 Drug Eye')) : null,
-      m ? el('div', { class: 'hist' }, el('div', {}, '📋 On file: ', el('b', {}, m.med_desc)), el('div', {}, (m.daily != null ? m.daily + '/day' : '') + (m.monthly != null ? ' · ' + m.monthly + '/month' : '') + ' · ', el('span', { class: histActive(m) ? 'hist-act' : 'hist-exp' }, histActive(m) ? 'Active until ' + dmy2(m.cov_end) : 'Ended ' + dmy2(m.cov_end))),
+      m ? el('div', { class: 'hist' }, el('div', {}, '📋 On file: ', el('b', {}, m.med_desc)), el('div', {}, (m.daily != null ? m.daily + '/day' : '') + (m.qty != null ? ' · ' + m.qty + (m.qty_type ? ' ' + m.qty_type : '') + ' / month' : '') + ' · ', el('span', { class: histActive(m) ? 'hist-act' : 'hist-exp' }, histActive(m) ? 'Active until ' + dmy2(m.cov_end) : 'Ended ' + dmy2(m.cov_end))),
         el('div', { class: 'small muted' }, 'Since ' + dmy2(m.first_dist) + ' · last dispensed ' + dmy2(m.last_dist) + ' · ' + (m.status || ''))) : (hist && hist.length && it.name ? el('div', { class: 'hist' }, '🆕 Not in this member’s chronic history – new medicine') : null),
       el('div', { class: 'muted' }, 'Read: ', el('b', { dir: 'auto', style: 'color:var(--text)' }, it.name || '—'), ' · ' + (+it.dose || 0) + ' ' + it.unit + ' × ' + (+it.times || 0) + ' / ' + it.per));
     // 3) confirm
@@ -14378,7 +14382,7 @@ function validationDialog(no) {
       el('div', { class: 'small' }, el('b', { dir: 'auto' }, h0.member_name || ''), ' · ', h0.policy_holder || '', h0.relation ? ' · ' + h0.relation : '', ' · ', el('span', { class: 'hist-act' }, act.length + ' active'), ' of ' + hist.length + ' medicines on file'),
       dis.size ? el('div', { class: 'chips' }, [...dis].map(([c, d]) => el('span', { title: d }, c + ' – ' + (d || '').slice(0, 40)))) : null,
       el('div', { class: 'tw' }, el('table', { class: 't' }, el('thead', {}, el('tr', {}, ['Medicine', 'Per day', 'Per month', 'Coverage', 'Last dispensed', 'Months', 'Status', ''].map(x => el('th', {}, x)))),
-        el('tbody', {}, rows.slice(0, 40).map(r => el('tr', {}, el('td', { dir: 'auto' }, r.med_desc), el('td', { class: 'n' }, r.daily ?? '—'), el('td', { class: 'n' }, r.monthly ?? '—'),
+        el('tbody', {}, rows.slice(0, 40).map(r => el('tr', {}, el('td', { dir: 'auto' }, r.med_desc), el('td', { class: 'n' }, r.daily ?? '—'), el('td', { class: 'n' }, r.qty != null ? r.qty + (r.qty_type ? ' ' + r.qty_type : '') : '—'),
           el('td', { class: 'n' }, el('span', { class: histActive(r) ? 'hist-act' : 'hist-exp' }, dmy2(r.cov_start) + ' → ' + dmy2(r.cov_end))), el('td', { class: 'n' }, dmy2(r.last_dist)), el('td', { class: 'n' }, r.months), el('td', { class: 'small' }, r.status || ''),
           el('td', {}, V.items.some(it => histMatch(it.name, [r])) ? el('span', { class: 'small muted' }, 'in request') : el('button', { class: 'btn sm', type: 'button', title: 'Add this medicine to the request (continuation)', onclick: () => { if (V.items.length === 1 && !V.items[0].name && !V.items[0].cls) V.items = []; V.items.push({ name: r.med_desc, cls: '', dose: +r.daily || 1, unit: 'tablet', times: 1, per: 'day', prior: 0, unreadable: false, final: '', finalQty: '', months: '', reason: '', fromHistory: true }); draw(); } }, '+ Add'))))))),
       el('div', { class: 'small muted', style: 'margin-top:4px' }, 'From the monthly GlobeMed chronic files (Chronic Validations › All chronic Sarwa). Green = coverage still running.'));
@@ -15088,7 +15092,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28f';
+const APP_VERSION = '2026-12-28g';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
