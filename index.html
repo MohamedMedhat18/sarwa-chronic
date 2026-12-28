@@ -437,7 +437,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-tools input[type=search]{min-width:260px}
 .pspx-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px;margin:4px 0 14px}
 .pspx-kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.pspx-kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--border)}
+.pspx-kpi::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:4px;background:var(--border)}
 .pspx-kpi.good::before{background:var(--ok)} .pspx-kpi.warn::before{background:var(--high)} .pspx-kpi.bad::before{background:var(--bad)}
 .pspx-kl{font-size:12px;color:var(--muted);font-weight:600}
 .pspx-kv{font-size:26px;font-weight:750;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
@@ -464,7 +464,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-seg{display:inline-flex;flex-wrap:wrap;gap:2px;background:var(--surface-2);border-radius:10px;padding:3px}
 .pspx-seg button{border:0;background:none;font:inherit;font-size:12.5px;font-weight:600;color:var(--muted);padding:5px 10px;border-radius:8px;cursor:pointer}
 .pspx-seg button.on{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
-.pspx-n{display:inline-block;margin-left:6px;font-size:11px;background:var(--surface-3);border-radius:999px;padding:0 6px}
+.pspx-n{display:inline-block;margin-inline-start:6px;font-size:11px;background:var(--surface-3);border-radius:999px;padding:0 6px}
 .pspx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px;margin-top:10px}
 .pspx-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow);min-width:0}
 .pspx-card.wide{grid-column:1/-1}
@@ -481,7 +481,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-bar.s1{fill:var(--viz-1)} .pspx-bar.s2{fill:var(--viz-2)} .pspx-bar.s3{fill:var(--viz-3)}
 .pspx-key{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px}
 .pspx-key.s1{background:var(--viz-1)} .pspx-key.s2{background:var(--viz-2)} .pspx-key.s3{background:var(--viz-3)}
-.pspx-legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:4px} .pspx-legend .pspx-key{margin-right:5px}
+.pspx-legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:4px} .pspx-legend .pspx-key{margin-inline-end:5px}
 .pspx-table summary{font-size:11.5px;color:var(--muted);cursor:pointer;margin-top:6px}
 .pspx-hbars{display:grid;gap:7px}
 .pspx-hrow{display:grid;grid-template-columns:minmax(120px,38%) 1fr 64px;gap:10px;align-items:center;font-size:12.5px;border-radius:6px;padding:1px 2px}
@@ -490,7 +490,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-htrack{height:12px;display:flex;align-items:center}
 .pspx-hbar{height:12px;border-radius:0 4px 4px 0;min-width:2px}
 .pspx-hbar.s1{background:var(--viz-1)} .pspx-hbar.o1{background:var(--o1)} .pspx-hbar.o2{background:var(--o2)} .pspx-hbar.o3{background:var(--o3)} .pspx-hbar.o4{background:var(--o4)} .pspx-hbar.o5{background:var(--o5)} .pspx-hbar.o6{background:var(--o6)}
-.pspx-hv{text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.pspx-hv{text-align:end;font-weight:650;font-variant-numeric:tabular-nums}
 .pspx-mini{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)} .pspx-mini b{color:var(--text)}
 .pspx-tip{position:fixed;z-index:3000;background:var(--text);color:var(--surface);font-size:12px;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);pointer-events:none;max-width:240px;line-height:1.45}
 .pspx-tip .pspx-key{border:1px solid rgba(255,255,255,.6)}
@@ -502,7 +502,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-sendstate{display:grid;gap:3px;font-size:12.5px;margin-top:6px}
 .pspx-perf td,.pspx-perf th{white-space:nowrap}
 .pspx-alarms{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 2px}
-.pspx-alarm{display:flex;align-items:center;gap:9px;padding:8px 13px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font:inherit;font-size:12.5px;color:var(--text);cursor:pointer;text-align:left;box-shadow:var(--shadow)}
+.pspx-alarm{display:flex;align-items:center;gap:9px;padding:8px 13px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font:inherit;font-size:12.5px;color:var(--text);cursor:pointer;text-align:start;box-shadow:var(--shadow)}
 .pspx-alarm b{font-size:19px;line-height:1;font-variant-numeric:tabular-nums}
 .pspx-alarm.bad{background:var(--bad-bg);border-color:var(--bad)} .pspx-alarm.bad b{color:var(--bad)}
 .pspx-alarm.warn{background:var(--warn-bg);border-color:var(--warn)} .pspx-alarm.warn b{color:var(--warn)}
@@ -512,11 +512,11 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .pspx-tbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .pspx-tw{overflow:auto;border:1px solid var(--border);border-radius:12px;background:var(--surface);max-height:calc(100vh - 250px)}
 .pspx-t{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
-.pspx-t thead th{position:sticky;top:0;z-index:1;background:var(--surface-2);color:var(--muted);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+.pspx-t thead th{position:sticky;top:0;z-index:1;background:var(--surface-2);color:var(--muted);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;text-align:start;padding:9px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
 .pspx-t td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}
 .pspx-t tbody tr:last-child td{border-bottom:0}
 .pspx-t tbody tr:hover td{background:var(--surface-2)}
-.pspx-t .num,.pspx-t td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pspx-t .num,.pspx-t td.n{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pspx-t tr.alarm td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
 .pspx-code{font-weight:700;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;white-space:nowrap}
 .pspx-main{font-weight:600;color:var(--text)}
@@ -540,8 +540,8 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .dlc-tag{display:inline-block;margin-top:4px;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--surface-2);color:var(--text);white-space:nowrap}
 .dlc-tag.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--text)}.dlc-tag.muted{color:var(--muted)}
 .dlc-tag.urg{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad);font-weight:700}
-.dlc-tag.done{background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good);font-weight:600}
-.dlc-tag.wa{background:color-mix(in srgb,#25d366 16%,transparent);color:#127a3c;font-weight:600;text-decoration:none}
+.dlc-tag.done{background:var(--ok-bg);color:var(--ok);font-weight:600}
+.dlc-tag.wa{background:color-mix(in srgb,#25d366 16%,transparent);color:var(--ok);font-weight:600;text-decoration:none}
 a.dlc-tag.urg{text-decoration:none}
 .dlc-tag.mt-posted{background:color-mix(in srgb,var(--bad) 9%,transparent)}.dlc-tag.mt-partial{background:color-mix(in srgb,var(--warn) 14%,transparent)}.dlc-tag.mt-dispensed{background:color-mix(in srgb,var(--ok) 12%,transparent)}
 .pull-steps{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pull-steps a{font-size:12px;padding:2px 8px;border-radius:9px;background:var(--surface-2);text-decoration:none;color:var(--text)}
@@ -556,6 +556,27 @@ a.dlc-tag.urg{text-decoration:none}
 .dlv-line{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%;padding:9px 6px;border:0;border-bottom:1px solid var(--border);background:none;font:inherit;color:inherit;text-align:start;cursor:pointer}.dlv-line:hover{background:var(--surface-2)}.dlv-line>span:first-child{display:grid}.dlv-vrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)}
 .dlvp{position:fixed;inset-inline-end:0;bottom:0;width:480px;max-width:100vw;z-index:40;display:flex;flex-direction:column;background:var(--surface);border-inline-start:1px solid var(--border);box-shadow:-12px 0 32px rgba(0,0,0,.12);outline:none}.dlvp[hidden]{display:none}.dlvp .db{flex:1;overflow:auto;min-height:0}.dlvp .dh{font-size:15px}
 @media (min-width:1180px){body.dlvp-on #view{margin-inline-end:480px}body.dlvp-on .c-med,body.dlvp-on .c-age{display:none}}@media (max-width:760px){.dlvp{width:100vw}}
+/* ---- Chronic delivery, release 6: one look, narrow screens, Arabic ---- */
+.dlc-empty{display:grid;justify-items:center;gap:8px}.dlc-ei{font-size:26px;line-height:1}.dlc-empty.bad{border-color:var(--bad);color:var(--text)}
+.dlv-skel{display:grid;gap:10px;margin-top:12px}.dlv-skel i{display:block;height:46px;border-radius:10px;background:var(--surface-2);animation:dlvsk 1.2s ease-in-out infinite alternate}.dlv-skel i:first-child{height:34px;width:55%}@keyframes dlvsk{to{opacity:.45}}@media (prefers-reduced-motion:reduce){.dlv-skel i{animation:none}}
+.dlc-wrap{container-type:inline-size}
+.dlc .dlc-row .dlc-tag,.dlc .dlc-row .pill{white-space:normal;text-align:start}.dlc .dlc-row td.c-mem{max-width:230px}.dlc .dlc-row td.c-med{max-width:210px;overflow-wrap:anywhere}.dlc .dlc-row td.c-sta{max-width:210px}.dlc .dlc-row td.c-nex{max-width:200px}.dlc .dlc-row td.c-nex .btn{white-space:normal}.dlc .dlc-row td.c-del,.dlc .dlc-row td.c-age{max-width:160px}
+.dlc-all{display:none}
+@container (max-width:1180px){#view .dlc .c-med{display:none}}
+@container (max-width:980px){.dlc .c-med,.dlc .c-age{display:none}.dlc td,.dlc th{padding-inline:9px}}
+@container (max-width:720px){.dlc:not(.dlv-cal),.dlc:not(.dlv-cal) tbody{display:block}.dlc:not(.dlv-cal) thead:not(:has(.dlc-ck)),.dlc:not(.dlv-cal) thead th:not(.dlc-ck){display:none}.dlc:not(.dlv-cal) thead,.dlc:not(.dlv-cal) thead tr{display:block}.dlc:not(.dlv-cal) thead th.dlc-ck{display:flex;align-items:center;gap:10px;width:auto;padding:9px 12px}.dlc-all{display:inline}
+  .dlc tr.dlc-row{display:grid;grid-template-columns:30px minmax(0,1fr);gap:4px 8px;padding:11px 12px;border-bottom:1px solid var(--border)}.dlc tr.dlc-row:not(:has(.dlc-ck)){grid-template-columns:minmax(0,1fr)}.dlc tr.dlc-row:not(:has(.dlc-ck)) td{grid-column:1/-1}
+  .dlc .dlc-row td{display:block;padding:0;border:0;min-width:0;max-width:none!important}.dlc .dlc-row .dlc-tag{white-space:normal}.dlc .dlc-row td.dlc-ck{grid-row:1/5}.dlc .dlc-row td.c-pha,.dlc .dlc-row td.c-med,.dlc .dlc-row td.c-age{display:none}.dlc .dlc-row td.c-mem,.dlc .dlc-row td.c-sta,.dlc .dlc-row td.c-nex,.dlc .dlc-row td.c-del{grid-column:2/-1}
+  .dlc .dlc-row td.c-nex .btn{min-height:40px;width:100%;justify-content:center}.dlc-row.bad td:first-child{box-shadow:none}.dlc-row.bad{box-shadow:inset 3px 0 0 var(--bad)}[dir=rtl] .dlc-row.bad{box-shadow:inset -3px 0 0 var(--bad)}.dlc .dlc-row td.c-del{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}}
+@media (max-width:760px){.dlh-sub{display:none}.dlh-tools{width:100%}.dlv-strip{display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%}.dlv-strip button{flex:none}.dlh-tabs{overflow:auto hidden;flex-wrap:nowrap}.dlh-tabs button{white-space:nowrap;flex:none;padding-inline:9px}.dlh-tabs,.dlv-strip{scrollbar-width:none}.dlv-bar{order:0}.dlv-bar>*{order:2}.dlv-bar>.dlv-views{order:0;flex:1 1 45%;min-width:0}.dlv-bar>.dlv-lb{order:1}.dlv-bar input[type=search]{flex:1 1 100%;min-width:0!important}.dlv-bar select{flex:1 1 40%;min-width:0;max-width:none}.dlb-col{flex-basis:78vw}.dlv-menu{max-width:calc(100vw - 90px)}}
+.dlv-cal td:first-child,.dlv-cal th:first-child{position:sticky;inset-inline-start:0;z-index:2;background:var(--surface)}.dlv-cal th:first-child{background:var(--surface-2)}
+.dlvp .dh{gap:8px;align-items:center}.dlvp .dh .row{flex-wrap:nowrap;flex:none}
+@media (pointer:coarse){.dlv-strip button,.dlc-subs button,.dlvp .btn,.dlv-bar .btn{min-height:40px}.dlc-ck input{width:20px;height:20px}}
+.dlv-lang{font-weight:600}.sr-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#view[lang=ar] *,#dlg[lang=ar] *,#dlvp[lang=ar] *{letter-spacing:0!important}#view[lang=ar] .dlc th{font-size:12px}
+.dlvp[dir=rtl]{box-shadow:12px 0 32px rgba(0,0,0,.12)}#view[dir=rtl] .dlc-row.bad td:first-child{box-shadow:inset -3px 0 0 var(--bad)}@container (max-width:720px){#view[dir=rtl] .dlc-row.bad td:first-child{box-shadow:none}}
+[dir=rtl] .chr-search::after{left:auto!important;right:21px;transform:rotate(-45deg)}[dir=rtl] .chr-search input{background-position:right 12px center!important}[dir=rtl] .pspx-kv2>b{text-align:left}#view[dir=rtl] .dlc td [dir=auto],#view[dir=rtl] .dlc td[dir=auto]{text-align:right}
+[dir=rtl] .pspx-mono,[dir=rtl] input[type=tel],[dir=rtl] input[type=url]{unicode-bidi:plaintext}
 .dlc-subst{font-size:12px;font-weight:600;margin-top:3px}.dlc-subst.bad{color:var(--bad)}
 .dlc-next{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;border:1px solid var(--border);border-inline-start:4px solid var(--accent);border-radius:10px;background:var(--surface-2)}.dlc-next.bad{border-inline-start-color:var(--bad)}
 .dlc-track{display:flex;gap:3px;margin:6px 0 2px;width:108px}.dlc-track i{flex:1;height:4px;border-radius:2px;background:var(--surface-3)}
@@ -566,14 +587,14 @@ a.dlc-tag.urg{text-decoration:none}
 .chr-tree{position:sticky;top:8px;max-height:calc(100vh - 140px);overflow:auto;border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface);box-shadow:0 1px 2px rgba(16,24,40,.04)}
 /* (21i) the side panel: title, search with icon, the GlobeMed file card, a clean tree with count badges */
 .chr-th{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 2px 10px}.chr-th b{font-size:13px;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}.chr-th span{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-.chr-search{position:relative;margin-bottom:10px}.chr-search input{width:100%;box-sizing:border-box;padding:8px 10px 8px 32px;border-radius:8px}.chr-search::before{content:'';position:absolute;left:11px;top:50%;width:10px;height:10px;margin-top:-7px;border:2px solid var(--muted);border-radius:50%;opacity:.7}.chr-search::after{content:'';position:absolute;left:21px;top:50%;width:6px;height:2px;margin-top:4px;background:var(--muted);transform:rotate(45deg);opacity:.7}
+.chr-search{position:relative;margin-bottom:10px}.chr-search input{width:100%;box-sizing:border-box;padding-block:8px;padding-inline:32px 10px;border-radius:8px}.chr-search::before{content:'';position:absolute;inset-inline-start:11px;top:50%;width:10px;height:10px;margin-top:-7px;border:2px solid var(--muted);border-radius:50%;opacity:.7}.chr-search::after{content:'';position:absolute;left:21px;top:50%;width:6px;height:2px;margin-top:4px;background:var(--muted);transform:rotate(45deg);opacity:.7}
 .chr-fresh{border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:10px;background:var(--surface-2)}.chr-fresh-t{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px}.chr-fresh-t .dot{width:8px;height:8px;border-radius:50%;background:#2f7a45;box-shadow:0 0 0 3px rgba(47,122,69,.15)}
 .chr-fresh-s{display:none}.chr-fresh .chr-fchips{display:grid;grid-template-columns:78px 1fr;gap:3px 8px;margin:3px 0 0;font-size:11.5px}.chr-fresh .chr-fchips:first-of-type{margin-top:8px}.chr-fresh .chr-fc{display:contents}.chr-fresh .chr-fc::before{content:none}
 .chr-fresh .chr-fc .k{color:var(--muted)}.chr-fresh .chr-fc .v{color:var(--text);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.chr-fresh .chr-fc.ok .v{color:#2f7a45;font-weight:600}.chr-fresh .chr-fc.warn .v{color:#8a5a10;font-weight:600}
 .chr-fc .k{font-weight:400}
 .chr-fc::before{content:' · '}.chr-fc.warn{color:var(--warn,#b45309)}
 .chr-nodes{display:flex;flex-direction:column;gap:1px;border-top:1px solid var(--border);padding-top:8px}
-.chr-node{display:flex;align-items:center;gap:2px;border-radius:8px;min-height:32px;position:relative}.chr-node:hover{background:var(--surface-2)}.chr-node.on{background:color-mix(in srgb,var(--accent,#0d6b6b) 10%,transparent)}.chr-node.on::before{content:'';position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:3px;background:var(--accent,#0d6b6b)}
+.chr-node{display:flex;align-items:center;gap:2px;border-radius:8px;min-height:32px;position:relative}.chr-node:hover{background:var(--surface-2)}.chr-node.on{background:color-mix(in srgb,var(--accent,#0d6b6b) 10%,transparent)}.chr-node.on::before{content:'';position:absolute;inset-inline-start:0;top:6px;bottom:6px;width:3px;border-radius:3px;background:var(--accent,#0d6b6b)}
 .chr-node.d0 .chr-lbl{font-weight:600}.chr-node.d2 .chr-lbl{font-size:12px;color:var(--muted)}.chr-node.on .chr-lbl{color:var(--accent,#0d6b6b)}.chr-node.all .chr-lbl{font-weight:700}
 .chr-nn{display:inline-block;min-width:22px;text-align:center;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--text);font-size:11px;font-weight:600}.chr-node.on .chr-nn{background:var(--surface)}
 .chr-ok{display:inline-block;margin-inline-start:4px;padding:1px 6px;border-radius:999px;background:rgba(47,122,69,.12);color:#2f7a45;font-size:11px;font-weight:600}
@@ -640,13 +661,13 @@ a.dlc-tag.urg{text-decoration:none}
 .pspx-mpop button:hover,.pspx-mpop button:focus-visible{background:var(--surface-2)} .pspx-mpop button.danger{color:var(--bad)}
 .pspx-chk{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;font:inherit;font-size:11.5px;font-weight:650;border:1px solid;cursor:pointer;white-space:nowrap}
 .pspx-chk.bad{color:var(--bad);background:var(--bad-bg);border-color:var(--bad)} .pspx-chk.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn)} .pspx-chk.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok)} .pspx-chk.info{color:var(--info);background:var(--info-bg);border-color:var(--info)}
-.pspx-pbox{display:grid;gap:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);border-left-width:4px;font-size:12.5px;margin:8px 0;line-height:1.45}
+.pspx-pbox{display:grid;gap:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);border-inline-start-width:4px;font-size:12.5px;margin:8px 0;line-height:1.45}
 .pspx-pbox.bad{background:var(--bad-bg);border-color:var(--bad)} .pspx-pbox.warn{background:var(--warn-bg);border-color:var(--warn)} .pspx-pbox.ok{background:var(--ok-bg);border-color:var(--ok)} .pspx-pbox.info{background:var(--info-bg);border-color:var(--info)}
 .pspx-when{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
 .pspx-when.bad{background:var(--bad);color:#fff} .pspx-when.warn{background:var(--warn-bg);color:var(--warn);box-shadow:inset 0 0 0 1px var(--warn)} .pspx-when.info{background:var(--info-bg);color:var(--info)}
 .pspx-flag{font-size:11.5px;margin-top:3px;font-weight:600} .pspx-flag.bad{color:var(--bad)} .pspx-flag.warn{color:var(--warn)}
-.pspx-hist{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.04em;padding:1px 6px;border-radius:5px;background:var(--surface-3);color:var(--muted);margin-left:6px;vertical-align:1px}
-.pspx-best{display:inline-block;margin-left:6px;font-size:10px;font-weight:800;padding:1px 6px;border-radius:5px;background:var(--ok-bg);color:var(--ok)}
+.pspx-hist{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.04em;padding:1px 6px;border-radius:5px;background:var(--surface-3);color:var(--muted);margin-inline-start:6px;vertical-align:1px}
+.pspx-best{display:inline-block;margin-inline-start:6px;font-size:10px;font-weight:800;padding:1px 6px;border-radius:5px;background:var(--ok-bg);color:var(--ok)}
 #cntPsp.hot{animation:pspxPulse 1.6s ease-in-out infinite}
 @keyframes pspxPulse{0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}50%{box-shadow:0 0 0 5px rgba(220,38,38,0)}}
 @media (prefers-reduced-motion:reduce){#cntPsp.hot{animation:none}}
@@ -655,12 +676,12 @@ a.dlc-tag.urg{text-decoration:none}
 tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .pspx-kpi.click{transition:transform .12s,box-shadow .12s,border-color .12s}
 .pspx-kpi.click:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(0,0,0,.08);border-color:var(--accent)}
-.pspx-kpi.click::after{content:'›';position:absolute;right:12px;top:10px;color:var(--muted);font-weight:700;opacity:0;transition:opacity .12s}
+.pspx-kpi.click::after{content:'›';position:absolute;inset-inline-end:12px;top:10px;color:var(--muted);font-weight:700;opacity:0;transition:opacity .12s}
 .pspx-kpi.click:hover::after{opacity:1}
 .pspx-hrow.click{border-radius:8px} .pspx-hrow.click:hover{background:var(--surface-2)} .pspx-hrow.click:hover .pspx-hl{color:var(--accent)}
 .pspx-col.click:hover .pspx-bar{filter:brightness(1.15)}
 .pspx-perf tr.click:hover td{background:var(--surface-2)}
-.pspx-t tr.pspx-grp td{background:var(--surface-2);font-weight:700;font-size:12.5px;padding:7px 12px;border-top:2px solid var(--border)} .pspx-t tr.pspx-grp .pspx-n{margin-left:8px;font-weight:600}
+.pspx-t tr.pspx-grp td{background:var(--surface-2);font-weight:700;font-size:12.5px;padding:7px 12px;border-top:2px solid var(--border)} .pspx-t tr.pspx-grp .pspx-n{margin-inline-start:8px;font-weight:600}
 .pspx-sub.bad{color:var(--bad);font-weight:600} .pspx-sub.warn{color:var(--warn);font-weight:600} .pspx-flag.ok{color:#2f8a4f}
 .pspx-sumline{display:flex;gap:18px;flex-wrap:wrap;align-items:baseline;padding:9px 12px;margin-bottom:10px;border-radius:10px;background:var(--surface-2);font-size:13px}
 .pspx-sumline b{font-size:16px}
@@ -675,7 +696,7 @@ tr.click:focus-visible,.pspx-hrow.click:focus-visible,.pspx-kpi.click:focus-visi
 .pspx-kv2>span{color:var(--muted);white-space:nowrap} .pspx-kv2>b{font-weight:600;text-align:right;overflow-wrap:anywhere}
 .pspx-t tr.warnrow td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 .pspx-tbar select{max-width:240px}
-.pspx-perf{width:100%;border-collapse:collapse} .pspx-perf th,.pspx-perf td{padding:8px 12px;white-space:nowrap;border-bottom:1px solid var(--border)} .pspx-perf th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:650} .pspx-perf .n{text-align:right;font-variant-numeric:tabular-nums}
+.pspx-perf{width:100%;border-collapse:collapse} .pspx-perf th,.pspx-perf td{padding:8px 12px;white-space:nowrap;border-bottom:1px solid var(--border)} .pspx-perf th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:650} .pspx-perf .n{text-align:end;font-variant-numeric:tabular-nums}
 .pspx-cards{display:flex;gap:8px;flex-wrap:wrap} .pspx-cards img{width:210px;border-radius:8px;border:1px solid var(--border);background:#fff}
 @media (max-width:700px){.pspx-grid{grid-template-columns:1fr}.pspx-hrow{grid-template-columns:110px 1fr 50px}.pspx-tools input[type=search]{min-width:0;width:100%}}
 </style>
@@ -781,7 +802,7 @@ function plainErr(m) {
   let s = m.replace(/^[a-z]+(?:_[a-z0-9]+)+: /, ''); for (const re of RAW_PARTS) s = s.replace(re, rawWords);
   return DB_RAW.test(s) ? rawWords(m) : s;   // a text of an unknown form: replaced as a whole
 }
-let toastT; function toast(m) { const t = $('#toast'); t.textContent = plainErr(m); t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3500); }
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = dlvTr(plainErr(m)); t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3500); }
 const isAr = s => (String(s || '').match(/[؀-ۿ]/g) || []).length > 3;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } }
@@ -2705,7 +2726,7 @@ function render(nav) {
     if (CUR.key && CUR.key.startsWith('tickets/')) LIST_SCROLL.set(CUR.key, host.scrollTop);   // keep each list's scroll position
     dlvPanelClose(); if (DRAWER) DRAWER.d.close();   // the page changed (Back button …): the menu drawer never stays over it
     CUR = { key, view: V(r) };
-    host.replaceChildren(CUR.view.el);
+    host.replaceChildren(CUR.view.el); dlvArSync();
     if (r.name === 'tickets' && LIST_SCROLL.has(key)) host.scrollTop = LIST_SCROLL.get(key); else if (nav) host.scrollTop = 0;
   } else if (CUR.view.update) CUR.view.update();
 }
@@ -4326,14 +4347,14 @@ function smoNewDialog(t0) {
   const F = {}, conf = {}, dirty = new Set(), extra = [];
   const P0 = t0 ? smoPrefill(t0, null, {}) : null;
   const inp = (k, label, area) => { F[k] = el(area ? 'textarea' : 'input', area ? { rows: 2, dir: 'auto', style: 'width:100%' } : { type: 'text', dir: 'auto', style: 'width:100%' }); conf[k] = el('span', { class: 'small', style: 'font-weight:400' });
-    F[k].addEventListener('input', () => { dirty.add(k); conf[k].textContent = ''; if (k === 'member') memberLookup(); }); return el('label', {}, el('span', {}, label, ' ', conf[k]), F[k]); };
+    F[k].addEventListener('input', () => { dirty.add(k); conf[k].textContent = ''; conf[k].dataset.review = ''; if (k === 'member') memberLookup(); }); return el('label', {}, el('span', {}, label, ' ', conf[k]), F[k]); };
   const paste = el('textarea', { rows: 5, dir: 'auto', style: 'width:100%', placeholder: 'Paste the WhatsApp message / the case text here, e.g.\nID: 11223344\nDiagnosis: IBS and gastritis\nRequired: unjustified protocol (…)' });
   const channel = el('select', { style: 'width:100%' }, SMO_CHANNELS.map(x => opt(x, x, t0 ? (isPortal(t0) ? 'Portal' : t0.mcc ? 'Phone' : 'Email') : 'WhatsApp')));
   const provider = el('select', { style: 'width:100%' }, SMO_PROVIDERS.map(x => opt(x, x, 'HealPath')));
   const reason = el('select', { style: 'width:100%' }, SMO_REASONS.map(x => opt(x, x, 'Unjustified protocol')));
   const urgent = el('input', { type: 'checkbox', style: 'width:auto' }), sentNow = el('input', { type: 'checkbox', style: 'width:auto' });
   const dupBox = el('div', { class: 'small' }), info = el('div', { class: 'small muted' });
-  const set = (k, v, how) => { if (!v || dirty.has(k)) return; F[k].value = v; conf[k].textContent = how === 'review' ? '· check' : how ? '· ' + how : ''; conf[k].style.color = how === 'review' ? '#8a5200' : 'var(--muted)'; };
+  const set = (k, v, how) => { if (!v || dirty.has(k)) return; F[k].value = v; conf[k].dataset.review = how === 'review' ? '1' : ''; conf[k].textContent = how === 'review' ? '· check' : how ? '· ' + how : ''; conf[k].style.color = how === 'review' ? '#8a5200' : 'var(--muted)'; };
   const fromPaste = () => { const p = smoParsePaste(paste.value);
     for (const k of ['member', 'name', 'mobile', 'holder', 'diagnosis', 'medicines', 'required']) set(k, p[k], p.conf[k] === 'review' ? 'review' : 'from the text');
     if (p.reason) reason.value = p.reason; if (p.urgent) urgent.checked = true; memberLookup(); };
@@ -4362,7 +4383,7 @@ function smoNewDialog(t0) {
   drop.addEventListener('drop', e => { const x = [...((e.dataTransfer && e.dataTransfer.files) || [])]; drop.style.background = ''; if (!x.length) return; e.preventDefault(); extra.push(...x); drawFiles(); });
   const onPaste = e => { if (e.target === paste) return; const x = [...((e.clipboardData && e.clipboardData.items) || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean); if (!x.length) return; e.preventDefault();
     extra.push(...x.map(f => /^image\.\w+$/.test(f.name) ? new File([f], 'whatsapp-' + new Date().toISOString().slice(0, 19).replace(/\D/g, '') + '.' + ((f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')), { type: f.type }) : f)); drawFiles(); };
-  openDialog('🩺 New SMO case' + (t0 ? ' – ' + t0.no : ''), [
+  openDialogEn('🩺 New SMO case' + (t0 ? ' – ' + t0.no : ''), [
     el('label', {}, 'Paste the case text (WhatsApp / email / notes) – the fields below fill by themselves', paste),
     el('div', { class: 'g2' }, el('label', {}, 'Came by', channel), el('label', {}, 'Second party', provider)),
     el('div', { class: 'g2' }, inp('member', 'Card no. (ID) *'), inp('name', 'Adherent name'), inp('mobile', 'Mobile (Tel)'), inp('holder', 'Policy holder')), info, dupBox,
@@ -4382,7 +4403,7 @@ function smoNewDialog(t0) {
         }
         const fl2 = []; for (const f of extra) { const p = `${HD}/files/${no}/${rand(5)}_${safeName(f.name)}`; await FS.write(p, f); fl2.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
         if (paste.value.trim() || fl2.length) await emit('note', no, { html: '<b>SMO case – ' + esc(channel.value) + '</b>' + (paste.value.trim() ? '<br>' + textToHtml(paste.value.trim()) : ''), atts: fl2 });
-        const fc = {}; for (const k of ['member', 'diagnosis', 'required']) if (/check/.test(conf[k].textContent)) fc[k === 'diagnosis' ? 'condition' : k] = 'review';
+        const fc = {}; for (const k of ['member', 'diagnosis', 'required']) if (conf[k].dataset.review) fc[k === 'diagnosis' ? 'condition' : k] = 'review';
         const row = { ticket: no, member: card, member_name: v('name'), mobile: phoneLocal(v('mobile')), holder: v('holder'), condition: v('diagnosis'), request: v('medicines'), reason: reason.value, notes: v('required') ? 'Required: ' + v('required') : '', provider: provider.value, channel: channel.value, urgent: urgent.checked,
           status: sentNow.checked ? 'Sent to SMO' : 'Draft', sent_at: sentNow.checked ? new Date().toISOString() : null, handler: me(), source: 'helpdesk', created_by: me(), updated_by: me(), field_conf: fc };
         const { error } = await SB.from('smo_cases').insert(row); if (error) throw new Error(error.message);
@@ -4980,7 +5001,7 @@ function activityDialog(no) {
       el('tbody', {}, rows.map(({ e, k }) => el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(e.ts), el('div', { class: 'small muted' }, rel(e.ts))), el('td', { style: 'white-space:nowrap' }, e.by || ''), el('td', {}, ICON[k[0]] + ' ' + k[1]), el('td', { class: 'det', dir: 'auto' }, k[2] || ''))))) : el('div', { class: 'empty' }, 'Nothing here.'));
   };
   draw();
-  openDialog('🕘 Activity – ' + no, [el('div', { class: 'small muted', style: 'margin-bottom:6px' }, evs.length + ' actions' + (viewers.length ? ' · opened by ' + viewers.join(', ') : '')), chips, body], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(1000px,96vw)');
+  openDialogEn('🕘 Activity – ' + no, [el('div', { class: 'small muted', style: 'margin-bottom:6px' }, evs.length + ' actions' + (viewers.length ? ' · opened by ' + viewers.join(', ') : '')), chips, body], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(1000px,96vw)');
 }
 function ticketView(r) {
   const no = r.arg; const t0 = DB.tickets.get(no);
@@ -6854,7 +6875,7 @@ function icareDialog(no, prefill) {
   };
   if (prefill) ta.value = prefill;
   ta.addEventListener('input', show); show();
-  openDialog('i-CARE check – ' + no + (t.member ? ' · ' + t.member : ''), [
+  openDialogEn('i-CARE check – ' + no + (t.member ? ' · ' + t.member : ''), [
     el('div', { class: 'row', style: 'gap:8px' }, el('button', { class: 'btn', type: 'button', onclick: () => { closeDialog(); openICare(t); } }, '🔎 Open i-CARE'), el('span', { class: 'small muted' }, 'then click ⭐ Sarwa i-CARE there – it saves by itself. Or paste here: i-CARE › Patient Information › Administrative Info / Remaining limits › Ctrl+A, Ctrl+C.')),
     ta, prev],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
@@ -7372,7 +7393,7 @@ function mailHeld() { return (MAIL_HEALTH && Array.isArray(MAIL_HEALTH.blocked) 
 function heldSeen() { try { return JSON.parse(localStorage.getItem('hd.mailHeldSeen') || '[]'); } catch { return []; } }
 function heldDialog() {
   const list = mailHeld();
-  openDialog('Emails held back by the antivirus', [
+  openDialogEn('Emails held back by the antivirus', [
     el('p', { class: 'small' }, 'The antivirus of the mail PC judged these emails unsafe and did not let them leave that PC, so no ticket was made. Nothing was deleted: each one is still in the Chronic mailbox. Read it there (Outlook or the web mail) and, if it is a real request, open a ticket with New ticket.'),
     el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, el('th', {}, 'Received'), el('th', {}, 'From'), el('th', {}, 'Subject'))),
       el('tbody', {}, list.map(x => el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(x.received || x.at)), el('td', {}, x.from || ''), el('td', {}, x.subject || '(no subject)')))))],
@@ -8829,7 +8850,7 @@ function mailWaitDialog(rows) {
   }
   function aside(r) {
     const why = el('select', { style: 'width:100%' }, SET_ASIDE_REASONS.map(x => opt(x, x, SET_ASIDE_REASONS[0]))), note = el('input', { type: 'text', dir: 'auto', style: 'width:100%', placeholder: 'Short note (needed for “Other”)' });
-    openDialog('Set aside – no ticket', [
+    openDialogEn('Set aside – no ticket', [
       el('p', { class: 'small' }, 'This email will not become a ticket. It is listed under “Emails not turned into tickets” with your name and the reason. Nothing is deleted: it stays in the Chronic mailbox.'),
       el('div', { class: 'small', dir: 'auto' }, el('b', {}, r.subject || '(no subject)'), ' · ' + (r.from_email || '—') + ' · ' + fmtDate(r.received_at || r.created_at)),
       el('label', {}, 'Reason', why), el('label', {}, 'Note', note)],
@@ -8855,7 +8876,7 @@ function mailWaitDialog(rows) {
           } catch (x) { e.target.disabled = false; toast('Could not set it aside: ' + x.message); }
         } }, 'Set aside – no ticket')]);
   }
-  openDialog('Emails not turned into tickets yet', [
+  openDialogEn('Emails not turned into tickets yet', [
     el('p', { class: 'small' }, 'These emails reached the helpdesk more than 10 minutes ago and are not a ticket yet. “Try again” puts one back in the queue. If it fails again – for example the antivirus blocks the file – a supervisor can set it aside; it is then listed under “Emails not turned into tickets”, and nothing is deleted.'),
     el('table', { class: 'tbl small' }, el('thead', {}, el('tr', {}, el('th', {}, 'Received'), el('th', {}, 'From / subject'), el('th', {}, 'State'), el('th', {}, ''))),
       el('tbody', {}, rows.map(r => el('tr', {}, el('td', { style: 'white-space:nowrap' }, fmtDate(r.received_at || r.created_at)),
@@ -10169,6 +10190,83 @@ function dlvNeedOf(c) {
   return !c.agent && !['offer', 'done', 'closed'].includes(dlvStageOf(c)) ? { case_id: c.id, rank: 10, code: 'unassigned', en: 'No agent – assign it or take it' } : null;
 }
 const dlvMobOk = m => /^01[0125]\d{8}$/.test(String(m || '').replace(/\D/g, '').replace(/^(00)?20(?=1)/, '0').replace(/^1/, '01'));
+// ---- release 6 (28 Dec 2026): the Chronic delivery page in Arabic, right to left ----
+// The page is built in English; when Arabic is chosen each text on the screen is looked up in delivery-ar.json (whole text, or a text
+// with {} for its variable parts). Nothing else changes: the data, the saves, the messages and the Excel files stay as they are.
+// Text typed or received by people (dir="auto" on its own element) is never translated.
+const DLV_AR = { on: false, map: null, pats: [], cache: new Map(), obs: null, confirm: null };
+// short texts made of a number or a date: rules, because their fixed letters are too few for the list
+const DLV_AR_MONTH = { Jan: 'يناير', Feb: 'فبراير', Mar: 'مارس', Apr: 'أبريل', May: 'مايو', Jun: 'يونيو', Jul: 'يوليو', Aug: 'أغسطس', Sep: 'سبتمبر', Oct: 'أكتوبر', Nov: 'نوفمبر', Dec: 'ديسمبر' };
+const DLV_AR_DAY = { Sat: 'السبت', Sun: 'الأحد', Mon: 'الاثنين', Tue: 'الثلاثاء', Wed: 'الأربعاء', Thu: 'الخميس', Fri: 'الجمعة' };
+const DLV_AR_RULES = [
+  [/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{4})$/, m => DLV_AR_MONTH[m[1]] + ' ' + m[2]],
+  [/^(Sat|Sun|Mon|Tue|Wed|Thu|Fri)( \d{1,2}\/\d{1,2}(?:\/\d{4})?)?$/, m => DLV_AR_DAY[m[1]] + (m[2] || '')],
+  [/^(\d{1,2}\/\d{1,2}(?:\/\d{4})?) \((Sat|Sun|Mon|Tue|Wed|Thu|Fri)\)$/, m => m[1] + ' (' + DLV_AR_DAY[m[2]] + ')'],
+  [/^((?:Sat|Sun|Mon|Tue|Wed|Thu|Fri)(?:,? (?:Sat|Sun|Mon|Tue|Wed|Thu|Fri))+)$/, m => m[1].split(/,? /).map(x => DLV_AR_DAY[x]).join('، ')],
+  [/^(-?[\d.,]+) EGP$/, m => m[1] + ' جنيه'], [/^EGP (-?[\d.,]+)$/, m => m[1] + ' جنيه'], [/^(\d+) h$/, m => m[1] + ' ساعة'], [/^(\d+) y$/, m => m[1] + ' سنة'], [/^All (\d+)$/, m => 'الكل ' + m[1]], [/^(\d+) of (\d+)$/, m => m[1] + ' من ' + m[2]],
+  [/^(.+) on (\d{2}\/\d{2}\/\d{4}) \((Sat|Sun|Mon|Tue|Wed|Thu|Fri)\)$/, m => m[1] + ' يوم ' + m[2] + ' (' + DLV_AR_DAY[m[3]] + ')'], [/^due (\d[\d/]+)$/, m => 'موعده ' + m[1]], [/^Now: ([+\d ]+)$/, m => 'الحالي: ' + m[1]]];
+const dlvLang = () => { try { return localStorage.getItem('dlv_lang') === 'ar' ? 'ar' : 'en'; } catch { return 'en'; } };
+function dlvArSet(map) {
+  DLV_AR.map = new Map(Object.entries(map).filter(([k]) => !k.includes('{}'))); DLV_AR.cache.clear();
+  DLV_AR.pats = Object.entries(map).filter(([k]) => k.includes('{}')).map(([k, v]) => { const p = k.split('{}'); return { v, fix: p.reduce((a, b) => b.length > a.length ? b : a, '').trim(), len: p.join('').length, re: new RegExp('^' + p.map(x => x.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')).join('([\\s\\S]*?)') + '$') }; }).sort((a, b) => b.len - a.len);
+}
+// one text → its Arabic, or the same text when it is not in the list (pure; tested)
+function dlvArText(s, deep = 0) {
+  const t = String(s ?? ''), core = t.trim(); if (!DLV_AR.map || !core || core.length > 1500 || !/[A-Za-z]/.test(core)) return t;
+  let out = DLV_AR.cache.get(core);
+  if (out === undefined) { out = DLV_AR.map.get(core);
+    if (out === undefined && core.includes(' → ')) { const X = core.split(' → ').map(x => DLV_AR.map.get(x.trim())); if (X.every(Boolean)) out = X.join(' ← '); }
+    if (out === undefined) for (const [re, f] of DLV_AR_RULES) { const m = core.match(re); if (m) { out = f(m); break; } }
+    if (out === undefined && deep < 4) { for (const p of DLV_AR.pats) { if (!core.includes(p.fix)) continue; const m = core.match(p.re); if (m) { out = p.v.replace(/\{(\d+)\}/g, (_, n) => dlvArText(m[+n], deep + 1)); break; } }
+      if (out === undefined) { const m = core.match(/^(·\s+)?([\s\S]*?)(\s+·)?$/); if (m && (m[1] || m[3]) && m[2]) out = (m[1] || '') + dlvArText(m[2], deep + 1) + (m[3] || ''); }
+      if (out === undefined) for (const sep of [' · ', ' → ', ' › ']) if (core.includes(sep)) { const P = core.split(sep), X = P.map(x => dlvArText(x, deep + 1)); if (X.some((x, i) => x !== P[i])) { out = X.join(sep === ' → ' ? ' ← ' : sep); break; } } }
+    if (out === undefined) out = core; if (!deep) { if (DLV_AR.cache.size > 5000) DLV_AR.cache.clear(); DLV_AR.cache.set(core, out); } }
+  return t.slice(0, t.indexOf(core)) + out + t.slice(t.indexOf(core) + core.length);
+}
+const dlvTr = s => DLV_AR.on ? dlvArText(s) : s;
+const dlvTrX = s => (DLV_AR.on && DLV_AR.map.get(String(s ?? '').trim())) || s;   // only a text that is in the list as it is: for a label that can also be a name
+const DLV_AR_ATTR = ['title', 'placeholder', 'aria-label', 'label'];
+const DLV_AR_SKIP = '[data-no-tr],[contenteditable]';   // windows of the rest of the app, and anything a person writes
+function dlvArNode(n) {
+  if (n.nodeType === 3) { const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.tagName) || p.getAttribute('dir') === 'auto' || p.closest(DLV_AR_SKIP)) return; const v = dlvArText(n.data); if (v !== n.data) n.data = v; return; }
+  if (n.nodeType !== 1) return; if (!n.closest(DLV_AR_SKIP)) for (const a of DLV_AR_ATTR) { const v = n.getAttribute(a); if (v) { const x = dlvArText(v); if (x !== v) n.setAttribute(a, x); } }
+  for (const k of [...n.childNodes]) dlvArNode(k);
+}
+// Arabic: the side panel sits beside the menu, not over it
+function dlvPanelInset() { const p = $('#dlvp'); if (p) p.style.insetInlineEnd = DLV_AR.on && innerWidth > 760 ? $('.rail').offsetWidth + 'px' : ''; }
+// a window just opened: the delivery ones follow the page, the others (new email, new ticket, SMO, account) stay English
+function dlvDlgLang(en) { const d = $('#dlg'); if (en) { d.setAttribute('data-no-tr', ''); d.removeAttribute('dir'); d.removeAttribute('lang'); } else { d.removeAttribute('data-no-tr'); if (DLV_AR.on) { d.setAttribute('dir', 'rtl'); d.setAttribute('lang', 'ar'); } } }
+const openDialogEn = (...a) => { openDialog(...a); dlvDlgLang(true); };
+// on = this page is Chronic delivery and Arabic is chosen; every other page stays English, left to right
+function dlvArSync() {
+  const on = dlvLang() === 'ar' && !!DLV_AR.map && route().name === 'delivery', R = [$('#view'), $('#dlg'), $('#dlvp')].filter(Boolean);
+  if (DLV_AR.obs) DLV_AR.obs.disconnect(); DLV_AR.on = on;
+  for (const e of R) { if (on && !e.hasAttribute('data-no-tr')) { e.setAttribute('dir', 'rtl'); e.setAttribute('lang', 'ar'); } else { e.removeAttribute('dir'); e.removeAttribute('lang'); } }
+  dlvPanelInset();
+  if (on && !DLV_AR.confirm) { const c = DLV_AR.confirm = window.confirm; window.confirm = m => c.call(window, dlvTr(m)); } else if (!on && DLV_AR.confirm) { window.confirm = DLV_AR.confirm; DLV_AR.confirm = null; }
+  if (!on) return; R.forEach(dlvArNode);
+  DLV_AR.obs = DLV_AR.obs || new MutationObserver(L => { if (!DLV_AR.on) return; for (const m of L) { if (m.type === 'childList') m.addedNodes.forEach(n => { if (n.isConnected) dlvArNode(n); }); else if (m.type === 'characterData') dlvArNode(m.target); else { const v = m.target.getAttribute(m.attributeName), x = v && dlvArText(v); if (v && x !== v && !m.target.closest(DLV_AR_SKIP)) m.target.setAttribute(m.attributeName, x); } } });
+  for (const e of R) DLV_AR.obs.observe(e, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: DLV_AR_ATTR });
+}
+let DLV_AR_LOAD = null;
+const dlvArLoad = () => DLV_AR.map ? Promise.resolve() : (DLV_AR_LOAD = DLV_AR_LOAD || fetch('delivery-ar.json?v=' + APP_VERSION).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(dlvArSet).finally(() => { DLV_AR_LOAD = null; }));
+async function dlvLangSet(l) {
+  try { if (l === 'ar') await dlvArLoad(); } catch (x) { return toast('Arabic could not be loaded: ' + x.message); }
+  if (!dlvPanelLeave()) return; try { localStorage.setItem('dlv_lang', l); } catch { } DLV_AR.failed = false; if (route().name === 'delivery') render(true);
+}
+// ---- release 6: one meaning for each colour ----
+// green = delivered, grey = closed, red = somebody has to act now, amber = running or waiting (pure; tested)
+function dlvTone(c, need) { const g = dlvStageOf(c), s = dlvSub(c)[2]; return g === 'closed' ? 'p-muted' : s === 'p-over' || (need && need.rank <= 5) ? 'p-over' : g === 'done' ? 'p-ok' : 'p-due'; }
+// how long the case is in its step, and how near its day is: facts only, the limits stay those of "Needs attention" (pure; tested)
+function dlvAge(c, now = Date.now()) { const h = (now - Date.parse(c.stage_at)) / 36e5; return !(h >= 0) || ['done', 'closed'].includes(dlvStageOf(c)) ? '' : h < 1 ? 'less than 1 h in this step' : h < 48 ? Math.floor(h) + ' h in this step' : Math.floor(h / 24) + ' days in this step'; }
+function dlvDayTag(c, today) {
+  if (!c.slot_date || ['done', 'closed'].includes(dlvStageOf(c))) return null; const n = Math.round((Date.parse(String(c.slot_date).slice(0, 10)) - Date.parse(today)) / 864e5);
+  return n < -1 ? [-n + ' days late', 'urg'] : n === -1 ? ['1 day late', 'urg'] : n === 0 ? ['Today', 'warn'] : n === 1 ? ['Tomorrow', ''] : null;
+}
+const dlvAgeEl = c => { const a = dlvAge(c); return el('div', { class: 'dlc-sub', title: 'Since ' + fmtDate(c.stage_at) }, a ? '⏱ ' + a : 'since ' + fmtDate(c.stage_at)); };
+const dlvDayEl = c => { const d = dlvDayTag(c, pspToday()); return d ? el('span', { class: 'dlc-tag ' + d[1] }, d[0]) : null; };
+const dlvSkeleton = () => el('div', { class: 'dlv-skel', role: 'status', 'aria-label': 'Loading…' }, Array.from({ length: 6 }, () => el('i', { 'aria-hidden': 'true' })));
+const dlvFailBox = (text, again) => el('div', { class: 'dlc-empty bad', role: 'alert' }, el('div', { class: 'dlc-ei', 'aria-hidden': 'true' }, '⚠'), el('div', {}, text), el('button', { class: 'btn', type: 'button', onclick: again }, 'Try again'));
 // the one next step of a case: k = what the button does ('' = nothing to do now), label = the button, note = who has the turn (pure; tested)
 function dlvNext(c, need, o) {
   const R = (k, label, note) => ({ k, label, note: note || '' }), st = c.stage, u = dlvUnsent(c), code = need ? need.code : '', portal = !!c.pharmacy_id, past = !!c.slot_date && String(c.slot_date).slice(0, 10) < o.today;
@@ -10565,7 +10663,7 @@ function notiDialog() {
     el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(mineNew([n])); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, el('span', { class: 'muted' }, n.agent || 'the team'),
       mineNew([n]).length ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { await read([n.id]); again(); } }, 'Mark as read') : null));
   const groups = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || (notiUrgent(n) ? 'urgent – read' : 'other'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
-  openDialog('🔔 Notices', [
+  openDialogEn('🔔 Notices', [
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px' },
       el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['new', 'Unread'], ['all', 'All']].map(([k, l]) => el('button', { type: 'button', class: NOTI.show === k ? 'on' : '', 'aria-pressed': String(NOTI.show === k), onclick: () => { NOTI.show = k; notiDialog(); } }, l))),
       mgr ? el('label', { style: 'display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0' }, el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: NOTI.all, onchange: e => { NOTI.all = e.target.checked; notiDialog(); } }), 'All agents') : null,
@@ -10591,7 +10689,7 @@ async function notiPrefDialog(p, back) {
   const cfg = dlvDigestCfg(), cur = v || {}, hr = x => el('select', { style: 'width:auto' }, opt('', 'none', x == null ? '' : String(x)), Array.from({ length: 24 }, (_, h) => opt(String(h), String(h).padStart(2, '0') + ':00', x == null ? '' : String(x))));
   const every = el('select', { style: 'width:auto', 'aria-label': 'How often' }, Object.entries(NOTE_EVERY).map(([k, l]) => opt(k, l, cur.every || 'hour'))), qf = hr(cur.quiet_from), qt = hr(cur.quiet_to); qf.setAttribute('aria-label', 'Quiet from'); qt.setAttribute('aria-label', 'Quiet to');
   const role = p ? p.role : ME.role, morn = ['admin', 'supervisor'].includes(role) ? el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: cur.summary !== false }) : null, err = el('div', { class: 'pspx-flag bad', role: 'alert', hidden: true }), prev = el('div');
-  openDialog('⚙ Updates' + (p ? ' – ' + (p.name || p.email) : ''), [
+  openDialogEn('⚙ Updates' + (p ? ' – ' + (p.name || p.email) : ''), [
     cfg.mode === 'on' ? null : el('div', { class: 'pspx-pbox info' }, cfg.mode === 'test' ? 'The summary is being tried on the test card. Your choice is saved and used when it is switched on.' : 'The summary is off now. Your choice is saved and used when an Admin switches it on.'),
     el('p', { class: 'small' }, 'One WhatsApp with what changed and which cases need a step, instead of a message for every change. It goes between ' + cfg.from + ':00 and ' + cfg.to + ':00, only when there is something new.'),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Summary'), every), el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px' }, el('b', {}, 'Quiet hours'), 'from', qf, 'to', qt),
@@ -10690,7 +10788,7 @@ function dlvFindDialog(q0) {
 function dlvCaseLine(c) {
   const sub = dlvSub(c), go = () => { const x = DLV.cases.find(y => y.id === c.id); if (x) return dlvCaseDialog(x); if (!dlvPanelLeave()) return; closeDialog(); location.hash = '#/delivery?tab=board&month=' + String(c.cycle).slice(0, 7) + '&case=' + c.id; };
   return el('button', { class: 'dlv-line', type: 'button', onclick: go }, el('span', {}, el('b', { dir: 'auto' }, c.member_name || c.member), el('span', { class: 'dlc-sub' }, '#' + c.id + ' · ' + c.member + ' · ' + dmyMonth(String(c.cycle).slice(0, 7)))),
-    el('span', {}, el('span', { class: 'pill ' + sub[2] }, DLV_STAGES[dlvStageOf(c)]), el('span', { class: 'dlc-sub' }, ' ' + sub[1] + (c.slot_date ? ' · ' + dmy(c.slot_date) : '') + (c.agent ? ' · ' + c.agent : ''))));
+    el('span', {}, el('span', { class: 'pill ' + dlvTone(c, null) }, DLV_STAGES[dlvStageOf(c)]), el('span', { class: 'dlc-sub' }, ' ' + sub[1] + (c.slot_date ? ' · ' + dmy(c.slot_date) : '') + (c.agent ? ' · ' + c.agent : ''))));
 }
 // the board: one column per stage, the same cases and the same next step as the list
 const DLV_COL_MAX = 40;
@@ -10699,7 +10797,7 @@ function dlvBoard(list, onStage, only) {
   const card = c => { const sub = dlvSub(c), need = dlvNeedOf(c), n = dlvNext(c, need, ctx);
     return el('div', pspClick({ class: 'dlb-card' + (need && need.rank <= 5 ? ' bad' : need ? ' warn' : '') + (DLV_PANEL.id === c.id ? ' open' : ''), 'data-case': c.id, role: 'group', 'aria-label': (c.member_name || c.member) + ', ' + sub[1] }, () => dlvCaseDialog(c)),
       el('div', { class: 'dlc-name', dir: 'auto' }, (c.urgent ? '🔴 ' : '') + (c.member_name || c.member)), el('div', { class: 'dlc-subst' + (sub[2] === 'p-over' ? ' bad' : '') }, sub[1]),
-      el('div', { class: 'dlc-sub' }, [c.slot_date ? dmy(c.slot_date) : '', dlvPhName(c.pharmacy_id || c.pref_pharmacy), (c.items || []).length + ' item(s)'].filter(Boolean).join(' · ')), el('div', { class: 'dlc-sub' }, c.agent || 'No agent'), n.k ? el('div', { style: 'margin-top:6px' }, dlvNextBtn(c, n, closeDialog)) : null); };
+      el('div', { class: 'dlc-sub' }, [c.slot_date ? dmy(c.slot_date) : '', dlvPhName(c.pharmacy_id || c.pref_pharmacy), (c.items || []).length + ' item(s)'].filter(Boolean).join(' · ')), el('div', { class: 'dlc-sub' }, c.agent || 'No agent'), dlvDayEl(c), n.k ? el('div', { style: 'margin-top:6px' }, dlvNextBtn(c, n, closeDialog)) : null); };
   return el('div', { class: 'dlb', role: 'list', 'aria-label': 'Cases by stage' }, cols.map(([k, l]) => { const L = list.filter(c => dlvStageOf(c) === k);
     return el('section', { class: 'dlb-col', role: 'listitem', 'aria-label': l + ', ' + L.length + ' case(s)' }, el('div', { class: 'dlb-h' }, el('b', {}, l), el('span', { class: 'pspx-n' }, L.length)), L.length ? L.slice(0, DLV_COL_MAX).map(card) : el('div', { class: 'dlc-sub dlb-0' }, 'No case'),
       L.length > DLV_COL_MAX ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => onStage(k) }, 'Open the list') : null); }));
@@ -10741,11 +10839,11 @@ function dlvPanelStep(d) {
   const L = dlvPanelIds(), i = L.indexOf(DLV_PANEL.id), j = i < 0 ? DLV_PANEL.idx + (d > 0 ? 0 : -1) : i + d, c = DLV.cases.find(x => x.id === L[j]); if (!c) return toast(d > 0 ? 'The last case of the list' : 'The first case of the list'); dlvCaseDialog(c);
 }
 function dlvPanelShow(c, title, body, actions, note) {
-  let p = $('#dlvp'); if (!p) { p = el('aside', { id: 'dlvp', class: 'dlvp', tabindex: '-1', 'aria-label': 'Case' }); p.addEventListener('input', () => { DLV_PANEL.touched = true; }); document.body.append(p); }
+  let p = $('#dlvp'); const first = !p; if (!p) { p = el('aside', { id: 'dlvp', class: 'dlvp', tabindex: '-1', 'aria-label': 'Case' }); p.addEventListener('input', () => { DLV_PANEL.touched = true; }); document.body.append(p); }
   const same = DLV_PANEL.id === c.id, old = p.querySelector('.db'), top = same && old ? old.scrollTop : 0, i = dlvPanelIds().indexOf(c.id), had = !same || p.contains(document.activeElement);
   Object.assign(DLV_PANEL, { id: c.id, at: String(c.updated_at || ''), idx: i >= 0 ? i : DLV_PANEL.idx, note, was: c.note || '', touched: false });
-  p.style.top = Math.max(0, $('#view').getBoundingClientRect().top) + 'px';
-  p.replaceChildren(el('div', { class: 'dh' }, el('span', { dir: 'auto' }, title), el('span', { class: 'row', style: 'gap:4px' }, el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Previous case', title: 'Previous case (K)', onclick: () => dlvPanelStep(-1) }, '‹'), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Next case', title: 'Next case (J)', onclick: () => dlvPanelStep(1) }, '›'),
+  p.style.top = Math.max(0, $('#view').getBoundingClientRect().top) + 'px'; if (first && DLV_AR.on) dlvArSync(); dlvPanelInset();
+  p.replaceChildren(el('div', { class: 'dh' }, el('span', {}, title), el('span', { class: 'row', style: 'gap:4px' }, el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Previous case', title: 'Previous case (K)', onclick: () => dlvPanelStep(-1) }, '‹'), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Next case', title: 'Next case (J)', onclick: () => dlvPanelStep(1) }, '›'),
     el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => { if (dlvPanelLeave()) dlvPanelClose(); } }, '×'))), el('div', { class: 'db' }, body), el('div', { class: 'df' }, actions));
   p.hidden = false; document.body.classList.add('dlvp-on'); p.querySelector('.db').scrollTop = top; dlvPanelMark(); if (had && !$('#dlg').open) p.focus({ preventScroll: true });
 }
@@ -10768,7 +10866,7 @@ function dlvView(r) {
   const S = dlvPlaceRead(r.params, r.params.get('case') ? 'board' : 'all'), calSt = { from: '', n: 7 }, more = new Set(); let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
   let timer = 0, stale = false;   // stale: newer data is loaded but not drawn yet
   let q = '', chr = null, opened = 0; const picked = new Set();   // ticked cases (bulk: agent, pharmacy, send)
-  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), reqBox = el('div');
+  const body = el('div', {}, dlvSkeleton()), reqBox = el('div'), live = el('div', { class: 'sr-live', role: 'status' });
   const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
   const search = el('input', { type: 'search', placeholder: 'Search name, card, phone, case, medicine…', 'aria-label': 'Search the cases of this month', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
   // (28 Dec 2026) the strip: what needs a person, all, then the 7 stages; the statuses of the database are the details under it
@@ -10783,7 +10881,7 @@ function dlvView(r) {
     stale = false;
     // (20e) underlined tabs with the number of cases / members to contact
     const tab = S.tab, page = DLV_PAGES[tab], tabN = { board: (DLV.cases || []).length };
-    const tabSeg = () => el('nav', { class: 'pspx-tabs dlh-tabs', role: 'tablist', 'aria-label': 'Chronic delivery' }, tabs.map(([k, l]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(k === page), class: k === page ? 'on' : '', onclick: () => set({ tab: k }) },
+    const tabSeg = () => el('nav', { class: 'pspx-tabs dlh-tabs', role: 'tablist', 'aria-label': 'Chronic delivery' }, tabs.map(([k, l]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(k === page), tabindex: k === page ? '0' : '-1', class: k === page ? 'on' : '', onclick: () => set({ tab: k }), onkeydown: e => { const d = ({ ArrowRight: 1, ArrowLeft: -1 })[e.key]; if (!d) return; e.preventDefault(); const i = tabs.findIndex(x => x[0] === page), j = (i + (DLV_AR.on ? -d : d) + tabs.length) % tabs.length; set({ tab: tabs[j][0] }); const b = body.querySelector('.dlh-tabs .on'); if (b) b.focus(); } },
       l, tabN[k] ? el('span', { class: 'n' }, tabN[k].toLocaleString('en-US')) : null)));
     if (tab === 'all') { if (!chr) chr = chrView(() => month, () => load()); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
     const repSeg = page === 'dash' ? el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Report', style: 'margin-bottom:12px' }, reports.map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(k === tab), class: k === tab ? 'on' : '', onclick: () => set({ tab: k }) }, l))) : null;
@@ -10809,12 +10907,13 @@ function dlvView(r) {
     const here = dlvPlaceWrite(S), views = DLV.views || [], vSel = page !== 'board' ? null : el('select', { 'aria-label': 'Saved view', class: 'dlv-views', onchange: e => { if (e.target.value === '+') { e.target.value = ''; return dlvViewsDialog(here, draw); } more.clear(); q = search.value = ''; set(dlvPlaceRead(new URLSearchParams(e.target.value), 'board')); } },
       [...DLV_VIEWS0.map(x => x[0]), ...views.map(x => x.place)].includes(here) ? null : opt('', '★ Your own choice', ''), DLV_VIEWS0.map(([p, l]) => opt(p, '★ ' + l, here)),
       [['My views', views.filter(x => !x.shared)], ['Team views', views.filter(x => x.shared)]].filter(x => x[1].length).map(([l, a]) => el('optgroup', { label: l }, a.map(x => el('option', { value: x.place, selected: x.place === here && !DLV_VIEWS0.some(y => y[0] === here) }, '★ ' + x.name)))), opt('+', 'Save or manage views…', ''));
-    const bar = el('div', { class: 'pspx-tbar' }, vSel, search, el('button', { class: 'btn sm' + (S.mine ? ' primary' : ''), type: 'button', 'aria-pressed': String(S.mine), onclick: () => set({ mine: !S.mine }) }, 'Mine'),
+    const clear = () => { more.clear(); q = search.value = ''; set({ mine: false, ph: '', day: '', pr: '', ag: '', tag: '', area: '' }); };
+    const bar = el('div', { class: 'pspx-tbar dlv-bar' }, vSel, search, el('button', { class: 'btn sm' + (S.mine ? ' primary' : ''), type: 'button', 'aria-pressed': String(S.mine), onclick: () => set({ mine: !S.mine }) }, 'Mine'),
       sel('Pharmacy', 'ph', 'Any pharmacy', [['none', 'No pharmacy yet'], ...[...DLV_PH.values()].filter(p => p.active || String(p.id) === S.ph).map(p => [String(p.id), p.name])]), sel('Delivery day', 'day', 'Any day', Object.entries(DLV_DAYS)), extra.map(k => MORE[k][1]()), addF,
-      filtered ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { more.clear(); q = search.value = ''; set({ mine: false, ph: '', day: '', pr: '', ag: '', tag: '', area: '' }); } }, 'Clear filters') : null,
+      filtered ? el('button', { class: 'btn sm ghost', type: 'button', onclick: clear }, 'Clear filters') : null,
       q.trim() ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => dlvFindDialog(q) }, 'Search every month') : null,
       tab === 'board' ? el('div', { class: 'pspx-seg dlv-lb', role: 'group', 'aria-label': 'Show as' }, [['', 'List'], ['board', 'Board']].map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(S.v === k), class: S.v === k ? 'on' : '', onclick: () => set({ v: k }) }, l))) : null);
-    const strip = key => el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Stage' }, Object.entries(GROUPS).map(([k, [l]]) => { const n = L.filter(GROUPS[k][1]).length; return el('button', { type: 'button', 'aria-pressed': String(k === key), class: (k === key ? 'on' : '') + (k === 'need' && n ? ' hot' : ''), onclick: () => set({ tab: 'board', g: k, sub: '' }) }, l, el('span', { class: 'pspx-n' }, k === 'need' && !DLV.need && DLV.needErr ? '?' : n)); }));
+    const strip = key => el('div', { class: 'pspx-seg dlv-strip', role: 'group', 'aria-label': 'Stage' }, Object.entries(GROUPS).map(([k, [l]]) => { const n = L.filter(GROUPS[k][1]).length; return el('button', { type: 'button', 'aria-pressed': String(k === key), class: (k === key ? 'on' : '') + (k === 'need' && n ? ' hot' : ''), onclick: () => set({ tab: 'board', g: k, sub: '' }) }, l, el('span', { class: 'pspx-n' }, k === 'need' && !DLV.need && DLV.needErr ? '?' : n)); }));
     let content;
     if (tab === 'board') {
       const key = GROUPS[S.g] ? S.g : 'all', inKey = L.filter(GROUPS[key][1]), detail = c => key === 'need' ? [dlvNeedOf(c).code, DLV_NEED[dlvNeedOf(c).code]] : dlvSub(c);
@@ -10828,7 +10927,7 @@ function dlvView(r) {
       const nErr = key === 'need' && DLV.needErr ? el('div', { class: 'pspx-pbox warn', role: 'alert' }, el('div', {}, 'Could not read the cases that need a step' + (DLV.need ? ' – this list may be old' : '') + ': ' + DLV.needErr + ' ', el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; await dlvLoadNeed().catch(x => { DLV.needErr = x.message; }); draw(); } }, 'Try again'))) : null;
       content = [nErr, oBox, strip(key),
         D.size > 1 || sub ? el('div', { class: 'dlc-subs', role: 'group', 'aria-label': 'Detail of ' + GROUPS[key][0] }, [['', ['All', inKey.length]], ...D].map(([k, [l, n]]) => el('button', { type: 'button', 'aria-pressed': String(k === sub), class: k === sub ? 'on' : '', onclick: () => set({ sub: k }) }, l + ' ' + n))) : null,
-        S.v === 'board' && list.length ? dlvBoard(list, k => set(key === 'all' ? { g: k, sub: '', v: '' } : { v: '' }), DLV_STAGES[key] ? key : '') : dlvTable(list, nErr && !DLV.need ? 'Not read yet.' : key === 'need' && all.length && !filtered && !other.length ? 'Nothing needs you now. 👍' : all.length ? 'No case here' + (filtered ? ' with these filters.' : '.') : 'No cases for ' + dmyMonth(month) + ' yet.' + (mgr ? ' Press “＋ New cycle” to create them.' : ' A Supervisor prepares them.'), { set: picked, redraw: draw }), dlvBulkBar(picked, draw)];
+        S.v === 'board' && list.length ? dlvBoard(list, k => set(key === 'all' ? { g: k, sub: '', v: '' } : { v: '' }), DLV_STAGES[key] ? key : '') : dlvTable(list, nErr && !DLV.need ? 'Not read yet.' : key === 'need' && all.length && !filtered && !other.length ? 'Nothing needs you now. 👍' : all.length ? 'No case here' + (filtered ? ' with these filters.' : '.') : 'No cases for ' + dmyMonth(month) + ' yet.' + (mgr ? ' Press “＋ New cycle” to create them.' : ' A Supervisor prepares them.'), { set: picked, redraw: draw, clear: filtered && all.length ? clear : null }), dlvBulkBar(picked, draw)]; const said = dlvTr(list.length + ' case(s) in the list'); if (live.textContent !== said) live.textContent = said;
     } else if (tab === 'calls') {
       const list = L.filter(c => DLV_ST[c.stage][2] === 'contact').sort((a, b) => (a.attempts - b.attempts) || String(a.last_attempt_at || '').localeCompare(String(b.last_attempt_at || '')));
       content = [strip(''), el('div', { class: 'pspx-pbox info' }, 'Members to contact for ' + dmyMonth(month) + ': the ones never tried first, then the oldest attempt. Each “No answer” is counted; after 3 move the case to the call list.'), dlvTable(list, filtered ? 'Nobody to contact with these filters.' : 'Nobody left to contact. 👍', { set: picked, redraw: draw }), dlvBulkBar(picked, draw)];
@@ -10857,19 +10956,22 @@ function dlvView(r) {
     body.replaceChildren(...[tabSeg(), repSeg, kpis, paceBox, dueBox, bar, ...[content].flat()].filter(Boolean));
   }
   async function load() {
-    body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
+    body.replaceChildren(dlvSkeleton());
     DLV_DASH.at = 0;
     try { await Promise.all([dlvLoad(month, true), dlvLoadViews().catch(e => { DLV.viewsErr = e.message; DLV.views = []; })]); if (DLV.month !== month) return root.isConnected ? load() : undefined;   // quick month steps: another month came in last
       draw();
       const oc = +r.params.get('case'); if (oc && opened < 2) { const c = DLV.cases.find(x => x.id === oc); opened++;   // the link in an agent's WhatsApp
         if (c) { opened = 2; dlvCaseDialog(c); } else SB.from('dlv_case').select('cycle').eq('id', oc).maybeSingle().then(({ data }) => { if (data && data.cycle.slice(0, 7) !== month) { month = data.cycle.slice(0, 7); mIn.value = month; load(); } }); }
-    } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the cases: ' + x.message)); }
+    } catch (x) { body.replaceChildren(dlvFailBox('Could not load the cases: ' + x.message, load)); }
     // pharmacies waiting for a portal sign-in code (Supervisor / Senior / Admin)
     const remN = (DLV.removed || []).length, remEl = dlvRmOk() && remN ? el('div', { class: 'small muted', style: 'margin:0 0 8px' }, '🗑 ' + remN + ' removed case(s) this month – ', el('a', { href: '#', onclick: e => { e.preventDefault(); dlvRemovedDialog(); } }, 'view / restore')) : null;
     reqBox.replaceChildren(...(remEl ? [remEl] : []));
     if (mgr) dlvpCall({ action: 'team_requests' }).then(r => { const n = (r.rows || []).filter(x => !x.closed).length; reqBox.replaceChildren(...(remEl ? [remEl] : []), ...(n ? [el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 8px' }, n + ' pharmacy password request(s) waiting – ', el('a', { href: '#/admin/dlvportal' }, 'Admin › Pharmacy portal'))] : [])); }, () => reqBox.replaceChildren(...(remEl ? [remEl] : [])));
   }
-  DLV_VIEW = draw;
+  const isAr = () => dlvLang() === 'ar' && !DLV_AR.failed; function langLbl() { langBtn.lang = isAr() ? 'en' : 'ar'; langBtn.textContent = isAr() ? 'English' : 'العربية'; }
+  DLV_VIEW = draw; if (dlvLang() === 'ar' && !DLV_AR.map) dlvArLoad().then(() => { if (root.isConnected) dlvArSync(); }, x => { toast('Arabic could not be loaded: ' + x.message); DLV_AR.failed = true; if (root.isConnected) langLbl(); });
+  const langBtn = el('button', { class: 'btn dlv-lang', type: 'button', dir: 'auto', onclick: () => dlvLangSet(isAr() ? 'en' : 'ar') });
+  langLbl();
   // (20e) the page header: title, month (‹ › steps), the actions, the main action last
   const shift = d => { const [y, m] = month.split('-').map(Number); const t = new Date(y, m - 1 + d, 1); month = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'); mIn.value = month; load(); };
   mIn.setAttribute('aria-label', 'Delivery month');
@@ -10878,6 +10980,7 @@ function dlvView(r) {
       el('div', { style: 'min-width:0' }, el('h2', {}, 'Chronic delivery'), el('div', { class: 'dlh-sub' }, 'Monthly home delivery of chronic medicines – offer, answer, delivery details, pharmacy, delivery and rating, every step with its time and person.'))),
     el('div', { class: 'dlh-tools' },
       el('div', { class: 'dlh-month', title: 'Delivery month' }, el('button', { type: 'button', 'aria-label': 'Previous month', onclick: () => shift(-1) }, '‹'), mIn, el('button', { type: 'button', 'aria-label': 'Next month', onclick: () => shift(1) }, '›')),
+      langBtn,
       el('button', { class: 'btn dlh-ib', type: 'button', title: 'Load again', 'aria-label': 'Load again', onclick: load }, '↻'),
       el('details', { class: 'dlv-more' }, el('summary', { class: 'btn' }, 'More actions ▾'), el('div', { class: 'dlv-menu' },
       mgr ? el('button', { class: 'btn', type: 'button', title: 'Cases from the PSP register', onclick: () => dlvPrepareDialog(month, load) }, 'From PSP register') : null,
@@ -10885,7 +10988,7 @@ function dlvView(r) {
       el('button', { class: 'btn', type: 'button', title: 'Send the cases with confirmed details to the pharmacy in batches (one pharmacy + one day; the 40 / 48 h rule)', onclick: () => dlvSendDialog(DLV.cases, load) }, 'Send to pharmacy'),
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, 'Download the cases (Excel)'),
         el('button', { class: 'btn', type: 'button', onclick: () => dlvFindDialog('') }, 'Search every month'))),
-      mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(month, load) }, '＋ New cycle') : null)), reqBox, body);
+      mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(month, load) }, '＋ New cycle') : null)), reqBox, live, body);
   // (28 Dec 2026) the list follows the others' work by itself: once a minute it asks if a case of this month changed; never while a window is open or a choice is being made
   let ticks = 0; timer = setInterval(async () => {
     if (!root.isConnected) return clearInterval(timer);
@@ -11205,7 +11308,7 @@ function chrView(getMonth, onCases) {
   function drawTree() {
     const q = T.q.trim().toLowerCase(); const hit = s => !q || String(s || '').toLowerCase().includes(q);
     const node = (label, x, on, click, depth, toggle, isOpen) => el('div', { class: 'chr-node d' + depth + (on ? ' on' : '') + (label === 'All members' ? ' all' : ''), style: 'padding-inline-start:' + (6 + depth * 16) + 'px' },
-      toggle ? el('button', { class: 'chr-tog', type: 'button', 'aria-label': isOpen ? 'Close' : 'Open', onclick: toggle }, isOpen ? '▾' : '▸') : el('span', { class: 'chr-tog' }),
+      toggle ? el('button', { class: 'chr-tog', type: 'button', 'aria-label': isOpen ? 'Collapse' : 'Expand', onclick: toggle }, isOpen ? '▾' : '▸') : el('span', { class: 'chr-tog' }),
       el('button', { class: 'chr-lbl', type: 'button', dir: 'auto', title: label, onclick: click }, label), cnt(x));
     const all = T.tree.reduce((s, a) => ({ n: s.n + a.n, mob: s.mob + a.mob, rdy: s.rdy + a.rdy, inc: s.inc + a.inc, oo: s.oo + a.oo }), { n: 0, mob: 0, rdy: 0, inc: 0, oo: 0 });
     const kids = [node('All members', all, !S.carrier && !S.holder && !S.contract, () => pick('', '', ''), 0)];
@@ -11387,31 +11490,31 @@ const dlvStep = s => ({ prepared: 0, offered: 0, no_reply: 1, call_list: 1, agre
 const DLV_PRE_SEND = ['prepared', 'offered', 'no_reply', 'call_list', 'agreed', 'details_confirmed', 'delivery_failed'];   // the pharmacy can still be chosen
 const dlvPhName = id => id ? (DLV_PH.get(id) || { name: '#' + id }).name : '';
 function dlvTable(list, empty, sel) {
-  if (!list.length) return el('div', { class: 'dlc-empty' }, empty || 'Nothing here.');
+  if (!list.length) return el('div', { class: 'dlc-empty' }, el('div', { class: 'dlc-ei', 'aria-hidden': 'true' }, '📭'), el('div', {}, empty || 'Nothing here.'), sel && sel.clear ? el('button', { class: 'btn sm', type: 'button', onclick: sel.clear }, 'Clear filters') : null);
   const ctx = dlvNextCtx(), tick = (c, on) => { on ? sel.set.add(c.id) : sel.set.delete(c.id); };
   const head = el('tr', {}, sel ? el('th', { class: 'dlc-ck' }, el('input', { type: 'checkbox', 'aria-label': 'Tick all ' + list.length, checked: list.every(c => sel.set.has(c.id)),
-    onchange: e => { list.forEach(c => tick(c, e.target.checked)); sel.redraw(); } })) : null, ['Member', 'Medicines', 'Pharmacy', 'Stage', 'Next step', 'Delivery', 'Agent'].map(h => el('th', { class: 'c-' + h.slice(0, 3).toLowerCase() }, h)));
+    onchange: e => { list.forEach(c => tick(c, e.target.checked)); sel.redraw(); } }), el('span', { class: 'dlc-all', 'aria-hidden': 'true' }, 'Tick all')) : null, ['Member', 'Medicines', 'Pharmacy', 'Stage', 'Next step', 'Delivery', 'Agent'].map(h => el('th', { class: 'c-' + h.slice(0, 3).toLowerCase() }, h)));
   const row = c => {
     const st = DLV_ST[c.stage] || [c.stage, 'p-muted', ''], k = dlvStageOf(c) === 'wait' ? 1 : dlvStep(c.stage), sub = dlvSub(c), need = dlvNeedOf(c), items = c.items || [], ph = dlvPhName(c.pharmacy_id), pref = !c.pharmacy_id ? dlvPhName(c.pref_pharmacy) : '';
     return el('tr', pspClick({ 'data-case': c.id, class: 'dlc-row' + (DLV_PANEL.id === c.id ? ' open' : '') + (st[2] === 'problem' ? ' bad' : '') + (sel && sel.set.has(c.id) ? ' on' : '') }, () => dlvCaseDialog(c)),
       sel ? el('td', { class: 'dlc-ck' }, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + (c.member_name || c.member), checked: sel.set.has(c.id), onchange: e => { tick(c, e.target.checked); sel.redraw(); } })) : null,
-      el('td', {}, el('div', { class: 'dlc-who' }, avatar(c.member_name || c.member, true), el('div', { style: 'min-width:0' },
+      el('td', { class: 'c-mem' }, el('div', { class: 'dlc-who' }, avatar(c.member_name || c.member, true), el('div', { style: 'min-width:0' },
         el('div', { class: 'dlc-name', dir: 'auto', title: c.member_name || '' }, c.member_name || '—'), el('div', { class: 'dlc-sub pspx-mono' }, c.member + (c.mobile ? ' · ' + c.mobile : '')),
         (c.renewals || []).length ? (dlvDone(c) ? el('span', { class: 'dlc-tag', title: 'Delivered this month – to do before the next one' }, 'Next month: ' + [...new Set(c.renewals.map(x => DLV_RENEW[x.kind] || x.kind))].join(' · '))
           : el('span', { class: 'dlc-tag warn' }, '⚠ ' + [...new Set(c.renewals.map(x => DLV_RENEW[x.kind] || x.kind))].join(' · '))) : null,
         dlvTypeTags(c), dlvWaTag(c)))),
       el('td', { dir: 'auto', class: 'c-med' }, items.slice(0, 2).map(i => el('div', { class: 'dlc-med', title: i.medicine }, i.medicine, i.qty ? el('span', { class: 'dlc-q' }, ' × ' + i.qty + ' ' + (i.qty_type || '')) : null, i.late ? ' ⛔' : null)),
         items.length > 2 ? el('div', { class: 'dlc-sub' }, '+' + (items.length - 2) + ' more') : null),
-      el('td', { dir: 'auto' }, ph ? el('div', { class: 'dlc-ph' }, '🏥 ' + ph) : pref ? el('div', { class: 'dlc-ph pref', title: 'Chosen on the case – not sent yet' }, '→ ' + pref) : null,
+      el('td', { dir: 'auto', class: 'c-pha' }, ph ? el('div', { class: 'dlc-ph' }, '🏥 ' + ph) : pref ? el('div', { class: 'dlc-ph pref', title: 'Chosen on the case – not sent yet' }, '→ ' + pref) : null,
         c.provider ? el('div', { class: 'dlc-sub' }, pspProv(c.provider) || c.provider) : ph || pref ? null : el('span', { class: 'dlc-sub' }, 'Not chosen')),
-      el('td', {}, el('span', { class: 'pill ' + sub[2] }, DLV_STAGES[dlvStageOf(c)]), el('div', { class: 'dlc-subst' + (sub[2] === 'p-over' ? ' bad' : '') }, sub[1]),
+      el('td', { class: 'c-sta' }, el('span', { class: 'pill ' + dlvTone(c, need) }, DLV_STAGES[dlvStageOf(c)]), el('div', { class: 'dlc-subst' + (sub[2] === 'p-over' ? ' bad' : '') }, sub[1]),
         k != null ? el('div', { class: 'dlc-track', role: 'img', 'aria-label': 'Step ' + (k + 1) + ' of ' + DLV_TRACK.length + ': ' + DLV_TRACK[k], title: DLV_TRACK.map((t, i) => (i <= k ? '● ' : '○ ') + t).join('   ') },
           DLV_TRACK.map((t, i) => el('i', { class: i < k ? 'd' : i === k ? (st[2] === 'problem' ? 'x' : 'c') : '' }))) : null,
-        el('div', { class: 'dlc-sub' }, 'since ' + fmtDate(c.stage_at)), c.offer_status ? el('div', {}, dlvOfferPill(c)) : null,
+        dlvAgeEl(c), c.offer_status ? el('div', {}, dlvOfferPill(c)) : null,
         c.attempts ? el('div', { class: 'dlc-sub' }, c.attempts + ' attempt(s) without answer') : null, c.reminders ? el('div', { class: 'dlc-sub' }, '🔔 ' + c.reminders + ' reminder(s)') : null,
         c.answer_via === 'page' ? el('div', { class: 'dlc-sub' }, '✓ answered on the page') : null, c.approval_path ? el('div', { class: 'dlc-sub' }, '📎 approval uploaded') : null),
-      el('td', {}, dlvNextBtn(c, dlvNext(c, need, ctx), closeDialog), need ? el('div', {}, el('span', { class: 'dlc-tag ' + (need.rank <= 5 ? 'urg' : 'warn') }, need.en)) : null),
-      el('td', {}, c.slot_date ? [el('div', { class: 'dlc-day' }, dmy(c.slot_date) + ' · ' + DLV_WEEKDAYS[dlvDow(c.slot_date)]),
+      el('td', { class: 'c-nex' }, dlvNextBtn(c, dlvNext(c, need, ctx), closeDialog), need ? el('div', {}, el('span', { class: 'dlc-tag ' + (need.rank <= 5 ? 'urg' : 'warn') }, need.en)) : null),
+      el('td', { class: 'c-del' }, c.slot_date ? [el('div', { class: 'dlc-day' }, dmy(c.slot_date) + ' · ' + DLV_WEEKDAYS[dlvDow(c.slot_date)]), dlvDayEl(c),
         el('div', { class: 'dlc-sub' }, [c.slot_window, ({ home: 'home', work: 'work', other: 'other place' })[c.destination]].filter(Boolean).join(' · ')),
         c.area ? el('span', { class: 'dlc-tag' }, '📍 ' + dlvAreaEn(c.area)) : null] : el('span', { class: 'dlc-sub' }, 'No day yet')),
       el('td', { class: 'c-age' }, c.agent ? el('div', { class: 'dlc-who' }, avatar(c.agent, true), el('div', {}, el('div', { class: 'dlc-agent' }, c.agent), DLV_AGPH.has(c.agent) ? el('div', { class: 'dlc-sub', title: 'Gets this case’s updates on WhatsApp' }, '📲 WhatsApp') : null))
@@ -12539,18 +12642,18 @@ function dlvCaseDialog(c, soft) {
   const note = el('textarea', { rows: 2, style: 'width:100%', placeholder: 'Note for the team (kept on the case)' }, DLV_PANEL.id === c.id && dlvPanelDirty() ? DLV_PANEL.note.value : DLV_DRAFT.get(c.id) ?? c.note ?? ''); DLV_DRAFT.delete(c.id);   // a note being written is not lost when the case is drawn again
   const ticket = el('input', { type: 'text', value: c.ticket || '', placeholder: 'CHR-000123', style: 'width:130px' });
   const change = (k, v) => { const ch = Array.isArray(v) ? v : [null, v]; return k + ': ' + [ch[0], ch[1]].map(x => x == null || x === '' ? '—' : typeof x === 'object' ? JSON.stringify(x).slice(0, 60) : String(x)).join(' → '); };
-  dlvPanelShow(c, (c.member_name || c.member) + ' · #' + c.id + ' · ' + dmyMonth(c.cycle.slice(0, 7)), [
-    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'pill ' + sub[2] }, DLV_STAGES[dlvStageOf(c)] + ' · ' + sub[1]), el('span', { class: 'small muted' }, 'since ' + fmtDate(c.stage_at)),
+  dlvPanelShow(c, [el('span', { dir: 'auto' }, c.member_name || c.member), ' · #' + c.id + ' · ', el('span', {}, dmyMonth(c.cycle.slice(0, 7)))], [
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'pill ' + dlvTone(c, need) }, DLV_STAGES[dlvStageOf(c)] + ' · ' + sub[1]), dlvAgeEl(c), dlvDayEl(c),
       dlvAgentCtl(c, act)),
     el('div', { class: 'dlc-next' + (need && need.rank <= 5 ? ' bad' : '') }, el('div', {}, el('b', {}, 'Next step'), el('div', { class: 'small' }, need ? need.en : main ? sub[1] : nx.note || nx.label)), main ? dlvNextBtn(c, nx, reopen) : null),
     dlvPharmCtl(c, act, reopen), dlvDispenseCtl(c, act),
     el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider), pspKv('Portal pharmacy', c.pharmacy_id ? (DLV_PH.get(c.pharmacy_id) || { name: '#' + c.pharmacy_id }).name : ''), pspKv('Came back from the pharmacy', c.back_reason),
-      pspKv('Delivery', c.slot_date || c.address ? dlvWhere(c) : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
+      pspKv('Delivery', c.slot_date || c.address ? String(dlvWhere(c)).split(' · ').map(dlvTrX).join(' · ') : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
       // (19 Dec 2026) the i-CARE approval the pharmacy uploaded (= dispensed; the member got it on WhatsApp)
       c.approval_path ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Approval'), el('a', { href: '#', onclick: async e => { e.preventDefault();
         const { data, error } = await SB.storage.from('chronic').createSignedUrl(c.approval_path, 300); if (error || !data) return toast('Could not open: ' + (error ? error.message : 'no file'));
         window.open(data.signedUrl, '_blank', 'noopener'); } }, '📎 open' + (c.approval_at ? ' · uploaded ' + fmtDate(c.approval_at) : '') + (c.approval_by ? ' by ' + c.approval_by : ''))) : null, c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
-      pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? (DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
+      pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? dlvTrX(DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
     dlvAnswerBox(c), dlvOfferButtons(c, reopen),
     el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : '')))),
@@ -13213,9 +13316,9 @@ function pspxBars(rows, fmt, cls, steps) {
   fmt = fmt || (v => v.toLocaleString('en')); const max = Math.max(1, ...rows.map(r => +r.value || 0));
   if (!rows.length) return el('div', { class: 'small muted', style: 'padding:14px 0' }, 'Nothing yet.');
   return el('div', { class: 'pspx-hbars', role: 'list' }, rows.map((r, k) => pspxHover(el('div', pspClick({ class: 'pspx-hrow', role: 'listitem', tabindex: 0 }, r.onClick),
-    el('div', { class: 'pspx-hl', dir: 'auto', title: r.label }, r.label, r.sub ? el('span', { class: 'muted' }, ' · ' + r.sub) : null),
+    el('div', { class: 'pspx-hl', dir: 'auto', title: r.label }, dlvTrX(r.label), r.sub ? el('span', { class: 'muted' }, ' · ' + r.sub) : null),
     el('div', { class: 'pspx-htrack' }, el('div', { class: 'pspx-hbar ' + (steps ? steps[Math.min(k, steps.length - 1)] : cls || 's1'), style: 'width:' + Math.max(0.5, (+r.value || 0) / max * 100) + '%' })),
-    el('div', { class: 'pspx-hv' }, fmt(+r.value || 0))), [el('b', { dir: 'auto' }, r.label), el('div', {}, r.tip || fmt(+r.value || 0))])));
+    el('div', { class: 'pspx-hv' }, fmt(+r.value || 0))), [el('b', { dir: 'auto' }, dlvTrX(r.label)), el('div', {}, r.tip || fmt(+r.value || 0))])));
 }
 const pspxCard = (title, sub, body, wide) => el('section', { class: 'pspx-card' + (wide ? ' wide' : '') }, el('div', { class: 'pspx-ch' }, el('h4', {}, title), sub ? el('span', { class: 'small muted' }, sub) : null), body);
 const pspxKpi = (label, value, sub, tone, icon, onClick) => el('div', pspClick({ class: 'pspx-kpi' + (tone ? ' ' + tone : ''), title: onClick ? 'Open the list' : null }, onClick), el('div', { class: 'pspx-kl' }, icon ? el('span', { 'aria-hidden': 'true' }, icon + ' ') : null, label), el('div', { class: 'pspx-kv' }, value), sub ? el('div', { class: 'pspx-ks' }, sub) : null);
@@ -14368,7 +14471,7 @@ function globemedExport(onlyNew) {
 }
 
 /* ---------------- Dialogs ---------------- */
-function openDialog(title, body, actions, width) { const d = $('#dlg'); d.style.width = width || ''; d.replaceChildren(el('div', { class: 'dh' }, el('span', {}, title), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Close', onclick: closeDialog }, '×')), el('div', { class: 'db' }, body), el('div', { class: 'df' }, actions)); if (!d.open) d.showModal(); }
+function openDialog(title, body, actions, width) { const d = $('#dlg'); dlvDlgLang(false); d.style.width = width || ''; d.replaceChildren(el('div', { class: 'dh' }, el('span', {}, title), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Close', onclick: closeDialog }, '×')), el('div', { class: 'db' }, body), el('div', { class: 'df' }, actions)); if (!d.open) d.showModal(); }
 function closeDialog() { const d = $('#dlg'); if (d.open) d.close(); }
 function newTicketDialog() {
   if (!me()) return askName();
@@ -14376,7 +14479,7 @@ function newTicketDialog() {
   const inp = (k, label, type = 'text', extra = {}) => el('label', {}, label, f[k] = el('input', { type, dir: 'auto', ...extra }));
   const sel = (k, label, vals, def, none) => el('label', {}, label, f[k] = el('select', {}, none != null ? opt('', none, def) : null, vals.map(v => opt(v, v, def))));
   const desc = el('textarea', { rows: 5, dir: 'auto' });
-  openDialog('New ticket', [inp('subject', 'Subject *'), el('div', { class: 'g2' }, inp('rname', 'Requester name'), inp('remail', 'Requester email', 'email')), el('div', { class: 'g2' }, inp('member', 'Member card no.', 'text', { inputmode: 'numeric' }), inp('memberName', 'Member name')),
+  openDialogEn('New ticket', [inp('subject', 'Subject *'), el('div', { class: 'g2' }, inp('rname', 'Requester name'), inp('remail', 'Requester email', 'email')), el('div', { class: 'g2' }, inp('member', 'Member card no.', 'text', { inputmode: 'numeric' }), inp('memberName', 'Member name')),
     el('div', { class: 'g2' }, sel('type', 'Type', S.types, S.general.defaultType), sel('priority', 'Priority', S.priorities, S.general.defaultPriority)), el('div', { class: 'g2' }, sel('group', 'Group', S.groups, S.general.defaultGroup, '—'), sel('agent', 'Agent', agentsList(), me(), '— Unassigned —')),
     el('label', {}, 'Description (e.g. phone call details)', desc)],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -14534,7 +14637,7 @@ async function newEmailDialog() {
   }
   const discard = el('button', { class: 'btn', type: 'button', onclick: async () => { if (!confirm('Discard this draft? The text and attachments are removed from this PC.')) return; done = true; clearTimeout(saveTimer); try { await IDB.set(nmKey(), null); } catch { } closeDialog(); toast('Draft discarded'); } }, 'Discard');
   const grid2 = (...k) => el('div', { class: 'g2' }, ...k);
-  openDialog('✉ New email', [el('div', { style: 'display:grid;gap:8px' },
+  openDialogEn('✉ New email', [el('div', { style: 'display:grid;gap:8px' },
     el('div', { class: 'editor', style: 'margin:0' },
       fld('From', el('span', { style: 'padding:6px 0', title: 'The shared mailbox – sent by Outlook like every reply' }, G.mailbox)),
       fld('To', el('div', { class: 'row', style: 'gap:6px;flex:1;min-width:0;flex-wrap:nowrap' }, To.wrap, showCc)), ccRow, bccRow, recipLine,
@@ -14872,7 +14975,7 @@ $('#availBtn').onclick = async () => { if (!ME || !DB) return; const b = $('#ava
 function accountDialog() {
   if (!ME) return showSetup();
   const p1 = el('input', { type: 'password', autocomplete: 'new-password', minlength: 8, placeholder: 'New password (8+ characters)' });
-  openDialog('Account', [el('div', { class: 'row', style: 'flex-wrap:nowrap' }, avatar(ME.name || ME.email), el('div', {}, el('b', {}, ME.name || '—'), el('div', { class: 'small muted' }, ME.email + ' · ' + (ROLE_LABEL[ME.role] || 'Agent')))),
+  openDialogEn('Account', [el('div', { class: 'row', style: 'flex-wrap:nowrap' }, avatar(ME.name || ME.email), el('div', {}, el('b', {}, ME.name || '—'), el('div', { class: 'small muted' }, ME.email + ' · ' + (ROLE_LABEL[ME.role] || 'Agent')))),
     el('details', {}, el('summary', {}, 'Change my password'), el('div', { class: 'row', style: 'margin-top:8px' }, p1, el('button', { class: 'btn', type: 'button', onclick: async () => {
       if (p1.value.length < 8) return toast('At least 8 characters'); const { error } = await SB.auth.updateUser({ password: p1.value }); if (error) return toast(error.message); p1.value = ''; toast('Password changed'); } }, 'Change'))),
     INSTALL.prompt ? el('button', { class: 'btn', type: 'button', onclick: installApp }, '⬇ Install the app on this device') : el('div', { class: 'small muted' }, INSTALL.hint())],
@@ -14886,7 +14989,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28d';
+const APP_VERSION = '2026-12-28e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
