@@ -10851,7 +10851,7 @@ function dlvDispenseCtl(c, act) {
   const day = c.dispense_date || (c.mtype === 'dispensed' ? c.cycle_start : '') || '', done = !!c.approval_path, inp = el('input', { type: 'date', value: day, disabled: done, 'aria-label': 'Dispense date' });
   return el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px' }, el('b', {}, 'Dispense date'), inp,
     done ? null : el('button', { class: 'btn sm', type: 'button', onclick: () => { if (inp.value && inp.value < pspToday()) return toast('The dispense date is in the past'); act({ dispense_date: inp.value || null }, inp.value ? 'Saved – the approval is withdrawn at 00:01 on ' + dmy(inp.value) : 'Saved'); } }, 'Save'),
-    el('span', { class: 'small muted' }, done ? 'the approval is already on the case' : !day ? 'empty = the approval is withdrawn as soon as the case goes to the pharmacy' : day > pspToday() ? 'the pharmacy prepares and delivers as usual; the approval is withdrawn at 00:01 that day' : 'the approval may be withdrawn now'));
+    el('span', { class: 'small muted' }, done ? 'the approval is already on the case' : !day ? 'empty = the member’s usual dispense day; the exact time is under “i-CARE approval”' : day > pspToday() ? 'the pharmacy prepares and delivers as usual; the approval is withdrawn at 00:01 that day' : 'the approval may be withdrawn now'));
 }
 // ---- (release 5, 28 Dec 2026) four pages, saved views, board, calendar, the case beside the list ----
 // every page of before still opens by its own link; it is shown under one of the four
@@ -11731,6 +11731,7 @@ function dlvAgentAdmin(save) {
       return [el('span', {}, p.name || p.email), p.role, mob, el('label', { class: 'row small', style: 'gap:4px' }, sw, 'on'),
         pf ? el('div', { class: 'small' }, NOTE_EVERY[(f && f.every) || 'hour'], noteQuiet(f) ? ' · quiet ' + noteQuiet(f) : '', ' ', canEdit ? el('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Change the summary of ' + (p.name || p.email), onclick: () => notiPrefDialog(p, () => { closeDialog(); draw(); }) }, 'Change') : null) : '—',
         canEdit ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const m = dlvpNormPhone(mob.value); if (!/^01[0125]\d{8}$/.test(m)) return toast('Write a mobile like 01xxxxxxxxx');
+          if (sw.checked && (!a || a.mobile !== m)) { const { data: own, error: oe } = await SB.from('dlv_case').select('id').in('mobile', [m, '2' + m, '+2' + m, '002' + m]).limit(1); if (oe) return toast('Not saved: ' + oe.message); if (own.length && !confirm('This number is the mobile of a member in Chronic delivery. The agent’s messages about other members would reach it. Save it only if it really is this colleague’s own number.')) return; }
           const { error: e } = await SB.from('dlv_agent_phone').upsert({ profile_id: p.id, mobile: m, on_wa: sw.checked }); if (e) return toast('Not saved: ' + e.message); toast('Saved'); DLV.at = 0; draw(); } }, 'Save') : ''];
     }), 'No team member.'));
   };
@@ -12512,9 +12513,10 @@ function dlvIcareSummary(d, readAt) {   // pure (tested)
   for (const m of (Array.isArray(d.meds) ? d.meds : [])) { const p = String(m.prov || '').trim(); if (!p) continue;
     const g = P.get(p) || { prov: p, items: new Set(), last: '' }; g.items.add(String(m.item || m.code || '').trim()); if (String(m.date || '') > g.last) g.last = String(m.date); P.set(p, g); }
   const pharm = [...P.values()].sort((a, b) => b.last.localeCompare(a.last)).map(g => ({ prov: g.prov, items: [...g.items].filter(Boolean), last: g.last }));
+  const lines = (Array.isArray(d.meds) ? d.meds : []).filter(m => m && (m.item || m.code)).map(m => ({ item: String(m.item || m.code).trim(), code: String(m.code || '').trim().toUpperCase(), prov: String(m.prov || '').trim(), date: String(m.date || '').slice(0, 10) })).sort((a, b) => b.date.localeCompare(a.date));
   const exp = (d.cover && d.cover.expiry) || (d.admin && d.admin.expiry) || '';
   const old = !readAt || Date.now() - Date.parse(readAt) > 30 * 864e5;
-  return { lim, pharm, expiry: exp, readAt: readAt || '', old, snapshot: Array.isArray(d.meds), exhausted: lim.some(x => x.level === 'exhausted'), effective: CL.effective };
+  return { lim, pharm, lines, expiry: exp, readAt: readAt || '', old, snapshot: Array.isArray(d.meds), exhausted: lim.some(x => x.level === 'exhausted'), effective: CL.effective };
 }
 // (20 Dec 2026, 21a) the member type (from the GlobeMed lines) and Top urgent
 const DLV_MTYPE = { posted: ['Posted – not dispensed', 'All of this month is posted in i-CARE and nothing dispensed yet'], partial: ['Partly dispensed', 'Some items dispensed this month, the rest still posted – send only what is left'], dispensed: ['Dispensed this month', 'Dispenses on the same day each month – the approval is pulled at 00:01 on that day'] };
@@ -12806,6 +12808,8 @@ function liveBox(L) {
       try { await portalCall({ action: 'live_config', on: on.checked, caseHours: +hrs.value }); toast('Saved – in the audit log'); } catch (x) { toast(x.message); } e.target.disabled = false; } }, 'Save')) : el('p', { class: 'small muted', style: 'margin:0' }, 'An admin changes these.'),
     L.setBy ? el('p', { class: 'small muted', style: 'margin:0' }, 'Last change by ' + L.setBy + ' ' + fmtDate(L.setAt) + '.') : null);
 }
+// the medicines this case asks for: what the member chose, or all before the answer (pure; tested)
+const dlvAsked = c => (c.items || []).filter((i, n) => c.decision !== 'not_needed' && (!(c.chosen || []).length || c.chosen.includes(n)));
 function dlvIcareBox(c) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – loading…'));
   (async () => {
@@ -12817,15 +12821,16 @@ function dlvIcareBox(c) {
       toast('i-CARE read asked – first in the line'); e.target.replaceWith(el('span', { class: 'small' }, '⏳ waiting for the reader')); } }, '🔄 Read now') : null;
     const waitTxt = wait ? el('span', { class: 'small' }, ' · ⏳ ' + (wait.status === 'taken' ? 'being read now' : 'waiting for the reader')) : null;
     if (!row) return box.replaceChildren(el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – not read yet'), waitTxt, ' ', ask);
-    const s = dlvIcareSummary(row.d, row.read_at);
+    const s = dlvIcareSummary(row.d, row.read_at), asked = dlvAsked(c), mine = new Set(asked.map(i => String(i.med_code || '').trim().toUpperCase()).filter(Boolean)), ph = DLV_PH.get(c.pharmacy_id || c.pref_pharmacy);
     box.className = 'pspx-pbox' + (s.exhausted ? ' bad' : s.lim.some(x => x.level === 'red') ? ' warn' : '');
     box.replaceChildren(
       el('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, el('b', {}, 'i-CARE'), el('span', { class: 'small' + (s.old ? '' : ' muted') }, 'read ' + fmtDate(s.readAt) + (s.old ? ' ⚠ older than 30 days' : '')), waitTxt, ask),
       s.lim.length ? el('div', { class: 'small', style: 'margin-top:4px' }, s.lim.map(l => el('div', {}, (l.level === 'exhausted' ? '⛔ ' : l.level === 'red' ? '🔴 ' : l.level === 'amber' ? '🟠 ' : '🟢 ') + l.name + ': balance ' + fmtEgp(l.balance) + ' of ' + fmtEgp(l.limit) + ' EGP'))) : el('div', { class: 'small muted' }, 'No limits in the read'),
       s.expiry ? el('div', { class: 'small' }, 'Cover ends: ' + dmy(String(s.expiry).slice(0, 10))) : null,
-      el('div', { class: 'small', style: 'margin-top:4px' }, el('b', {}, 'Dispensing from (approved lately): '),
-        !s.snapshot ? el('span', { class: 'muted' }, 'the Snapshot was not in this read – “Read now” brings it') : !s.pharm.length ? el('span', { class: 'muted' }, 'no approval in the last 70 days')
-          : el('ul', { style: 'margin:2px 0 0;padding-inline-start:18px' }, s.pharm.slice(0, 4).map(p => el('li', { dir: 'auto' }, '🏥 ' + p.prov + ' · ' + dmy(p.last) + (p.items.length ? ' – ' + p.items.slice(0, 3).join(', ') + (p.items.length > 3 ? ' +' + (p.items.length - 3) : '') : ''))))));
+      c.source === 'globemed' || mine.size ? el('div', { class: 'small', style: 'margin-top:4px' }, el('b', {}, 'This case asks for: '), el('span', { dir: 'auto' }, asked.map(i => i.medicine + (i.med_code ? ' [' + i.med_code + ']' : '') + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '')).join(' · ') || '—'), ph ? el('span', { dir: 'auto' }, ' → 🏥 ' + ph.name) : null) : null,
+      el('div', { class: 'small', style: 'margin-top:4px' }, el('b', {}, 'Past approvals in i-CARE (history only): '),
+        !s.snapshot ? el('span', { class: 'muted' }, 'the Snapshot was not in this read – “Read now” brings it') : !s.lines.length ? el('span', { class: 'muted' }, 'no approval in the last 70 days')
+          : el('ul', { style: 'margin:2px 0 0;padding-inline-start:18px' }, s.lines.map((l, k) => [l, k]).sort((a, b) => mine.has(b[0].code) - mine.has(a[0].code) || a[1] - b[1]).slice(0, 12).map(([l]) => el('li', { dir: 'auto', class: mine.has(l.code) ? '' : 'muted' }, (mine.has(l.code) ? '● ' : '') + l.item + (l.date ? ' · ' + dmy(l.date) : '') + (l.prov ? ' · 🏥 ' + l.prov : ''), mine.has(l.code) ? el('b', {}, ' – in this case') : null)), s.lines.length > 12 ? el('li', { class: 'muted' }, '+' + (s.lines.length - 12)) : null)));
   })().catch(x => box.replaceChildren(el('b', {}, 'i-CARE'), el('span', { class: 'small muted' }, ' – could not load: ' + x.message)));
   return box;
 }
@@ -12928,7 +12933,7 @@ function dlvCaseDialog(c, soft) {
       pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? dlvTrX(DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
     dlvAnswerBox(c), dlvOfferButtons(c, reopen),
-    el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : '')))),
+    el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : ''), i.med_code || ['closed', 'cancelled', 'not_needed'].includes(c.stage) ? null : el('span', { class: 'pspx-flag warn', style: 'margin-inline-start:6px', title: 'The approval withdrawal stops for a person: link the medicine first in PSP register › Prices › 🔗 Link to GlobeMed items' }, '⚠ no code')))),
     ((c.checks || {}).left || []).length ? el('div', { class: 'dlc-left' }, el('div', { class: 'small' }, el('b', {}, 'Left out of this case'), ' – not sent to the member or the pharmacy'), c.checks.left.map(i => el('div', { class: 'small', dir: 'auto' }, i.medicine + ' – ' + dlvLeftWhy(i)))) : null,
     dlvTwinsBox(c, reopen.soft), dlvIcareBox(c), dlvPullBox(c, reopen.soft),
     (c.missing || []).length ? el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'Item missing'), (c.missing || []).map(m => el('div', { dir: 'auto' }, m.medicine + (m.alternatives ? ' – alternatives: ' + m.alternatives : '') + (m.choice ? ' – member chose: ' + m.choice : '')))) : null,
@@ -15265,7 +15270,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28k';
+const APP_VERSION = '2026-12-28l';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

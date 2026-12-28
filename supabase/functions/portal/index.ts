@@ -1755,12 +1755,26 @@ async function dlvAgentCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvAgentWa').order('seq', { ascending: false }).limit(1);
   return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean };
 }
+// (28l) a notice of the test card goes to the test number, whose owner is the “member” too: its first lines say it is the agent's copy (pure; tested)
+export const dlvTestCopy = (r: any, text: string) => r && r.kind === 'team' && ((r.doc || {}).test === true || / · test card → /.test(String(r.chat_name || '')))
+  ? '🧪 تجربة – دي نسخة الـ agent، مش رسالة للعميل\n(وصلتك لأن الحالة على كارت التجربة. العميل الحقيقي مش بتوصله)\n———\n' + text : text;
+// the one case a team notice is about: from its reference, else its only case; 0 for summaries and lists (they are about many cases) (pure; tested)
+export const dlvNoticeCase = (r: any) => { const m = /^dlv:(\d+):/.exec(String((r && r.ref) || '')), l = ((r && r.doc) || {}).cases;
+  return m ? +m[1] : !['dlv_digest', 'dlv_summary'].includes(r && r.purpose) && Array.isArray(l) && l.length === 1 ? +l[0] : 0; };
+// the last 10 digits of a mobile, however it was typed: 010…, 2010…, 0020…, Arabic digits (pure; tested)
+export const phone10 = (v: unknown) => String(v ?? '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632)).replace(/\D/g, '').slice(-10);
 async function dlvAgentCheck(r: any) {
   if ((await dlvAgentCfg()).on === false) return 'agents’ updates are switched off (Admin › Pharmacy portal)';
   const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
   if ((r.doc || {}).test === true && ((await waCfg()).testNumbers || []).includes(to)) return '';   // (28a) the test card's notices go to a test number, which is no agent's
   const { data: a } = await db.from('dlv_agent_phone').select('profile_id,on_wa').eq('mobile', to).eq('on_wa', true).limit(1).maybeSingle();
   if (!a) return 'not an agent’s number any more';
+  const own = dlvNoticeCase(r);   // (28l) a notice about one case never goes to the mobile of that case's own member, even when it is saved as an agent's number
+  if (own) {
+    const { data: c, error } = await db.from('dlv_case').select('mobile').eq('id', own).maybeSingle();
+    if (error) return 'the case could not be checked';
+    if (c && phone10((c as any).mobile) && phone10((c as any).mobile) === phone10(to)) return 'this is the mobile of the member of the case';
+  }
   const { data: p } = await db.from('profiles').select('active').eq('id', (a as any).profile_id).maybeSingle();
   return p && (p as any).active ? '' : 'the agent is no longer active';
 }
@@ -2941,7 +2955,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (joins.length) { for (const x of joins) Object.assign(x, { state: 'taken', takenAt: nowIso(), tries: (x.tries || 0) + 1 }); await setState('wa_joins', { list: jl }); }
       const jOut = joins.map((x) => ({ code: x.code }));
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
-      const WCOLS = 'id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc,resent', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
+      const WCOLS = 'id,kind,purpose,issue_id,chat_id,chat_name,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc,resent', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
       // A-3: every other message first; member offers / reminders only at the safe pace (reminders before new offers)
       const quiet = dlvQuiet(Date.now(), cairoOffsetMs(Date.now())), held = dlvHeld(quiet, quiet ? await dlvDigestCfg() : null);
       let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...WA_LOW_PURPOSES, ...held].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
@@ -2985,7 +2999,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.kind === 'pharmacy' && r.status === 'sending') { await fail('no answer from the PC – the password message may have been sent: check the chat, or send a new password'); continue; }
         const q = db.from('wa_outbox').update({ status: 'sending', taken_at: nowIso(), tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
         const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
-        let text = r.text;
+        let text = dlvTestCopy(r, r.text);
         if (u && r.kind === 'pharmacy') { try { text = await dlvPwForJob(r); } catch (e) { await fail('the password could not be made: ' + str(errMsg(e), 150)); continue; } }
         if (u) out.push({ id: r.id, chat_id: r.chat_id, text, media, card: waCardOf(cfg, r), poll: r.poll && Array.isArray(r.poll.options) ? { q: str(r.poll.q, 250), options: r.poll.options.slice(0, 12).map((x: unknown) => str(x, 100)) } : null });
       }
