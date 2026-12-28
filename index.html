@@ -12497,9 +12497,42 @@ function dlvTwinItems(g, cases) {
   const code = i => String(i.med_code || '').trim().toUpperCase(), mine = new Set(g.items.map(code).filter(Boolean));
   return cases.filter(c => c.member === g.member && !c.removed_at && !['cancelled', 'not_needed'].includes(c.stage) && (c.items || []).some((i, n) => mine.has(code(i)) && (!(c.chosen || []).length || c.chosen.includes(n))));
 }
+// (28 Dec 2026) what a person must know before ✓: the member's limits, blacklisting, cover and opt-out, as they are now. The limits are the ones that keep a
+// member out of a new cycle (dlvEvalMember). Said in red, never stopped: the person decides (pure; tested)
+function dlvPullFlags(row, opt, now = Date.now()) {
+  const out = [], today = dlvCairo(now), d = row && row.d;
+  if (opt) out.push(!opt.reason || opt.reason === 'member_asked' ? 'The member asked not to be contacted' : 'The member is on the do-not-contact list: ' + (CHR_OPTOUT_REASONS[opt.reason] || opt.reason));
+  if (!d) { out.push('No i-CARE read of this member: the limits and the cover are not known'); return out; }
+  const L = Array.isArray(d.limits) ? d.limits : [], CL = chronicLimit(L), up = (l, t) => { if (dlvUsedUp(l)) out.push(t + ' is used up'); };
+  up(CL.aml, 'The annual limit (AML)'); if (CL.kind === 'combined') up(CL.line, 'The chronic limit');
+  up(L.find(l => dlvPrexKind(l) === 'prex'), 'The prescription medicine limit'); up(L.find(l => dlvPrexKind(l) === 'prex_acute'), 'The acute prescription medicine limit');
+  if (CL.kind === 'unknown') out.push('The i-CARE read has no annual or chronic limit');
+  if (d.admin && d.admin.blacklistDate) out.push('The member is blacklisted in i-CARE since ' + d.admin.blacklistDate);
+  else if (!d.admin || !('blacklistDate' in d.admin)) out.push('The i-CARE read does not say if the member is blacklisted');
+  const x = String((d.cover && d.cover.expiry) || (d.admin && d.admin.expiry) || '').trim(), m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/), end = m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : /^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : '';
+  if (!end) out.push('The end of the cover is not known'); else if (end < today) out.push('The cover ended on ' + dmy(end));
+  const h = (now - Date.parse(row.read_at)) / 36e5; if (!(h <= 24)) out.push('The i-CARE read is old (' + (row.read_at ? fmtDate(row.read_at) : 'no date') + '): the limits may have changed');
+  return out;
+}
+async function dlvPullFlagsOf(member, ms = 5000) {   // never keeps the ✓ box waiting: no answer in 5 seconds is said like a failed read
+  let tm; const [I, O] = await Promise.race([new Promise(r => { tm = setTimeout(() => r([{ error: { message: 'no answer' } }, {}]), ms); }), Promise.all([SB.from('member_icare').select('d,read_at').eq('member', member).limit(1), SB.from('dlv_optout').select('reason').eq('member', member).is('removed_at', null).limit(1)])]).catch(x => [{ error: x }, {}]); clearTimeout(tm);
+  const e = I.error || O.error; if (e) return ['The member’s limits and cover could not be checked: ' + e.message];
+  return dlvPullFlags((I.data || [])[0], (O.data || [])[0]);
+}
+// the answers for a row that no code places: the agreed items it may be, none, or not sure (the last two stay at 0) (pure; tested)
+const dlvPickNeeded = x => x.m === 'check' && typeof x.n !== 'number';
+const dlvPickItems = (x, items) => (items || []).filter(i => typeof i.n === 'number' && (!Array.isArray(x.can) || x.can.includes(i.n)));
+// what is wrong with the answers, or '' (pure; tested) – the database checks the same
+function dlvPickWrong(rows, q, picks) {
+  for (let k = 0; k < rows.length; k++) { if (!dlvPickNeeded(rows[k])) continue; const p = picks[k];
+    if (p == null || p === '') return 'Say which agreed item it is, or none of them: ' + rows[k].name;
+    if (typeof p === 'number' && !(q[k] > 0)) return 'Write the quantity, or choose none / not sure: ' + rows[k].name; }
+  const at = rows.map((x, k) => q[k] > 0 ? (dlvPickNeeded(x) ? picks[k] : x.n) : null);
+  const k = rows.findIndex((x, i) => dlvPickNeeded(x) && typeof at[i] === 'number' && at.some((n, j) => j !== i && n === at[i])); return k < 0 ? '' : 'Another row is the same agreed item – leave one of them at 0: ' + rows[k].name;
+}
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
-  let timer = null, last = ''; const draft = { t: '' };   // the reason being typed survives a redraw
+  let timer = null, last = ''; const draft = { t: '', p: null };   // what is being typed or chosen survives a redraw
   const pic = async (path) => { const { data, error } = await SB.storage.from('chronic').createSignedUrl(path, 300); if (error || !data) return toast('Could not open: ' + (error ? error.message : 'no file')); window.open(data.signedUrl, '_blank', 'noopener'); };
   const draw = async () => {
     if (!box.isConnected && timer) { clearInterval(timer); return; }
@@ -12530,19 +12563,32 @@ function dlvPullBox(c, reopen) {
     const steps = (r.steps || []).filter(s => s.pic).map(s => el('a', { href: '#', onclick: e => { e.preventDefault(); pic(s.pic); } }, '🖼 ' + s.step));
     let check = null;
     if (r.status === 'waiting' && Array.isArray(r.rows)) {
+      const flags = await dlvPullFlagsOf(c.member); if (last !== now) return;
       const other = x => x.m === 'other';   // not agreed: locked at 0 (the database refuses it too)
-      const qs = r.rows.map(x => el('input', { type: 'number', min: 0, max: x.max || x.presc || undefined, step: 1, value: x.m ? x.want || 0 : x.qty, disabled: other(x), 'aria-label': 'Quantity of ' + x.name }));
+      const qs = r.rows.map(x => el('input', { type: 'number', min: 0, max: x.max || x.presc || undefined, step: 1, value: x.m ? x.want || 0 : x.qty, disabled: other(x) || dlvPickNeeded(x), 'aria-label': 'Quantity of ' + x.name, oninput: () => keep() }));
+      // which agreed item is it? Nothing is chosen beforehand; without an agreed item the quantity stays 0
+      const ps = r.rows.map((x, k) => !dlvPickNeeded(x) ? null : el('select', { 'aria-label': 'Which agreed item is ' + x.name, style: 'width:100%;min-width:150px;max-width:260px;margin-top:3px', onchange: e => { qs[k].disabled = !/^\d+$/.test(e.target.value); qs[k].value = 0; keep(); } },   // each answer needs its own quantity
+        el('option', { value: '' }, 'Which agreed item is this?'), dlvPickItems(x, r.items).map(i => el('option', { value: String(i.n) }, i.medicine + (i.qty != null ? ' × ' + i.qty + (i.qty_type ? ' ' + i.qty_type : '') : ''))),
+        el('option', { value: 'none' }, 'None of them – stays 0'), el('option', { value: 'unsure' }, 'Not sure – stays 0')));
+      const pickOf = k => !ps[k] ? null : /^\d+$/.test(ps[k].value) ? +ps[k].value : ps[k].value || null;
+      const key = r.id + '|' + r.fp, keep = () => { draft.p = { key, v: r.rows.map((_, k) => [qs[k].value, ps[k] ? ps[k].value : '']) }; };
+      if (draft.p && draft.p.key === key) draft.p.v.forEach(([v, p], k) => { if (other(r.rows[k])) return; qs[k].value = v; if (ps[k]) { ps[k].value = p; qs[k].disabled = !/^\d+$/.test(p); } });
       const left = Math.max(0, 10 - Math.floor((Date.now() - Date.parse(r.waiting_at)) / 60000));
-      check = el('div', { class: 'slabox', style: 'margin-top:6px' },
+      check = el('div', { class: 'slabox', style: 'margin-top:6px;min-width:0;max-width:100%;box-sizing:border-box' },
         el('div', { class: 'small' }, el('b', {}, 'Check the medicines screen in i-CARE'), ' (the pictures above). Only the agreed items are filled; “not agreed” stays at 0. A row marked “check” is 0 until you are sure it is an agreed item. About ' + left + ' min left, then the PC presses ✗.'),
-        el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Agreed?', 'Signa', 'Prescribed', 'Amount (EGP)', 'Dispensed qty'].map(h => el('th', {}, h)))),
-          el('tbody', {}, ...r.rows.map((x, k) => el('tr', { style: other(x) ? 'opacity:.65' : '' }, el('td', { dir: 'auto' }, x.name), el('td', {}, x.m ? el('span', { class: 'pill ' + { agreed: 'p-ok', other: 'p-muted', check: 'p-over' }[x.m], title: x.why || '' }, { agreed: '✓ agreed', other: 'not agreed', check: 'check' }[x.m]) : '', x.m === 'check' && x.why ? el('div', { class: 'small muted' }, x.why) : null), el('td', { class: 'small' }, x.signa || ''), el('td', { class: 'num' }, x.presc + (x.unit ? ' (' + x.unit + ')' : '')), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k]))))),
+        flags.length ? el('div', { class: 'pspx-pbox bad', style: 'margin:6px 0' }, el('b', {}, '⛔ Before ✓: '), flags.map(f => el('div', { class: 'small', style: 'color:var(--bad)' }, f)), el('div', { class: 'small muted' }, 'It is not stopped by itself – you decide.')) : null,
+        el('div', { style: 'overflow-x:auto;max-width:100%' }, el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Agreed?', 'Signa', 'Prescribed', 'Amount (EGP)', 'Dispensed qty'].map(h => el('th', {}, h)))),
+          el('tbody', {}, ...r.rows.map((x, k) => el('tr', { style: other(x) ? 'opacity:.65' : '' }, el('td', { dir: 'auto' }, x.name), el('td', {}, x.m ? el('span', { class: 'pill ' + { agreed: 'p-ok', other: 'p-muted', check: 'p-over' }[x.m], title: x.why || '' }, { agreed: '✓ agreed', other: 'not agreed', check: 'check' }[x.m]) : '', x.m === 'check' && x.why ? el('div', { class: 'small muted' }, x.why) : null, ps[k]), el('td', { class: 'small' }, x.signa || ''), el('td', { class: 'num' }, x.presc + (x.unit ? ' (' + x.unit + ')' : '')), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k])))))),
         el('div', { class: 'row', style: 'gap:8px;margin-top:6px' },
           el('button', { class: 'btn sm primary', type: 'button', onclick: async e => {
             const q = qs.map(i => +i.value); const bad = q.findIndex((v, k) => !Number.isInteger(v) || v < 0 || v > (r.rows[k].max || r.rows[k].presc || 1e9));
-            if (bad >= 0) return toast('Quantity of ' + r.rows[bad].name + ': a whole number from 0 to ' + (r.rows[bad].max || r.rows[bad].presc)); if (!q.some(v => v > 0)) return toast('At least one medicine above 0 (i-CARE refuses all 0)');
-            if (!confirm('Press ✓ in i-CARE for ' + c.member_name + '?\n\n' + r.rows.map((x, k) => [x, q[k]]).filter(x => x[1] > 0).map(([x, v]) => '• ' + x.name + ' × ' + v + (x.unit ? ' ' + x.unit : '') + (x.m === 'check' && x.why ? '\n   ⚠ ' + x.why : '')).join('\n') + '\n\nThis makes a REAL approval in i-CARE.')) return;
-            e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: true, p_fp: r.fp, p_qty: q }); if (e2) { e.target.disabled = false; return toast(e2.message); } toast('✓ given – the PC presses ✓ once'); draw(); } }, '✓ Approve in i-CARE'),
+            if (bad >= 0) return toast('Quantity of ' + r.rows[bad].name + ': a whole number from 0 to ' + (r.rows[bad].max || r.rows[bad].presc)); const picks = r.rows.map((_, k) => pickOf(k)), asked = r.rows.some(dlvPickNeeded);
+            if (!q.some(v => v > 0)) return toast(asked && r.rows.every((x, k) => other(x) || ['none', 'unsure'].includes(picks[k])) ? 'Nothing to approve: press ✗ Cancel, then ask again when i-CARE has the agreed medicine' : 'At least one medicine above 0 (i-CARE refuses all 0)');
+            const wrong = dlvPickWrong(r.rows, q, picks); if (wrong) return toast(wrong);
+            const btn = e.target; btn.disabled = true; const fl = await dlvPullFlagsOf(c.member); btn.disabled = false; if (last !== now || !box.isConnected) return toast('The state changed meanwhile – look again');   // as they are at this moment
+            const as = k => { const i = typeof picks[k] === 'number' && r.items.find(y => y.n === picks[k]); return i ? '\n   ' + dlvTr('= the agreed: ' + i.medicine + (i.qty != null ? ' × ' + i.qty + (i.qty_type ? ' ' + i.qty_type : '') : '')) : ''; };
+            if (!confirm('Press ✓ in i-CARE for ' + c.member_name + '?\n\n' + (fl.length ? fl.map(f => '⛔ ' + dlvTr(f)).join('\n') + '\n\n' : '') + r.rows.map((x, k) => [x, q[k], k]).filter(x => x[1] > 0).map(([x, v, k]) => '• ' + x.name + ' × ' + v + (x.unit ? ' ' + x.unit : '') + as(k) + (x.m === 'check' && x.why ? '\n   ⚠ ' + dlvTr(x.why) : '')).concat(r.rows.filter((_, k) => picks[k] === 'none').map(x => '• ' + x.name + '\n   ' + dlvTr('none of the agreed items – stays 0'))).join('\n') + '\n\nThis makes a REAL approval in i-CARE.')) return;
+            btn.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: true, p_fp: r.fp, p_qty: q, p_pick: picks }); if (e2) { btn.disabled = false; return toast(e2.message); } toast('✓ given – the PC presses ✓ once'); draw(); } }, '✓ Approve in i-CARE'),
           el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm('Cancel? The PC presses ✗ – nothing is approved.')) return; e.target.disabled = true;
             const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: false, p_fp: null, p_qty: null }); if (e2) { e.target.disabled = false; return toast(e2.message); } draw(); } }, '✗ Cancel')));
     }
@@ -12559,7 +12605,7 @@ function dlvPullBox(c, reopen) {
         openQ.alert === 'unconfirmed' ? el('button', { class: 'btn sm', type: 'button', onclick: () => answer('not_in_icare', '', 'Are you sure i-CARE has no approval for it? It can be asked again after this.') }, 'Not in i-CARE')
           : el('button', { class: 'btn sm', type: 'button', onclick: () => answer('reversed', '', 'Did you already cancel the approval in i-CARE? It is asked again after this – a second approval if the first is still there.') }, 'Cancelled in i-CARE – withdraw again')));
     // what came out: withdrawn / still missing, the earlier tries, a dry run's messages
-    const alike = [...new Set((r.steps || []).flatMap(s => (s.page && Array.isArray(s.page.alike) && s.page.alike) || []))];   // the Snapshot had an approval of something alike
+    const alike = [...new Set((r.steps || []).flatMap(s => s.page ? [...(Array.isArray(s.page.refused) ? s.page.refused : []), ...(Array.isArray(s.page.alike) ? s.page.alike : [])] : []))];   // the Snapshot had an approval of something alike
     const extra = [alike.length && !alike.every(a => (r.error || '').includes(a)) ? el('div', { class: 'small', style: 'color:var(--warn)', dir: 'auto' }, '⚠ ' + alike.join(' · ')) : null, r.status === 'queued' && (r.items || []).length ? el('div', { class: 'small' }, 'Will withdraw only: ' + med(r.items.map(i => ({ ...i, unit: i.qty_type })))) : null,
       (r.got || []).length ? el('div', { class: 'small' }, (r.dry ? 'Would withdraw: ' : r.alert === 'unconfirmed' ? 'Asked, not confirmed: ' : r.alert === 'reversed' ? 'Was withdrawn, then cancelled: ' : '✓ Withdrawn: ') + med(r.got)) : null,
       (r.missing || []).length ? el('div', { class: 'small', style: 'color:var(--warn)' }, 'Agreed but not withdrawn: ' + r.missing.map(x => x.medicine + (x.why ? ' (' + x.why + ')' : '')).join(' + ')) : null,
@@ -15092,7 +15138,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28g';
+const APP_VERSION = '2026-12-28h';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

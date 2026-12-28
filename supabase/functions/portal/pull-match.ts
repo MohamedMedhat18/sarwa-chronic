@@ -30,12 +30,15 @@ export function pullMatch(items: Item[], others: Item[], rows: any[], parts: any
   const placed = once('a'), placedO = once('o');
   const loose = items.some((i) => !placed.has(i.n));   // an agreed item without its own row
   const said = (i: Item) => '“' + String(i.medicine || '').slice(0, 60) + '” (' + (codeOf(i.med_code) || 'no code') + ')';
+  // (28 Dec 2026) a row that no code places: a person says which agreed item it is, or none. can = the agreed items without their own row; nothing is
+  // filled in from the name (LIMITLESS ALLZYME was kept as the agreed LIMITLESS OMEGA 3, only because the first word is the same)
+  const can = items.filter((i) => !placed.has(i.n)).map((i) => i.n);
   const out = R.map(({ r, a, o }) => {
     const base = { name: r.name, code: r.code || '', signa: r.signa || '', presc: +r.presc || 0, unit: r.unit || '', claimed: +r.claimed || 0, qty: +r.qty || 0, max: +r.max || 0 };
     const as = (m: string, n: number | null, want: number, why = '') => ({ ...base, m, n, want, why });
     const mine = [...a.same, ...a.clash], refused = o.same.length + o.clash.length > 0;   // the same code
     if (refused && !mine.length) return as('other', null, 0, [...o.same, ...o.clash].map((i) => i.taken || '').find(Boolean) || 'the member did not agree to it');
-    if (refused || mine.length > 1) return as('check', null, 0, 'more than one medicine of the case fits');
+    if (refused || mine.length > 1) return { ...as('check', null, 0, 'more than one medicine of the case fits'), can: [...new Set([...can, ...mine.map((i) => i.n)])] };
     if (a.clash.length) return as('check', a.clash[0].n, 0, 'the same code, but another strength / pack in the name than the agreed ' + said(a.clash[0]));
     if (a.same.length) {
       const i = a.same[0];
@@ -46,13 +49,13 @@ export function pullMatch(items: Item[], others: Item[], rows: any[], parts: any
       if (whole && u && u === unitOf(r.unit) && q === base.presc && (!base.max || q <= base.max)) return as('agreed', i.n, q);
       return as('check', i.n, 0, 'the quantity is not the same: agreed ' + (whole ? q : 'no number') + ' ' + (String(i.qty_type || '').trim() || '(no unit)') + ', i-CARE says ' + (base.presc || 'no number') + ' ' + (String(r.unit || '').trim() || '(no unit)') + (base.max && base.max !== base.presc ? ', at most ' + base.max : ''));
     }
-    // no code of the case: the name only tells the person what to look at. n = the one agreed item it may be (after a person's ✓ it is not asked again)
+    // no code of the case: the name only tells the person what to look at
     const near = a.alike.filter((i) => !placed.has(i.n)), no = o.alike.filter((i) => !i.taken && !placedO.has(i.n)), was = o.alike.filter((i) => i.taken && !placedO.has(i.n));
-    if (near.length) return as('check', near.length === 1 && !no.length && !was.length ? near[0].n : null, 0, (was.length ? 'it looks like ' + was.map((i) => said(i) + ': ' + i.taken).join(' / ') + ' · ' : '') + (no.length ? 'it looks like ' + no.map(said).join(' / ') + ', which the member did NOT agree to · ' : '') + 'another code in i-CARE (' + (codeOf(r.code) || 'no code') + ') than the agreed ' + near.map(said).join(' / '));
-    if (loose && !o.alike.length) return as('check', null, 0, 'not in the case – is it an agreed medicine under another name?');
+    if (near.length) return { ...as('check', null, 0, (was.length ? 'it looks like ' + was.map((i) => said(i) + ': ' + i.taken).join(' / ') + ' · ' : '') + (no.length ? 'it looks like ' + no.map(said).join(' / ') + ', which the member did NOT agree to · ' : '') + 'another code in i-CARE (' + (codeOf(r.code) || 'no code') + ') than the agreed ' + near.map(said).join(' / ')), can };
+    if (loose && !o.alike.length) return { ...as('check', null, 0, 'not in the case – is it an agreed medicine under another name?'), can };
     return as('other', null, 0, 'not in the member’s agreed items');
   });
-  const P = new Map<number, string>((parts || []).map((h) => [+h.n, String(h.alike || '').slice(0, 900) || 'part of it was approved before'])), told = new Set<number>();
+  const P = new Map<number, string>((parts || []).map((h) => [+h.n, [h.alike || (!h.refused ? 'part of it was approved before' : +h.qty > 0 ? 'part of it was approved before: ' + +h.qty : ''), h.refused].filter(Boolean).join(' · ').slice(0, 900)])), told = new Set<number>();
   for (const x of out) if (x.n !== null && x.m !== 'other' && P.has(+x.n)) { told.add(+x.n); x.m = 'check'; x.want = 0; x.why = [P.get(+x.n), x.why].filter(Boolean).join(' · '); }
   const rest = [...P].filter(([n]) => !told.has(n)).map(([, t]) => t);
   const some = out.some((x) => x.m === 'check');
@@ -88,12 +91,15 @@ export function pullSeen(rows: any[], asked: any[], seen: any[]) {
 // the agreed items the Snapshot already shows approved in this period, by their code. meds: [{ code, item, prov, qty, date }] · here: the rows of OUR
 // pharmacy · others: the case's other medicines (an approval of theirs is no question). Only alike (another code / no code / another strength in the
 // name): part + alike = why – it is not skipped in silence and not asked a second time in silence: a person looks.
+// (28 Dec 2026) a row of OUR pharmacy is an approval only when i-CARE says approved with a quantity above 0: one claim can be approved while a medicine in it is
+// refused. Such a medicine (refused = why) is not “approved already”: it stays in the withdrawal and a person looks at it first.
 // Quantities are compared as numbers only: the “(Strip)” / “(Box)” at the end of a Snapshot name describes the medicine, not the quantity
 // (live data, 26 Dec 2026: 23,056 of 23,837 lines “3 Box” in GlobeMed are the same 3 with “(Strip)” in the Snapshot, and are packs).
 export function pullHave(items: Item[], meds: any[], here: any[], others: Item[] = []) {
   const code = (x: any) => codeOf(x.code || (String(x.item || '').match(/^([A-Z0-9]{2,15})-/) || [])[1]), name = (x: any) => String(x.item || '').replace(/^[A-Z0-9]{2,15}-/, '').replace(/\([^)]*\)\s*$/, '');
   const known = new Set([...items, ...others].map((i) => codeOf(i.med_code)).filter(Boolean));
   const day = (m: any, h: any) => String((m || {}).date || (h || {}).date || (h || {}).when || '').slice(0, 10);
+  const yes = (x: any) => /approved/i.test(String(x.st || '')) && !/\bnot\b|reject|refus/i.test(String(x.st || '')) && +x.qty > 0, all = here || []; here = all.filter(yes);
   return items.flatMap((i) => {
     const score = (x: any) => medSame(i.medicine, i.med_code, name(x), code(x));
     const hit = (L: any[]) => (L || []).filter((x) => score(x) === 3);
@@ -102,11 +108,12 @@ export function pullHave(items: Item[], meds: any[], here: any[], others: Item[]
     const near = [...(meds || []), ...(here || [])].filter((y) => { const s = score(y); return s === 2 || (s === 1 && !known.has(code(y))); });
     const say = [...new Set(near.filter((x, k) => near.findIndex((y) => code(y) === code(x) && name(y).trim() === name(x).trim() && day(y, y) === day(x, x)) === k).map((x) => '“' + name(x).trim().slice(0, 60) + '” (' + (code(x) ? (score(x) === 2 ? 'the same code, another strength / pack in the name' : 'another code: ' + code(x)) : 'no code') + ')' + (day(x, x) ? ' on ' + day(x, x) : '') + (x.prov ? ' at ' + String(x.prov).slice(0, 60) : '')))];
     const alike = say.length ? 'already approved in this period: ' + say.join(' + ') + ' – is it the agreed “' + String(i.medicine || '').slice(0, 60) + '” (' + (codeOf(i.med_code) || 'no code') + ')?' : '';
+    const no = all.filter((x) => !yes(x) && score(x) >= 2), refused = !no.length ? '' : 'NOT approved by i-CARE on this pharmacy before: ' + [...new Set(no.map((x) => '“' + name(x).trim().slice(0, 60) + '”' + (day(x, x) ? ' on ' + day(x, x) : '') + ' – ' + (String(x.st || '').trim().slice(0, 30) || 'no status') + ', quantity ' + (+x.qty || 0)))].join(' + ') + ' – look why before ✓';
     if (!H.length && !M.length) {
-      const x = near[0]; if (!x) return [];
-      return [{ n: i.n, here: false, prov: String(x.prov || '').slice(0, 80), qty: +x.qty || 0, date: day(x, x), ssnbr: '', part: true, alike }];
+      const x = near[0]; if (!x && !refused) return [];
+      return [{ n: i.n, here: false, prov: String((x || {}).prov || '').slice(0, 80), qty: +(x || {}).qty || 0, date: day(x, x), ssnbr: '', part: true, alike, refused }];
     }
     const got = Math.max(H.reduce((s, x) => s + (+x.qty || 0), 0), M.reduce((s, x) => s + (+x.qty || 0), 0)), ask = Number(i.qty), part = Number.isFinite(ask) && ask > 0 && got > 0 && got < ask;
-    return [{ n: i.n, here: H.length > 0, prov: String((M[0] || {}).prov || '').slice(0, 80), qty: got, date: day(M[0], H[0]), ssnbr: String((H[0] || {}).ssnbr || ''), part, alike: part && alike ? 'part of it was approved before · ' + alike : '' }];
+    return [{ n: i.n, here: H.length > 0, prov: String((M[0] || {}).prov || '').slice(0, 80), qty: got, date: day(M[0], H[0]), ssnbr: String((H[0] || {}).ssnbr || ''), part, alike: part && alike ? 'part of it was approved before · ' + alike : '', refused: part ? refused : '' }];
   });
 }

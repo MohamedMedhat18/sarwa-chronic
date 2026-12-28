@@ -900,7 +900,7 @@ async function pspIcareResult(b: any, id: number, member: string, status: string
     if (admin.individual !== member) return { error: 'the details belong to another member – not saved' };
     const limits = (Array.isArray(b.limits) ? b.limits : []).slice(0, 60).map((l: any) => ({ level: cleanStr(l.level, 60), desc: cleanStr(l.desc, 160), curr: cleanStr(l.curr, 6), limit: cleanNum(l.limit), used: cleanNum(l.used), balance: cleanNum(l.balance), perTransaction: !!l.perTransaction, pool: cleanStr(l.pool, 40) }));
     const cv = b.cover || {};
-    await db.from('member_icare').upsert({ member, d: { admin: { name: admin.name, holder: admin.holder, contract: admin.contract, start: admin.start, expiry: admin.expiry }, limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, meds: icareMeds(b.meds), fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso() });
+    await db.from('member_icare').upsert({ member, d: { admin: icareKeep(admin), limits, cover: { effective: cleanStr(cv.effective, 12), expiry: cleanStr(cv.expiry, 12) }, meds: icareMeds(b.meds), fetchedAt: cleanStr(b.fetchedAt, 30) || nowIso() }, read_at: nowIso() });
     const mob = phoneLocal(admin.mobile); const vals: Record<string, string> = { member_name: admin.name, holder: admin.holder, mobile: /^01[0125]\d{8}$/.test(mob) ? mob : '' };
     const touched = new Set<number>();
     for (const [k, v] of Object.entries(vals)) {
@@ -1759,25 +1759,30 @@ async function pullNext(body: any) {
 const pullItems = (x: any) => (Array.isArray(x) ? x : []) as any[];
 // the case's other medicines: not agreed (others), and those of the case that are not in this withdrawal (withdrawn, or set to 0 by the agent, before)
 async function pullOthers(r: any) {
+  // (28 Dec 2026) “none of the agreed items”, said by a person on an earlier screen of this case: that code is not asked again in the system's own night
+  // try for the same items (it would wait for nobody). A withdrawal asked by a person asks again, so a wrong answer can be put right; so does an item added later
+  const { data: P } = r.rest !== true ? { data: [] } : await db.from('icare_pull').select('id,rows,items').eq('case_id', +r.case_id); const codes = [...new Set(pullItems(P).filter((p) => +p.id !== +r.id && pullItems(r.items).every((i) => pullItems(p.items).some((y) => +y.n === +i.n && y.medicine === i.medicine))).flatMap((p) => pullItems(p.rows)).filter((x) => x.pick === 'none' && str(x.code, 20)).map((x) => str(x.code, 20)))];
+  const none = codes.map((med_code, k) => ({ n: -1000 - k, medicine: '', med_code, taken: 'none of the agreed items – said before' }));
   const { data: c } = await db.from('dlv_case').select('items').eq('id', +r.case_id).maybeSingle(); const known = new Set([...pullItems(r.items), ...pullItems(r.others)].map((i) => +i.n));
-  return [...pullItems(r.others), ...pullItems((c as any)?.items).map((i, n) => ({ n, medicine: i.medicine, med_code: i.med_code, taken: 'not in this withdrawal – withdrawn, or set to 0, before' })).filter((i) => !known.has(i.n) && i.med_code)];
+  return [...pullItems(r.others), ...pullItems((c as any)?.items).map((i, n) => ({ n, medicine: i.medicine, med_code: i.med_code, taken: 'not in this withdrawal – withdrawn, or set to 0, before' })).filter((i) => !known.has(i.n) && i.med_code), ...none];
 }
 // the Snapshot before a pull: which of the agreed items are approved already (elsewhere = stop, here = attach it, some = pull the rest)
 const PULL_ALIKE = '0 alike approval in the Snapshot';
 async function pullCheck(body: any) {
-  const { data: r } = await db.from('icare_pull').select('id,case_id,status,items,others,steps,pharmacy_id').eq('id', +body.id).maybeSingle();
+  const { data: r } = await db.from('icare_pull').select('id,case_id,status,items,others,steps,pharmacy_id,rest').eq('id', +body.id).maybeSingle();
   if (!r || (r as any).status !== 'preparing') return { error: 'not running' };
   const all = pullItems((r as any).items), have = pullHave(all, pullItems(body.meds).slice(0, 200), pullItems(body.here).slice(0, 200), await pullOthers(r));
   const full = have.filter((h) => !h.part), left = all.filter((i) => !full.some((h) => h.n === i.n));
   // what is approved on our own pharmacy already is kept however the pull ends (27 Dec 2026: such an item is not reminded). A problem here never stops the pull
   const { error: hErr } = await db.from('icare_pull').update({ have_here: full.filter((h) => h.here).map((h) => ({ n: h.n, medicine: all.find((i) => i.n === h.n)?.medicine ?? null, ph: (r as any).pharmacy_id ?? null })) }).eq('id', (r as any).id); if (hErr) console.warn('have_here not kept: ' + hErr.message);
   // an approval of something alike is kept with the pull: if it ends before the medicines screen, a person is told all the same (pullResult)
-  const alike = have.map((h) => h.alike).filter(Boolean), steps = pullItems((r as any).steps);
-  if (alike.length && steps.length < 12) { const { error } = await db.from('icare_pull').update({ steps: [...steps, { step: PULL_ALIKE, at: nowIso(), pic: '', page: { alike, n: have.filter((h) => h.alike).map((h) => h.n) } }] }).eq('id', (r as any).id); if (error) return { error: error.message }; }
+  // (28 Dec 2026) a medicine i-CARE refused before is kept too, but apart: it is no approval, so it is still asked again on the next days
+  const alike = have.map((h) => h.alike).filter(Boolean), refused = have.map((h) => h.refused).filter(Boolean), steps = pullItems((r as any).steps);
+  if ((alike.length || refused.length) && steps.length < 12) { const { error } = await db.from('icare_pull').update({ steps: [...steps, { step: PULL_ALIKE, at: nowIso(), pic: '', page: { alike, refused, n: have.filter((h) => h.alike).map((h) => h.n) } }] }).eq('id', (r as any).id); if (error) return { error: error.message }; }
   return { ok: true, have: full, part: have.filter((h) => h.part), left: left.length, here: full.length > 0 && full.some((h) => h.here) };
 }
 async function pullStep(body: any) {
-  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,steps,dry,mode,items,others').eq('id', id).maybeSingle();
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,steps,dry,mode,items,others,rest').eq('id', id).maybeSingle();
   if (!r || !['preparing', 'approved', 'cancel'].includes((r as any).status)) return { error: 'not running' };
   const steps = Array.isArray((r as any).steps) ? (r as any).steps : []; if (steps.length >= 12) return { error: 'too many steps' };
   let pic = '';
@@ -1852,10 +1857,11 @@ async function pullResult(body: any) {
   // nothing to withdraw on the screen, but the Snapshot had an approval of something alike: not "not posted yet" again and again – a person now ('alike' has no next try)
   // any other failure keeps its own code and reason; the approval is added to it
   const none = body.code === 'not_posted', alike = body.status === 'failed' ? pullItems(p.steps).filter((s: any) => s.step === PULL_ALIKE).flatMap((s: any) => pullItems(s.page?.alike)) : [];
+  const refused = body.status === 'failed' ? pullItems(p.steps).filter((s: any) => s.step === PULL_ALIKE).flatMap((s: any) => pullItems(s.page?.refused)) : [];
   // (27 Dec 2026) ✓ was given: what i-CARE's Snapshot has now against what was asked. A difference is a question for a person (alert items_differ), never corrected here
   const cmp = body.status === 'done' && str(body.ssnbr, 40) && Array.isArray(body.seen) && Array.isArray(p.rows) ? pullSeen(p.rows, pullItems(body.qty).length ? body.qty : pullItems(p.qty), pullItems(body.seen).slice(0, 80)) : null;
   const differ = !!cmp && cmp.diff.length > 0 && !str(body.code, 30); if (cmp && differ) { body.qty = cmp.qty; body.error = ['asked and approved are not the same: ' + cmp.diff.join(' · ').slice(0, 900), body.error].filter(Boolean).join(' · '); }
-  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: differ ? 'items_differ' : alike.length && none ? 'alike' : str(body.code, 30) || null, p_error: str((none ? [...new Set(alike), body.error] : [body.error, ...new Set(alike)]).filter(Boolean).join(' · '), 1200) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
+  const { data, error } = await db.rpc('icare_pull_finish', { p_id: id, p_status: str(body.status, 20), p_code: differ ? 'items_differ' : alike.length && none ? 'alike' : str(body.code, 30) || null, p_error: str((none ? [...new Set(alike), body.error] : [body.error, ...new Set(alike)]).concat([...new Set(refused)]).filter(Boolean).join(' · '), 1200) || null, p_ssnbr: str(body.ssnbr, 40) || null, p_path: path,
     p_qty: Array.isArray(body.qty) ? body.qty.slice(0, 40).map((v: any) => +v || 0) : null, p_have: Array.isArray(body.have) ? body.have.slice(0, 40) : null });
   if (error) return { error: error.message };
   await log({ direction: 'system', action: 'icare_pull', ok: (data as any)?.status !== 'failed' && !(data as any)?.error, actor: 'i-CARE pull', detail: { id, case: p.case_id, asked: str(body.status, 20), dry: p.dry, compared: cmp ? (cmp.diff.length ? 'different' : 'the same') : undefined, ...(data as any), got: undefined, missing: undefined } });
