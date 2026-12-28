@@ -10491,12 +10491,13 @@ function dlvDigestAdmin(save, isAdm) {
   const mode = el('select', { style: 'width:auto', disabled: !isAdm, 'aria-label': 'Summary' }, opt('off', 'Off – a WhatsApp for every change', c.mode), opt('test', 'Test card only', c.mode), opt('on', 'On – one summary', c.mode)), from = hr(c.from, 6, 22, 'First summary'), to = hr(c.to, 7, 23, 'Last summary'), at = hr(c.summaryAt, 6, 21, 'Morning summary');
   const ck = (v, l) => { const i = el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: v, disabled: !isAdm }); return [i, el('label', { style: 'display:flex;flex-direction:row;align-items:center;gap:6px;margin:0' }, i, l)]; };
   const [sm, smL] = ck(c.summary, 'Morning summary to Supervisors and Admins at'), [sl, slL] = ck(c.sla, 'Tell the agent at once when a case passes its day or stays over 48 hours at the pharmacy'), [mq, mqL] = ck(c.memberQuiet, 'Members’ step messages wait from 22:00 to 09:00');
-  return el('div', { class: 'pspx-pbox', style: 'margin:10px 0' }, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, el('b', {}, 'Summary instead of many messages'), el('span', { class: 'pill ' + (c.mode === 'on' ? 'p-ok' : c.mode === 'test' ? 'p-due' : 'p-muted') }, c.mode === 'on' ? 'On' : c.mode === 'test' ? 'Test card only' : 'Off')),
+  const box = el('div', { class: 'pspx-pbox', style: 'margin:10px 0' }, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, el('b', {}, 'Summary instead of many messages'), el('span', { class: 'pill ' + (c.mode === 'on' ? 'p-ok' : c.mode === 'test' ? 'p-due' : 'p-muted') }, c.mode === 'on' ? 'On' : c.mode === 'test' ? 'Test card only' : 'Off')),
     el('p', { class: 'small', style: 'margin:6px 0' }, 'Each agent gets one WhatsApp with what changed and the cases that need a step. Urgent ones still go at once. “Sent to the pharmacy” and “received” show in the app only. Each agent chooses how often under 🔔 › How often.'),
     el('div', { style: 'display:grid;gap:8px' }, el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, mode, 'from', from, 'to', to), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, smL, at), slL, mqL,
       isAdm ? el('div', {}, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { if (+to.value <= +from.value) return toast('The last summary must be after the first one');
-        if (mode.value === 'on' && c.mode !== 'on' && !confirm('Switch the summary on for every agent?')) return; await save('dlvDigest', { mode: mode.value, from: +from.value, to: +to.value, summaryAt: +at.value, summary: sm.checked, sla: sl.checked, memberQuiet: mq.checked }); } }, 'Save'))
+        if (mode.value === 'on' && c.mode !== 'on' && !confirm('Switch the summary on for every agent?')) return; await save('dlvDigest', { mode: mode.value, from: +from.value, to: +to.value, summaryAt: +at.value, summary: sm.checked, sla: sl.checked, memberQuiet: mq.checked }); box.replaceWith(dlvDigestAdmin(save, isAdm)); } }, 'Save'))
         : el('span', { class: 'small muted' }, 'An Admin changes this.')));
+  return box;   // after Save it is drawn again from what was really saved
 }
 // (22a) the day the approval may be withdrawn from; the database moves the waiting withdrawal and logs it
 function dlvDispenseCtl(c, act) {
@@ -14607,7 +14608,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28a';
+const APP_VERSION = '2026-12-28b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

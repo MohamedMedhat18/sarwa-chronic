@@ -5576,6 +5576,7 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
     ok([...said].sort().join('|') === want, '28a: pop-ups with the summary ' + mode + ': ' + said.join('|'));
     if (mode === 'on') { X.NOTI.nextAt = 1; await X.notiPoll(); await X.notiPoll(); ok(said[1] === 'Updates: 1 agreed' && said.length === 2, '28a: the rest once, together: ' + said.join('|')); } }
   delete globalThis.__bell;
+  ok(/box\.replaceWith\(dlvDigestAdmin\(save, isAdm\)\)/.test(grab(app, 'dlvDigestAdmin')), '28b: the summary box shows the saved state after Save');
   ok(/need: \['Needs a step'/.test(app) && /r\.params\.get\('mine'\) === '1'/.test(app) && /tab=board&g=need&mine=1/.test(mig), '28a: the link in the summary opens my cases that need a step');
   ok(/APP_VERSION = '2026-12-(2[89]|3\d)[a-z]'/.test(app), '28a: version');
 }
