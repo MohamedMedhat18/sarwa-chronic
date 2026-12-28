@@ -1738,6 +1738,7 @@ async function dlvAgentCfg() {
 async function dlvAgentCheck(r: any) {
   if ((await dlvAgentCfg()).on === false) return 'agents’ updates are switched off (Admin › Pharmacy portal)';
   const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
+  if ((r.doc || {}).test === true && ((await waCfg()).testNumbers || []).includes(to)) return '';   // (28a) the test card's notices go to a test number, which is no agent's
   const { data: a } = await db.from('dlv_agent_phone').select('profile_id,on_wa').eq('mobile', to).eq('on_wa', true).limit(1).maybeSingle();
   if (!a) return 'not an agent’s number any more';
   const { data: p } = await db.from('profiles').select('active').eq('id', (a as any).profile_id).maybeSingle();
