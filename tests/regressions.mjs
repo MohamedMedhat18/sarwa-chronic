@@ -2260,7 +2260,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/m\.member in \(select l\.member from member_meds l/.test(mig), 'medicine filter: one pass over this month’s lines (not one check per member)');
   // the page
   const dv = grab(app, 'dlvView'), cv = grab(app, 'chrView'), cd = grab(app, 'dlvCycleDialog');
-  ok(/\['all', 'All chronic'\]/.test(dv) && /chrView\(\(\) => month, \(\) => load\(\)\)/.test(dv), 'delivery page has the 📋 All chronic tab');
+  ok(/\['all', 'Members'\]/.test(dv) && /chrView\(\(\) => month, \(\) => load\(\)\)/.test(dv), 'delivery page has the 📋 All chronic tab');
   ok(/chrRpc\('chronic_tree'/.test(cv) && /chrRpc\('chronic_browse'/.test(cv) && /chrRpc\('chronic_ids', \{ f, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)/.test(cv), 'the tab reads the tree, the pages and select-all from the server');
   ok(/my !== seq/.test(cv), 'an older answer never overwrites a newer search');
   ok(/isMgr\(\) \? el\('button'/.test(cv) && /dlvCycleDialog\(getMonth\(\), /.test(cv) && /ticked\.size > DLV_RUN_MAX/.test(cv), 'only a Supervisor / Senior / Admin creates cases, through the New-cycle check, at most one run');
@@ -2411,7 +2411,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/delete from|drop table|drop column|drop function|truncate/i.test(migC), 'the batches migration deletes nothing');
   ok(/agreed', 'details_confirmed'\), \('agreed', 'not_needed'\)/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261213090000_delivery_cases.sql'), 'utf8')) && /insert into public\.dlv_moves \(from_stage, to_stage\) values \('at_provider', 'details_confirmed'\) on conflict do nothing;/.test(mig), 'the one new move: at the pharmacy → details confirmed (take back)');
   // the app
-  ok(/\['pharmdays', 'Pharmacy days'\]/.test(app) && /details_confirmed: \['send', 'Ready to send', 'p-ok'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, 'Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(tabSeg\(\), kpis, paceBox, dueBox, /.test(app), 'board: Ready to send, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
+  ok(/\['pharmdays', 'Calendar'\]/.test(app) && /details_confirmed: \['send', 'Ready to send', 'p-ok'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, 'Send to pharmacy'\)/.test(app) && /\[tabSeg\(\), repSeg, kpis, paceBox, dueBox, bar/.test(app), 'board: Ready to send, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
   ok(/SB\.rpc\('dlv_send_pharmacy', \{ p_cases: ids, p_provider: o\.p\.id, p_day: day, p_new_day: moved \}\)/.test(app) && /disabled: !o \|\| !o\.ok \|\| !n \|\| \(moved && !told\)/.test(app), 'Send only with a pharmacy that fits, and a new day only when the member agreed');
   ok(/if \(s === 'at_provider'\) return dlvSendFromCase\(c, reopen\);/.test(app) && /if \(\/Send to pharmacy\/\.test\(x\.message\)\) return dlvSendDialog\(\[c\]/.test(app) && /c\.stage === 'at_provider' && c\.batch_id \? el\('button'[^\n]*'↩ Take back'\)/.test(app) && /SB\.rpc\('dlv_take_back', \{ p_cases: \[c\.id\], p_reason: r \}\)/.test(app), 'case: "Sent to the provider" goes through the batch check for a portal pharmacy; ↩ Take back with a reason');
   ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, icare_code: ic \|\| null, [^\n]*areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
@@ -2715,7 +2715,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     'agent numbers: a Supervisor / Senior / Admin sets them (logged); only they assign a case to someone else');
   const { stripTypeScriptTypes } = await import('node:module'); const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   ok(/if \(r\.kind === 'team'\) \{ const why = await dlvAgentCheck\(r\);/.test(srvP) && /not an agent’s number any more/.test(srvP) && /Agents’ WhatsApp \(case updates\)/.test(srvP), 'the PC sends an agent update only to an active agent’s number; the daily report counts them');
-  ok(/const tabs = \[\['all', 'All chronic'\], \['dash', 'Dashboard'\], \['board', 'Cases'\]/.test(app) && /r\.params\.get\('case'\) \? 'board' : 'all'/.test(app), 'All chronic first, then Cases; a link with ?case= opens the case');
+  ok(/const tabs = \[\['all', 'Members'\], \['board', 'Work'\], \['pharmdays', 'Calendar'\], \['dash', 'Dashboard'\]\]/.test(app) && /r\.params\.get\('case'\) \? 'board' : 'all'/.test(app), 'Members first, then Work, Calendar, Dashboard; a link with ?case= opens the case');
   const T = load(app, ['DLV_STAGES', 'dlvStep', 'DLV_TRACK', 'DLV_PRE_SEND']);
   ok(T.dlvStep('offered') === 0 && T.dlvStep('details_confirmed') === 2 && T.dlvStep('ready') === 3 && T.dlvStep('dispensed') === 4 && T.dlvStep('rated') === 5 && T.dlvStep('cancelled') === undefined && T.DLV_TRACK.length === 6, 'the progress track of a case');
   ok(T.DLV_PRE_SEND.includes('details_confirmed') && !T.DLV_PRE_SEND.includes('at_provider'), 'the pharmacy is chosen only before the case is sent');
@@ -2754,7 +2754,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if \(job\.dry\) \{   \/\/ DRY RUN: ✗, never ✓/.test(pull) && /if \(st !== 'approved' \|\| !ans \|\| ans\.fp !== fp/.test(pull) && /rowsFp\(again\.rows\) !== fp/.test(pull), '21a (PC): dry run presses ✗; ✓ only after the agent’s ✓ on the same screen, re-read just before');
   ok(/return pressed \? result\('done'/.test(pull) && /approvedSince\(snapshotRows\(sn\.rows\), job\.since\)/.test(pull), '21a (PC): after ✓ it is "done" whatever happens; the Snapshot is read first');
   ok(/p_to = 'dispensed' and c\.approval_path is null and not exists \(select 1 from icare_pull where case_id = c\.id and not dry and status in/.test(sp) && /!c0\.approval_path && /.test(prov), '21a: the pharmacy may mark "dispensed" when the pulled approval is already on the case (22a: or a real one is planned)');
-  ok(/dlvIcareBox\(c\), dlvPullBox\(c, reopen\),/.test(app) && /SB\.rpc\('icare_pull_decide', \{ p_id: r\.id, p_ok: true, p_fp: r\.fp, p_qty: q \}\)/.test(app) && /\.\.\.dlvAgentAdmin\(save\), \.\.\.dlvPullAdmin\(save\)\]/.test(app), '21a (app): the pull box on the case (agent’s ✓ with the fingerprint) and the Admin switch');
+  ok(/dlvIcareBox\(c\), dlvPullBox\(c, reopen\.soft\),/.test(app) && /SB\.rpc\('icare_pull_decide', \{ p_id: r\.id, p_ok: true, p_fp: r\.fp, p_qty: q \}\)/.test(app) && /\.\.\.dlvAgentAdmin\(save\), \.\.\.dlvPullAdmin\(save\)\]/.test(app), '21a (app): the pull box on the case (agent’s ✓ with the fingerprint) and the Admin switch');
   ok(/dlvTypeTags\(c\), dlvWaTag\(c\)\)\)\),/.test(app) && /out\.sort\(\(a, b\) => \(b\.urgent === true\) - \(a\.urgent === true\)\)/.test(app) && /icare_code: ic \|\| null/.test(app), '21a (app): type + Top urgent tags, urgent first, the pharmacy’s i-CARE code');
 }
 { // 21b (20 Dec 2026): the pull rebuilt on the REAL i-CARE screens (walked through live with the team on the test card)
@@ -5577,7 +5577,7 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
     if (mode === 'on') { X.NOTI.nextAt = 1; await X.notiPoll(); await X.notiPoll(); ok(said[1] === 'Updates: 1 agreed' && said.length === 2, '28a: the rest once, together: ' + said.join('|')); } }
   delete globalThis.__bell;
   ok(/box\.replaceWith\(dlvDigestAdmin\(save, isAdm\)\)/.test(grab(app, 'dlvDigestAdmin')), '28b: the summary box shows the saved state after Save');
-  ok(/need: \['Needs attention'/.test(app) && /r\.params\.get\('mine'\) === '1'/.test(app) && /tab=board&g=need&mine=1/.test(mig), '28a: the link in the summary opens my cases that need a step');
+  ok(/need: \['Needs attention'/.test(app) && /g\('mine'\) === '1'/.test(app) && /tab=board&g=need&mine=1/.test(mig), '28a: the link in the summary opens my cases that need a step');
   ok(/APP_VERSION = '2026-12-(2[89]|3\d)[a-z]'/.test(app), '28a: version');
 }
 
@@ -5629,13 +5629,48 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
     const x = load1('2027-01', true), y = load1('2026-12', true); await x; await y; ok(D.month === '2026-12' && D.cases[0].id === 1, '28c: two months asked at once end with the last one'); }
   { const f = (why, o) => k({ stage: 'offered', offer_status: 'failed: ' + why, mobile: M }, 'message', o); ok(f('not a WhatsApp test number – x') === 'offer' && f('delivery offers are switched off (x)', { offers: false }) === 'call' && f('the member asked not to be contacted (opt-out list)') === 'open' && f('not on WhatsApp') === 'mobile', '28c: a failed offer: the mobile is corrected only when the mobile was the problem'); }
   ok(S.dlvSub({ stage: 'offered', offer_sent_at: 'x', reminders: 1, offer_status: 'reminder 1 not sent: x' })[1] === 'Reminder 1 not sent', '28c: a reminder that did not go out is not shown as sent');
-  ok(/dlvLoadEvents\(\[c\.id\]\)\.catch\(/.test(grab(app, 'dlvSaved')) && /if \(!\$\('#dlg'\)\.open\) reopen = /.test(grab(app, 'dlvSendFromCase')), '28c: a saved case is never called “not saved”; sending from the list closes no other window');
-  ok(!/\bgrp\(/.test(grab(app, 'dlvDashTab')) && /tab !== 'board' \|\| !tag/.test(grab(app, 'dlvView')) && /DLV\.month !== month\) return root\.isConnected \? load\(\)/.test(grab(app, 'dlvView')), '28c: the dashboard has no old group left; a mark works only in Cases');
+  ok(/dlvLoadEvents\(\[c\.id\]\)\.catch\(/.test(grab(app, 'dlvSaved')) && !/reopen\(\)/.test(grab(app, 'dlvSendFromCase')) && /dlvAfter\(reopen\)/.test(grab(app, 'dlvSendFromCase')), '28c: a saved case is never called “not saved”; sending from the list closes no other window');
+  ok(!/\bgrp\(/.test(grab(app, 'dlvDashTab')) && /s\.tab === 'board' && s\.tag/.test(grab(app, 'dlvFilterOk')) && /DLV\.month !== month\) return root\.isConnected \? load\(\)/.test(grab(app, 'dlvView')), '28c: the dashboard has no old group left; a mark works only in Cases');
   const v = grab(app, 'dlvView'), d = grab(app, 'dlvCaseDialog');
-  ok(!/p\.set\('q'|p\.set\('prov'/.test(v) && /history\.replaceState\(null, '', h\)/.test(v) && /p\.set\('sub', sub\)/.test(v), '28c: the address keeps the place and never the search text');
+  ok(!/p\.set\('q'/.test(v + grab(app, 'dlvPlaceWrite')) && /history\.replaceState\(null, '', h\)/.test(v) && /p\.set\('sub', s\.sub\)/.test(grab(app, 'dlvPlaceWrite')), '28c: the address keeps the place and never the search text');
   ok(/if \(!root\.isConnected\) return clearInterval\(timer\)/.test(v) && /\$\('#dlg'\)\.open/.test(v) && /\.gt\('updated_at', last\)\.limit\(1\)/.test(v) && /last = DLV\.seen/.test(v), '28c: the list follows by itself, never under an open window, and stops with the page');
   ok(/'Other steps'/.test(d) && /moves\.map\(btn\)/.test(d), '28c: the case window has one main step and keeps every other step');
   ok(/const DLV_NOW = Object\.entries\(DLV_STAGES\)/.test(app) && /dlvStageOf\(c\) === st\.stage/.test(grab(app, 'dlvDashTab')), '28c: the dashboard counts by the same 7 stages');
+}
+
+// 28 Dec 2026 (release 5): four pages, saved views, board, calendar, the case beside the list
+{
+  const P = load(app, ['DLV_ST', 'DLV_OFFER_STAGES', 'DLV_OFFER_GROUPS', 'DLV_STAGES', 'DLV_STAGE_OF', 'dlvUnsent', 'dlvStageOf', 'DLV', 'dlvFirst', 'dlvDone', 'DLV_PAGES', 'DLV_DAYS', 'DLV_TAGS', 'DLV_PLACE0', 'DLV_VIEWS0', 'dlvPlaceRead', 'dlvPlaceWrite', 'pspProvKey', 'dlvAddDays', 'dlvAreaEn', 'dlvFilterOk', 'dlvDow', 'dlvWeekStart']);
+  const rd = (s, t) => P.dlvPlaceRead(new URLSearchParams(s), t), wr = P.dlvPlaceWrite, X = { me: 'A', today: '2026-12-28', agent: 'B' };
+  ok(['all', 'dash', 'board', 'calls', 'agents', 'pharmdays', 'providers', 'reasons'].every((t) => rd('tab=' + t).tab === t && ['all', 'board', 'pharmdays', 'dash'].includes(P.DLV_PAGES[t])), 'r5: every page of before still opens by its link, under one of the four');
+  const o = rd('tab=board&g=need&mine=1'); ok(o.g === 'need' && o.mine && wr(o) === 'tab=board&g=need&mine=1', 'r5: the link in the summary opens my cases that need a step');
+  const full = 'tab=board&g=pharm&sub=ready&tag=some&v=board&mine=1&ph=12&day=2026-12-30&pr=%D8%B5%D9%8A%D8%AF%D9%84%D9%8A%D8%A9+x&ag=00000000-0000-4000-8000-000000000001&area=Nasr+City'; ok(wr(rd(full)) === full, 'r5: the whole place goes to the address and back: ' + wr(rd(full)));
+  const bad = rd('tab=x&g=zz&sub=%3Cb%3E&v=q&ph=1;2&day=soon&ag=Name&tag=__proto__&q=90000001', 'board'); ok(wr(bad) === 'tab=board', 'r5: anything unknown in the address is ignored: ' + wr(bad));
+  ok(P.DLV_VIEWS0.every(([p]) => wr(rd(p)) === p) && new Set(P.DLV_VIEWS0.map((x) => x[0])).size === P.DLV_VIEWS0.length, 'r5: each built-in view is a real place');
+  const mig5 = fs.readFileSync(path.join(root, 'supabase/migrations/20261231450000_delivery_views.sql'), 'utf8'), re = new RegExp(mig5.match(/place ~ '([^']+)'/)[1]);
+  ok(re.test(full) && P.DLV_VIEWS0.every(([p]) => re.test(p)) && !re.test('tab=board&q=90000001') && !re.test('tab=all') && !re.test('tab=board&g=a b'), 'r5: the database takes the places of the app and no search text');
+  const f = (c, s) => P.dlvFilterOk({ stage: 'agreed', agent: 'A', ...c }, { ...P.DLV_PLACE0, tab: 'board', ...s }, X);
+  ok(f({}, {}) && f({}, { mine: true }) && !f({ agent: 'B' }, { mine: true }) && f({ agent: 'B' }, { ag: 'id' }) && !f({}, { ag: 'id' }) && f({ agent: null }, { ag: '-' }) && !f({}, { ag: '-' }), 'r5: filter by agent');
+  ok(!P.dlvFilterOk({ stage: 'agreed', agent: null }, { ...P.DLV_PLACE0, ag: 'gone' }, { ...X, agent: undefined }), 'r5: an agent who is not in the team any more shows nothing, not everything');
+  ok(f({ pharmacy_id: 5 }, { ph: '5' }) && f({ pref_pharmacy: 5 }, { ph: '5' }) && !f({ pharmacy_id: 6, pref_pharmacy: 5 }, { ph: '5' }) && f({}, { ph: 'none' }) && !f({ pref_pharmacy: 5 }, { ph: 'none' }), 'r5: filter by pharmacy: where the case is, else the one chosen');
+  const d = (x, day, st) => f({ slot_date: x, stage: st || 'agreed' }, { day }); ok(d('2026-12-28', 'today') && d('2026-12-29', 'tomorrow') && d('2027-01-03', 'week') && !d('2027-01-04', 'week') && !d('2026-12-27', 'week') && d('2026-12-27', 'past') && !d('2026-12-27', 'past', 'delivered') && d(null, 'none') && !d(null, 'today') && d('2026-12-30', '2026-12-30'), 'r5: filter by delivery day');
+  ok(f({ urgent: true }, { tag: 'urgent' }) && !f({}, { tag: 'urgent' }) && f({}, { tag: 'urgent', tab: 'calls' }), 'r5: a mark works only in Work');
+  ok(P.dlvWeekStart('2026-12-28') === '2026-12-26' && P.dlvWeekStart('2026-12-26') === '2026-12-26' && P.dlvWeekStart('2027-01-01') === '2026-12-26', 'r5: the calendar week starts on Saturday');
+  // the database
+  ok(/enable row level security/.test(mig5) && /revoke all on public\.dlv_view from anon/.test(mig5) && /not shared or public\.is_psp_mgr\(\)/.test(mig5) && /owner = auth\.uid\(\) or \(shared and public\.is_psp_mgr\(\)\)/.test(mig5) && /security invoker/.test(mig5) && /revoke all on function public\.dlv_case_search\(text\) from public, anon/.test(mig5) && !/(update|delete from|alter table) (public\.)?dlv_case\b/.test(mig5), 'r5: only a Supervisor shares a view; the search follows the caller’s own access; no case is changed');
+  // the case beside the list: run for real on a small page
+  { const mk = () => { const n = { hidden: false, kids: [], style: {}, classList: { toggle() { }, add() { }, remove() { } }, replaceChildren(...k) { n.kids = k; }, contains: () => false, focus() { }, querySelector: () => null }; return n; }, panel = mk(), log = [];
+    const doc = { querySelector: () => null, querySelectorAll: () => [1, 2, 3].map((i) => ({ dataset: { case: String(i) }, classList: { toggle() { } } })), body: mk(), activeElement: null };
+    const DLV = { cases: [1, 2, 3].map((id) => ({ id })) }, dlg = { open: false };
+    const N = new Function('document', '$', 'DLV', 'toast', 'confirm', 'dlvCaseDialog', ['DLV_PANEL', 'DLV_DRAFT', 'dlvPanelDirty', 'dlvPanelLeave', 'dlvPanelIds', 'dlvPanelMark', 'dlvPanelClose', 'dlvPanelStep', 'dlvAfter'].map((x) => grab(app, x)).join('\n') + '\nreturn { DLV_PANEL, DLV_DRAFT, dlvPanelStep, dlvPanelClose, dlvPanelLeave, dlvAfter };')(doc, (s) => s === '#dlg' ? dlg : panel, DLV, (t) => log.push(t), () => { log.push('asked'); return false; }, (c) => log.push('case ' + c.id));
+    N.DLV_PANEL.id = 2; N.dlvPanelStep(1); N.dlvPanelStep(-1); N.DLV_PANEL.id = 3; N.dlvPanelStep(1); N.DLV_PANEL.id = 9; N.DLV_PANEL.idx = 1; N.dlvPanelStep(1);
+    ok(log.join('|') === 'case 3|case 1|The last case of the list|case 2', 'r5: next / previous follow the list; a case that left the list goes on from its place: ' + log.join('|'));
+    N.DLV_PANEL.note = { isConnected: true, value: 'new note' }; N.DLV_PANEL.was = 'old'; ok(N.dlvPanelLeave() === false && log.pop() === 'asked', 'r5: a note that is not saved is asked about before leaving');
+    N.dlvPanelClose(4); ok(N.DLV_PANEL.id === 9, 'r5: closing another case does not close this one'); N.dlvPanelClose(); ok(N.DLV_PANEL.id === null && panel.hidden && N.DLV_DRAFT.get(9) === 'new note', 'r5: closed by a page change: the note being written is kept for the next time');
+    let soft = 0; const back = () => { soft += 10; }; N.dlvAfter(back); back.soft = () => { soft++; }; N.dlvAfter(back); N.dlvAfter(null); ok(soft === 1, 'r5: a step started in the list closes no window; one started in the case shows it again'); }
+  ok(/dlvPanelClose\(\)/.test(grab(app, 'render')) && /dlvPanelClose\(\)/.test(grab(app, 'showSetup')), 'r5: the case closes with its page and when the session ends');
+  ok(/DLV_PANEL\.touched/.test(grab(app, 'dlvPanelSync')) && /if \(!c\) return dlvPanelClose\(\)/.test(grab(app, 'dlvPanelSync')) && /\$\('#dlg'\)\.open \|\| !!DLV_PANEL\.id/.test(app) && /addEventListener\('close', \(\) => dlvPanelSync\(\)\)/.test(app), 'r5: quantities being typed are not drawn over, a new version waits for the open case, a case of another month closes');
+  ok(/dlvPanelDirty\(\)/.test(grab(app, 'dlvPanelSync')) && /\$\('#dlg'\)\.open/.test(grab(app, 'dlvPanelSync')), 'r5: an open case follows the changes, never over what somebody is writing');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
