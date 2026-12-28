@@ -19,9 +19,9 @@ const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 export const OK_RE = /approve|accept|confirm|check|tick|\bok\b|save|valid/i;
 export const NO_RE = /cancel|reject|close|delete|undo|back|remove/i;
 
-// the fingerprint of the medicines screen (pure; tested): names + quantities, in order
+// the fingerprint of the medicines screen (pure; tested): names, codes, units and quantities, in order
 export function rowsFp(rows) {
-  let h = 0; for (const ch of JSON.stringify((rows || []).map((r) => [norm(r.name).toLowerCase(), +r.presc || 0, +r.claimed || 0, +r.qty || 0]))) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  let h = 0; for (const ch of JSON.stringify((rows || []).map((r) => [norm(r.name).toLowerCase(), norm(r.code).toUpperCase(), norm(r.unit).toLowerCase(), +r.presc || 0, +r.claimed || 0, +r.qty || 0, +r.max || 0]))) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return 'r' + (rows || []).length + '-' + h.toString(36);
 }
 // (22b) the medicines screen after typing (pure; tested): '' = the same medicines in the same order, each with the quantity asked
@@ -54,6 +54,13 @@ export function pulledRows(aaData, code, since) {
       print: { network: a[0], key: a[1], user: a[2], country: a[4], discount: a[5], npcod: a[6], db: a[7], lang: a[9] } });
   }
   return out;
+}
+// (28 Dec 2026) approvals in the second Snapshot that were not in the first (pure; tested): somebody approved something while the agent was looking
+export function newApprovals(before, now) {
+  const t = (x) => String(x ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), of = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => Array.isArray(r) && r.length > 10
+    && /approved/i.test(t(String(r[7] ?? '').split('<')[0])) && !/\bnot\b/i.test(t(String(r[7] ?? '').split('<')[0])) && !/reject/i.test(t(r[6])) && +t(r[5]) > 0).map((r) => ({ key: [t(r[10]), t(r[3]), +t(r[5])].join('|'), item: t(r[3]).slice(0, 80), prov: t(r[1]).slice(0, 60) }));
+  const had = new Map(); for (const x of of(before)) had.set(x.key, (had.get(x.key) || 0) + 1);
+  return of(now).filter((x) => { const n = had.get(x.key) || 0; if (n) had.set(x.key, n - 1); return !n; });
 }
 const localStamp = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':');
 // the EOB PDF the way i-CARE's own "Print" does it: openEOB.cfm (with the SSNBR) gives a report number → the reports server PDF
@@ -203,6 +210,8 @@ export async function runPull(page, job, h) {
     }
     const pid = await f1.evaluate(() => document.getElementById('txtProviderId').value).catch(() => '');
     if (!pid || (pid !== job.code && /^[A-Z]\d+$/i.test(pid))) { await shot('provider not picked'); await leave(); return result('failed', { code: 'no_code', error: picked === 'many' ? 'the pharmacy code ' + job.code + ' matches more than one active pharmacy in Provider search' : 'the pharmacy code ' + job.code + ' was not found (exactly once, active) in Provider search' }); }
+    // (28 Dec 2026) the name i-CARE shows for this code: Sarwa Chronic compares it with the name a person confirmed. Another name is never automatic
+    const prov = norm(await f1.evaluate(() => (document.getElementById('txtProvider') || {}).value || '').catch(() => '')).slice(0, 120);
     const ok1 = await f1.evaluate(({ member }) => {
       const now = new Date(), sel = (n, v) => { const s = document.querySelector('select[name=' + n + ']'); if (s && s.value !== String(v)) { s.value = String(v); s.dispatchEvent(new Event('change', { bubbles: true })); } };
       sel('hours', now.getHours()); sel('minutes', now.getMinutes());
@@ -242,7 +251,7 @@ export async function runPull(page, job, h) {
     let R = null; for (let i = 0; i < 40 && !(R && R.rows.length); i++) { await sleep(700); R = await readRows(page); }
     if (!R || !R.rows.length) { await shot('no medicines'); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'icare_down', error: 'the medicines screen (Dispensed Qty) did not open' }); }
     const fp = rowsFp(R.rows);
-    const S4 = await shot('4 medicines', { rows: R.rows, fp, have, part });
+    const S4 = await shot('4 medicines', { rows: R.rows, fp, have, part, prov });
     const plan = S4 && S4.plan;
     const cross = async () => { const x = await R.f.click('a:has(img[src*="X-icon"])', { timeout: 8000 }).then(() => true, () => false); await sleep(1200); return x; };
     if (job.dry) {   // DRY RUN: ✗, never ✓ (22b: the quantities are typed and read back first)
@@ -266,6 +275,21 @@ export async function runPull(page, job, h) {
       const again = await readRows(page); if (!again || rowsFp(again.rows) !== fp) { await cross(); page.off('dialog', onDialog); await leave(); return result('cancelled', { code: 'changed', error: 'the i-CARE screen changed while waiting (or i-CARE signed out) – nothing approved' }); }
       R = again;
     }
+    // (28 Dec 2026) the Snapshot once more: the first one may be 10 minutes old. A new approval = stop; it is asked again and compared from the start
+    // At most 45 seconds; an answer without the approvals of the first one is not a good answer
+    alive(); let tm = null;
+    const snap2 = await Promise.race([readSnapshot(page, job.member, m[2]).catch((e) => ({ error: String(e && e.message || e) })), new Promise((r) => { tm = setTimeout(() => r({ error: 'no answer in 45 s' }), h.snapMs || 45000); })]); clearTimeout(tm); alive();
+    if (snap2 && snap2.signedOut) { await cross(); page.off('dialog', onDialog); await leave(); return result('cancelled', { code: 'changed', error: 'i-CARE signed out before ✓ – nothing approved' }); }
+    const rows2 = snap2 && Array.isArray(snap2.rows) ? snap2.rows : null;
+    if (rows2) {   // also in a short answer a new approval is seen
+      const add = newApprovals(sn.rows, rows2);
+      if (add.length) { await cross(); await shot('5 ✗ pressed'); page.off('dialog', onDialog); await leave(); return result('cancelled', { code: 'changed', error: 'stopped before ✓: i-CARE has a new approval since we started: ' + add.slice(0, 3).map((x) => x.item + (x.prov ? ' at ' + x.prov : '')).join(' + ') + ' – nothing approved' }); }
+    }
+    const whole = !!rows2 && !newApprovals(rows2, sn.rows).length;
+    if (!whole && job.auto && plan.auto) { await cross(); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'icare_down', error: 'stopped before ✓: the Snapshot could not be read again – nothing approved' }); }
+    if (!whole) log('pull', job.id, 'the Snapshot could not be read again before ✓ (the agent checked it)');
+    const last = await readRows(page); if (!last || rowsFp(last.rows) !== fp) { await cross(); page.off('dialog', onDialog); await leave(); return result('cancelled', { code: 'changed', error: 'the i-CARE screen changed before ✓ (or i-CARE signed out) – nothing approved' }); }
+    R = last;
     // the last question: is it still this case, pharmacy, items – and did the member agree to every row above 0?
     const gate = await call('icare_pull_gate', { id: job.id, fp, qty }, { waits: WAITS }).catch((e) => ({ ok: false, code: 'changed', why: 'Sarwa Chronic did not answer (' + String(e && e.message || e).slice(0, 60) + ')' }));
     if (!gate || gate.ok !== true) { await cross(); await shot('5 ✗ pressed'); page.off('dialog', onDialog); await leave(); return result(gate && gate.code === 'not_agreed' ? 'failed' : 'cancelled', { code: gate && gate.code || 'changed', error: 'stopped before ✓: ' + (gate && (gate.why || gate.error) || 'no answer') + ' – nothing approved' }); }

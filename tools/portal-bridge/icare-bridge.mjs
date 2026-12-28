@@ -408,7 +408,7 @@ async function readSnapshot(page, member, contnbr) {
     const to = new Date(), from = new Date(Date.now() - 70 * 864e5);
     const body = new URLSearchParams({ sEcho: '1', iColumns: '14', iDisplayStart: '0', iDisplayLength: '-1', txtStartDate: md(from), txtEndDate: md(to), dbname: v('tstdb'), contnbr: v('contnbr'), indnbr: v('indnbr'), usercode: v('usercode'), country: v('country') });
     const r = await fetch('/cfc/get_snapshot_claims.cfm', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
-    const t = await r.text(); try { const j = JSON.parse(t); return { rows: Array.isArray(j.aaData) ? j.aaData : [] }; } catch { return { error: 'the Snapshot answer was not a table (' + r.status + ')' }; }
+    const t = await r.text(); try { const j = JSON.parse(t); return Array.isArray(j.aaData) ? { rows: j.aaData } : { error: 'the Snapshot answer had no table (' + r.status + ')' }; } catch { return { error: 'the Snapshot answer was not a table (' + r.status + ')' }; }
   }, { member, contnbr });
 }
 class TooSlow extends Error {}
@@ -455,10 +455,10 @@ async function main() {
       }
       // (20 Dec 2026, 21a) the approval pull first – only when Admin › i-CARE reader › Approval pull is on (off = nothing here)
       try {
-        const pj = await call('icare_pull_next', { v: 22 });
+        const pj = await call('icare_pull_next', { v: 29 });
         if (pj.job) {
           log('pull', pj.job.id, pj.job.dry ? 'dry run' : pj.job.auto ? 'automatic' : 'assisted');
-          const r = await withTimeout(runPull(page, pj.job, { call, search, readSnapshot, snapshotRows: (rows) => snapshotMeds(parseSnapshotRows(rows)), ICARE, alive: () => { beat = Date.now(); }, log }), 30 * 60000)
+          const r = await withTimeout(runPull(page, pj.job, { call, search, readSnapshot, snapshotRows: (rows) => snapshotMeds(parseSnapshotRows(rows), { all: true }), ICARE, alive: () => { beat = Date.now(); }, log }), 30 * 60000)
             .catch((e) => ({ error: safe(e.message || e) }));
           log('pull', pj.job.id, 'finished', r && r.error ? safe(r.error) : (r && r.member) || '');
           // i-CARE did not answer: ask for a sign-in / a fresh page now, so the next try (5 min) finds it ready

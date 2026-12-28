@@ -6,7 +6,7 @@ import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL, 
 import { startMock } from './icare-mock.mjs';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), src = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const { chromium } = await import(pathToFileURL(path.join(process.argv[2], 'node_modules', 'playwright', 'index.mjs')).href);
-const { runPull, rowsFp, approvedSince, pulledRows, typedWrong } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pull.mjs')).href);
+const { runPull, rowsFp, approvedSince, pulledRows, typedWrong, newApprovals } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pull.mjs')).href);
 const { parseSnapshotRows, snapshotMeds } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-parse.mjs')).href);
 const MATCH = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(src('supabase/functions/portal/pull-match.ts'))));
 const portal = src('supabase/functions/portal/index.ts'), cut = (a, b) => portal.slice(portal.indexOf(a), portal.indexOf(b, portal.indexOf(a)));
@@ -19,6 +19,9 @@ const t0 = Date.now();
 ok(rowsFp([{ name: 'A', presc: 30, claimed: 30, qty: 30 }]) === rowsFp([{ name: ' a ', presc: 30, claimed: 30, qty: 30 }]) && rowsFp([{ name: 'A', qty: 30 }]) !== rowsFp([{ name: 'A', qty: 20 }]), 'the fingerprint follows names and quantities');
 { const B = [{ name: 'A TAB', qty: 1 }, { name: 'B TAB', qty: 3 }];
   ok(typedWrong(B, [{ name: 'a tab', qty: 0 }, { name: 'B TAB', qty: 3 }], [0, 3]) === '' && /"A TAB" shows 1 instead of 0/.test(typedWrong(B, B, [0, 3])) && /changed/.test(typedWrong(B, [B[1], B[0]], [3, 1])) && /changed/.test(typedWrong(B, null, [0, 3])) && /changed/.test(typedWrong(B, [B[0]], [1])), 'typed quantities: right only when every box shows what was asked'); }
+{ const F = (x) => rowsFp([{ name: 'A', code: 'A1', unit: 'Box', presc: 3, claimed: 9, qty: 3, max: 3, ...x }]); ok(new Set([F({}), F({ code: 'A2' }), F({ unit: 'Strip' }), F({ max: 2 })]).size === 4, 'the fingerprint follows the code, the unit and the most allowed too');
+  const r = (ss, q, st = 'Approved') => ['C', 'Ph', '', 'X1-ITEM', '3', String(q), 'approved', st, '', '2026-12-28', ss, '', '', ''];
+  ok(newApprovals([r('1', 3)], [r('1', 3)]).length === 0 && newApprovals([r('1', 3)], [r('1', 3), r('2', 3)]).length === 1 && newApprovals([], [r('1', 0), r('2', 3, 'Not Approved')]).length === 0 && newApprovals([r('1', 3, 'Pending')], [r('1', 3)]).length === 1 && newApprovals(null, null).length === 0, 'second Snapshot: only a new approval counts'); }
 ok(approvedSince([{ date: '19/12/2026' }, { date: '20/11/2026' }], '2026-12-01').length === 1, 'approved since the period start (dd/mm/yyyy dates)');
 {
   const row = (when, code, ss, st = 'approved/ Submitted') => ['Chronic', 'P', 'I', 'X1-ITEM', '3', '3', st, 'Approved', 'D', when, ss, '', '<a>View</a>',
@@ -49,8 +52,8 @@ async function world(fn) {
   await page.goto(M.url + '/'); await page.fill('input[name=u]', 'test'); await page.fill('input[name=p]', 'test'); await page.click('button');
   await page.fill('input[name=otp]', M.st.code); await page.click('button'); await page.waitForSelector('#WorkArea', { state: 'attached' });
   const run = async (j = {}, agent = null, x = {}) => {
-    const row = { id: 1, status: 'preparing', dry: !!j.dry, mode: j.auto ? 'auto' : 'assisted', items: j.items || [AML, MET], others: j.others || [], steps: [] };
-    const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: JSON.parse(JSON.stringify(row)) }) }) }), update: (u) => ({ eq: async () => { Object.assign(row, u); return {}; } }) }), storage: { from: () => ({ upload: async () => ({}) }) } };
+    const row = { id: 1, status: 'preparing', dry: !!j.dry, mode: j.auto ? 'auto' : 'assisted', items: j.items || [AML, MET], others: j.others || [], steps: [], pharmacy_id: 9 }, pharm = { icare_name: x.known === undefined ? 'Wasfy Pharmacy' : x.known };
+    const db = { from: (t) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: JSON.parse(JSON.stringify(t === 'dlv_provider' ? pharm : row)) }) }) }), update: (u) => ({ eq: async () => { Object.assign(row, u); return {}; } }) }), storage: { from: () => ({ upload: async () => ({}) }) } };
     const srv = new Function('db', 'str', 'nowIso', 'BUCKET', 'pullMatch', 'pullHave', SERVER + '\nreturn { pullCheck, pullStep, pullPoll };')(db, (v, n) => String(v ?? '').slice(0, n), () => new Date().toISOString(), 'b', MATCH.pullMatch, MATCH.pullHave);
     const S = { row, steps: [], result: null, gates: 0 };
     const call = async (action, b = {}) => {
@@ -61,11 +64,12 @@ async function world(fn) {
       if (action === 'icare_pull_result') { if (S.result) throw new Error('two results'); S.result = b; return { ok: true }; }
       throw new Error('unexpected ' + action);
     };
-    await runPull(page, { id: 1, member: '55123456', code: 'P123', items: row.items, others: row.others, mtype: 'posted', dry: false, auto: false, since: '2026-12-01', waitMin: 1, ...j }, { call, search, readSnapshot: x.snap || readSnapshot, snapshotRows: (rows) => snapshotMeds(parseSnapshotRows(rows)), ICARE: M.url, alive: () => { }, log: () => { } });
+    await runPull(page, { id: 1, member: '55123456', code: 'P123', items: row.items, others: row.others, mtype: 'posted', dry: false, auto: false, since: '2026-12-01', waitMin: 1, ...j }, { call, search, readSnapshot: x.snap || readSnapshot, snapshotRows: (rows) => snapshotMeds(parseSnapshotRows(rows), { all: true }), ICARE: M.url, alive: () => { }, log: () => { }, snapMs: 2500 });
     S.r = S.result || {}; return S;
   };
   try { await fn({ M: M.st, url: M.url, run }); } catch (e) { ok(false, 'a group stopped: ' + (e && e.stack || e)); } finally { await page.context().close(); M.close(); }
 }
+const addTo = (M) => (code, name, ph) => { const r = ["Chronic <input type='hidden' value='Medication' name='subcateg_desc'>", ph, 'I10', (code ? code + '-' : '') + name, '30', '30', 'approved/ Submitted', 'Approved', 'D', new Date(Date.now() - 60000).toISOString().slice(0, 19).replace('T', ' ') + '.0', '14105' + M.snapshot.length, '', '', '']; M.snapshot.push(r); };
 const say = (qty) => (row) => { row.status = 'approved'; row.qty = qty; };
 
 await Promise.all([
@@ -165,6 +169,36 @@ await Promise.all([
     M.meds = [['AMLODIPINE 10MG 30 TAB', '1 Tabs per day', 30, 'Tab', 150, 'AML10'], M.meds[1]];
     let asked = 0; S = await run({ auto: true }, (row) => { asked++; row.status = 'cancel'; });
     ok(asked >= 1 && S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && S.row.rows[0].want === 0 && M.approved.length === 1, 'another strength on the screen → never automatic: a person is asked', S.row.rows);
+  }),
+  world(async ({ M, run }) => {   // 10. (28 Dec 2026) before automatic: the pharmacy's name, the second Snapshot, approvals without a code
+    let S = await run({ auto: true, items: [AML], others: [MET] }, (row) => { row.status = 'cancel'; }, { known: 'Other Pharmacy' });
+    ok(S.row.mode === 'assisted' && /another pharmacy name/.test(S.row.auto_no) && S.row.prov_name === 'Wasfy Pharmacy' && M.approved.length === 0, 'pharmacy name: another name than the confirmed one → a person, never automatic', S.row);
+    S = await run({ auto: true, items: [AML], others: [MET] }, (row) => { row.status = 'cancel'; }, { known: null });
+    ok(S.row.mode === 'assisted' && M.approved.length === 0, 'pharmacy name: never confirmed → a person');
+    const add = addTo(M);
+    let n = 0; const later = async (pg, m) => { if (++n === 2) add('AML5', 'AMLODIPINE 5MG 30 TAB(Tab)', 'Other Pharmacy'); return readSnapshot(pg, m); };
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]), { snap: later });
+    ok(S.r.status === 'cancelled' && S.r.code === 'changed' && /new approval since we started: AML5.*Other Pharmacy/.test(S.r.error) && M.approved.length === 0 && S.gates === 0, 'second Snapshot: another pharmacy approved it while the agent was looking → ✗, nothing approved', S.r);
+  }),
+  world(async ({ M, run }) => {   // 11. the second Snapshot is not a good answer
+    const add = addTo(M); let S, n = 0; const lost = async (pg, m) => (++n === 2 ? { error: 'HTTP 503' } : readSnapshot(pg, m));
+    S = await run({ auto: true, items: [AML], others: [MET] }, null, { snap: lost });
+    ok(S.r.status === 'failed' && S.r.code === 'icare_down' && M.approved.length === 0, 'second Snapshot not readable, automatic → stopped before ✓', S.r);
+  }),
+  world(async ({ M, run }) => {   // 12. an approval without a code; no good second answer
+    const add = addTo(M); let S, n = 0; const lost = async (pg, m) => (++n === 2 ? { error: 'HTTP 503' } : readSnapshot(pg, m));
+    add('', 'AMLODIPINE 5MG 30 TAB', 'Other Pharmacy');
+    S = await run({ auto: true, items: [AML], others: [MET] }, (row) => { row.status = 'cancel'; });
+    ok(S.row.mode === 'assisted' && S.row.rows[0].m === 'check' && /already approved in this period: .*no code/.test(S.row.rows[0].why) && M.approved.length === 0, 'an approval without a code and with the same name → a person is told, never automatic', S.row.rows);
+    M.snapshot.splice(0); add('ZZZ1', 'OTHER MEDICINE', 'Other Pharmacy');
+    for (const [what, ans] of [['an empty answer', { rows: [] }], ['no answer in time', null]]) { n = 0;
+      S = await run({ auto: true, items: [AML], others: [MET] }, null, { snap: async (pg, m) => (++n !== 2 ? readSnapshot(pg, m) : ans || new Promise(() => { })) });
+      ok(S.r.status === 'failed' && S.r.code === 'icare_down' && M.approved.length === 0 && S.gates === 0, 'second Snapshot: ' + what + ' is not a good read → automatic stops before ✓', S.r); }
+    n = 0; S = await run({ items: [AML], others: [MET] }, say([30, 0]), { snap: async (pg, m) => (++n === 2 ? { signedOut: true } : readSnapshot(pg, m)) });
+    ok(S.r.status === 'cancelled' && S.r.code === 'changed' && /signed out before ✓/.test(S.r.error) && M.approved.length === 0, 'second Snapshot: i-CARE signed out → ✗ and asked again, ✓ is never pressed', S.r);
+    M.snapshot.splice(0); n = 0;
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]), { snap: lost });
+    ok(S.r.status === 'done' && M.approved.length === 1, 'second Snapshot not readable, the agent checked → goes on as before', S.r);
   }),
   world(async ({ M, run }) => {   // 9. (26 Dec 2026) the same medicine only by its exact code
     M.meds = [['AMLODIPINE PLUS 5MG 30 TAB', '1 Tabs per day', 30, 'Tab', 150, 'AMLP5'], M.meds[1]];

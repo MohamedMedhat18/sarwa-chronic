@@ -12530,6 +12530,13 @@ function dlvPickWrong(rows, q, picks) {
   const at = rows.map((x, k) => q[k] > 0 ? (dlvPickNeeded(x) ? picks[k] : x.n) : null);
   const k = rows.findIndex((x, i) => dlvPickNeeded(x) && typeof at[i] === 'number' && at.some((n, j) => j !== i && n === at[i])); return k < 0 ? '' : 'Another row is the same agreed item – leave one of them at 0: ' + rows[k].name;
 }
+// what to ask about the pharmacy's name in i-CARE, or '' (pure; tested): never confirmed, another name than before, or not readable
+const dlvProvKey = s => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();
+function dlvProvAsk(r, pv, err) {
+  if (!r.prov_name) return ''; if (err || !pv) return 'Our pharmacy could not be read: compare the name yourself';
+  if (dlvProvKey(pv.icare_name) && dlvProvKey(pv.icare_name) === dlvProvKey(r.prov_name)) return '';
+  return pv.icare_name ? '⛔ Another name than before (' + pv.icare_name + '). Our pharmacy: ' + pv.name : 'Our pharmacy: ' + pv.name + '. Is it the same one? It is asked once.';
+}
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
   let timer = null, last = ''; const draft = { t: '', p: null };   // what is being typed or chosen survives a redraw
@@ -12550,13 +12557,14 @@ function dlvPullBox(c, reopen) {
     const can = cfg.on === true && (!has || part || (wait && wait.items)) && !(wait && wait.handled && !wait.items) && c.decision === 'agreed' && !['cancelled', 'not_needed'].includes(c.stage) && !live && !(openQ && openQ.alert !== 'items_changed');
     const ask = can ? el('button', { class: 'btn sm primary', type: 'button', style: 'justify-self:start;margin-top:6px', onclick: async e => {
       const no = new Set(((wait && wait.handled) || []).map(h => +h.n)), chosen = c.items.filter((_, k) => (!(c.chosen || []).length || c.chosen.includes(k)) && !no.has(k));   // “no approval needed” is not asked
-      if (!confirm('Only what the member agreed to:\n' + chosen.map(i => '• ' + i.medicine).join('\n') + '\n\n' + (cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
+      if (!confirm('Only what the member agreed to:\n' + chosen.map(i => '• ' + i.medicine).join('\n') + '\n\n' + (cfg.dry !== false ? 'DRY RUN: the Chronic PC goes to the medicines screen in i-CARE, takes the pictures and presses ✗ – nothing is approved.\n\n' : cfg.auto ? 'The Chronic PC fills i-CARE. It may be approved automatically, without your ✓; it stops for you when something needs a person.\n\n' : 'The Chronic PC fills i-CARE and stops on the medicines screen for your ✓.\n\n') + 'Ask now?')) return;
       e.target.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_request', { p_case: c.id }); if (e2) { e.target.disabled = false; return toast('Not asked: ' + e2.message); } toast('Asked – the Chronic PC takes it next'); draw(); } },
       '🧾 ' + (cfg.dry !== false ? 'Dry run in i-CARE' : 'Pull the approval in i-CARE')) : null;
     const head = [el('b', {}, 'i-CARE approval'), cfg.on !== true ? el('span', { class: 'small muted' }, ' – the pull is switched off (Admin › Pharmacy portal)') : null,
       // (22g) say plainly what the next withdrawal will do
       cfg.on !== true ? null : cfg.dry !== false ? el('div', { class: 'small', style: 'color:var(--warn,#a15c00);margin:2px 0' }, '🧪 Dry run is ON for everyone (Admin › Pharmacy portal): the PC fills i-CARE, then presses ✗ – nothing is approved.')
-        : !cfg.auto ? el('div', { class: 'small muted', style: 'margin:2px 0' }, '👤 Pilot (first 20): the PC fills i-CARE, then the case’s agent presses ✓ here.') : null];
+        : !cfg.auto ? el('div', { class: 'small muted', style: 'margin:2px 0' }, '👤 Pilot (first 20): the PC fills i-CARE, then the case’s agent presses ✓ here.') : el('div', { class: 'small muted', style: 'margin:2px 0' }, '⚙ Automatic is on for the members Admin chose, after 20 pulls checked by agents. It stops for a person when something is not certain.'),
+      cfg.auto && P[0] && P[0].auto_no && P[0].mode !== 'auto' ? el('div', { class: 'small', style: 'color:var(--warn)' }, 'Not automatic, a person checks: ', el('span', { dir: 'auto' }, P[0].auto_no.split(' · ').map(dlvTr).join(' · '))) : null];
     const why = cfg.on !== true || c.approval_path ? '' : c.decision !== 'agreed' ? ' It starts by itself when the member agrees and the pharmacy is chosen.' : !(c.pharmacy_id || c.pref_pharmacy) ? ' It starts by itself when you choose the pharmacy.' : '';
     if (!r) return box.replaceChildren(...[...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not withdrawn yet.' + why), ask].filter(Boolean));
     const st = dlvPullPill(r), noPdf = P.filter(x => dlvPullOut(x) && x.ssnbr && !x.eob_path && (!c.approval_path || P.some(y => y.eob_path)));
@@ -12564,6 +12572,9 @@ function dlvPullBox(c, reopen) {
     let check = null;
     if (r.status === 'waiting' && Array.isArray(r.rows)) {
       const flags = await dlvPullFlagsOf(c.member); if (last !== now) return;
+      // (28 Dec 2026) the name i-CARE shows for the pharmacy's code: a person says once that it is ours; another name later is asked again
+      const pvq = r.prov_name ? await SB.from('dlv_provider').select('name,icare_name').eq('id', r.pharmacy_id).maybeSingle() : { data: null }; if (last !== now) return;
+      const pvAsk = dlvProvAsk(r, pvq.data, pvq.error), pvOk = pvAsk ? el('input', { type: 'checkbox', checked: !!(draft.v && draft.v === r.id + '|' + r.prov_name), onchange: e => { draft.v = e.target.checked ? r.id + '|' + r.prov_name : ''; } }) : null;
       const other = x => x.m === 'other';   // not agreed: locked at 0 (the database refuses it too)
       const qs = r.rows.map(x => el('input', { type: 'number', min: 0, max: x.max || x.presc || undefined, step: 1, value: x.m ? x.want || 0 : x.qty, disabled: other(x) || dlvPickNeeded(x), 'aria-label': 'Quantity of ' + x.name, oninput: () => keep() }));
       // which agreed item is it? Nothing is chosen beforehand; without an agreed item the quantity stays 0
@@ -12577,6 +12588,9 @@ function dlvPullBox(c, reopen) {
       check = el('div', { class: 'slabox', style: 'margin-top:6px;min-width:0;max-width:100%;box-sizing:border-box' },
         el('div', { class: 'small' }, el('b', {}, 'Check the medicines screen in i-CARE'), ' (the pictures above). Only the agreed items are filled; “not agreed” stays at 0. A row marked “check” is 0 until you are sure it is an agreed item. About ' + left + ' min left, then the PC presses ✗.'),
         flags.length ? el('div', { class: 'pspx-pbox bad', style: 'margin:6px 0' }, el('b', {}, '⛔ Before ✓: '), flags.map(f => el('div', { class: 'small', style: 'color:var(--bad)' }, f)), el('div', { class: 'small muted' }, 'It is not stopped by itself – you decide.')) : null,
+        r.prov_name ? el('div', { class: pvAsk ? 'pspx-pbox bad' : 'small muted', style: 'margin:6px 0' }, el('div', { class: 'small' }, 'The pharmacy in i-CARE: ', el('b', { dir: 'auto' }, r.prov_name + ' (' + r.icare_code + ')')), pvAsk ? el('div', { class: 'small' }, pvAsk) : null,
+          pvAsk ? el('label', { class: 'row small', style: 'gap:6px;margin-top:4px' }, pvOk, 'Yes, it is the right pharmacy') : null)
+          : el('div', { class: 'small', style: 'color:var(--warn);margin:6px 0' }, 'The pharmacy’s name could not be read from i-CARE: look at it in the picture.'),
         el('div', { style: 'overflow-x:auto;max-width:100%' }, el('table', { class: 'tbl small pull-rows' }, el('thead', {}, el('tr', {}, ...['Medicine', 'Agreed?', 'Signa', 'Prescribed', 'Amount (EGP)', 'Dispensed qty'].map(h => el('th', {}, h)))),
           el('tbody', {}, ...r.rows.map((x, k) => el('tr', { style: other(x) ? 'opacity:.65' : '' }, el('td', { dir: 'auto' }, x.name), el('td', {}, x.m ? el('span', { class: 'pill ' + { agreed: 'p-ok', other: 'p-muted', check: 'p-over' }[x.m], title: x.why || '' }, { agreed: '✓ agreed', other: 'not agreed', check: 'check' }[x.m]) : '', x.m === 'check' && x.why ? el('div', { class: 'small muted' }, x.why) : null, ps[k]), el('td', { class: 'small' }, x.signa || ''), el('td', { class: 'num' }, x.presc + (x.unit ? ' (' + x.unit + ')' : '')), el('td', { class: 'num' }, x.claimed), el('td', {}, qs[k])))))),
         el('div', { class: 'row', style: 'gap:8px;margin-top:6px' },
@@ -12585,10 +12599,12 @@ function dlvPullBox(c, reopen) {
             if (bad >= 0) return toast('Quantity of ' + r.rows[bad].name + ': a whole number from 0 to ' + (r.rows[bad].max || r.rows[bad].presc)); const picks = r.rows.map((_, k) => pickOf(k)), asked = r.rows.some(dlvPickNeeded);
             if (!q.some(v => v > 0)) return toast(asked && r.rows.every((x, k) => other(x) || ['none', 'unsure'].includes(picks[k])) ? 'Nothing to approve: press ✗ Cancel, then ask again when i-CARE has the agreed medicine' : 'At least one medicine above 0 (i-CARE refuses all 0)');
             const wrong = dlvPickWrong(r.rows, q, picks); if (wrong) return toast(wrong);
+            if (pvOk && !pvOk.checked) return toast('Look at the pharmacy’s name first, then tick that it is the right one');
             const btn = e.target; btn.disabled = true; const fl = await dlvPullFlagsOf(c.member); btn.disabled = false; if (last !== now || !box.isConnected) return toast('The state changed meanwhile – look again');   // as they are at this moment
             const as = k => { const i = typeof picks[k] === 'number' && r.items.find(y => y.n === picks[k]); return i ? '\n   ' + dlvTr('= the agreed: ' + i.medicine + (i.qty != null ? ' × ' + i.qty + (i.qty_type ? ' ' + i.qty_type : '') : '')) : ''; };
             if (!confirm('Press ✓ in i-CARE for ' + c.member_name + '?\n\n' + (fl.length ? fl.map(f => '⛔ ' + dlvTr(f)).join('\n') + '\n\n' : '') + r.rows.map((x, k) => [x, q[k], k]).filter(x => x[1] > 0).map(([x, v, k]) => '• ' + x.name + ' × ' + v + (x.unit ? ' ' + x.unit : '') + as(k) + (x.m === 'check' && x.why ? '\n   ⚠ ' + dlvTr(x.why) : '')).concat(r.rows.filter((_, k) => picks[k] === 'none').map(x => '• ' + x.name + '\n   ' + dlvTr('none of the agreed items – stays 0'))).join('\n') + '\n\nThis makes a REAL approval in i-CARE.')) return;
-            btn.disabled = true; const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: true, p_fp: r.fp, p_qty: q, p_pick: picks }); if (e2) { btn.disabled = false; return toast(e2.message); } toast('✓ given – the PC presses ✓ once'); draw(); } }, '✓ Approve in i-CARE'),
+            btn.disabled = true; if (pvOk) { const { error: e3 } = await SB.rpc('icare_pull_prov_ok', { p_id: r.id, p_name: r.prov_name }); if (e3) { btn.disabled = false; return toast(e3.message); } }
+            const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: true, p_fp: r.fp, p_qty: q, p_pick: picks }); if (e2) { btn.disabled = false; return toast(e2.message); } toast('✓ given – the PC presses ✓ once'); draw(); } }, '✓ Approve in i-CARE'),
           el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm('Cancel? The PC presses ✗ – nothing is approved.')) return; e.target.disabled = true;
             const { error: e2 } = await SB.rpc('icare_pull_decide', { p_id: r.id, p_ok: false, p_fp: null, p_qty: null }); if (e2) { e.target.disabled = false; return toast(e2.message); } draw(); } }, '✗ Cancel')));
     }
@@ -12638,15 +12654,19 @@ function dlvWaitBox(c, w, cfg, done, draft = { t: '' }) {
     w.items && w.items.length > 1 ? el('div', { class: 'small muted' }, 'The reason is for all of these items.') : null,
     w.handled ? el('div', { class: 'small', dir: 'auto', style: 'margin-top:4px' }, 'No approval needed: ' + names(w.handled) + ' – ' + (w.handled[0].by || '?') + ' ' + fmtDate(w.handled[0].at) + ' (not asked in i-CARE either) ', el('button', { class: 'btn sm', type: 'button', onclick: () => go(null, true) }, 'Remind again')) : null);
 }
+// the start list for automatic: one card a line; only digits and - / count (pure; tested)
+const dlvCards = s => { const L = String(s || '').split(/[\s,;،]+/).map(x => x.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim()).filter(Boolean); return { ok: [...new Set(L.filter(x => /^\d{5,15}$/.test(x)))], bad: L.filter(x => !/^\d{5,15}$/.test(x)) }; };
 // Admin › Pharmacy portal: the approval pull switch (off by default; dry run until an Admin turns it off; automatic only after the pilot)
 function dlvPullAdmin(save) {
   const cfg = DB.settings.icarePull || {}, isAdm = ME && ME.role === 'admin';
   const on = el('input', { type: 'checkbox', checked: cfg.on === true, disabled: !isAdm }), dry = el('input', { type: 'checkbox', checked: cfg.dry !== false, disabled: !isAdm });
   const auto = el('input', { type: 'checkbox', checked: cfg.auto === true, disabled: !isAdm }), cap = el('input', { type: 'number', min: 1, max: 500, value: cfg.cap || 150, disabled: !isAdm, style: 'width:90px' });
   const tell = el('input', { type: 'checkbox', checked: cfg.tellMember !== false, disabled: !isAdm });
+  const aAll = el('input', { type: 'checkbox', checked: cfg.autoAll === true, disabled: !isAdm }), aCards = el('textarea', { rows: 3, dir: 'ltr', disabled: !isAdm, placeholder: 'One card number per line', style: 'max-width:320px' }, (cfg.autoCards || []).join('\n'));
   const ntc = el('input', { type: 'checkbox', checked: cfg.notice !== false, disabled: !isAdm });
   const rem = el('input', { type: 'checkbox', checked: cfg.remind !== false, disabled: !isAdm });
   const pAuto = el('input', { type: 'checkbox', checked: cfg.pdfAuto !== false, disabled: !isAdm }), pGrp = el('input', { type: 'checkbox', checked: cfg.pdfGroup === true, disabled: !isAdm });
+  const seen = o => JSON.stringify(Object.entries(o || {}).sort(([a], [b]) => a < b ? -1 : 1)); let base = seen(cfg);   // what this form was drawn from
   const pilot = el('span', { class: 'small muted' }, 'pilot: …');
   SB.rpc('icare_pull_pilot_done').then(({ data }) => { pilot.textContent = 'pilot: ' + (+data || 0) + ' of 20 pulls approved by an agent' + ((+data || 0) >= 20 ? ' – automatic may be turned on' : ' – automatic stays off until 20'); });
   return [el('h3', { style: 'margin-top:18px' }, 'i-CARE approval pull (pilot)'),
@@ -12654,6 +12674,8 @@ function dlvPullAdmin(save) {
     el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Approval pull on'), ' (off = a kill switch: nothing new starts)'),
     el('label', { class: 'row', style: 'gap:6px' }, dry, 'Dry run only – the PC goes to the medicines screen and presses ✗ (nothing approved). Keep on until a dry run looked right.'),
     el('label', { class: 'row', style: 'gap:6px' }, auto, 'Automatic ✓ (no agent check) – used only after 20 pulls approved by agents. ', pilot),
+    el('div', { style: 'margin:2px 0 6px 24px;display:grid;gap:4px' }, el('label', {}, 'Automatic only for these cards (empty = for nobody)', aCards), el('label', { class: 'row', style: 'gap:6px' }, aAll, 'Automatic for every member (the list is not used)'),
+      el('div', { class: 'small muted' }, 'A person checks anyway when: a medicine is not certain, the member is on the do-not-contact list or blacklisted, a limit is used up, the cover ended, the i-CARE read is older than 24 hours, or the pharmacy’s name in i-CARE was not confirmed.')),
     el('label', { class: 'row', style: 'gap:6px' }, tell, 'Tell the member on WhatsApp when the approval is withdrawn (09:00–22:00; the same test-numbers rule as the offers)'),
     el('label', { class: 'row', style: 'gap:6px' }, ntc, 'Sarwa Life approval notice – a PDF with our logo, the approval number and the items goes with that WhatsApp (instead of the i-CARE EOB)'),
     el('label', { class: 'row', style: 'gap:6px' }, pAuto, 'Attach the approval PDF by itself – press Print in i-CARE and download on the Chronic PC; the number and the card must match the case'),
@@ -12661,10 +12683,12 @@ function dlvPullAdmin(save) {
     el('label', { class: 'row', style: 'gap:6px' }, rem, 'Daily reminder to the team (🔔, from 09:00) of agreed items still without an approval – nothing goes to the member or the pharmacy'),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' pulls a day'),
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
-      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, remind: rem.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
+      if (seen(DB.settings.icarePull) !== base) return toast('Someone changed these settings meanwhile – open this page again, then change them');
+      const cards = dlvCards(aCards.value); if (cards.bad.length) return toast('Not a card number: ' + cards.bad[0]);
+      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, autoAll: aAll.checked, autoCards: cards.ok, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, remind: rem.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
       if (v.on && !v.dry && !confirm('The pull will make REAL approvals in i-CARE after an agent’s ✓. Save?')) return;
-      if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot). Save?')) return;
-      await save('icarePull', v); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
+      if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot), for ' + (v.autoAll ? 'EVERY member' : v.autoCards.length ? v.autoCards.length + ' card(s) on the list' : 'nobody yet: the list is empty') + '. Save?')) return;
+      await save('icarePull', v); base = seen(DB.settings.icarePull); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
 }
 // (22t) Admin › i-CARE reader › Live state: on/off and how often an open delivery case is read again (audit log + daily report)
 function liveBox(L) {
@@ -13150,7 +13174,7 @@ function dlvpEditDialog(p, after) {
     el('h4', { style: 'margin:10px 0 2px' }, 'Batches (📤 Send to pharmacy)'),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('span', {}, 'Works on:'), wdays),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' cases a day (empty = no limit)'),
-    el('label', { class: 'row', style: 'gap:6px' }, 'i-CARE provider code ', icode, el('span', { class: 'small muted' }, ' – as in i-CARE Provider search (for the approval pull)')),
+    el('label', { class: 'row', style: 'gap:6px' }, 'i-CARE provider code ', icode, el('span', { class: 'small muted' }, ' – as in i-CARE Provider search (for the approval pull)' + (cur.icare_name ? ' · in i-CARE: ' + cur.icare_name + ' (confirmed by ' + (cur.icare_name_by || '?') + ')' : ' · its name in i-CARE is confirmed at the next withdrawal'))),
     el('label', {}, 'WhatsApp group of the pharmacy', wgrp, el('div', { class: 'row', style: 'gap:6px' }, wgNote, el('button', { class: 'btn ghost sm', type: 'button', title: 'Read the team number’s groups again (a group just made)', onclick: () => { wgNote.textContent = ' asking the Chronic PC for its groups…'; portalCall({ action: 'wa_groups_refresh' }).catch(() => {}).then(() => setTimeout(wgLoad, 10000)); } }, '↻'))),
     el('div', { class: 'small muted' }, 'The group gets: the cases of each “📤 Send to pharmacy” (first names + items, no card / mobile / address) and the i-CARE approval PDF right after it is pulled.'),
     el('label', {}, 'Holidays (closed)', hols), el('label', {}, 'Areas it serves (a hint for the suggestion)', areas),
@@ -15138,7 +15162,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28h';
+const APP_VERSION = '2026-12-28i';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

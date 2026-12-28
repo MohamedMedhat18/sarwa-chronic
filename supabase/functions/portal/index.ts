@@ -1749,7 +1749,7 @@ async function dlvAgentCheck(r: any) {
 // Admin turned "automatic" on), then reports the approval. DRY RUN (the default): it presses ✗ on the medicines screen.
 async function pullCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'icarePull').order('seq', { ascending: false }).limit(1);
-  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; dry?: boolean; auto?: boolean; cap?: number };
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; dry?: boolean; auto?: boolean; autoAll?: boolean; autoCards?: string[]; cap?: number };
 }
 // (22a) every rule lives in the database (20261231130000): what may start now, the retries, the last check before ✓, the end and who is told.
 async function pullNext(body: any) {
@@ -1771,7 +1771,7 @@ const PULL_ALIKE = '0 alike approval in the Snapshot';
 async function pullCheck(body: any) {
   const { data: r } = await db.from('icare_pull').select('id,case_id,status,items,others,steps,pharmacy_id,rest').eq('id', +body.id).maybeSingle();
   if (!r || (r as any).status !== 'preparing') return { error: 'not running' };
-  const all = pullItems((r as any).items), have = pullHave(all, pullItems(body.meds).slice(0, 200), pullItems(body.here).slice(0, 200), await pullOthers(r));
+  const all = pullItems((r as any).items), have = pullHave(all, pullItems(body.meds).slice(0, 400), pullItems(body.here).slice(0, 400), await pullOthers(r));
   const full = have.filter((h) => !h.part), left = all.filter((i) => !full.some((h) => h.n === i.n));
   // what is approved on our own pharmacy already is kept however the pull ends (27 Dec 2026: such an item is not reminded). A problem here never stops the pull
   const { error: hErr } = await db.from('icare_pull').update({ have_here: full.filter((h) => h.here).map((h) => ({ n: h.n, medicine: all.find((i) => i.n === h.n)?.medicine ?? null, ph: (r as any).pharmacy_id ?? null })) }).eq('id', (r as any).id); if (hErr) console.warn('have_here not kept: ' + hErr.message);
@@ -1782,7 +1782,7 @@ async function pullCheck(body: any) {
   return { ok: true, have: full, part: have.filter((h) => h.part), left: left.length, here: full.length > 0 && full.some((h) => h.here) };
 }
 async function pullStep(body: any) {
-  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,steps,dry,mode,items,others,rest').eq('id', id).maybeSingle();
+  const id = +body.id; const { data: r } = await db.from('icare_pull').select('id,case_id,status,steps,dry,mode,items,others,rest,pharmacy_id').eq('id', id).maybeSingle();
   if (!r || !['preparing', 'approved', 'cancel'].includes((r as any).status)) return { error: 'not running' };
   const steps = Array.isArray((r as any).steps) ? (r as any).steps : []; if (steps.length >= 12) return { error: 'too many steps' };
   let pic = '';
@@ -1800,8 +1800,12 @@ async function pullStep(body: any) {
       body.rows.slice(0, 40).map((x: any) => ({ name: str(x.name, 120), code: str(x.code, 20), signa: str(x.signa, 60), presc: +x.presc || 0, unit: str(x.unit, 20), claimed: +x.claimed || 0, qty: +x.qty || 0, max: +x.max || 0 })),
       pullItems(body.part));   // approved before with a smaller quantity, or something alike under another code: a person looks
     upd.rows = plan.rows; upd.fp = str(body.fp, 80);
-    const st = (r as any).status, auto = (r as any).mode === 'auto' && !plan.check;
-    if ((r as any).mode === 'auto' && plan.check) upd.mode = 'assisted';   // never automatic on a row nobody is sure about
+    // (28 Dec 2026) the name i-CARE shows for the pharmacy's code: only the name a person confirmed goes on by itself
+    upd.prov_name = str(body.prov, 120).replace(/\s+/g, ' ').trim() || null;
+    const key = (x: unknown) => String(x ?? '').replace(/\s+/g, ' ').trim().toUpperCase(); let named = false;
+    if ((r as any).mode === 'auto' && upd.prov_name) { const { data: pv } = await db.from('dlv_provider').select('icare_name').eq('id', (r as any).pharmacy_id).maybeSingle(); named = !!key((pv as any)?.icare_name) && key((pv as any).icare_name) === key(upd.prov_name); }
+    const st = (r as any).status, auto = (r as any).mode === 'auto' && !plan.check && named;
+    if ((r as any).mode === 'auto' && !auto) { upd.mode = 'assisted'; upd.auto_no = [plan.check ? 'a medicine on the screen needs a person' : '', named ? '' : upd.prov_name ? 'i-CARE shows another pharmacy name' : 'i-CARE showed no pharmacy name'].filter(Boolean).join(' · '); }   // never automatic on a row nobody is sure about
     if (st === 'preparing' && !(r as any).dry && !auto && !plan.none) { upd.status = 'waiting'; upd.waiting_at = nowIso(); }
     plan = { want: plan.want, check: plan.check, none: plan.none, auto };
   }
@@ -1913,7 +1917,7 @@ async function dlvPullHealth(now: number) {   // (22a) the daily report's line
   const noPdf = cfg.pdfAuto === false ? -1 : (await pdfWaits()).length;
   const { data: wt, error: wErr } = await db.rpc('icare_pull_waiting'), W = ((wt || []) as any[]).filter((x) => (x.items !== null || x.question) && !(+x.days < 0)), oldest = Math.max(0, ...W.map((x) => +x.days || 0));   // (27 Dec 2026)
   const left = ` · cases with agreed items and no approval yet: ${wErr ? '<b>could not be counted</b>' : W.length ? `<b>${W.length}</b>, the oldest ${oldest} day(s)` : 'none'} (daily reminder: ${(cfg as any).remind === false ? '<b>off</b>' : 'on'})`;
-  return `<p>Approval withdrawals (i-CARE): <b>${cfg.on !== true ? 'off' : cfg.dry !== false ? 'dry run' : cfg.auto === true ? 'on, automatic after the pilot' : 'on, the agent checks'}</b> · in 24 h: ${dn.filter((x) => x.status === 'done' && !x.alert).length} withdrawn`
+  return `<p>Approval withdrawals (i-CARE): <b>${cfg.on !== true ? 'off' : cfg.dry !== false ? 'dry run' : cfg.auto === true ? 'on, automatic after the pilot for ' + (cfg.autoAll === true ? 'every member' : (cfg.autoCards || []).length + ' card(s) on the start list') : 'on, the agent checks'}</b> · in 24 h: ${dn.filter((x) => x.status === 'done' && !x.alert).length} withdrawn`
     + `${bad ? ` · <b>${bad} need a person</b>` : ''} · ${open.length} planned / running${late ? ` · <b>${late} late</b>` : ''} · ${un || 0} red notice(s) not read · PDF by itself: ${noPdf < 0 ? 'off' : 'on' + (noPdf ? `, <b>${noPdf} wait for Print in i-CARE</b>` : '')}${left}</p>`;
 }
 async function dlvOfferHealth(now: number) {

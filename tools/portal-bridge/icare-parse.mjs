@@ -195,7 +195,10 @@ export function parseSnapshotRows(aaData) {
   return out;
 }
 // the medicines i-CARE shows approved (not rejected) – what the delivery cycle must not offer again in the same period (pure; tested)
-export function snapshotMeds(rows) {
+// all (28 Dec 2026, only before a withdrawal): also the approved rows without a code or outside "Medication" – a person is told when the name is alike
+export function snapshotMeds(rows, { all = false } = {}) {
+  if (all) return (rows || []).filter((x) => x.item && x.date && /approved/.test(x.itemStatus) && !/\bnot\b/.test(x.itemStatus) && !/reject/.test(x.claim) && x.qtyAppr > 0)
+    .slice(0, 400).map((x) => ({ code: x.code || '', item: x.item, svc: x.service.slice(0, 40), prov: x.prov || '', qty: x.qtyAppr, date: x.date, disp: x.disp.slice(0, 30) }));
   return (rows || []).filter((x) => /medication/i.test(x.cat) && x.code && x.date && /approved/.test(x.itemStatus) && !/reject/.test(x.claim) && x.qtyAppr > 0)
     .slice(0, 80).map((x) => ({ code: x.code, item: x.item, svc: x.service.slice(0, 40), prov: x.prov || '', qty: x.qtyAppr, date: x.date, disp: x.disp.slice(0, 30) }));
 }
