@@ -1475,10 +1475,11 @@ async function dlvReminders(now: number) {
   const cfg = await dlvOfferCfg(); const p = dlvPaceCfg(cfg);
   if (cfg.on !== true || !p.remind) return;
   const off = cairoOffsetMs(now); let queued = 0, noReply = 0, gaveUp = 0;
-  const { data: cs, error } = await db.from('dlv_case').select('id,cycle,cycle_start,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at')
+  const { data: cs, error } = await db.from('dlv_case').select('id,cycle,cycle_start,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at,items')
     .eq('stage', 'offered').is('answer_at', null).not('offer_sent_at', 'is', null).order('offer_sent_at').limit(3000);
   if (error) throw new Error('dlv_case: ' + error.message);
-  const due = ((cs || []) as any[]).map((c) => ({ c, s: dlvRemindStep(c, now, off) })).filter((x) => x.s);
+  const due = ((cs || []) as any[]).map((c) => {   // (28k) nothing valid left in the case: no reminder, only the step to “No reply”, where the team calls
+    const none = Array.isArray(c.items) && !c.items.length, s = dlvRemindStep(none ? { ...c, reminders: 2 } : c, now, off); return { c, s: none && s !== 'no_reply' ? '' : s }; }).filter((x) => x.s);
   for (let i = 0; i < due.length; i += 100) {
     const part = due.slice(i, i + 100);
     const { data: offers } = await db.from('wa_outbox').select('id,ref,status,chat_id,chat_name,text').in('ref', part.map((x) => 'dlv:' + x.c.id + ':offer')).eq('status', 'sent').order('id', { ascending: false });
@@ -1504,7 +1505,8 @@ function dlvOfferText(c: any, link: string, free: boolean, contact = '') {   // 
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
   const n = (c.items || []).length; const soon = (c.items || []).filter((i: any) => i.ends_soon && i.cov_end);
   return [`أهلاً وسهلاً${first ? ' ' + first : ''} 🌿`, `معاك فريق الأدوية المزمنة من ${CO_AR_SRV}.`,
-    `علاجك الشهري ${dlvPeriodAr(c)} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
+    `علاجك لشهر ${dlvMonthAr(String(c.cycle))} جاهز ✅ (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) – التفاصيل في الملف المرفق.`,
+    /^\d{4}-\d{2}-\d{2}/.test(String(c.next_day || '')) ? `🗓 معاد الصرف الجاي: ${dlvDmy(c.next_day)}` : `🗓 ${dlvPeriodAr(c)}`,
     `علشان نريّحك من مشوار الصيدلية: نوصّلهولك لحد باب البيت${free ? ' مجاناً' : ''} في اليوم والمعاد اللي يناسبك 🚚`,
     ...soon.slice(0, 3).map((i: any) => `⚠️ موافقة ${String(i.medicine).slice(0, 60)} بتنتهي يوم ${dlvDmy(i.cov_end)} – هنساعدك تجدّدها علشان علاجك مايقفش.`),
     'اختار الأصناف والمعاد والمكان من هنا (أقل من دقيقة):', link, '',
@@ -1579,9 +1581,12 @@ async function dlvOfferCheck(r: any): Promise<string> {
   if (cfg.testOnly !== false && !((await waCfg()).testNumbers || []).includes(to)) return 'not a WhatsApp test number – add it in Admin › WhatsApp & SMS › Test numbers (while “test numbers only” is on in Admin › Pharmacy portal › Member offers)';
   const rem = dlvRemindN(r.ref), id = rem ? dlvCaseOfRef(r.ref) : +(String(r.ref || '').match(/^dlv:(\d+):offer$/) || [])[1] || 0; if (!id) return 'no case';
   if (rem && !dlvPaceCfg(cfg).remind) return 'reminders are switched off (Admin › Member offers)';
-  const { data: c } = await db.from('dlv_case').select('stage,member,answer_at').eq('id', id).maybeSingle();
+  const { data: c } = await db.from('dlv_case').select('stage,member,answer_at,items').eq('id', id).maybeSingle();
   if (!c || !['offered', 'no_reply', 'call_list'].includes((c as any).stage)) return 'the case moved on (' + ((c as any)?.stage || 'removed') + ')';
   if (rem && ((c as any).stage !== 'offered' || (c as any).answer_at)) return 'the member answered / the case moved on';
+  // (28k) an approval can end while the offer or the reminder waits: never sent as available
+  const day = new Date(Date.now() + cairoOffsetMs(Date.now())).toISOString().slice(0, 10), gone = (Array.isArray((c as any).items) ? (c as any).items : []).find((i: any) => i && i.cov_end && String(i.cov_end).slice(0, 10) < day);
+  if (gone) return 'the approval of ' + str(gone.medicine, 60) + ' ended meanwhile – send the offer again, it checks the medicines';
   const { data: oo, error: eo } = await db.from('dlv_optout').select('id').eq('member', String((c as any).member || '')).is('removed_at', null).limit(1);
   if (eo) return 'the opt-out list could not be read';
   if ((oo || []).length) return 'the member asked not to be contacted (opt-out list)';
@@ -1629,7 +1634,9 @@ async function dlvOffer(who: any, body: any) {
   for (const c of (cases || []) as any[]) {
     const to = waLocal(c.mobile);
     if (!['prepared', 'offered', 'no_reply', 'call_list'].includes(c.stage) && !(mode === 'link' && ['agreed', 'not_needed', 'details_confirmed'].includes(c.stage))) { skipped.push({ id: c.id, why: 'stage ' + c.stage }); continue; }
-    if (!(c.items || []).length) { skipped.push({ id: c.id, why: 'no items' }); continue; }
+    // (28k) a case whose medicines were all left out is checked again below: a renewed one comes back
+    const recheck = c.source === 'globemed' && ((c.checks || {}).left || []).some((i: any) => ['renewal', 'ended', 'stopped', 'not_due'].includes(i.state));
+    if (!(c.items || []).length && !recheck) { skipped.push({ id: c.id, why: 'no items' }); continue; }
     if (eo) { skipped.push({ id: c.id, why: 'the opt-out list could not be read' }); continue; }
     if (optOut.has(String(c.member || ''))) { skipped.push({ id: c.id, why: 'asked not to be contacted (opt-out list)' }); continue; }
     if (mode === 'whatsapp') {
@@ -1643,12 +1650,25 @@ async function dlvOffer(who: any, body: any) {
         await dlvOfferStatus(c.id, 'queued (sending now)'); sent.push(c.id); nowN++; continue;
       }
       if (count) { skipped.push({ id: c.id, why: 'an offer is already waiting to be sent' }); continue; }
+    }
+    // (28 Dec 2026, 28k) only medicines whose approval is still valid on the dispense day: checked again with the newest file, right before the offer
+    const { data: fr, error: eF } = await db.rpc('dlv_items_now', { p_case: c.id, p_actor: who.name }); const fresh: any = fr || {};
+    if (eF) { skipped.push({ id: c.id, why: 'the medicines could not be checked: ' + str(eF.message, 100) }); continue; }
+    if (fresh.checked) {
+      if (!fresh.items) { skipped.push({ id: c.id, why: 'no medicine has a valid approval on the dispense day – renewal needed, no offer sent' }); continue; }
+      const { data: c2, error: eC } = await db.from('dlv_case').select('*').in('id', [c.id]);
+      if (eC || !c2 || !(c2 as any[]).length) { skipped.push({ id: c.id, why: 'the case could not be read again' }); continue; }
+      Object.assign(c, (c2 as any[])[0]);
+    }
+    if (!(c.items || []).length) { skipped.push({ id: c.id, why: 'no items' }); continue; }
+    if (mode === 'whatsapp') {
       // (19 Dec 2026) an offer sent before keeps its row, under its own name (dlv:<case>:offer@<time>), so this one can be queued –
       // before, the second offer hit the unique ref, failed, and had already replaced the member's link (the old link stopped working)
       const { error: eArc } = await db.from('wa_outbox').update({ ref: 'dlv:' + c.id + ':offer@' + Date.now() }).eq('ref', 'dlv:' + c.id + ':offer').not('status', 'in', '(queued,sending)');
       if (eArc) { skipped.push({ id: c.id, why: 'the earlier offer could not be put aside: ' + str(eArc.message, 100) }); continue; }
     }
     const nw = sendNow ? dlvNowWhy((wcfg.testNumbers || []).includes(to), hourNow) : 'no'; if (sendNow && nw) wait = nw;
+    c.next_day = fresh.day || '';
     const token = dlvToken(), link = DLV_PAGE + '#' + token;
     const until = dlvLinkUntil(String(c.cycle), c.cycle_start ? String(c.cycle_start) : '', cfg.linkDays);
     const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : !nw ? 'queued (sending now)' : 'queued' });

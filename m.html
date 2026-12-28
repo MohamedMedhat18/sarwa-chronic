@@ -130,7 +130,7 @@ function footer() {
 function gone(why) { $bar.classList.add('hide'); $app.replaceChildren(el('div', { class: 'card done' }, el('div', { class: 'ok', style: 'background:var(--warn2);color:var(--warn)' }, 'ℹ'), el('h2', {}, 'الرابط مش متاح'), el('p', { class: 'muted' }, why || 'الرابط ده مبقاش شغال.'))); }
 
 function hello() {
-  return el('div', { class: 'hero' }, el('h1', {}, 'أهلاً ' + (V.first || '') + ' 🌿'), el('p', {}, 'علاجك الشهري جاهز – اختار اللي يريّحك'),
+  return el('div', { class: 'hero' }, el('h1', {}, 'أهلاً ' + (V.first || '') + ' 🌿'), el('p', {}, 'علاجك لشهر ' + V.month + ' جاهز – اختار اللي يريّحك'),
     el('div', { class: 'meta' }, el('span', {}, '🗓 ' + V.month), el('span', {}, '💳 كارت ', el('span', { class: 'ltr' }, V.card)), el('span', {}, '💊 ' + itemsWord(V.items.length))));
 }
 const step = (n, title, sub) => el('div', { class: 'step' }, el('i', {}, n), el('div', {}, el('h2', {}, title), sub ? el('small', {}, sub) : null));

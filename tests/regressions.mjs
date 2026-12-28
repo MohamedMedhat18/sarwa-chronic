@@ -1954,7 +1954,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 }
 // 14 Dec 2026: Chronic Delivery v2, step 1 – New cycle from the GlobeMed files: who is contacted, excluded (why), needs a person
 {
-  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvItemState', 'dlvEvalMember', 'dlvChunks']);
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCairo', 'CHR_ST', 'chrNextState', 'chrLiveUnseen', 'dlvCycleSpan', 'chrDayIn', 'chrNextPlan', 'dlvItemState', 'dlvEvalMember', 'dlvChunks']);
   const NOW = Date.parse('2026-12-14T10:00:00Z'), E = '2026-12';
   const line = (code, x = {}) => ({ member: '9000001', med_code: code, med_desc: 'TEST MED ' + code, qty: 1, qty_type: 'Box', monthly: 1, status: 'Ready to be dispensed', cov_start: '2026-06-01', cov_end: '2027-06-30', last_dist: '2026-12-01', provider: 'TEST PHARMACY', ...x });
   const lim = (aml, chronic, extra = []) => [{ level: 'AML', desc: 'Annual Maximum Limit', limit: 100000, used: 100000 - aml, balance: aml },
@@ -2001,7 +2001,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(r.bucket === 'person' && r.person.includes('partial') && r.items[0].state === 'partial', 'partially dispensed this month → a person checks the quantity');
   ok(ev(M({ icare: null, hasCase: true })).bucket === 'out', 'an exclusion wins over “needs a person”');
   ok(ev(M({ icare: read([{ level: 'Sub Category', desc: 'Doctors Visit', balance: 0 }]) })).warn.some(w => /No AML or chronic limit/.test(w)), 'no AML / chronic line in the read → warned');
-  ok(Object.keys(F.DLV_OUT).length === 10 && Object.keys(F.DLV_PERSON).length === 7 && Object.values(F.DLV_ITEM).length === 6, 'every reason has a plain label');
+  ok(Object.keys(F.DLV_OUT).length === 11 && Object.keys(F.DLV_PERSON).length === 8 && Object.values(F.DLV_ITEM).length === 7, 'every reason has a plain label');
   ok(F.dlvChunks([1, 2, 3, 4, 5], 2).map(x => x.length).join() === '2,2,1', 'requests in chunks');
   // the screen and the database
   const dlg = grab(app, 'dlvCycleDialog'), ld = grab(app, 'dlvCycleLoad');
@@ -2027,7 +2027,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'DEFAULT_AREAS', 'HELP', 'areasOf', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'nextSameDay', 'closedOf', 'cycleSpan', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
   const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_HELP_WA', 'DLV_HELP_MAIL', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
-  const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvQueueOld', 'dlvOfferSplit']);
+  const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvQueueOld', 'dlvRecheck', 'dlvOfferSplit']);
   const R = load(app, ['DLV_REASONS', 'DLV_WINDOWS']);
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261215090000_delivery_member_page.sql'), 'utf8');
   const page = fs.readFileSync(path.join(root, 'm.html'), 'utf8'), wb2 = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
@@ -2222,7 +2222,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(CS(null, 0, null, now).old && CS(null, 0, null, now).at === null, 'health: never rebuilt');
   ok(/\+ await chronicHealth\(now\)\.catch/.test(srvS), 'the daily health report has the Chronic members line');
   // the app's cycle check
-  const F2 = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvItemState', 'dlvEvalMember', 'dlvChunks']);
+  const F2 = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCairo', 'CHR_ST', 'chrNextState', 'chrLiveUnseen', 'dlvCycleSpan', 'chrDayIn', 'chrNextPlan', 'dlvItemState', 'dlvEvalMember', 'dlvChunks']);
   const L1 = { member: '9000001', med_code: 'A', med_desc: 'TEST MED A', qty: 1, qty_type: 'Box', status: 'Ready to be dispensed', cov_start: '2026-06-01', cov_end: '2027-06-30', last_dist: '2026-12-01' };
   const lim = [{ level: 'AML', desc: 'Annual Maximum Limit', limit: 100000, used: 0, balance: 100000 }];
   const base = { member: '9000001', lines: [L1], icare: { d: { admin: { name: 'TEST' }, limits: lim }, read_at: '2026-12-13T20:00:00Z' }, mobile: '01000000001', hasCase: false, contractExpiry: '2027-06-30' };
@@ -2237,7 +2237,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 // ---- 16 Dec 2026: Chronic delivery A-2 – 📋 All chronic: tree, search, filters, pages, select all, check & create, opt-out screen ----
 {
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261216090000_chronic_browse.sql'), 'utf8');
-  const C = load(app, ['CHR_SEL', 'chrTree', 'chrFilter', 'chrFilterLabel', 'chrMeds']);
+  const C = load(app, ['CHR_SEL', 'chrTree', 'chrFilter', 'chrFilterLabel', 'CHR_ST', 'chrMeds']);
   // the tree: carrier → holder → contract, with the counts added up
   const t = C.chrTree([['10', 'CARRIER A', 'HOLDER X', '501', 5, 4, 3, 1, 0], ['10', 'CARRIER A', 'HOLDER X', '502', 2, 1, 2, 0, 1], ['10', 'CARRIER A', 'HOLDER Y', '503', 9, 9, 0, 2, 0], ['20', 'CARRIER B', 'HOLDER Z', '601', 1, 0, 1, 0, 0], ['', '', 'HOLDER W', '701', 3, 3, 3, 0, 0]]);
   ok(t.length === 3 && t[0].id === '10' && t[0].n === 16 && t[0].mob === 14 && t[0].inc === 3 && t[0].oo === 1, 'tree: the biggest carrier first, counts added up');
@@ -2246,7 +2246,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(C.chrTree(null).length === 0 && C.chrTree([]).length === 0, 'tree: nothing in → nothing out');
   // the filter sent to the server
   ok(JSON.stringify(C.chrFilter({ carrier: '10', holder: '', q: '  ali ', page: 3, mode: 'members', mobile: 'no' })) === '{"carrier":"10","q":"ali","mobile":"no"}', 'filter: empty values and page state left out, text trimmed');
-  ok(C.chrFilterLabel({}) === 'all members' && C.chrFilterLabel({ carrier: '10', contract: '501', items: 'ready' }, 'CARRIER A') === 'CARRIER A › contract 501 › items ready this month', 'filter label for the run record');
+  ok(C.chrFilterLabel({}) === 'all members' && C.chrFilterLabel({ carrier: '10', contract: '501', items: 'ready' }, 'CARRIER A') === 'CARRIER A › contract 501 › can be offered in this cycle', 'filter label for the run record');
   const md = C.chrMeds({ meds: [{ m: 'A', s: 'Ready for dispense' }, { m: 'B', s: 'Totally dispensed' }, { m: 'C', s: 'Partially dispensed', q: 2, t: 'Box' }] });
   ok(md.map(x => x.state).join() === 'available,dispensed,partial' && md[2].qty === 2 && C.chrMeds({}).length === 0, 'medicines: GlobeMed status → available / dispensed / partial');
   // the server functions: read only, as the signed-in person, nobody signed out
@@ -2260,7 +2260,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/m\.member in \(select l\.member from member_meds l/.test(mig), 'medicine filter: one pass over this month’s lines (not one check per member)');
   // the page
   const dv = grab(app, 'dlvView'), cv = grab(app, 'chrView'), cd = grab(app, 'dlvCycleDialog');
-  ok(/\['all', 'Members'\]/.test(dv) && /chrView\(\(\) => month, \(\) => load\(\)\)/.test(dv), 'delivery page has the 📋 All chronic tab');
+  ok(/\['all', 'Members'\]/.test(dv) && /chrView\(\(\) => offerM, made\)/.test(dv), 'delivery page has the 📋 All chronic tab');
   ok(/chrRpc\('chronic_tree'/.test(cv) && /chrRpc\('chronic_browse'/.test(cv) && /chrRpc\('chronic_ids', \{ f, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)/.test(cv), 'the tab reads the tree, the pages and select-all from the server');
   ok(/my !== seq/.test(cv), 'an older answer never overwrites a newer search');
   ok(/isMgr\(\) \? el\('button'/.test(cv) && /dlvCycleDialog\(getMonth\(\), /.test(cv) && /ticked\.size > DLV_RUN_MAX/.test(cv), 'only a Supervisor / Senior / Admin creates cases, through the New-cycle check, at most one run');
@@ -2428,7 +2428,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 // shows active contracts only (a switch for the others)
 {
   const sd = fs.readFileSync(path.join(root, 'supabase/migrations/20261219090000_cycle_start_day.sql'), 'utf8'), sdc = sd.replace(/--.*$/gm, '');
-  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvMemberDay', 'dlvItemState', 'dlvEvalMember', 'CHR_SEL', 'CHR_DEFAULT', 'chrDefaultPick', 'chrTree', 'chrFilter', 'chrFilterLabel']);
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_RUN_MAX', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvMemberDay', 'dlvCairo', 'CHR_ST', 'chrNextState', 'chrLiveUnseen', 'chrDayIn', 'chrNextPlan', 'dlvItemState', 'dlvEvalMember', 'CHR_SEL', 'CHR_DEFAULT', 'chrDefaultPick', 'chrTree', 'chrFilter', 'chrFilterLabel']);
   const sp = (C, d) => { const s = F.dlvCycleSpan(C, d); return s.start + '/' + s.end; };
   ok(sp('2027-01', 15) === '2027-01-15/2027-02-14', 'Starting Day 15: the January cycle is 15 Jan – 14 Feb');
   ok(sp('2027-01', 1) === '2027-01-01/2027-01-31' && sp('2027-01', 0) === '2027-01-01/2027-01-31', 'Starting Day 1 (or unknown): the calendar month, as before');
@@ -2446,7 +2446,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!ev(M({ contractExpiry: '2027-01-05' }), 6).out.includes('contract_ended') && ev(M({ contractExpiry: '2027-01-04' }), 6).out.includes('contract_ended'), 'contract ends 05/01, Starting Day 6 → renewal day, kept for a check; ended 04/01 → excluded');
   ok(ev(M({ contractExpiry: '2027-01-05' }), 1).warn.some(w => /Contract ends 05\/01\/2027, during the cycle/.test(w)), 'same contract, Starting Day 1 → contacted, with a warning');
   ok(ev(M({ contractExpiry: '2027-01-05' })).warn.some(w => /during the month/.test(w)), 'no cycle known (old way) → the calendar month, as before');
-  ok(ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 15).out.includes('nothing_due') && ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 1).bucket === 'go', 'approval ends 10 Jan: not due for a cycle from 15 Jan, due for one from 1 Jan');
+  ok(ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 15).out.includes('renew') && ev(M({ lines: [line({ cov_end: '2027-01-10' })] }), 1).bucket === 'go', 'approval ends 10 Jan: not due for a cycle from 15 Jan, due for one from 1 Jan');
   ok(ev(M({ lines: [line({ cov_start: '2027-02-05' })] }), 15).bucket === 'go' && ev(M({ lines: [line({ cov_start: '2027-02-05' })] }), 1).out.includes('nothing_due'), 'approval starts 5 Feb: inside a 15 Jan – 14 Feb cycle, not inside January');
   ok(F.DLV_OUT.contract_ended === 'Contract ends before the member’s cycle starts', 'the reason says which date counts');
   // All chronic
@@ -2552,7 +2552,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/\.\.\.dlvCarrierAdmin\(save\)/.test(app) && /save\('dlvCarriers', list\)/.test(app) && /Delivery carriers \(Admin › Pharmacy portal\)/.test(srv), "the carriers have an Admin screen (a settings event) and a health report line");
   ok(/if \(m\.carriers && !dlvCarrierOk\(m\.carriers, m\.carrier\)\) out\.push\('carrier'\);/.test(app), "the New cycle check leaves other carriers out, with a reason");
   // dispensed items apart
-  const G = load(app, ["chrMeds", "chrMedGroups"]);
+  const G = load(app, ["CHR_ST", "chrMeds", "chrMedGroups"]);
   const g = G.chrMedGroups({ meds: [{ m: "A", s: "Totally dispensed", d: "2026-12-05" }, { m: "B", s: "Ready to be dispensed", d: "2026-12-05" }, { m: "C", s: "Totally dispensed", d: "2026-12-03" }, { m: "D", s: "Partially dispensed" }] });
   ok(g.now.map((i) => i.medicine).join() === "B,D" && g.done.map((i) => i.medicine).join() === "A,C" && g.doneAt === "2026-12-05", "the page shows what is ready apart from what is already dispensed (with the date)");
   ok(/not offered again/.test(app) && /'Ready · ' \+ g\.now\.length/.test(app), "a dispensed item is never shown as ready");
@@ -2570,7 +2570,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok((ms.match(/m\.risk_carrier = any\(\(select public\.dlv_carriers\(\)\)::text\[\]\)/g) || []).length === 2 && !/cross join cr/.test(ms), "the carrier list is read once per query (no join – the list stays fast)");
   ok((ms.match(/cycle_start_of\(p_cycle, c?d\.day\) - 1\)/g) || []).length === 2 && (ms.match(/^\$\$;$/gm) || []).length === 3, "a contract ending the day before the cycle (renewal day) stays in the list");
   ok(/else array\(select distinct m\.risk_carrier from chronic_member m/.test(ms), "an empty Admin list = every carrier");
-  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvCairo', 'CHR_ST', 'chrNextState', 'chrLiveUnseen', 'dlvNextMonth', 'chrDayIn', 'chrNextPlan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);
   const line = { med_code: 'A', med_desc: 'TESTMED', status: 'Ready to be dispensed', last_dist: '2026-12-06', cov_start: '2026-01-01', cov_end: '2027-12-31' };
   const M = (exp) => ({ lines: [line], icare: null, mobile: '01000000000', contractExpiry: exp, span: F.dlvCycleSpan('2027-01', 6) });
   const r1 = F.dlvEvalMember(M('2027-01-05'), '2027-01', '2026-12'), r2 = F.dlvEvalMember(M('2027-01-04'), '2027-01', '2026-12');
@@ -2597,7 +2597,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module');
   const I = new Function(stripTypeScriptTypes([grab(srv, 'cleanStr'), grab(srv, 'cleanNum'), grab(srv, 'icareMeds')].join('\n')) + '\nreturn { icareMeds };')();
   ok(I.icareMeds(null) === null && I.icareMeds([{ code: 'test-a1 ', date: '2026-12-10', qty: '1' }, { code: 'X', date: 'bad' }]).map((x) => x.code + x.date).join() === 'TESTA12026-12-10', 'the server keeps clean codes and real dates only');
-  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'normDigits', 'phoneLocal', 'limitKind', 'chronicLimit', 'dlvMonthEnd', 'DLV_FRESH_DAYS', 'DLV_SOON_DAYS', 'DLV_OUT', 'DLV_PERSON', 'DLV_ITEM', 'dlvAddDays', 'dlvPrexKind', 'dlvUsedUp', 'dlvCycleSpan', 'dlvCairo', 'CHR_ST', 'chrNextState', 'chrLiveUnseen', 'dlvNextMonth', 'chrDayIn', 'chrNextPlan', 'dlvItemState', 'DLV_CARRIERS_DEFAULT', 'dlvCarriers', 'dlvCarrierOk', 'dlvEvalMember']);
   const L = (c) => ({ med_code: c, med_desc: 'TESTMED ' + c, status: 'Ready to be dispensed', last_dist: '2026-12-05', cov_start: '2026-01-01', cov_end: '2027-12-31' });
   const read = (meds) => ({ read_at: '2026-12-18T10:00:00Z', d: { admin: {}, limits: [], meds } });
   const ev = (meds) => F.dlvEvalMember({ lines: [L('TESTA1'), L('TESTX9')], icare: read(meds), mobile: '01000000000', span: F.dlvCycleSpan('2026-12', 5) }, '2026-12', '2026-12', Date.parse('2026-12-18T12:00:00Z'));
@@ -2734,7 +2734,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(T.pharmArea('Dr. Adel Pharmacy - Kalioub Master Provider') === 'Kalioub' && T.pharmArea('sss pharmacy ( Al Agouza )') === 'Al Agouza' && T.pharmArea('El Ezaby Master Provider') === null && T.pharmArea('') === null && T.pharmArea('Seif - Nasr City Branch') === 'Nasr City' && T.pharmArea('Masr Pharmacies Care - Master') === null && T.pharmArea('Dr.Narden Rafek(wales Pharmacy) - Master') === null, '20c: the area from the pharmacy name');
   ok(T.chrAmount({ net: 1200, cost: 3000 }).kind === 'net' && T.chrAmount({ net: null, cost: 3000 }).v === 3000 && T.chrAmount({ net: 0, cost: 0 }) === null && T.chrAmount(null) === null, '20c: net when it is in, else the medicine cost');
   ok(/rows\.map\(r => el\('tr', pspClick\(\{ class: ticked\.has\(r\.member\) \? 'sel' : '', title: 'Open the member card' \}, \(\) => chrMemberCard\(/.test(app) && /chrRpc\('chronic_member_card', \{ p_member: r\.member \}\)/.test(app), '20c: clicking a member opens the member card');
-  ok(/chrKpis\(\), chrSumBox\(\), pspT\(/.test(app) && /mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no'/.test(app), '20c: the totals line and “Tick the N to contact”');
+  ok(/chrNextCards\(res\.next, getMonth\(\), S\.next, pickNext\), chrSumBox\(\), pspT\(/.test(app) && /mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no'/.test(app), '20c: the totals line and “Tick the N to contact”');
 }
 { // 21a (20 Dec 2026): the i-CARE approval pull – pilot, dry run by default, the agent's ✓, never twice
   const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261226090000_icare_pull.sql'), 'utf8');
@@ -2919,11 +2919,11 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(dlvNowWhy(true, 3) === '' && dlvNowWhy(false, 9) === '' && dlvNowWhy(false, 21) === '' && /22:00/.test(dlvNowWhy(false, 22)) && /22:00/.test(dlvNowWhy(false, 7)), '21n: send now – a test number any time, a real member 8:00–22:00');
   // the real dlvOffer against a small in-memory table
   const run = async (body, o = {}) => {
-    const T = { dlv_case: [{ id: 93, member: '1', mobile: o.mobile || '01000000001', stage: 'offered', items: [{ medicine: 'TEST' }], cycle: '2026-12-01' }], dlv_optout: [], wa_outbox: (o.box || []).map(x => ({ ...x })) }, st = [];
+    const T = { dlv_case: [{ id: 93, member: '1', mobile: o.mobile || '01000000001', stage: 'offered', items: [{ medicine: 'TEST' }], cycle: '2026-12-01', ...(o.c || {}) }], dlv_optout: [], wa_outbox: (o.box || []).map(x => ({ ...x })) }, st = [];
     const from = t => { const fl = []; let up = null, ins = null, head = false; const hit = () => T[t].filter(r => fl.every(x => x(r)));
       const q = { select: (c, p) => { if (p && p.head) head = true; return q; }, eq: (c, v) => (fl.push(r => r[c] === v), q), in: (c, v) => (fl.push(r => v.includes(r[c])), q), is: () => q, not: () => (fl.push(r => !['queued', 'sending'].includes(r.status)), q),
         update: p => (up = p, q), insert: p => (ins = p, q), then: (a, b) => { try { if (ins) { T[t].push({ status: 'queued', ...ins }); return Promise.resolve({ data: null, error: null }).then(a, b); } const h = hit(); if (up) h.forEach(r => Object.assign(r, up)); return Promise.resolve({ data: h, count: h.length, error: null }).then(a, b); } catch (e) { return Promise.reject(e).then(a, b); } } }; return q; };
-    const env = { db: { from, rpc: async (n, a) => { st.push([n, a.p_status]); return { data: null, error: null }; } }, isSupervisor: () => true, dlvOfferCfg: async () => ({ on: true, testOnly: false }), waCfg: async () => ({ on: true, testNumbers: o.test || [] }), waLocal: x => x, str: x => String(x), dlvToken: () => 't', DLV_PAGE: 'p', sha256: async () => 'h',
+    const env = { db: { from, rpc: async (n, a) => { st.push([n, a.p_status]); return n === 'dlv_items_now' && o.fresh ? o.fresh(T) : { data: null, error: null }; } }, isSupervisor: () => true, dlvOfferCfg: async () => ({ on: true, testOnly: false }), waCfg: async () => ({ on: true, testNumbers: o.test || [] }), waLocal: x => x, str: x => String(x), dlvToken: () => 't', DLV_PAGE: 'p', sha256: async () => 'h',
       dlvLinkUntil: () => new Date(), dlvPeriodAr: () => '', dlvOfferText: () => 'x', waChatOfPhone: x => x, dlvOfferStatus: async (id, s) => st.push(['status', s]), log: async () => { }, cairoOffsetMs: () => 0, dlvNowWhy, Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(2026, 11, 21); } getUTCHours() { return o.hour; } } };
     const fn = new Function(...Object.keys(env), stripTypeScriptTypes(grab(srvS, 'dlvOffer')) + '\nreturn dlvOffer;')(...Object.values(env));
     return { r: await fn({ kind: 'user', id: 'u', name: 'T', role: 'admin' }, body), box: T.wa_outbox, st }; };
@@ -2935,6 +2935,13 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   x = await run({ ids: [93] }, { box: Q, hour: 9 }); ok(x.r.sent === 0 && x.box[0].send_now === false && /already waiting/.test(x.r.skipped[0].why), '21n: without “now” a waiting offer stays as it was');
   x = await run({ ids: [93], now: true }, { hour: 9 }); ok(x.r.sent === 1 && x.box.length === 1 && x.box[0].send_now === true, '21n: a new offer can go now');
   x = await run({ ids: [93] }, { hour: 9 }); ok(x.r.sent === 1 && x.box[0].send_now === false, '21n: a normal offer keeps the safe pace');
+  x = await run({ ids: [93] }, { hour: 9, box: [{ ref: 'dlv:93:offer', status: 'sent' }], fresh: () => ({ data: { checked: true, items: 0 }, error: null }) }); ok(x.r.sent === 0 && /renewal needed/.test(x.r.skipped[0].why) && x.box.length === 1 && x.box[0].ref === 'dlv:93:offer' && !x.st.some(s => s[0] === 'dlv_offer_open'), '28k: every approval ends before the day → no offer (the database closes the open link)');
+  { const left = { source: 'globemed', items: [], checks: { left: [{ medicine: 'R', state: 'renewal' }] } };
+    x = await run({ ids: [93] }, { hour: 9, c: left, fresh: T => { T.dlv_case[0] = { ...T.dlv_case[0], items: [{ medicine: 'R' }] }; return { data: { checked: true, items: 1, day: '2027-01-04' }, error: null }; } }); ok(x.r.sent === 1 && x.box[0].doc.items[0].medicine === 'R', '28k: a case emptied by the check is offered after the renewal');
+    x = await run({ ids: [93] }, { hour: 9, c: left }); ok(x.r.sent === 0 && x.r.skipped[0].why === 'no items' && !x.box.length, '28k: … and nothing goes out while it is still empty');
+    x = await run({ ids: [93] }, { hour: 9, c: { items: [] } }); ok(x.r.sent === 0 && x.r.skipped[0].why === 'no items' && !x.st.some(s => s[0] === 'dlv_items_now'), '28k: a case without any medicine stays “no items”'); }
+  x = await run({ ids: [93] }, { hour: 9, fresh: () => ({ data: null, error: { message: 'down' } }) }); ok(x.r.sent === 0 && x.box.length === 0, '28k: the check did not answer → nothing is sent');
+  x = await run({ ids: [93] }, { hour: 9, fresh: T => { T.dlv_case[0] = { ...T.dlv_case[0], items: [{ medicine: 'STAYS' }] }; return { data: { checked: true, items: 1, day: '2027-01-04' }, error: null }; } }); ok(x.r.sent === 1 && x.box[0].doc.items.length === 1 && x.box[0].doc.items[0].medicine === 'STAYS', '28k: the message and the file list what is left after the check');
   x = await run({ ids: [1, 2, 3, 4, 5, 6], now: true }, { hour: 9 }); ok(/at most 5/.test(x.r.error), '21n: send now is for a few offers only');
   ok(/after insert on public\.dlv_case referencing new table as added for each statement/.test(mig) && /after update on public\.dlv_case referencing old table as was_rows new table as now_rows for each statement/.test(mig) && /if new\.agent is distinct from old\.agent then return null;/.test(mig), '21n: the agent is told once per action, also for new cases');
   ok(/p_quiet boolean default false/.test(mig) && /drop function if exists public\.member_assign\(text\[\], text\)/.test(mig) && /not public\.is_psp_mgr\(\)/.test(mig), '21n: member_assign keeps its rule and has one version');
@@ -3220,7 +3227,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   let rows = [{ id: 1, dry: true, status: 'skipped', created_at: '2026-12-21T10:00:00Z', due_at: '2026-12-21T10:00:00Z', steps: [], error: 'dry run' }], tick = null, left = { data: null }; const asked = [];
   const q = { select: () => q, eq: () => q, order: () => q, limit: async () => ({ data: JSON.parse(JSON.stringify(rows)) }) };
   globalThis.__t22c = { el, SB: { from: () => q, rpc: async (f, p) => { asked.push([f, p]); return f === 'icare_pull_left_ok' ? { error: null } : left; } }, DB: { settings: { icarePull: { on: true, dry: false } } }, DLV: {}, setInterval: (fn) => { tick = fn; return 7; }, clearInterval: () => { tick = null; }, fmtDate: (x) => x, toast: () => {}, DLV_PULL_WHY: {} };
-  const X = load(app, ['PULL_ST', 'pullGot', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvWaitBox', 'dlvPickNeeded', 'dlvPickItems', 'dlvPickWrong', 'dlvProvKey', 'dlvProvAsk', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c; const dlvPullFlagsOf = async () => [], dlvTr = (x) => x;\n');
+  const X = load(app, ['dlvCairo', 'dlvPullWhen', 'PULL_ST', 'pullGot', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvWaitBox', 'dlvPickNeeded', 'dlvPickItems', 'dlvPickWrong', 'dlvProvKey', 'dlvProvAsk', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, DLV_PULL_WHY } = globalThis.__t22c; const dlvPullFlagsOf = async () => [], dlvTr = (x) => x;\n');
   const wait = () => new Promise((r) => setTimeout(r, 5)), kase = { id: 149, decision: 'agreed', stage: 'at_provider', items: [], chosen: [0] }, box = X.dlvPullBox(kase, true); await wait();
   const w = { id: 2, dry: false, status: 'waiting', waiting_at: new Date().toISOString(), created_at: 'x', due_at: 'x', steps: [], rows: [{ name: 'MED', m: 'agreed', want: 3, qty: 3, presc: 3, max: 3 }] };
   ok(typeof tick === 'function', '22c: a finished pull does not stop the case window from looking'); rows.unshift(w); if (tick) await tick(); await wait();
@@ -3528,7 +3535,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const nw = L.icareLiveDiff(gm, [], [{ code: 'DAVAL3', date: '2026-12-20', prov: 'sss pharmacy' }], [], today);
   ok(nw.up.filter((x) => x.med_code === 'DAVAL3').length === 1 && nw.up.find((x) => x.med_code === 'DAVAL3').live === 'approved', '22t: a new approval in i-CARE on a "ready" line → "approved" (dispensed)');
   ok(L.icareLiveDiff(gm, [], [], [{ med_code: 'GONE1', live: 'approved', icare_date: '2026-12-20' }], today).drop.includes('GONE1'), '22t: a live line whose medicine is no longer in the GlobeMed file is dropped');
-  const A2 = load(app, ['chrMeds', 'chrLiveNote', 'chrLiveUnseen', 'CHR_LIVE_STALE_MS', 'chrLiveStale'], 'const dmy = (d) => String(d).split("-").reverse().join("/");');
+  const A2 = load(app, ['dlvAddDays', 'CHR_ST', 'chrMeds', 'chrLiveNote', 'chrLiveUnseen', 'CHR_LIVE_STALE_MS', 'chrLiveStale'], 'const dmy = (d) => String(d).split("-").reverse().join("/");');
   const Lm = A2.chrMeds({ meds: [{ m: 'LIMITLESS', s: 'Ready to be dispensed', g: 'Totally dispensed', c: 'LIMIT92', d: '2026-12-01', lv: 'cancelled', ld: '2026-12-22' }, { m: 'OMEGAL', s: 'Totally dispensed', c: 'OMEGA89', d: '2026-12-01' }] });
   ok(A2.chrLiveNote({ live: 'cancelled', live_date: '2026-12-01', live_prov: 'not in i-CARE' }) === '↺ GlobeMed says dispensed 01/12/2026 – no approval in i-CARE, ready again' && /APP_VERSION = '2026-12-2(2[v-z]|[3-9][a-z])'/.test(app), '22v: the card says why the line is ready again');
   ok(Lm[0].state === 'available' && A2.chrLiveNote(Lm[0]) === '↺ approval of 22/12/2026 cancelled in i-CARE', '22t: the card shows the line ready again, with why');
@@ -5814,7 +5821,7 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
     const from = (t) => { const q = { select: () => q, eq: () => q, is: () => q, order: () => q, limit: () => Promise.resolve(data[t] instanceof Error ? { error: data[t] } : { data: data[t] }) }; return q; };
     globalThis.__t28h = { el, SB: { from, rpc: async (f, p) => { sent.push([f, p]); return { error: null, data: null }; } }, DB: { settings: { icarePull: { on: true, dry: false } } }, DLV: {}, setInterval: () => 7, clearInterval: () => {}, fmtDate: (x) => x, toast: (x) => said.push(x), confirm: (x) => { asks.push(x); return true; }, DLV_PULL_WHY: {}, tr: (x) => x };
     let tick; globalThis.__t28h.setInterval = (f) => { tick = f; return 7; };
-    const X = load(app, ['PULL_ST', 'pullGot', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvWaitBox', 'dlvPickNeeded', 'dlvPickItems', 'dlvPickWrong', 'dlvCairo', 'dmy', 'limitKind', 'chronicLimit', 'dlvPrexKind', 'dlvUsedUp', 'CHR_OPTOUT_REASONS', 'dlvPullFlags', 'dlvPullFlagsOf', 'dlvProvKey', 'dlvProvAsk', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, confirm, DLV_PULL_WHY } = globalThis.__t28h, dlvTr = (x) => globalThis.__t28h.tr(x);\n');
+    const X = load(app, ['dlvPullWhen', 'PULL_ST', 'pullGot', 'dlvPullPill', 'dlvPullOut', 'dlvEobBox', 'dlvWaitBox', 'dlvPickNeeded', 'dlvPickItems', 'dlvPickWrong', 'dlvCairo', 'dmy', 'limitKind', 'chronicLimit', 'dlvPrexKind', 'dlvUsedUp', 'CHR_OPTOUT_REASONS', 'dlvPullFlags', 'dlvPullFlagsOf', 'dlvProvKey', 'dlvProvAsk', 'dlvPullBox'], 'const { el, SB, DB, DLV, setInterval, clearInterval, fmtDate, toast, confirm, DLV_PULL_WHY } = globalThis.__t28h, dlvTr = (x) => globalThis.__t28h.tr(x);\n');
     const wait = () => new Promise((r) => setTimeout(r, 8)), box = X.dlvPullBox({ id: 1, member: '1', member_name: 'T', decision: 'agreed', stage: 'at_provider', items: L, chosen: [0, 1] }); await wait();
     let sel = find(box, (x) => x.tag === 'select'), getInp = () => find(box, (x) => x.tag === 'input' && /ALLZYME/.test(x.a['aria-label'] || '')), go = () => find(box, (x) => x.tag === 'button' && /✓ Approve in i-CARE/.test(txt(x))); let inp = getInp();
     ok(/blacklisted in i-CARE/.test(txt(box)) && /annual limit \(AML\) is used up/.test(txt(box)) && !go().disabled, '28h box: the red lines are beside ✓, and ✓ is not blocked');
@@ -5858,6 +5865,71 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
   const M400 = rf('supabase/migrations/20261231400000_pharmacy_waits_for_check.sql'); ok(/set status = 'done', alert = 'wrong_pharmacy' where case_id = new\.id and not dry and status = 'skipped' and code = 'here' and pharmacy_id <> new\.pharmacy_id/.test(M400), 'M15: an approval that was already there raises the question when the pharmacy changes');
   ok(/icare_name_key\(p_name\) is distinct from icare_name_key\(r\.prov_name\)/.test(fnOf(g, 'icare_pull_prov_ok')) && /p_name: r\.prov_name/.test(app) && /seen\(DB\.settings\.icarePull\) !== base/.test(app) && /It may be approved automatically/.test(app), '28i: the name the person saw is confirmed; an old open Admin form cannot bring a card back; the button says automatic');
   ok(/autoAll: aAll\.checked, autoCards: cards\.ok/.test(app) && /icare_pull_prov_ok/.test(app) && /call\('icare_pull_next', \{ v: 29 \}\)/.test(rf('tools/portal-bridge/icare-bridge.mjs')), '28i: Admin keeps the start list; the PC says its version');
+}
+
+{ // 28j + 28k (28 Dec 2026): active medicines only, always the next cycle, checked again at the offer and at the withdrawal
+  const rf = p => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
+  const j = rf('supabase/migrations/20261231490000_next_cycle_active_only.sql'), k = rf('supabase/migrations/20261231500000_active_at_offer_and_pull.sql');
+  const F = load(app, ['pad', 'isoOf', 'dmy', 'dlvCairo', 'dlvAddDays', 'dlvMonthEnd', 'dlvNextMonth', 'DLV_SOON_DAYS', 'DLV_ITEM', 'CHR_ST', 'chrNextState', 'dlvCycleSpan', 'chrDayIn', 'chrNextPlan', 'chrMeds', 'chrMedGroups', 'DLV_OFFER_STAGES', 'dlvRecheck', 'dlvOfferable', 'dlvItemState', 'dlvLeftWhy', 'dlvLeftOut', 'dlvPullWhen', 'dlvKey', 'pspProvKey', 'dlvGroupPlans', 'dlvLiveStatus', 'dlvRenewedLeft', 'dlvPutBack']);
+  const st = (end, o = {}) => F.chrNextState({ start: '2026-01-01', end, last: '2026-12-05', ...o }, '2026-12-01', o.day || '2027-01-05', o.next || '2027-02-05', o.today || '2026-12-28');
+  ok(st('2027-06-30') === 'active' && st('2027-01-05') === 'active', '28j: valid on the dispense day, also when it ends that same day = active');
+  ok(st('2027-01-04') === 'renewal' && st(null) === 'renewal' && st('2026-12-28') === 'renewal', '28j: ends before the dispense day, or no end date = renewal needed');
+  ok(st('2026-12-27') === 'expired' && st('2026-12-27', { last: '2026-11-01' }) === 'expired', '28j: ended before today = expired, never "next cycle"');
+  ok(st('2027-06-30', { last: '2026-11-30' }) === 'stopped' && st('2027-06-30', { start: '2027-02-05' }) === 'later' && st('2027-06-30', { start: '2027-02-04' }) === 'active', '28j: not in the newest file = stopped; starts after the cycle = later');
+  ok(st('2027-01-30', { day: '2027-01-31', next: '2027-02-28' }) === 'renewal' && st('2027-01-31', { day: '2027-01-31', next: '2027-02-28' }) === 'active' && st('2028-02-28', { day: '2028-02-29', next: '2028-03-31', today: '2028-02-01', last: '2028-02-01' }) === 'renewal', '28j: the end of the month (31, 29 February)');
+  ok(st('2027-01-10', { today: '2027-01-12' }) === 'expired' && st('2027-01-10', { today: '2027-01-08' }) === 'active', '28j: inside the cycle, today counts');
+  const line = (status, e = '2027-06-30') => ({ status, cov_start: '2026-01-01', cov_end: e, last_dist: '2026-12-05' }), sp = { start: '2027-01-05', end: '2027-02-04' };
+  ok(F.dlvItemState(line('Totally dispensed'), '2027-01', '2026-12', sp, '2026-12-28') === 'available' && F.dlvItemState(line('Ready to be dispensed'), '2027-01', '2026-12', sp, '2026-12-28') === 'available', '28j: dispensed in December or not, January is offered');
+  ok(F.dlvItemState(line('Totally dispensed', '2026-12-20'), '2027-01', '2026-12', sp, '2026-12-28') === 'ended' && F.dlvItemState(line('Totally dispensed'), '2026-12', '2026-12', { start: '2026-12-05', end: '2027-01-04' }, '2026-12-28') === 'dispensed', '28j: the reported fault – dispensed AND expired is not for the next cycle; the same cycle is never offered twice');
+  const L = F.dlvLeftOut([{ medicine: 'M', med_code: 'A', qty: 2, qty_type: 'Box', state: 'renewal', cov_end: '2027-01-02' }, { medicine: 'D', state: 'dispensed' }, { medicine: 'E', state: 'ended', cov_end: '2026-12-20' }]);
+  ok(L.length === 2 && L[0].qty === 2 && /Renewal needed – the approval ends 02\/01\/2027/.test(F.dlvLeftWhy(L[0])) && /Expired – not included \(ended 20\/12\/2026\)/.test(F.dlvLeftWhy(L[1])), '28j: what is left out stays with the case, with its quantity and the reason');
+  // when the withdrawal runs
+  const now = Date.parse('2026-12-28T12:00:00Z'), W = F.dlvPullWhen({ status: 'queued', due_at: '2027-01-03T22:01:00Z' }, {}, now);
+  ok(W[0] === 'Automatic withdrawal:' && W[1] === '04/01/2027 00:01' && W[2] === '(in 7 days)' && /agent presses ✓/.test(W[3]), '28k: "Automatic withdrawal: 04/01/2027 00:01" with the days left');
+  ok(F.dlvPullWhen({ status: 'queued', due_at: '2026-12-28T22:01:00Z' }, {}, now)[2] === '(tomorrow)' && F.dlvPullWhen({ status: 'queued', due_at: '2026-12-28T11:00:00Z' }, {}, now) === null && F.dlvPullWhen({ status: 'done', due_at: '2027-01-03T22:01:00Z' }, {}, now) === null, '28k: tomorrow; nothing for one that is due or finished');
+  // PSP plans
+  const P = (id, m, end) => ({ p: { id, member: m, provider: 'X', status: 'active', medicine: 'M' + id, end_date: end }, N: { due: '2027-01-10' } });
+  const G = F.dlvGroupPlans([P(1, 'T1', '2027-06-30'), P(2, 'T1', '2027-01-09'), P(3, 'T2', '2027-01-09'), P(4, 'T3', '2027-01-10')], '2027-01');
+  ok(G.length === 2 && G[0].items.length === 1 && G[0].plan_ids.join() === '1' && G[0].checks.left[0].state === 'renewal' && G[1].member === 'T3' && G.every(c => Array.isArray(c.checks.left)), '28k: a PSP plan that ends before its day is left out as renewal; a member with nothing else gets no case');
+  { const none = [], late = { p: { id: 9, member: 'T9', provider: 'X', status: 'active', medicine: 'L', end_date: '2026-12-10' }, N: { due: '2026-12-05' } };
+    const R = F.dlvGroupPlans([late, P(3, 'T2', '2027-01-09')], '2027-01', new Set(), '2026-12-28', none);
+    ok(R.length === 0 && none.length === 2 && none.find(c => c.member === 'T9').checks.left[0].state === 'ended' && none.find(c => c.member === 'T2').checks.left[0].state === 'renewal', '28k: an overdue PSP plan whose approval ended is expired; members with nothing valid are reported, not hidden'); }
+  // the day: the GlobeMed day for what is not dispensed yet, the first day of the cycle when everything is
+  ok(F.chrDayIn('2027-01-01', '2027-01-31', '2026-12-20') === '2027-01-20' && F.chrDayIn('2027-01-15', '2027-02-14', '2026-12-05') === '2027-02-05' && F.chrDayIn('2027-01-15', '2027-02-14', '2026-12-31') === '2027-01-31' && F.chrDayIn('2027-02-01', '2027-02-28', '2026-12-30') === '2027-02-28' && F.chrDayIn('2027-01-01', '2027-01-31', '2027-01-09') === '2027-01-09' && F.chrDayIn('2027-01-31', '2027-02-27', '2026-12-30') === '', '28k: the GlobeMed day inside the cycle, also at the end of a month');
+  { const Ln = (end, last, done) => ({ start: '2026-01-01', end, last, done }), go = (...L) => F.chrNextPlan(L, '2026-12-01', '2027-01-01', '2027-01-31', '2026-12-28', true);
+    let q = go(Ln('2027-01-10', '2026-12-20', false)); ok(q.chk === '2027-01-20' && q.st[0] === 'renewal', '28k: the list uses the same day as the offer: ends on the 10th, dispensed on the 20th = renewal');
+    q = go(Ln('2027-01-10', '2026-12-20', true)); ok(q.day === '2027-01-01' && q.st[0] === 'active', '28k: everything dispensed already → the first day of the cycle');
+    q = go(Ln('2027-01-10', '2026-12-20', false), Ln('2027-06-30', '2026-12-05', false)); ok(q.chk === '2027-01-20' && q.st.join() === 'renewal,active' && q.day === '2027-01-05', '28k: the day shown is the day of what stays'); }
+  { const g = F.chrMedGroups({ meds: [{ m: 'A', st: 'later' }, { m: 'B', st: 'expired' }] }); ok(g.gone.length === 1 && g.later.length === 1, '28k: a medicine that starts later is not counted as expired'); }
+  ok(F.dlvOfferable({ stage: 'prepared', source: 'globemed', items: [], checks: { left: [{ state: 'renewal' }] } }) && !F.dlvOfferable({ stage: 'prepared', source: 'globemed', items: [], checks: { left: [] } }) && !F.dlvOfferable({ stage: 'delivered', source: 'globemed', items: [1] }), '28k: a case waiting for a renewal keeps its offer button');
+  ok(/T\.defaulted = true; S\.next = k;/.test(app) && /typeof S\[x\] === 'string'\) S\[x\] = ''/.test(app), '28k: a dashboard card opens the members it counted, not only the usual branch');
+  // one rule: the same in the database
+  const rule = j.slice(j.indexOf('function public.med_next_state('), j.indexOf('$$;', j.indexOf('function public.med_next_state(')));
+  ok(['expired', 'stopped', 'renewal', 'later', 'active'].map(x => rule.indexOf("'" + x + "'")).every((x, i, a) => x > 0 && (!i || x > a[i - 1])), '28j: the database has the same rule in the same order');
+  ok((j.match(/med_next_state\(/g) || []).length >= 4 && !/\b(delete from|drop table|truncate)\b/i.test(j + k), '28j: the shared rule is used by the lists, the cost and the member type; nothing is deleted');
+  // the withdrawal and the offer
+  ok(!/function public\.icare_pull_left\(/.test(k) && (k.match(/not exists \(select 1 from jsonb_array_elements\(dlv_ended_items\(c\)\) ei/g) || []).length === 2 && /c\.source = 'globemed'/.test(k) && /x\.e < cairo_today\(\)/.test(k), '28k: an approval that ended is never withdrawn; PSP cases are not touched');
+  ok(/status = 'failed', code = 'renewal'/.test(k) && /renewal: 'Renewal needed/.test(app) && !/tried again tomorrow/.test(k), '28k: only ended medicines left → stops for a person, no plan is left waiting');
+  { const was = rf('supabase/migrations/20261231480000_pull_auto_safety.sql'), body = t => { const a = t.indexOf('function public.icare_pull_take('); return t.slice(a, t.indexOf('\nend $$;', a)); }, now2 = body(k), a = now2.indexOf('    -- (28k)'), b = now2.indexOf("    if jsonb_array_length(its) = 0 then update icare_pull set status = 'cancelled'");
+    ok(a > 0 && b > a && now2.slice(0, a) + now2.slice(b) === body(was), '28k: everything else of the withdrawal is exactly as in 28i'); }
+  { const rest = (n, f) => { const b = t => { const a = t.indexOf('function public.' + n + '('); return t.slice(a, t.indexOf('\nend $$;', a)).split('\n'); }, o = b(rf('supabase/migrations/' + f)), w = b(k); return [o.filter(l => !w.includes(l)).length, w.filter(l => !o.includes(l)).length]; };
+    ok(rest('icare_pull_gate', '20261231480000_pull_auto_safety.sql').join() === '1,1' && rest('icare_pull_finish', '20261231390000_pull_compare_after.sql')[0] === 0 && !/function public\.icare_pull_resolve\(/.test(k), '28k: the check and the end of a withdrawal change only where the ended medicine is handled');
+    ok(/'why', 'approval ended – renewal needed'/.test(k) && /update dlv_link set revoked_at = now\(\) where case_id = c\.id/.test(k), '28k: an ended medicine is told as not withdrawn; an offer with nothing valid closes its link'); }
+  // the live i-CARE state counts in the new cycle, as in the lists
+  ok(F.dlvLiveStatus('Ready to be dispensed', '2026-12-20', 'approved', '2026-12-22') === 'Totally dispensed' && F.dlvLiveStatus('Ready to be dispensed', '2026-12-20', 'approved', '2026-12-20') === 'Ready to be dispensed' && F.dlvLiveStatus('Totally dispensed', '2026-12-20', 'cancelled', '2026-12-18') === 'Ready to be dispensed' && F.dlvLiveStatus('Totally dispensed', '2026-12-22', 'cancelled', '2026-12-18') === 'Totally dispensed' && F.dlvLiveStatus('Partially dispensed', '2026-12-20', '', null) === 'Partially dispensed', '28k: the live status is the same rule as in the database');
+  { const c = { id: 5, source: 'psp', stage: 'prepared', cycle: '2027-01-01', items: [{ plan_id: 1 }], plan_ids: [1], renewals: [{ kind: 'approval', medicine: 'M2' }, { kind: 'rx', medicine: 'M2' }], checks: { left: [{ plan_id: 2, medicine: 'M2', state: 'renewal' }] } };
+    ok(!F.dlvRenewedLeft([c], [P(2, 'T1', '2027-01-09')], '2026-12-28').length && !F.dlvRenewedLeft([{ ...c, answer_at: 'x' }], [P(2, 'T1', '2027-06-30')], '2026-12-28').length, '28k: a PSP medicine that is not renewed, or an answered case, is not put back');
+    { const nx = P(2, 'T1', '2027-06-30'); ok(!F.dlvRenewedLeft([c], [{ ...nx, N: { ...nx.N, due: '2027-02-08' } }], '2026-12-28').length, '28k: a PSP medicine already issued this month (next due in the next one) is not put back'); }
+    const R = F.dlvRenewedLeft([c], [P(2, 'T1', '2027-06-30')], '2026-12-28'), u = F.dlvPutBack(c, R[0].back); ok(u.items.length === 2 && u.plan_ids.join() === '1,2' && u.checks.left.length === 0 && u.renewals.length === 1, '28k: a PSP medicine renewed later goes back in its case'); }
+  ok(/c\.answer_at is not null or c\.decision is not null/.test(k) && /from public, anon, authenticated/.test(k), '28k: a case the member answered is never changed by the offer check; only the server may call it');
+  // the server
+  const srv = rf('supabase/functions/portal/index.ts'), off = grab(srv.replace(/^export /gm, ''), 'dlvOffer');
+  ok(off.indexOf("rpc('dlv_items_now'") > 0 && off.indexOf("rpc('dlv_items_now'") < off.indexOf("':offer@' + Date.now()") && off.indexOf("rpc('dlv_items_now'") < off.indexOf("rpc('dlv_offer_open'"), '28k: the medicines are checked before the old offer is put aside and before a new link is made');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const O = load(['CO_AR_SRV', 'DLV_HELP_WA', 'DLV_HELP_MAIL', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText'].map(n => stripTypeScriptTypes(grab(srv.replace(/^export /gm, ''), n))).join('\n'), ['CO_AR_SRV', 'DLV_HELP_WA', 'DLV_HELP_MAIL', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText']);
+  const t = O.dlvOfferText({ member_name: 'TEST ONE', cycle: '2027-01-01', cycle_start: '2027-01-04', next_day: '2027-01-04', items: [{ medicine: 'A' }] }, 'https://x', false);
+  ok(/علاجك لشهر يناير 2027 جاهز/.test(t) && /معاد الصرف الجاي: 04\/01\/2027/.test(t), '28k: the member reads which month and which day');
+  ok(/لشهر ' \+ V\.month/.test(rf('m.html')), '28k: the member page says the month');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
