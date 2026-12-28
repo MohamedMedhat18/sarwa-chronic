@@ -1387,11 +1387,21 @@ async function dlvOfferCfg() {
 const DLV_PACE_DEF = { dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true };
 const DLV_MEMBER_PURPOSES = ['dlv_offer', 'dlv_remind'];
 // (22o) the team's own notices: they wait when the hour is nearly full, so passwords and members' messages always get through
-const WA_LOW_PURPOSES = ['dlv_agent'];
+const WA_LOW_PURPOSES = ['dlv_agent', 'dlv_digest', 'dlv_summary'];   // (28a) the summaries too; an urgent notice (dlv_agent_now) goes with the first ones
 export const waReserve = (perHour: number) => Math.max(3, Math.ceil((+perHour || 20) * 0.25));   // the part of the hour kept for urgent messages (pure; tested)
 export const waLowOk = (sentH: number, perHour: number) => (sentH || 0) < (+perHour || 20) - waReserve(perHour);
 // (22a) a withdrawal ends at 00:05: the member hears it between 9:00 and 22:00 Cairo; the pharmacy and the agent at once (pure; tested)
 export const dlvQuiet = (now: number, off: number) => { const h = new Date(now + off).getUTCHours(); return h < 9 || h >= 22; };
+// (28a) with the agents' summary on, a member's step messages (sent, ready, dispensed, delivered, rating) also wait for the morning – in the order they were made
+export const dlvHeld = (quiet: boolean, cfg: any) => !quiet ? [] : ['dlv_pulled', ...(cfg?.mode === 'on' && cfg?.memberQuiet !== false ? ['dlv_sent', 'dlv_ready', 'dlv_dispensed', 'dlv_delivered', 'dlv_rating'] : [])];
+let digestCfgAt = 0, digestCfgV: any = {};
+async function dlvDigestCfg() {   // the PC asks every 5 s: read once a minute
+  if (Date.now() - digestCfgAt > 60000) {
+    const { data, error } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvDigest').order('seq', { ascending: false }).limit(1);
+    if (!error) { digestCfgV = (data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}; digestCfgAt = Date.now(); }
+  }
+  return digestCfgV;
+}
 // the pacing settings with their limits (pure; tested)
 export function dlvPaceCfg(cfg: any) {
   const n = (v: unknown, d: number, lo: number, hi: number) => { const x = Math.round(Number(v)); return v === null || v === '' || !Number.isFinite(x) ? d : Math.max(lo, Math.min(hi, x)); };
@@ -1803,6 +1813,18 @@ async function pullGate(body: any) {
 }
 // ---- (21g, 20 Dec 2026) the pharmacy's WhatsApp group: "new cases" and the pulled approval – both queued by the database ----
 // before sending: the group is still this pharmacy's (any active pharmacy for a send message; the case's pharmacy for an approval) and the case is not removed
+// (28a) a step message that waited for the morning: is it still true? (pure; tested) A later step is no reason to stop it.
+export function dlvStepWhy(ref: string, c: any): string {
+  const m = /^dlv:\d+:(sent|ready)(?::(\d+))?$/.exec(ref || ''); if (!m) return '';
+  const early = ['prepared', 'offered', 'no_reply', 'call_list', 'agreed', 'details_confirmed', 'cancelled', 'not_needed'];
+  if (!c || c.removed_at || (m[1] === 'sent' ? early : [...early, 'at_provider', 'received', 'preparing', 'item_missing']).includes(c.stage)) return 'the case changed before the message left (' + (c && !c.removed_at ? c.stage : 'removed') + ')';
+  return m[1] === 'sent' && m[2] && String(c.batch_id || 0) !== m[2] ? 'the case went to another pharmacy meanwhile' : '';
+}
+async function dlvStepCheck(r: any): Promise<string> {
+  if ((await dlvDigestCfg()).mode !== 'on') return '';   // off: as before
+  const { data: c, error } = await db.from('dlv_case').select('stage,removed_at,batch_id').eq('id', +(/^dlv:(\d+):/.exec(String(r.ref || '')) || [])[1] || 0).maybeSingle();
+  return error ? '' : dlvStepWhy(String(r.ref || ''), c);
+}
 async function dlvGroupCheck(r: any): Promise<string> {
   const { data: pv } = await db.from('dlv_provider').select('id').eq('wa_group', String(r.chat_id)).eq('active', true).limit(1);
   if (!pv || !pv.length) return 'the group is no longer linked to an active pharmacy';
@@ -1810,6 +1832,10 @@ async function dlvGroupCheck(r: any): Promise<string> {
   if (m) { const { data: c } = await db.from('dlv_case').select('pharmacy_id,removed_at,stage').eq('id', +m[1]).maybeSingle();
     if (!c || (c as any).removed_at || ['cancelled', 'not_needed', ...(r.purpose === 'dlv_group_approval' ? [] : ['closed'])].includes((c as any).stage)) return 'the case was removed / cancelled';
     if (!(pv as any[]).some((x) => x.id === (c as any).pharmacy_id)) return 'the case is no longer at this pharmacy'; }
+  // (28a) a list that is sent again: every case must still be there
+  const L = ((r.doc || {}).cases || []) as number[];
+  if (r.resent && /^dlvg:/.test(String(r.ref || '')) && L.length) { const { data: cs, error: ce } = await db.from('dlv_case').select('id,pharmacy_id,removed_at,stage').in('id', L); if (ce) throw new Error('the cases could not be read: ' + ce.message);   // it stays queued for the next try
+    if (((cs || []) as any[]).filter((c) => !c.removed_at && (pv as any[]).some((x) => x.id === c.pharmacy_id) && ['at_provider', 'received', 'preparing', 'item_missing', 'ready'].includes(c.stage)).length !== L.length) return 'the list changed – the pharmacy has the present one on the portal'; }
   return '';
 }
 async function pullResult(body: any) {
@@ -1900,11 +1926,14 @@ async function dlvOfferHealth(now: number) {
     + await (async () => { const h = await getState('pc_health'); if (!h.at) return '';   // (22u) the Chronic PC's memory and the frozen-bridge restarts
         const cf = pchCfgOf(await getState('pc_health_config')), d = h.day || {}, gb = (mb: any) => mb == null ? '?' : (Math.round(+mb / 102.4) / 10) + ' GB';
         return `<p>Chronic PC health: watchdog <b>${cf.watchdog ? 'on' : 'off'}</b> · last check ${cairo(new Date(h.at))} · memory free now ${gb(h.commitFreeMb)}${d.date ? ` · today: lowest ${gb(d.minCommitMb)}, ${d.lowEpisodes || 0} time(s) out of memory${d.hog ? ' (' + String(d.hog).replace(/</g, '&lt;') + ')' : ''}, ${d.restarts || 0} frozen bridge(s) restarted` : ''}</p>`; })()
-    + await (async () => { const { data: g } = await db.from('wa_outbox').select('status,error').eq('purpose', 'dlv_agent').gte('created_at', since);   // (20 Dec 2026)
+    + await (async () => { const { data: g } = await db.from('wa_outbox').select('status,error').in('purpose', ['dlv_agent', 'dlv_agent_now']).neq('status', 'digest').gte('created_at', since);   // (20 Dec 2026)
         const G = (g || []) as any[], { count: phN } = await db.from('dlv_agent_phone').select('profile_id', { count: 'exact', head: true }).eq('on_wa', true), sw = (await dlvAgentCfg()).on !== false;
         const joined = G.filter((x) => x.status === 'cancelled' && /^joined into message #/.test(String(x.error || ''))).length;   // (22o) one message per agent
         const bad = G.filter((x) => ['failed', 'cancelled'].includes(x.status)).length - joined;
-        return `<p>Agents’ WhatsApp (case updates): <b>${sw ? 'on' : 'off'}</b> · ${phN || 0} agent number(s) · in 24 h: ${G.filter((x) => x.status === 'sent').length} sent${joined ? ` · ${joined} joined into one message` : ''}${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
+        const dg = await dlvDigestCfg(), { data: ds } = await db.from('wa_outbox').select('purpose,status').in('purpose', ['dlv_digest', 'dlv_summary']).gte('created_at', since), S = (ds || []) as any[];   // (28a)
+        const { count: wait } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('status', 'digest'), sBad = S.filter((x) => x.status === 'failed').length;
+        const sum = `<p>Agents’ summary: <b>${['on', 'test'].includes(dg.mode) ? dg.mode === 'test' ? 'test card only' : 'on' : 'off'}</b> · in 24 h: ${S.filter((x) => x.status === 'sent' && x.purpose === 'dlv_digest').length} summary message(s), ${S.filter((x) => x.status === 'sent' && x.purpose === 'dlv_summary').length} morning summary message(s) sent · ${wait || 0} update(s) waiting for the next one${sBad ? ` · <b>${sBad} failed</b>` : ''}</p>`;
+        return sum + `<p>Agents’ WhatsApp (case updates): <b>${sw ? 'on' : 'off'}</b> · ${phN || 0} agent number(s) · in 24 h: ${G.filter((x) => x.status === 'sent').length} sent${joined ? ` · ${joined} joined into one message` : ''}${bad ? ` · <b>${bad} not sent</b>` : ''}</p>`; })()
     + await (async () => { const fresh = new Date(now - 30 * DAY).toISOString();   // (20 Dec 2026) i-CARE reads of every chronic member
         const { count: rd } = await db.from('member_icare').select('member', { count: 'exact', head: true }).gte('read_at', fresh);
         const { count: wt } = await db.from('icare_queue').select('id', { count: 'exact', head: true }).eq('ticket', '').in('status', ['queued', 'taken']);
@@ -2881,13 +2910,14 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (joins.length) { for (const x of joins) Object.assign(x, { state: 'taken', takenAt: nowIso(), tries: (x.tries || 0) + 1 }); await setState('wa_joins', { list: jl }); }
       const jOut = joins.map((x) => ({ code: x.code }));
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
-      const WCOLS = 'id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
+      const WCOLS = 'id,kind,purpose,issue_id,chat_id,text,tries,status,taken_at,media_path,media_name,poll,created_by_name,ref,doc,resent', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
       // A-3: every other message first; member offers / reminders only at the safe pace (reminders before new offers)
-      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...WA_LOW_PURPOSES, ...(dlvQuiet(Date.now(), cairoOffsetMs(Date.now())) ? ['dlv_pulled'] : [])].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
+      const quiet = dlvQuiet(Date.now(), cairoOffsetMs(Date.now())), held = dlvHeld(quiet, quiet ? await dlvDigestCfg() : null);
+      let { data } = await db.from('wa_outbox').select(WCOLS).or(open).or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...WA_LOW_PURPOSES, ...held].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
       // (22o) the agents' notices: after 2 minutes (later ones join the same message), and only while the hour has room beyond the reserve
       if (!(data || []).length && waLowOk(sentH || 0, cfg.perHour)) {
-        const { data: lo } = await db.from('wa_outbox').select(WCOLS).or(open).in('purpose', WA_LOW_PURPOSES).lt('created_at', new Date(Date.now() - 2 * 60000).toISOString()).order('id').limit(1);
-        if ((lo || []).length) data = lo;
+        const { data: lo } = await db.from('wa_outbox').select(WCOLS).or(open).in('purpose', WA_LOW_PURPOSES).lt('created_at', new Date(Date.now() - 2 * 60000).toISOString()).or('doc->>until.is.null,doc->>until.gt.' + nowIso()).order('id').limit(1);
+        if ((lo || []).length) data = lo;   // (28a) a summary past its hours stays; the database writes it again at the agent's next time
       }
       // the PC asks every 5 s: while the pace says "not now" the offer queries are skipped (5 min; between two offers: the pause)
       if (!(data || []).length) {
@@ -2916,6 +2946,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         let media = null;
         if (r.kind === 'member' && DLV_MEMBER_PURPOSES.includes(r.purpose)) { const why = await dlvOfferCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id);
           if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, 'failed: ' + why); else if (!/answered|moved on/.test(why)) await dlvOfferStatus(r, 'reminder ' + dlvRemindN(r.ref) + ' not sent: ' + why); continue; } }
+        if (r.purpose === 'dlv_sent' || r.purpose === 'dlv_ready') { const why = await dlvStepCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why, ref: r.ref + ':x' + r.id }).eq('id', r.id); continue; } }   // the ref is freed: the same step later is told again
         if (r.doc && r.purpose === 'dlv_offer') media = { html: dlvPdfHtml(r.doc), name: r.media_name || 'Sarwa-Life.pdf', mime: 'application/pdf' };
         if (r.doc && r.purpose === 'dlv_pulled') media = { html: dlvNoticeHtml(r.doc), name: r.media_name || 'Sarwa-Life-approval.pdf', mime: 'application/pdf' };
         if (r.media_path) { const { data: s, error: se } = await db.storage.from(BUCKET).createSignedUrl(r.media_path, 600); if (se || !s?.signedUrl) { await fail('the approval PDF could not be read: ' + str(se?.message, 120)); continue; } media = { url: s.signedUrl, name: r.media_name || 'approval.pdf', mime: 'application/pdf' }; }

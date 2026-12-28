@@ -536,7 +536,7 @@ iframe.orig{width:100%;height:60vh;border:1px solid var(--border);border-radius:
 .dlc-ph{font-weight:600;font-size:12.5px;white-space:nowrap}.dlc-ph.pref{color:var(--accent)}
 .dlc-day{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.dlc-agent{font-weight:600;white-space:nowrap}
 #bellBtn{position:relative}#bellN{position:absolute;top:-6px;inset-inline-end:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:var(--surface);font-size:11px;line-height:18px;font-weight:700;text-align:center}#bellN[hidden]{display:none}
-.noti{padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-inline-start:4px solid var(--border);border-radius:8px}.noti.new{background:var(--surface-2)}.noti.ok{border-inline-start-color:var(--ok)}.noti.warn{border-inline-start-color:var(--warn)}.noti.bad{border-inline-start-color:var(--bad)}.noti.info{border-inline-start-color:var(--info)}
+.noti{padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-inline-start:4px solid var(--border);border-radius:8px}.noti.new{background:var(--surface-2)}.noti.ok{border-inline-start-color:var(--ok)}.noti.warn{border-inline-start-color:var(--warn)}.noti.bad{border-inline-start-color:var(--bad)}.noti.info{border-inline-start-color:var(--info)}.noti-g{border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:6px}.noti-g>summary{cursor:pointer}.noti-g[open]>summary{margin-bottom:8px}
 .dlc-tag{display:inline-block;margin-top:4px;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--surface-2);color:var(--text);white-space:nowrap}
 .dlc-tag.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--text)}.dlc-tag.muted{color:var(--muted)}
 .dlc-tag.urg{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad);font-weight:700}
@@ -9519,7 +9519,7 @@ const pspClick = (attrs, fn) => !fn ? attrs : { ...attrs, class: ((attrs.class |
   onclick: e => { if (e.target.closest && e.target.closest('button,a,summary,details,input,select,textarea,label')) return; fn(e); }, onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); fn(e); } } };
 const WA_PURPOSE = { approval: '📄 Approval to the provider group', poll: '🗳 Status poll (group)', followup: '🔔 Follow-up (group)', member_approval: '👤 Member: approval issued', member_contacted: '👤 Member: provider contacted',
   member_delivered: '👤 Member: delivered', member_rating: '👤 Member: rating poll', test: 'Test', ticket: '💬 Ticket message',
-  dlv_offer: '🚚 Member: delivery offer', dlv_remind: '🚚 Member: offer reminder', dlv_dispensed: '🚚 Member: dispensed + approval', dlv_delivered: '🚚 Member: delivered', dlv_rating: '🚚 Member: delivery rating poll', dlv_agent: '👤 Agent: case update' };
+  dlv_offer: '🚚 Member: delivery offer', dlv_remind: '🚚 Member: offer reminder', dlv_dispensed: '🚚 Member: dispensed + approval', dlv_delivered: '🚚 Member: delivered', dlv_rating: '🚚 Member: delivery rating poll', dlv_agent: '👤 Agent: case update', dlv_agent_now: '🔴 Agent: urgent', dlv_digest: '👤 Agent: summary', dlv_summary: '📋 Supervisor: morning summary' };
 const pspKv = (k, v) => v == null || v === '' ? null : el('div', { class: 'pspx-kv2' }, el('span', {}, k), el('b', { dir: 'auto' }, v));
 // the approvals behind a number / bar / row
 function pspDrill(title, list, sub) {
@@ -10185,6 +10185,12 @@ function dlvWaTag(c) {
   return el('a', { class: 'dlc-tag ' + (w.problem ? 'urg' : 'wa'), href: '#/t/' + w.ticket, title: 'The member wrote ' + w.n + ' WhatsApp message(s) to the team number – last ' + fmtDate(w.last_in_at) + ' – open ticket ' + w.ticket + ' to answer', onclick: e => e.stopPropagation() },
     '💬 Member wrote' + (w.problem ? ' – problem' : '') + ' · ' + w.ticket);
 }
+// (28a) what waits for a person now – the same list the agent's summary uses (the database decides)
+async function dlvLoadNeed() {
+  const rows = [];
+  for (let k = 0; k < 10; k++) { const { data, error } = await SB.rpc('dlv_needs').range(k * 1000, k * 1000 + 999); if (error) { DLV.needErr = error.message; return; } rows.push(...(data || [])); if ((data || []).length < 1000) break; }   // an error keeps the last list
+  DLV.need = new Map(rows.map(x => [Number(x.case_id), x])); DLV.needErr = ''; NOTI.db = true;
+}
 async function dlvLoadEvents(ids) {
   for (let i = 0; i < ids.length; i += 100) {
     const part = ids.slice(i, i + 100); const got = [];
@@ -10198,7 +10204,7 @@ async function dlvLoad(month, force) {
   DLV.loading = (async () => {
     const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', month + '-01').order('id').range(from, from + 999); if (error) throw new Error('dlv_case: ' + error.message); out.push(...data); if (data.length < 1000) break; }
     out.sort((a, b) => (b.urgent === true) - (a.urgent === true));   // (21a) Top urgent first, then as before
-    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); await dlvLoadWa(out.map(c => c.id)); DLV.cases = out.filter(c => !c.removed_at); DLV.removed = out.filter(c => c.removed_at);   // (21c) removed cases leave every list
+    DLV.events = new Map(); await dlvLoadEvents(out.map(c => c.id)); await dlvLoadWa(out.map(c => c.id)); await dlvLoadNeed().catch(e => { DLV.needErr = e.message; }); DLV.cases = out.filter(c => !c.removed_at); DLV.removed = out.filter(c => c.removed_at);   // (21c) removed cases leave every list
     { const [{ data: ph }, { data: ap }] = await Promise.all([SB.from('dlv_provider').select('id,name,active,match_keys,areas,work_days,holidays,daily_cap').order('name'), SB.from('dlv_agent_phone').select('profile_id,mobile,on_wa')]);
       for (const p of ph || []) DLV_PH.set(p.id, { ...(DLV_PH.get(p.id) || {}), ...p });
       DLV_AGPH = new Map((ap || []).filter(a => a.on_wa).map(a => [((TEAM || []).find(t => t.id === a.profile_id) || {}).name, a.mobile]).filter(x => x[0])); } DLV.month = month; DLV.at = Date.now(); return DLV;
@@ -10208,7 +10214,7 @@ async function dlvLoad(month, force) {
 // one change of a case: the database checks it (allowed move, required details) and writes the history
 async function dlvSave(c, patch) {
   const { data, error } = await SB.from('dlv_case').update(patch).eq('id', c.id).select('*').single();
-  if (error) throw new Error(error.message); Object.assign(c, data); await dlvLoadEvents([c.id]); dlvRedraw(); return c;
+  if (error) throw new Error(error.message); Object.assign(c, data); await dlvLoadEvents([c.id]); dlvRedraw(); if (DLV.need) dlvLoadNeed().then(dlvRedraw, e => { DLV.needErr = e.message; }); return c;
 }
 const dlvPill = c => el('span', { class: 'pill ' + (DLV_ST[c.stage] || ['', 'p-muted'])[1] }, (DLV_ST[c.stage] || [c.stage])[0]);
 const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' + c.slot_window : '') + (c.destination ? ' · ' + ({ home: 'home', work: 'work', other: 'other place' }[c.destination] || c.destination) : '') + (c.area ? ' · 📍 ' + dlvAreaEn(c.area) : '') : '—';
@@ -10271,8 +10277,16 @@ const DLV_PULL_WHY = { not_posted: 'Not on i-CARE yet', alike: 'Something alike 
   icare_said: 'i-CARE gave a message', icare_layout: 'i-CARE screen changed', unsaved: '✓ not saved (signed out)', refused: 'i-CARE refused ✓', elsewhere: 'Dispensed elsewhere', unconfirmed: 'Approval not seen after ✓', wrong_pharmacy: 'Wrong pharmacy', items_changed: 'Items changed after ✓', items_differ: 'Not what was asked', agent: 'Cancelled by the agent', not_agreed: 'A row the member did not agree to', qty: 'Quantity refused', not_in_icare: 'Not in i-CARE (checked)', case_closed: 'The case was stopped', taken_back: 'The case came back', no_items: 'Nothing left to withdraw' };
 const DLV_SEG = { posted: 'Posted – not dispensed', partial: 'Partly dispensed', dispensed: 'Already dispensed', scheduled: 'Scheduled for a later day', none: 'Not classified' };
 const DLV_NOW = [['contact', 'To contact'], ['agreed', 'Agreed – details needed'], ['provider', 'With the pharmacy'], ['problem', 'Problems'], ['way', 'On the way'], ['done', 'Delivered'], ['notneeded', 'Not needed'], ['closed', 'Closed / cancelled']];
+// (28a) one WhatsApp row → what really happened. A line that joined another message has that message's result (pure; tested)
+function dlvWaState(m, byId) {
+  const j = m.status === 'cancelled' && (+m.digest_id || +(String(m.error || '').match(/^joined into message #(\d+)/) || [])[1]);
+  if (j) { const p = byId && byId.get(j), s = p && !(p.status === 'cancelled' && /^joined into/.test(p.error || '')) ? dlvWaState(p) : null, name = m.digest_id ? 'in the summary' : 'in one message with others'; return { st: s ? s.st : 'sent', at: s ? s.at : m.created_at, why: name + (s && s.why ? ' – ' + s.why : ''), joined: j }; }
+  if (m.status === 'digest') return { st: 'waiting', at: m.created_at, why: 'waits for the next summary' };
+  return { st: m.status === 'sent' ? 'sent' : ['queued', 'sending'].includes(m.status) ? 'waiting' : 'failed', at: m.sent_at || m.created_at, why: m.error || '' };
+}
 function dlvDash(cases, pulls, msgs, notices, now = Date.now()) {
   const today = dlvCairo(now), pct = (a, b) => b ? Math.round(a / b * 100) : null, by = new Map(), ids = new Set(cases.map(c => c.id));
+  const waById = new Map((msgs || []).map(m => [m.id, m]));
   for (const r of pulls || []) if (!r.dry && ids.has(r.case_id)) { if (!by.has(r.case_id)) by.set(r.case_id, []); by.get(r.case_id).push(r); }
   const rows = cases.map(c => {
     const P = by.get(c.id) || [], open = P.find(r => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(r.status)), first = s => dlvFirst(c, s), del = first('delivered');
@@ -10292,15 +10306,18 @@ function dlvDash(cases, pulls, msgs, notices, now = Date.now()) {
       return { key: k, name: name(k), rows: L, cases: L.length, open: c(x => x.open), over: c(x => x.over), offered: c(x => x.offered), agreed: c(x => x.agreed), deliv: c(x => x.deliv), noAppr: c(x => x.pharm && !x.appr && x.c.stage !== 'cancelled'), problems: c(x => (DLV_ST[x.c.stage] || [])[2] === 'problem'), missing: c(x => dlvFirst(x.c, 'item_missing')),
         prepH: dlvAvg(L.map(x => x.prepH)), delH: dlvAvg(L.map(x => x.delH)), respH: dlvAvg(L.map(x => x.respH)), sla: pct(d.filter(x => x.ontime).length, d.length), rating: dlvAvg(L.map(x => +x.c.rating || null)) }; }).sort((a, b) => b.cases - a.cases); };
   const caseOf = m => +(String(m.ref || '').match(/^dlv:(\d+)/) || [])[1] || 0, D = rows.filter(x => x.ontime != null), nOff = n(x => x.offered);
-  const log = [...(msgs || []).filter(m => ids.has(caseOf(m))).map(m => ({ at: m.sent_at || m.created_at, ch: 'WhatsApp', to: DLV_WA_WHO[m.kind] || m.kind, what: String(m.purpose || '').replace(/^dlv_/, '').replace(/_/g, ' '), st: m.status === 'sent' ? 'sent' : ['queued', 'sending'].includes(m.status) ? 'waiting' : 'failed', why: m.error || '', case: caseOf(m) })),
+  const waCases = m => caseOf(m) ? [caseOf(m)] : m.purpose === 'dlv_digest' ? [] : ((m.doc || {}).cases || []).map(Number);   // a summary is counted by its lines
+  const log = [...(msgs || []).flatMap(m => waCases(m).filter(k => ids.has(k)).map(k => { const s = dlvWaState(m, waById); return { id: m.id, at: s.at, ch: 'WhatsApp', to: DLV_WA_WHO[m.kind] || m.kind, what: String(m.purpose || '').replace(/^dlv_/, '').replace(/_/g, ' '), st: s.st, why: s.why, case: k }; })),
     ...(notices || []).filter(x => ids.has(x.case_id)).map(x => ({ at: x.at, ch: x.audience === 'pharmacy' ? 'Portal' : 'In the app', to: x.audience === 'pharmacy' ? 'pharmacy' : x.agent || 'the team', what: x.title, st: x.seen_at && !/^\(/.test(x.seen_by || '') ? 'read' : 'sent', why: '', case: x.case_id }))].sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  const chan = ['WhatsApp', 'Portal', 'In the app'].map(ch => { const L = log.filter(x => x.ch === ch), k = s => L.filter(x => x.st === s).length; return { ch, all: L.length, sent: k('sent') + k('read'), read: k('read'), waiting: k('waiting'), failed: k('failed') }; });
+  const chan = ['WhatsApp', 'Portal', 'In the app'].map(ch => { const L = dlvLogOnce(log.filter(x => x.ch === ch)), k = s => L.filter(x => x.st === s).length; return { ch, all: L.length, sent: k('sent') + k('read'), read: k('read'), waiting: k('waiting'), failed: k('failed') }; });
   const segs = group(x => x.seg, k => DLV_SEG[k]);
   return { rows, steps, real, state: k => real.filter(r => dlvPullState(r, now) === k), why: [...why].sort((a, b) => b[1] - a[1]), log, chan, today,
     byPh: group(x => x.c.pharmacy_id || null, k => (DLV_PH.get(k) || {}).name || '#' + k), byAg: group(x => x.c.agent || '', k => k || 'Unassigned'), bySeg: Object.keys(DLV_SEG).map(k => segs.find(g => g.key === k) || { key: k, name: DLV_SEG[k], rows: [], cases: 0, offered: 0, agreed: 0, deliv: 0, open: 0 }),
     kpi: { onTimePull: pct(onDay, main.length), pulls: main.length, fail: pct(finished.filter(r => dlvPullState(r, now) !== 'done').length, finished.length), failN: finished.filter(r => dlvPullState(r, now) !== 'done').length, finN: finished.length,
       sla: pct(D.filter(x => x.ontime).length, D.length), slaN: D.length, conv: pct(n(x => x.deliv), nOff), convA: pct(n(x => x.agreed), nOff), urgent: n(x => x.open && x.c.urgent), over: n(x => x.over), open: n(x => x.open), deliv: n(x => x.deliv) } };
 }
+// one WhatsApp about several cases has a row for each case, and is counted once (pure; tested)
+function dlvLogOnce(L) { const s = new Set(); return L.filter(x => x.id == null || (!s.has(x.id) && s.add(x.id))); }
 const DLV_DASH = { month: '', at: 0, pulls: [], msgs: [], notices: [], busy: null };
 async function dlvDashLoad(month, cases) {
   const pulls = [], notices = [], msgs = [];
@@ -10312,7 +10329,7 @@ async function dlvDashLoad(month, cases) {
   }
   if (cases.length) {
     const from = cases.reduce((m, c) => String(c.created_at) < m ? String(c.created_at) : m, String(cases[0].created_at));
-    for (let k = 0; k < 10; k++) { const { data, error } = await SB.from('wa_outbox').select('id,created_at,sent_at,kind,purpose,ref,status,error').like('ref', 'dlv:%').gte('created_at', from).order('id', { ascending: false }).range(k * 1000, k * 1000 + 999); if (error) throw new Error(error.message); msgs.push(...data); if (data.length < 1000) break; }
+    for (let k = 0; k < 10; k++) { const { data, error } = await SB.from('wa_outbox').select(NOTI.db ? 'id,created_at,sent_at,kind,purpose,ref,status,error,digest_id,doc' : 'id,created_at,sent_at,kind,purpose,ref,status,error').like('ref', NOTI.db ? 'dlv%' : 'dlv:%').gte('created_at', from).order('id', { ascending: false }).range(k * 1000, k * 1000 + 999); if (error) throw new Error(error.message); msgs.push(...data); if (data.length < 1000) break; }
   }
   Object.assign(DLV_DASH, { month, at: Date.now(), pulls, msgs, notices });
 }
@@ -10371,7 +10388,7 @@ function dlvDashTab(all, month, st, draw) {
     const G = D.log.filter(x => (!st.ch || x.ch === st.ch) && (!st.ms || x.st === st.ms));
     out = [pspT(['Channel', ['All', 'num'], ['Sent', 'num'], ['Read', 'num'], ['Waiting', 'num'], ['Failed', 'num']], D.chan.map(x => el('tr', {}, el('td', {}, el('b', {}, x.ch)), num(x.all), num(x.sent), num(x.ch === 'WhatsApp' ? null : x.read), num(x.waiting), num(x.failed, true)))),
       el('p', { class: 'small muted' }, 'WhatsApp “sent” = the team phone sent it; whether it was read is not known here. Portal and in the app: “read” = opened.'),
-      el('div', { class: 'pspx-tbar' }, sel('ch', 'All channels', [['WhatsApp', 'WhatsApp'], ['Portal', 'Portal'], ['In the app', 'In the app']]), sel('ms', 'Any result', [['sent', 'Sent'], ['read', 'Read'], ['waiting', 'Waiting'], ['failed', 'Failed']]), el('span', { class: 'small muted' }, G.length + ' message(s)' + (G.length > 200 ? ', newest 200 shown' : ''))),
+      el('div', { class: 'pspx-tbar' }, sel('ch', 'All channels', [['WhatsApp', 'WhatsApp'], ['Portal', 'Portal'], ['In the app', 'In the app']]), sel('ms', 'Any result', [['sent', 'Sent'], ['read', 'Read'], ['waiting', 'Waiting'], ['failed', 'Failed']]), el('span', { class: 'small muted' }, dlvLogOnce(G).length + ' message(s)' + (G.length > 200 ? ', newest 200 shown' : ''))),
       pspT(['Time', 'Channel', 'To', 'About', 'Case', 'Result'], G.slice(0, 200).map(x => row(() => openCase(x.case), el('td', {}, fmtDate(x.at)), el('td', {}, x.ch), el('td', { dir: 'auto' }, x.to), el('td', { dir: 'auto' }, x.what), el('td', {}, '#' + x.case), el('td', {}, el('span', { class: 'pill ' + { failed: 'p-over', waiting: 'p-due', read: 'p-ok', sent: 'p-ok' }[x.st] }, x.st), x.why ? el('div', { class: 'small muted', dir: 'auto' }, x.why.slice(0, 120)) : null))), 'No messages for these cases yet.')];
   } else {
     out = el('div', { class: 'pspx-grid' }, pspxCard('How far the cases got', 'every case that reached the step', pspxBars(D.steps.map((s, k) => ({ label: s.label, value: s.value, sub: k && D.steps[0].value ? Math.round(s.value / D.steps[0].value * 100) + '% of offered' : '', onClick: () => list(s.label, D.rows.filter(x => x[s.key])) })))),
@@ -10381,33 +10398,105 @@ function dlvDashTab(all, month, st, draw) {
   return [st.err ? el('div', { class: 'pspx-pbox bad' }, 'Some figures could not be read: ' + st.err) : null, bar, kpis, views, ...[out].flat()];
 }
 /* ---- (22a) 🔔 the notices of my cases (made by the database), also as a toast and a desktop notification ---- */
-const NOTI = { rows: [], seen: null, all: false };
+const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null, show: 'new', db: false };   // db: (28a) the database knows the summary (20261231440000)
 const notiMine = n => !n.agent || n.agent === me();
+const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
+// (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', summary: 'morning summary' };
+function notiSum(L) {
+  const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
+  return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
+}
+// when the next joined pop-up may show: the start of the next hour, or of the 2nd one; once a day = no pop-up, the bell only
+const notiNext = (now, every) => every === 'day' ? Infinity : (Math.floor(now / 3600000) + (every === '2hours' ? 2 : 1)) * 3600000;
 async function notiPoll() {
   if (!SB || !ME || !DB) return;
   // the newest of the team, and all of mine that are not read yet (a morning of reminders never pushes one out of the list)
   const team = () => SB.from('dlv_notice').select('*').eq('audience', 'team'), mineQ = 'agent.is.null,agent.eq."' + String(me()).replace(/[\\"]/g, '\\$&') + '"';
   const [{ data, error }, un] = await Promise.all([team().order('id', { ascending: false }).limit(150), team().is('seen_at', null).or(mineQ).order('id', { ascending: false }).limit(300)]); const b = $('#bellBtn');
+  if (!un.error && NOTI.db && un.data.length === 300) { const { data: u } = await team().is('seen_at', null).eq('urgent', true).or(mineQ).order('id', { ascending: false }).limit(300); un.data.push(...(u || [])); }   // an urgent one is never cut off
   if (error || un.error) { b.hidden = true; return; }
   NOTI.rows = [...new Map([...(data || []), ...(un.data || [])].map(n => [n.id, n])).values()].sort((a, b) => b.id - a.id); const fresh = NOTI.rows.filter(n => notiMine(n) && !n.seen_at), badge = $('#bellN');
+  if (NOTI.rows.length) NOTI.db = 'urgent' in NOTI.rows[0];
   b.hidden = false; badge.hidden = !fresh.length; badge.textContent = fresh.length > 99 ? '99+' : fresh.length; b.setAttribute('aria-label', 'Notices' + (fresh.length ? ' – ' + fresh.length + ' new' : ''));
   if (NOTI.seen === null) { NOTI.seen = new Set(NOTI.rows.map(n => n.id)); NOTI.top = NOTI.rows.length ? NOTI.rows[0].id : 0; return; }
+  const joined = NOTI.db && (DB.settings.dlvDigest || {}).mode === 'on';
+  if (joined && !NOTI.pref) { NOTI.pref = { every: 'hour' }; SB.from('dlv_note_pref').select('every').eq('profile_id', ME.id).maybeSingle().then(({ data: p }) => { if (p) { NOTI.pref = p; NOTI.nextAt = 0; } }, () => { }); }
+  const pop = (title, body, n) => { toast(title);
+    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(title, { body, tag: 'dlv' + (n ? n.id : 'sum') }); x.onclick = () => { window.focus(); if (n && n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; else if ($('#dlg').open) toast('Open the bell to see the updates'); else notiDialog(); }; } } catch { } };
   for (const n of fresh) {
-    if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.level === 'info' || n.id <= NOTI.top) continue;   // an old one that came into the list is not news
-    toast(n.title + (n.case_id ? ' (#' + n.case_id + ')' : ''));
-    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(n.title, { body: (n.case_id ? 'Case #' + n.case_id + ' · ' : '') + (n.body || ''), tag: 'dlv' + n.id }); x.onclick = () => { window.focus(); if (n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; }; } } catch { }
+    if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.id <= NOTI.top) continue;   // an old one that came into the list is not news
+    if (joined && !notiUrgent(n)) { NOTI.hold.push(n.id); continue; }
+    if (n.level === 'info') continue;
+    pop(n.title + (n.case_id ? ' (#' + n.case_id + ')' : ''), (n.case_id ? 'Case #' + n.case_id + ' · ' : '') + (n.body || ''), n);
   }
+  if (!NOTI.nextAt) NOTI.nextAt = notiNext(Date.now(), (NOTI.pref || {}).every);
+  if (Date.now() >= NOTI.nextAt) { const L = fresh.filter(n => NOTI.hold.includes(n.id)); NOTI.hold = []; NOTI.nextAt = notiNext(Date.now(), (NOTI.pref || {}).every); if (L.length) pop('Updates: ' + notiSum(L), 'Open the bell to see them', null); }
 }
+// (28a) the notification centre: what needs a person first, the rest in groups; read / unread; a link to each case
 function notiDialog() {
-  const mgr = isMgr(), L = NOTI.rows.filter(n => (NOTI.all && mgr) || notiMine(n)), mine = L.filter(n => notiMine(n) && !n.seen_at).map(n => n.id);
+  const mgr = isMgr(), all = NOTI.rows.filter(n => (NOTI.all && mgr) || notiMine(n)), mine = all.filter(n => notiMine(n) && !n.seen_at).map(n => n.id), show = NOTI.show === 'new' ? all.filter(n => !n.seen_at) : all, urg = show.filter(n => notiUrgent(n) && !n.seen_at), rest = show.filter(n => !urg.includes(n)), L = rest.slice(0, 200);
+  // drawn again after "read": the open groups and the place stay
+  const again = () => { const o = [...document.querySelectorAll('#dlg .noti-g[open]')].map(d => d.dataset.k), y = ($('#dlg .noti-list') || {}).scrollTop || 0; notiDialog(); for (const d of document.querySelectorAll('#dlg .noti-g')) if (o.includes(d.dataset.k)) d.open = true; const b = $('#dlg .noti-list'); if (b) b.scrollTop = y; };
   const read = async ids => { if (!ids.length) return; const { error } = await SB.rpc('dlv_notice_seen', { p_ids: ids }); if (error) return toast(error.message); await notiPoll(); };
+  const mineNew = G => G.filter(n => notiMine(n) && !n.seen_at).map(n => n.id);
+  const card = n => el('div', { class: 'noti ' + n.level + (n.seen_at ? '' : ' new'), dir: 'auto' }, el('div', { class: 'row', style: 'gap:8px;align-items:baseline' }, el('b', { style: 'flex:1' }, n.title), el('span', { class: 'small muted' }, fmtDate(n.at))), n.body ? el('div', { class: 'small', style: 'white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext' }, n.body) : null,
+    el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(mineNew([n])); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, el('span', { class: 'muted' }, n.agent || 'the team'),
+      mineNew([n]).length ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { await read([n.id]); again(); } }, 'Mark as read') : null));
+  const groups = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || (notiUrgent(n) ? 'urgent – read' : 'other'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
   openDialog('🔔 Notices', [
-    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px' }, mgr ? el('label', { style: 'display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0' }, el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: NOTI.all, onchange: e => { NOTI.all = e.target.checked; notiDialog(); } }), 'All agents') : null,
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px' },
+      el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['new', 'Unread'], ['all', 'All']].map(([k, l]) => el('button', { type: 'button', class: NOTI.show === k ? 'on' : '', 'aria-pressed': String(NOTI.show === k), onclick: () => { NOTI.show = k; notiDialog(); } }, l))),
+      mgr ? el('label', { style: 'display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0' }, el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: NOTI.all, onchange: e => { NOTI.all = e.target.checked; notiDialog(); } }), 'All agents') : null,
       mine.length ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { await read(mine); notiDialog(); } }, 'Mark ' + mine.length + ' as read') : null,
+      NOTI.db ? el('button', { class: 'btn sm', type: 'button', onclick: () => notiPrefDialog(null, notiDialog) }, '⚙ How often') : null,
       'Notification' in window && Notification.permission === 'default' ? el('button', { class: 'btn sm', type: 'button', onclick: () => Notification.requestPermission().then(() => notiDialog()) }, 'Show them on the desktop too') : null),
-    L.length ? el('div', { style: 'max-height:60vh;overflow:auto' }, L.slice(0, 100).map(n => el('div', { class: 'noti ' + n.level + (n.seen_at ? '' : ' new'), dir: 'auto' }, el('div', { class: 'row', style: 'gap:8px;align-items:baseline' }, el('b', { style: 'flex:1' }, n.title), el('span', { class: 'small muted' }, fmtDate(n.at))), n.body ? el('div', { class: 'small' }, n.body) : null,
-      el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(notiMine(n) && !n.seen_at ? [n.id] : []); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, el('span', { class: 'muted' }, n.agent || 'the team'))))) : el('p', { class: 'muted' }, 'No notices yet.')],
+    show.length ? el('div', { class: 'noti-list', style: 'max-height:60vh;overflow:auto' },
+      urg.length ? [el('h4', { style: 'margin:4px 0 6px;color:var(--bad)' }, 'Needs you now (' + urg.length + ')'), urg.map(card)] : null,
+      groups.size ? el('h4', { style: 'margin:12px 0 6px' }, 'Updates') : null,
+      [...groups].map(([k, G]) => { const ids = mineNew(G);
+        return G.length === 1 ? card(G[0]) : el('details', { class: 'noti-g', 'data-k': k }, el('summary', {}, el('b', {}, k[0].toUpperCase() + k.slice(1)), el('span', { class: 'pspx-n' }, String(G.length)), el('span', { class: 'small muted' }, ' last ' + fmtDate(G[0].at))),
+          ids.length ? el('button', { class: 'btn sm', type: 'button', style: 'margin:4px 0 8px', onclick: async () => { await read(ids); again(); } }, 'Mark these ' + ids.length + ' as read') : null, G.map(card)); }),
+      rest.length > 200 ? el('p', { class: 'small muted' }, 'The newest 200 updates are shown; ' + (rest.length - 200) + ' older ones are not.') : null)
+      : el('p', { class: 'muted' }, NOTI.show === 'new' ? 'Nothing unread. Press “All” to see the earlier ones.' : 'No notices yet.')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(680px, calc(100vw - 24px))');
+}
+const NOTE_EVERY = { hour: 'Every hour', '2hours': 'Every 2 hours', day: 'Once a day' };
+const noteQuiet = p => p && p.quiet_from != null ? String(p.quiet_from).padStart(2, '0') + ':00–' + String(p.quiet_to).padStart(2, '0') + ':00' : '';
+// (28a) how often the summary comes, and the quiet hours. p = a team member (Supervisor / Senior / Admin); null = me
+async function notiPrefDialog(p, back) {
+  const id = p ? p.id : ME.id, [{ data: v, error }, { data: ph, error: phErr }] = await Promise.all([SB.from('dlv_note_pref').select('*').eq('profile_id', id).maybeSingle(), SB.from('dlv_agent_phone').select('on_wa').eq('profile_id', id).maybeSingle()]);
+  if (error) return toast(error.message);
+  const cfg = dlvDigestCfg(), cur = v || {}, hr = x => el('select', { style: 'width:auto' }, opt('', 'none', x == null ? '' : String(x)), Array.from({ length: 24 }, (_, h) => opt(String(h), String(h).padStart(2, '0') + ':00', x == null ? '' : String(x))));
+  const every = el('select', { style: 'width:auto', 'aria-label': 'How often' }, Object.entries(NOTE_EVERY).map(([k, l]) => opt(k, l, cur.every || 'hour'))), qf = hr(cur.quiet_from), qt = hr(cur.quiet_to); qf.setAttribute('aria-label', 'Quiet from'); qt.setAttribute('aria-label', 'Quiet to');
+  const role = p ? p.role : ME.role, morn = ['admin', 'supervisor'].includes(role) ? el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: cur.summary !== false }) : null, err = el('div', { class: 'pspx-flag bad', role: 'alert', hidden: true }), prev = el('div');
+  openDialog('⚙ Updates' + (p ? ' – ' + (p.name || p.email) : ''), [
+    cfg.mode === 'on' ? null : el('div', { class: 'pspx-pbox info' }, cfg.mode === 'test' ? 'The summary is being tried on the test card. Your choice is saved and used when it is switched on.' : 'The summary is off now. Your choice is saved and used when an Admin switches it on.'),
+    el('p', { class: 'small' }, 'One WhatsApp with what changed and which cases need a step, instead of a message for every change. It goes between ' + cfg.from + ':00 and ' + cfg.to + ':00, only when there is something new.'),
+    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:center' }, el('b', {}, 'Summary'), every), el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px' }, el('b', {}, 'Quiet hours'), 'from', qf, 'to', qt),
+    morn ? el('label', { style: 'display:flex;flex-direction:row;align-items:center;gap:6px;margin:10px 0 0' }, morn, 'Morning summary of the whole team on WhatsApp') : null,
+    el('p', { class: 'small muted' }, 'Urgent ones always come at once: top urgent, an approval that needs a person, item missing, delivery failed, a complaint or a rating of 3 or less, and a late case.'),
+    ph && ph.on_wa ? null : el('div', { class: 'pspx-pbox warn' }, phErr ? 'Could not check the WhatsApp number: ' + phErr.message : ph ? 'WhatsApp updates are switched off for this number, so they show in the app only. A Supervisor switches them on in Admin › Pharmacy portal.' : 'No WhatsApp number here yet, so the updates show in the app only. A Supervisor adds it in Admin › Pharmacy portal.'), err, prev],
+    [el('button', { class: 'btn', type: 'button', onclick: back || closeDialog }, 'Back'),
+      p ? null : el('button', { class: 'btn', type: 'button', onclick: async () => { const { data, error: e } = await SB.rpc('dlv_digest_preview'); prev.replaceChildren(e ? el('p', { class: 'small', style: 'color:var(--bad)' }, e.message) : el('div', {}, [['Your summary now', data.mine], ['Morning summary now', data.morning]].filter(x => x[1]).map(([h, t]) => el('div', { class: 'pspx-pbox', style: 'margin-top:8px' }, el('b', {}, h), el('div', { class: 'small', dir: 'rtl', style: 'white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px' }, t))))); } }, 'Show an example'),
+      el('button', { class: 'btn primary', type: 'button', onclick: async e => { err.hidden = true; e.target.disabled = true; const n = x => x.value === '' ? null : +x.value;
+        const { error: x } = await SB.rpc('dlv_note_pref_save', { p_profile: id, p_every: every.value, p_from: n(qf), p_to: n(qt), p_summary: morn ? morn.checked : null }); e.target.disabled = false;
+        if (x) { err.textContent = '✖ ' + x.message; err.hidden = false; return; } if (!p) { NOTI.pref = { every: every.value }; NOTI.nextAt = 0; } toast('Saved'); (back || closeDialog)(); } }, 'Save')], 'min(560px, calc(100vw - 24px))');
+}
+const dlvDigestCfg = () => { const v = DB.settings.dlvDigest || {}, h = (x, d) => /^\d{1,2}$/.test(String(x)) ? Math.min(23, +x) : d; let from = h(v.from, 9), to = h(v.to, 20); if (to <= from) { from = 9; to = 20; }
+  return { mode: ['test', 'on'].includes(v.mode) ? v.mode : 'off', from, to, summaryAt: Math.min(21, h(v.summaryAt, 9)), summary: v.summary !== false, sla: v.sla !== false, memberQuiet: v.memberQuiet !== false }; };
+// Admin › Pharmacy portal: the summary for the whole team (an Admin switches it; every change is in the team settings history)
+function dlvDigestAdmin(save, isAdm) {
+  const c = dlvDigestCfg(), hr = (v, a, b, l) => el('select', { style: 'width:auto', disabled: !isAdm, 'aria-label': l }, Array.from({ length: b - a + 1 }, (_, k) => opt(String(a + k), String(a + k).padStart(2, '0') + ':00', String(v))));
+  const mode = el('select', { style: 'width:auto', disabled: !isAdm, 'aria-label': 'Summary' }, opt('off', 'Off – a WhatsApp for every change', c.mode), opt('test', 'Test card only', c.mode), opt('on', 'On – one summary', c.mode)), from = hr(c.from, 6, 22, 'First summary'), to = hr(c.to, 7, 23, 'Last summary'), at = hr(c.summaryAt, 6, 21, 'Morning summary');
+  const ck = (v, l) => { const i = el('input', { type: 'checkbox', style: 'width:auto;margin:0', checked: v, disabled: !isAdm }); return [i, el('label', { style: 'display:flex;flex-direction:row;align-items:center;gap:6px;margin:0' }, i, l)]; };
+  const [sm, smL] = ck(c.summary, 'Morning summary to Supervisors and Admins at'), [sl, slL] = ck(c.sla, 'Tell the agent at once when a case passes its day or stays over 48 hours at the pharmacy'), [mq, mqL] = ck(c.memberQuiet, 'Members’ step messages wait from 22:00 to 09:00');
+  return el('div', { class: 'pspx-pbox', style: 'margin:10px 0' }, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, el('b', {}, 'Summary instead of many messages'), el('span', { class: 'pill ' + (c.mode === 'on' ? 'p-ok' : c.mode === 'test' ? 'p-due' : 'p-muted') }, c.mode === 'on' ? 'On' : c.mode === 'test' ? 'Test card only' : 'Off')),
+    el('p', { class: 'small', style: 'margin:6px 0' }, 'Each agent gets one WhatsApp with what changed and the cases that need a step. Urgent ones still go at once. “Sent to the pharmacy” and “received” show in the app only. Each agent chooses how often under 🔔 › How often.'),
+    el('div', { style: 'display:grid;gap:8px' }, el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, mode, 'from', from, 'to', to), el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, smL, at), slL, mqL,
+      isAdm ? el('div', {}, el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { if (+to.value <= +from.value) return toast('The last summary must be after the first one');
+        if (mode.value === 'on' && c.mode !== 'on' && !confirm('Switch the summary on for every agent?')) return; await save('dlvDigest', { mode: mode.value, from: +from.value, to: +to.value, summaryAt: +at.value, summary: sm.checked, sla: sl.checked, memberQuiet: mq.checked }); } }, 'Save'))
+        : el('span', { class: 'small muted' }, 'An Admin changes this.')));
 }
 // (22a) the day the approval may be withdrawn from; the database moves the waiting withdrawal and logs it
 function dlvDispenseCtl(c, act) {
@@ -10422,12 +10511,12 @@ function dlvView(r) {
   const tabs = [['all', 'All chronic'], ['dash', 'Dashboard'], ['board', 'Cases'], ['calls', 'To contact'], ['agents', 'Agents'], ['pharmdays', 'Pharmacy days'], ['providers', 'Providers'], ['reasons', 'Not needed']];
   const agSt = { agent: null }, dsSt = { view: 'ops', ph: '', ag: '', seg: '', stage: '' };
   let tab = tabs.some(x => x[0] === r.params.get('tab')) ? r.params.get('tab') : r.params.get('case') ? 'board' : 'all'; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
-  let q = '', group = r.params.get('g') || 'all', prov = '', mine = false, chr = null, opened = 0; const picked = new Set();   // ticked cases (bulk: agent, pharmacy, send)
+  let q = '', group = r.params.get('g') || 'all', prov = '', mine = r.params.get('mine') === '1', chr = null, opened = 0; const picked = new Set();   // ticked cases (bulk: agent, pharmacy, send)
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), reqBox = el('div');
   const mIn = el('input', { type: 'month', value: month, onchange: () => { month = mIn.value || dlvDefaultMonth(); load(); } });
   const search = el('input', { type: 'search', placeholder: 'Search member, card, medicine, provider…', style: 'min-width:260px', oninput: () => { q = search.value; draw(); } });
   const match = c => !q.trim() || [c.member, c.member_name, c.provider, c.holder, c.mobile, c.agent, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(q.trim().toLowerCase());
-  const GROUPS = { all: ['All', () => true], ...DLV_OFFER_GROUPS, contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreedAll: ['Agreed – open', c => c.decision === 'agreed' && !dlvDone(c) && DLV_ST[c.stage][2] !== 'closed'], agreed: ['Details needed', c => c.stage === 'agreed'], tosend: ['Ready for the pharmacy', c => c.stage === 'details_confirmed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
+  const GROUPS = { all: ['All', () => true], need: ['Needs a step', c => !!(DLV.need && DLV.need.has(c.id))], ...DLV_OFFER_GROUPS, contact: ['To contact', c => DLV_ST[c.stage][2] === 'contact'], agreedAll: ['Agreed – open', c => c.decision === 'agreed' && !dlvDone(c) && DLV_ST[c.stage][2] !== 'closed'], agreed: ['Details needed', c => c.stage === 'agreed'], tosend: ['Ready for the pharmacy', c => c.stage === 'details_confirmed'], provider: ['With the provider', c => DLV_ST[c.stage][2] === 'provider'],
     problem: ['Problems', c => DLV_ST[c.stage][2] === 'problem'], way: ['On the way', c => DLV_ST[c.stage][2] === 'way'], done: ['Delivered', c => !!dlvFirst(c, 'delivered')], notneeded: ['Not needed', c => c.decision === 'not_needed'],
     renew: ['Renewal due', c => (c.renewals || []).length > 0], closed: ['Closed / cancelled', c => DLV_ST[c.stage][2] === 'closed'] };
   function draw() {
@@ -10457,8 +10546,13 @@ function dlvView(r) {
     let content;
     if (tab === 'board') {
       const key = GROUPS[group] ? group : 'all'; const list = L.filter(GROUPS[key][1]).sort((a, b) => String(a.slot_date || '9').localeCompare(String(b.slot_date || '9')) || String(a.member_name || a.member).localeCompare(String(b.member_name || b.member)));
-      content = [el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Stage' }, Object.entries(GROUPS).map(([k, [l]]) => el('button', { type: 'button', class: k === key ? 'on' : '', onclick: () => { group = k; draw(); } }, l, el('span', { class: 'pspx-n' }, all.filter(GROUPS[k][1]).length)))),
-        dlvTable(list, all.length ? 'Nothing in this group.' : 'No cases for ' + dmyMonth(month) + ' yet.' + (mgr ? ' Press “＋ New cycle” to create them.' : ' A Supervisor prepares them.'), { set: picked, redraw: draw }), dlvBulkBar(picked, draw)];
+      const here = new Set(all.map(c => c.id)), other = key === 'need' && DLV.need ? [...DLV.need.values()].filter(x => !here.has(Number(x.case_id)) && (!mine || x.agent === me())) : [];   // the summary covers every month
+      if (key === 'need' && DLV.need) list.sort((a, b) => (b.urgent === true) - (a.urgent === true) || DLV.need.get(a.id).rank - DLV.need.get(b.id).rank || a.id - b.id);
+      const oLink = x => el('span', {}, el('a', { href: '#/delivery?tab=board&case=' + x.case_id }, '#' + x.case_id), ' ' + x.en + ' · '), oBox = other.length ? el('div', { class: 'pspx-pbox info' }, el('div', {}, el('b', {}, other.length + ' more in other months: '), other.slice(0, 15).map(oLink),
+        other.length > 15 ? el('button', { class: 'btn sm ghost', type: 'button', onclick: e => e.target.replaceWith(...other.slice(15).map(oLink)) }, '+ ' + (other.length - 15) + ' more') : null)) : null;
+      const nErr = key === 'need' && DLV.needErr ? el('div', { class: 'pspx-pbox warn', role: 'alert' }, el('div', {}, 'Could not read the cases that need a step' + (DLV.need ? ' – this list may be old' : '') + ': ' + DLV.needErr + ' ', el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.target.disabled = true; await dlvLoadNeed().catch(x => { DLV.needErr = x.message; }); draw(); } }, 'Try again'))) : null;
+      content = [nErr, oBox, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Stage' }, Object.entries(GROUPS).filter(([k]) => k !== 'need' || DLV.need).map(([k, [l]]) => el('button', { type: 'button', class: k === key ? 'on' : '', onclick: () => { group = k; draw(); } }, l, el('span', { class: 'pspx-n' }, all.filter(GROUPS[k][1]).length)))),
+        dlvTable(list, nErr && !DLV.need ? 'Not read yet.' : all.length ? 'Nothing in this group.' : 'No cases for ' + dmyMonth(month) + ' yet.' + (mgr ? ' Press “＋ New cycle” to create them.' : ' A Supervisor prepares them.'), { set: picked, redraw: draw }), dlvBulkBar(picked, draw)];
     } else if (tab === 'calls') {
       const list = L.filter(c => DLV_ST[c.stage][2] === 'contact').sort((a, b) => (a.attempts - b.attempts) || String(a.last_attempt_at || '').localeCompare(String(b.last_attempt_at || '')));
       content = [el('div', { class: 'pspx-pbox info' }, 'Members to contact for ' + dmyMonth(month) + ': the ones never tried first, then the oldest attempt. Each “No answer” is counted; after 3 move the case to the call list.'), dlvTable(list, 'Nobody left to contact. 👍', { set: picked, redraw: draw }), dlvBulkBar(picked, draw)];
@@ -11091,11 +11185,12 @@ function dlvAgentAdmin(save) {
   const cfg = DB.settings.dlvAgentWa || {}, on = cfg.on !== false, isAdm = ME && ME.role === 'admin', canEdit = isMgr(), host = el('div', {}, el('p', { class: 'small muted' }, 'Loading…'));
   const draw = async () => {
     const { data, error } = await SB.from('dlv_agent_phone').select('*'); if (error) return host.replaceChildren(el('p', { class: 'small', style: 'color:var(--bad)' }, 'Could not load: ' + error.message));
-    const by = new Map((data || []).map(a => [a.profile_id, a]));
-    host.replaceChildren(dlvpT(['Team member', 'Role', 'WhatsApp mobile', 'Updates', ''], (TEAM || []).filter(p => p.active).map(p => {
+    const by = new Map((data || []).map(a => [a.profile_id, a])), { data: pf } = await SB.from('dlv_note_pref').select('*'), pr = new Map((pf || []).map(a => [a.profile_id, a]));
+    host.replaceChildren(dlvpT(['Team member', 'Role', 'WhatsApp mobile', 'Updates', 'Summary', ''], (TEAM || []).filter(p => p.active).map(p => {
       const a = by.get(p.id), mob = el('input', { type: 'tel', value: a ? a.mobile : '', placeholder: '01xxxxxxxxx', disabled: !canEdit, dir: 'ltr', style: 'width:130px', 'aria-label': 'WhatsApp mobile of ' + (p.name || p.email) });
-      const sw = el('input', { type: 'checkbox', checked: a ? a.on_wa : true, disabled: !canEdit, 'aria-label': 'Send updates' });
+      const sw = el('input', { type: 'checkbox', checked: a ? a.on_wa : true, disabled: !canEdit, 'aria-label': 'Send updates' }), f = pr.get(p.id);
       return [el('span', {}, p.name || p.email), p.role, mob, el('label', { class: 'row small', style: 'gap:4px' }, sw, 'on'),
+        pf ? el('div', { class: 'small' }, NOTE_EVERY[(f && f.every) || 'hour'], noteQuiet(f) ? ' · quiet ' + noteQuiet(f) : '', ' ', canEdit ? el('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Change the summary of ' + (p.name || p.email), onclick: () => notiPrefDialog(p, () => { closeDialog(); draw(); }) }, 'Change') : null) : '—',
         canEdit ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const m = dlvpNormPhone(mob.value); if (!/^01[0125]\d{8}$/.test(m)) return toast('Write a mobile like 01xxxxxxxxx');
           const { error: e } = await SB.from('dlv_agent_phone').upsert({ profile_id: p.id, mobile: m, on_wa: sw.checked }); if (e) return toast('Not saved: ' + e.message); toast('Saved'); DLV.at = 0; draw(); } }, 'Save') : ''];
     }), 'No team member.'));
@@ -11106,7 +11201,7 @@ function dlvAgentAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0' }, el('span', {}, 'Agents’ updates are ', el('b', {}, on ? 'on' : 'off')),
       isAdm ? el('button', { class: 'btn sm ' + (on ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(on ? 'Stop the agents’ WhatsApp updates?' : 'Send the agents’ WhatsApp updates?')) return; await save('dlvAgentWa', { on: !on }); } }, on ? 'Switch off' : 'Switch on')
         : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
-    host, el('p', { class: 'small muted' }, 'A Supervisor / Senior / Admin enters the numbers. A member of the team without a number gets nothing.')];
+    dlvDigestAdmin(save, isAdm), host, el('p', { class: 'small muted' }, 'A Supervisor / Senior / Admin enters the numbers. A member of the team without a number gets nothing.')];
 }
 function dlvRows(cases) {
   return cases.map(c => ({ 'Cycle': c.cycle.slice(0, 7), 'Card': c.member, 'Member': c.member_name || '', 'Mobile': c.mobile || '', 'Provider': c.provider || '', 'Medicines': (c.items || []).map(i => i.medicine).join(' | '),
@@ -12125,19 +12220,25 @@ function dlvRemovedDialog() {
       el('td', { style: 'white-space:nowrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvRestore(c) }, '↩ Restore'), ' ', el('button', { class: 'btn sm danger', type: 'button', onclick: () => dlvPurgeDialog(c) }, '🗑 Delete forever')))))) : el('p', { class: 'muted' }, 'No removed cases this month.')],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(820px, calc(100vw - 24px))');
 }
-// every WhatsApp of the case (member, agent, pharmacy): when, to whom (masked), what, and whether it went
+// (28a) everything that was told about the case: WhatsApp, the app and the pharmacy portal – when, to whom (masked), what, and what became of it
 function dlvMsgBox(c) {
-  const box = el('details', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('summary', {}, el('b', {}, '💬 Messages'), el('span', { class: 'small muted' }, ' – every WhatsApp of this case')));
+  const box = el('details', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('summary', {}, el('b', {}, '💬 Messages'), el('span', { class: 'small muted' }, ' – WhatsApp, in the app and on the pharmacy portal')));
   let done = false;
   box.addEventListener('toggle', async () => {
     if (!box.open || done) return; done = true;
-    const { data, error } = await SB.from('wa_outbox').select('id,created_at,sent_at,kind,purpose,chat_id,chat_name,text,status,error,media_name').like('ref', 'dlv:' + c.id + ':%').order('id').limit(300);
-    if (error) return box.append(el('p', { class: 'small', style: 'color:var(--bad)' }, error.message));
-    const P = { queued: '⏳ queued', sending: '⏳ sending', sent: '✓ sent', failed: '⛔ failed', cancelled: '✖ cancelled' };
-    box.append((data || []).length ? el('div', { style: 'max-height:320px;overflow:auto' }, (data || []).map(m => el('div', { class: 'small', style: 'padding:5px 0;border-bottom:1px solid var(--line)' },
-      el('b', {}, fmtDate(m.sent_at || m.created_at)), ' · ', DLV_WA_WHO[m.kind] || m.kind, ' ', el('span', { dir: 'ltr' }, dlvMaskChat(m.chat_id, m.chat_name)), ' · ', String(m.purpose || '').replace(/^dlv_/, ''), ' · ',
-      el('span', { style: m.status === 'failed' ? 'color:var(--bad)' : '' }, P[m.status] || m.status), m.error ? el('span', { class: 'muted' }, ' – ' + String(m.error).slice(0, 120)) : null, m.media_name ? ' · 📎' : null,
-      el('div', { class: 'muted', dir: 'auto', style: 'white-space:pre-wrap;margin-top:2px' }, String(m.text || '').slice(0, 700))))) : el('p', { class: 'small muted' }, 'No WhatsApp for this case yet.'));
+    const W = 'id,created_at,sent_at,kind,purpose,chat_id,chat_name,text,status,error,media_name' + (NOTI.db ? ',digest_id' : '');
+    const [a, b, n] = await Promise.all([SB.from('wa_outbox').select(W).like('ref', 'dlv:' + c.id + ':%').order('id').limit(300),
+      NOTI.db ? SB.from('wa_outbox').select(W).filter('doc->cases', 'cs', '[' + c.id + ']').not('ref', 'like', 'dlv:%').neq('purpose', 'dlv_digest').order('id').limit(100) : { data: [] },
+      SB.from('dlv_notice').select('id,at,audience,agent,title,body,seen_at,seen_by').eq('case_id', c.id).order('id').limit(300)]);
+    const error = a.error || b.error || n.error; if (error) { done = false; return box.append(el('p', { class: 'small', style: 'color:var(--bad)' }, error.message)); }
+    const rows = [...(a.data || []), ...(b.data || [])], by = new Map(rows.map(m => [m.id, m])), far = [...new Set(rows.map(m => dlvWaState(m, by).joined).filter(x => x && !by.has(x)))];
+    if (far.length) { const { data } = await SB.from('wa_outbox').select(W).in('id', far); for (const m of data || []) by.set(m.id, m); }
+    const P = { waiting: '⏳ waiting', sent: '✓ sent', failed: '⛔ not sent' };
+    const L = [...rows.map(m => { const s = dlvWaState(m, by); return { at: s.at, ch: 'WhatsApp', to: [DLV_WA_WHO[m.kind] || m.kind, ' ', el('span', { dir: 'ltr' }, dlvMaskChat(m.chat_id, m.chat_name)), ' · ', String(m.purpose || '').replace(/^dlv_/, '').replace(/_/g, ' ')], bad: s.st === 'failed', st: P[s.st], why: s.why, file: !!m.media_name, text: m.text }; }),
+      ...(n.data || []).map(x => ({ at: x.at, ch: x.audience === 'pharmacy' ? 'Portal' : 'In the app', to: [x.audience === 'pharmacy' ? 'Pharmacy' : x.agent || 'the team'], st: x.seen_at && !/^\(/.test(x.seen_by || '') ? '✓ read ' + fmtDate(x.seen_at) : '✓ shown', why: '', text: x.title + (x.body ? '\n' + x.body : '') }))].sort((x, y) => String(x.at).localeCompare(String(y.at)));
+    box.append(L.length ? el('div', { style: 'max-height:320px;overflow:auto' }, L.map(m => el('div', { class: 'small', style: 'padding:5px 0;border-bottom:1px solid var(--border)' },
+      el('b', {}, fmtDate(m.at)), ' · ', el('b', {}, m.ch), ' · ', m.to, ' · ', el('span', { style: m.bad ? 'color:var(--bad)' : '' }, m.st), m.why ? el('span', { class: 'muted' }, ' – ' + String(m.why).slice(0, 120)) : null, m.file ? ' · 📎' : null,
+      el('div', { class: 'muted', dir: 'auto', style: 'white-space:pre-wrap;margin-top:2px' }, String(m.text || '').slice(0, 700))))) : el('p', { class: 'small muted' }, 'No messages for this case yet.'));
   });
   return box;
 }
@@ -14506,7 +14607,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-27g';
+const APP_VERSION = '2026-12-28a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

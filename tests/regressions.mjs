@@ -2325,7 +2325,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(has('some', { decision: 'agreed', items: [1, 2, 3], chosen: [0] }) && !has('some', { decision: 'agreed', items: [1, 2], chosen: [0, 1] }), 'tab: some items only');
   // the queue: every other message first, offers only at the pace, reminders before new offers
   const next = srvS.slice(srvS.indexOf("case 'wa_next'"), srvS.indexOf("case 'wa_joined'"));
-  ok(/\.or\('purpose\.not\.in\.\(' \+ \[\.\.\.DLV_MEMBER_PURPOSES, [^\n]*\['dlv_pulled'\] : \[\]\)\]\.join\(','\) \+ '\),send_now\.is\.true'\)\.order\('id'\)/.test(next) && next.indexOf(".or('purpose.not.in") < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)"), 'pharmacy passwords, PSP and ticket messages are picked before member offers');
+  ok(/\.or\('purpose\.not\.in\.\(' \+ \[\.\.\.DLV_MEMBER_PURPOSES, [^\n]*\.\.\.held\]\.join\(','\) \+ '\),send_now\.is\.true'\)\.order\('id'\)/.test(next) && next.indexOf(".or('purpose.not.in") < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)"), 'pharmacy passwords, PSP and ticket messages are picked before member offers');
   ok(/paced = dlvPaceWhy\(pc, now, off, await dlvSentToday\(now, off\)/.test(next) && /if \(!paced\) \{ data = m;/.test(next) && /if \(hold > now\) paced = /.test(next) && next.indexOf('hold > now') < next.indexOf(".in('purpose', DLV_MEMBER_PURPOSES)") && /order\('purpose', \{ ascending: false \}\)/.test(next), 'a member offer is handed out only when the pace allows it; reminders before offers');
   ok(/await dlvReminders\(Date\.now\(\)\)\.catch/.test(next), 'reminders run every 10 minutes with the WhatsApp follow-ups');
   const chk = grab(srvS, 'dlvOfferCheck');
@@ -3098,7 +3098,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
       const T = (id, x = {}) => ({ id, audience: 'team', agent: 'A "x"', level: 'warn', title: 't' + id, seen_at: null, ...x }), said = [], ors = []; let newest = [T(500), T(499, { agent: 'B' })], mine = [T(500), T(10)];
       const mk = () => { let un = false; const q = { select: () => q, eq: () => q, is: () => (un = true, q), or: (s) => (ors.push(s), q), order: () => q, limit: async () => ({ data: un ? mine : newest, error: null }) }; return q; };
       const els = { '#bellBtn': { setAttribute() {} }, '#bellN': {} }; globalThis.__bell = { SB: { from: mk }, ME: {}, DB: {}, me: () => 'A "x"', $: (s) => els[s], toast: (t) => said.push(t), window: {} };
-      const X = load(app, ['NOTI', 'notiMine', 'notiPoll'], 'const { SB, ME, DB, me, $, toast, window } = globalThis.__bell;\n'); await X.notiPoll(); const n1 = els['#bellN'].textContent;
+      const X = load(app, ['NOTI', 'notiMine', 'notiUrgent', 'NOTI_KIND', 'notiSum', 'notiNext', 'notiPoll'], 'const { SB, ME, DB, me, $, toast, window } = globalThis.__bell;\n'); await X.notiPoll(); const n1 = els['#bellN'].textContent;
       mine = [T(9)]; newest = [T(501), ...newest]; await X.notiPoll(); delete globalThis.__bell;
       ok(n1 === 2 && ors[0] === 'agent.is.null,agent.eq."A \\"x\\""' && said.join() === 't501', 'bell: an unread notice older than the newest 150 still counts; only a really new one is announced'); }
     const run = async (cfg, rows, error = null) => { const q = { select: () => q, or: () => q, limit: async () => ({ data: [] }), eq: () => q, is: async () => ({ count: 0 }) }; return await new Function('db', 'pullCfg', 'pdfWaits', 'DAY', code + ';return dlvPullHealth(Date.now())')({ from: () => q, rpc: async () => ({ data: rows, error }) }, async () => cfg, async () => [], 864e5); };
@@ -3184,7 +3184,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(V.pullView({ status: 'queued', due_at: 'x', plan_day: '2026-12-25' }).state === 'planned' && V.pullView({ status: 'failed' }).state === 'late' && V.pullView({ status: 'skipped', code: 'elsewhere' }).state === 'stop' && V.pullView({ status: 'queued', dry: true }) === null && V.pullView({ status: 'done', ssnbr: '9' }).no === '9' && V.pullView({ status: 'done', alert: 'unconfirmed' }).state === 'check' && V.pullView({ status: 'skipped', code: 'here' }).state === 'done' && V.pullView({ status: 'done', dry: true }) === null, '22a/22c (portal): planned / withdrawn (confirmed only) / late / stop; a dry run is never shown to a pharmacy');
   ok(/eq\('audience', 'pharmacy'\)\.eq\('pharmacy_id', p\.id\)/.test(pv) && /notices_seen/.test(ph) && !/icare_pull|dlv_notice/.test(ph), '22a (portal): a pharmacy reads and marks only its own notices, through the server');
   // --- the dashboards ---
-  const D = load(app, ['dlvCairo', 'DLV_ENDED', 'dlvPullOut', 'dlvPullState', 'DLV_SEG', 'DLV_ST', 'dlvFirst', 'dlvHours', 'dlvAvg', 'DLV_WA_WHO', 'dlvDash'], 'const DLV_PH = new Map([[1, { name: "P1" }]]), DLV = { events: new Map() };\n');
+  const D = load(app, ['dlvCairo', 'DLV_ENDED', 'dlvPullOut', 'dlvPullState', 'DLV_SEG', 'DLV_ST', 'dlvFirst', 'dlvHours', 'dlvAvg', 'DLV_WA_WHO', 'dlvWaState', 'dlvLogOnce', 'dlvDash'], 'const DLV_PH = new Map([[1, { name: "P1" }]]), DLV = { events: new Map() };\n');
   const now = Date.parse('2026-12-21T10:00:00Z'), ps = (r) => D.dlvPullState({ hist: [], due_at: '2026-12-24T22:01:00Z', ...r }, now);
   ok(ps({ status: 'queued' }) === 'planned' && ps({ status: 'queued', due_at: '2026-12-21T08:00:00Z' }) === 'manual' && ps({ status: 'queued', hist: [{ code: 'icare_down' }] }) === 'retry' && ps({ status: 'waiting' }) === 'check' && ps({ status: 'done' }) === 'done' && ps({ status: 'done', alert: 'wrong_pharmacy' }) === 'manual' && ps({ status: 'done', alert: 'reversed' }) === 'stopped' && ps({ status: 'failed' }) === 'manual' && ps({ status: 'skipped', code: 'elsewhere' }) === 'manual' && ps({ status: 'skipped', code: 'here' }) === 'done', '22a: the state of a withdrawal on the dashboard');
   const c = (id, x) => ({ id, stage: 'agreed', decision: 'agreed', member: 'x', items: [], chosen: [], ...x });
@@ -5525,5 +5525,55 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
   const dl = grab(app, 'portalDecisionDialog'); ok(/text: own, close, reason/.test(dl) && /finalText\(\)/.test(dl) && /and close the request/.test(dl), 'the decision dialog sends exactly the text it shows, and says that it closes'); ok(/close: true, member: String\(t\.member/.test(grab(app, 'queuePortal')), 'the job carries the card, for the join');
 }
 // ===== STEP3-REVIEW END =====
+
+{ const { stripTypeScriptTypes } = await import('node:module'); // 28a (28 Dec 2026): one summary instead of many WhatsApps to the agent
+  const ps = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/\r\n/g, '\n'), mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231440000_agent_summary.sql'), 'utf8').replace(/\r\n/g, '\n');
+  // server
+  const line = ps.slice(ps.indexOf('export const dlvHeld'), ps.indexOf('\n', ps.indexOf('export const dlvHeld'))), H = load(stripTypeScriptTypes(line).replace(/^export /gm, ''), ['dlvHeld']);
+  ok(H.dlvHeld(false, { mode: 'on' }).length === 0 && H.dlvHeld(true, null).join() === 'dlv_pulled' && H.dlvHeld(true, { mode: 'off' }).join() === 'dlv_pulled' && H.dlvHeld(true, { mode: 'test' }).join() === 'dlv_pulled', '28a: summary off = the night rule as before');
+  ok(H.dlvHeld(true, { mode: 'on' }).includes('dlv_rating') && H.dlvHeld(true, { mode: 'on', memberQuiet: false }).join() === 'dlv_pulled', '28a: on = the member’s step messages wait for the morning');
+  ok(/WA_LOW_PURPOSES = \['dlv_agent', 'dlv_digest', 'dlv_summary'\]/.test(ps) && !/WA_LOW_PURPOSES = [^\n]*'dlv_agent_now'[^\n]*\];/.test(ps), '28a: a summary leaves room for urgent messages; an urgent notice goes with the first ones');
+  ok(/Agents’ summary: <b>/.test(ps), '28a: the daily health report says it');
+  // database
+  const cls = mig.slice(mig.indexOf('function public.dlv_note_class'), mig.indexOf('function public.dlv_note_what'));
+  ok(/'at_provider', 'received'\) then return 'app'/.test(cls) && /return 'now';\nend \$\$/.test(cls), '28a: anything unknown is urgent');
+  ok(/case when v->>'mode' in \('test', 'on'\) then v->>'mode' else 'off' end/.test(mig) && /when 'test' then dlv_test_card\(p_member\) else false end/.test(mig), '28a: off unless an Admin switches it; test = the test card only');
+  ok(/create trigger wa_outbox_y_agent_route before insert/.test(mig) && /agent notice not sorted: %', sqlerrm;[^\n]*\n  return new;/.test(mig), '28a: a fault sends the notice the old way');
+  ok(/on conflict do nothing returning id into did;\n      if did is null then raise exception/.test(mig) && /pg_try_advisory_xact_lock/.test(mig), '28a: one summary per time, lines are marked only with a summary');
+  ok(!/delete from|drop table|drop column/.test(mig.replace(/^--.*$/gm, '')), '28a: nothing is deleted');
+  // found by the review
+  const sw = mig.slice(mig.indexOf('function public.dlv_watch_shared'), mig.indexOf('-- ---- 8.'));
+  ok(/w\.ref ~ '\^dlv\[dlm\]:' or md = 'on' or \(md = 'test' and w\.ref like 'dlvg:%'/.test(sw) && /ok := ok and tot > 0 and here = tot/.test(sw), '28a: off = no pharmacy list is sent again; on = only while every case is still there');
+  ok(/w\.resent = 1 and w\.error like 'not sent: the list changed%'/.test(sw) && /status = 'sending'\n     and taken_at < now\(\) - interval '10 minutes' and doc->>'until' <=/.test(sw) && /if \(ce\) throw new Error/.test(ps), '28a: a stuck summary and a stopped list are told');
+  ok(/where dlv_test_card\(r\.member\) = p_test\)/.test(mig) && /g\.test, p_now\)/.test(mig), '28a: the test number never gets the real cases');
+  ok(!/waited more than 2 days/.test(mig) && /the agent has no WhatsApp number now/.test(mig), '28a: no waiting line is dropped for its age');
+  ok(/where d\.once_key = q\.once\) order by q\.case_id limit 300/.test(mig) && !/':done'/.test(mig), '28a: late cases: those not told yet; the morning summary is made once');
+  ok(/\.or\('doc->>until\.is\.null,doc->>until\.gt\.' \+ nowIso\(\)\)/.test(ps) && /if \(r\.resent && \/\^dlvg:/.test(ps), '28a: a summary never leaves at night; a list sent again is checked again');
+  { const b = ps.slice(ps.indexOf('export function dlvStepWhy'), ps.indexOf('async function dlvStepCheck')), T = load(stripTypeScriptTypes(b).replace(/^export /gm, ''), ['dlvStepWhy']).dlvStepWhy;
+    ok(!T('dlv:1:sent:5', { stage: 'received', batch_id: 5 }) && !T('dlv:1:sent:5', { stage: 'delivered', batch_id: 5 }) && /another pharmacy/.test(T('dlv:1:sent:5', { stage: 'at_provider', batch_id: 6 })) && /details_confirmed/.test(T('dlv:1:sent:5', { stage: 'details_confirmed', batch_id: null })), '28a: "sent to the pharmacy" that waited: only if still true');
+    ok(!T('dlv:1:ready', { stage: 'ready' }) && !T('dlv:1:ready', { stage: 'dispensed' }) && T('dlv:1:ready', { stage: 'item_missing' }) && T('dlv:1:ready', { stage: 'ready', removed_at: 'x' }) && T('dlv:1:ready', null) && !T('dlv:1:remind1:5', { stage: 'agreed' }), '28a: "ready" that waited: only if still true'); }
+  ok(load(app, ['dlvLogOnce']).dlvLogOnce([{ id: 1 }, { id: 1 }, { id: 2 }, {}, {}]).length === 4, '28a: one message about many cases is counted once');
+  ok(/DLV\.needErr = error\.message; return;/.test(app) && /Could not read the cases that need a step/.test(app), '28a: a failed read says so, never an empty list');
+  // app
+  const W = load(app, ['dlvWaState']), by = new Map([[9, { id: 9, status: 'sent', sent_at: 'S' }], [8, { id: 8, status: 'failed', error: 'net', created_at: 'C' }]]);
+  ok(W.dlvWaState({ status: 'digest' }).st === 'waiting' && W.dlvWaState({ status: 'cancelled', digest_id: 9, error: 'joined into message #9 (summary)' }, by).st === 'sent' && W.dlvWaState({ status: 'cancelled', digest_id: 9 }, by).at === 'S', '28a: a line in the summary has the summary’s result');
+  ok(W.dlvWaState({ status: 'cancelled', error: 'joined into message #8 (one message per agent)' }, by).st === 'failed' && W.dlvWaState({ status: 'cancelled', error: 'not sent: off' }, by).st === 'failed' && W.dlvWaState({ status: 'cancelled', error: 'joined into message #7 (x)' }, by).st === 'sent', '28a: joined messages are not counted as failed any more, unless their message failed');
+  const N = load(app, ['NOTI_KIND', 'notiSum', 'notiNext', 'notiUrgent']), k = (kind, n) => Array.from({ length: n }, () => ({ kind }));
+  ok(N.notiSum([...k('x', 9), ...k('stage_delivered', 2), ...k('stage_agreed', 5)]) === '5 agreed · 2 delivered · 9 other', '28a: the joined pop-up text');
+  const t0 = Date.UTC(2026, 11, 28, 10, 20); ok(N.notiNext(t0) === Date.UTC(2026, 11, 28, 11) && N.notiNext(t0, '2hours') === Date.UTC(2026, 11, 28, 12) && N.notiNext(t0, 'day') === Infinity, '28a: when it shows');
+  ok(N.notiUrgent({ level: 'bad' }) && !N.notiUrgent({ level: 'bad', urgent: false }) && N.notiUrgent({ level: 'ok', urgent: true }), '28a: urgent from the database, else the red ones');
+  // the bell: urgent at once, the rest together
+  const els = { '#bellBtn': { setAttribute() { } }, '#bellN': {} }, said = []; let rows = [{ id: 1, urgent: false, agent: 'A', seen_at: 'x' }];
+  const q = () => { const o = { select: () => o, eq: () => o, order: () => o, is: () => o, or: () => o, limit: async () => ({ data: rows }), maybeSingle: async () => ({ data: null }) }; return o; };
+  for (const [mode, want] of [['on', 'Missing (#5)'], ['test', 'Agreed (#4)|Missing (#5)']]) { said.length = 0; rows = rows.slice(-1);
+    globalThis.__bell = { SB: { from: q }, ME: { id: 'u' }, DB: { settings: { dlvDigest: { mode } } }, me: () => 'A', $: (s) => els[s], toast: (s) => said.push(s), window: {} };
+    const X = load(app, ['NOTI', 'notiMine', 'notiUrgent', 'NOTI_KIND', 'notiSum', 'notiNext', 'notiPoll'], 'const { SB, ME, DB, me, $, toast, window } = globalThis.__bell;\n'); await X.notiPoll();
+    rows = [{ id: 3, urgent: true, level: 'bad', agent: 'A', case_id: 5, title: 'Missing', kind: 'stage_item_missing' }, { id: 2, urgent: false, level: 'ok', agent: 'A', case_id: 4, title: 'Agreed', kind: 'stage_agreed' }, ...rows]; await X.notiPoll();
+    ok([...said].sort().join('|') === want, '28a: pop-ups with the summary ' + mode + ': ' + said.join('|'));
+    if (mode === 'on') { X.NOTI.nextAt = 1; await X.notiPoll(); await X.notiPoll(); ok(said[1] === 'Updates: 1 agreed' && said.length === 2, '28a: the rest once, together: ' + said.join('|')); } }
+  delete globalThis.__bell;
+  ok(/need: \['Needs a step'/.test(app) && /r\.params\.get\('mine'\) === '1'/.test(app) && /tab=board&g=need&mine=1/.test(mig), '28a: the link in the summary opens my cases that need a step');
+  ok(/APP_VERSION = '2026-12-(2[89]|3\d)[a-z]'/.test(app), '28a: version');
+}
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
