@@ -2027,7 +2027,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const M = ts(memSrc, ['OPEN_STAGES', 'MAX_OPENS', 'MAX_ANSWERS', 'SELF_REASONS', 'DEFAULT_WINDOWS', 'DEFAULT_AREAS', 'HELP', 'areasOf', 'MONTHS_AR', 'monthAr', 'firstName', 'maskCard', 'normPhone', 'cairoToday', 'addDays', 'monthEnd', 'nextSameDay', 'closedOf', 'cycleSpan', 'offerDays', 'MAP_RE', 'clean', 'checkAnswer', 'viewOf']);
   const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   const O = ts(srvP, ['CO_AR_SRV', 'DLV_PAGE', 'DLV_LOGO', 'DLV_HELP_WA', 'DLV_HELP_MAIL', 'DLV_MONTHS_AR', 'dlvMonthAr', 'dlvDmy', 'dlvPeriodAr', 'dlvOfferText', 'dlvEsc', 'dlvPdfHtml']);
-  const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvOfferSplit']);
+  const A2 = load(app, ['DLV_OFFER_STAGES', 'DLV_OFFER_DEFAULT', 'dlvOfferState', 'dlvQueueOld', 'dlvOfferSplit']);
   const R = load(app, ['DLV_REASONS', 'DLV_WINDOWS']);
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261215090000_delivery_member_page.sql'), 'utf8');
   const page = fs.readFileSync(path.join(root, 'm.html'), 'utf8'), wb2 = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
@@ -2411,7 +2411,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(!/delete from|drop table|drop column|drop function|truncate/i.test(migC), 'the batches migration deletes nothing');
   ok(/agreed', 'details_confirmed'\), \('agreed', 'not_needed'\)/.test(fs.readFileSync(path.join(root, 'supabase/migrations/20261213090000_delivery_cases.sql'), 'utf8')) && /insert into public\.dlv_moves \(from_stage, to_stage\) values \('at_provider', 'details_confirmed'\) on conflict do nothing;/.test(mig), 'the one new move: at the pharmacy → details confirmed (take back)');
   // the app
-  ok(/\['pharmdays', 'Pharmacy days'\]/.test(app) && /tosend: \['Ready for the pharmacy', c => c\.stage === 'details_confirmed'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, 'Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(tabSeg\(\), kpis, paceBox, dueBox, /.test(app), 'board: Ready for the pharmacy, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
+  ok(/\['pharmdays', 'Pharmacy days'\]/.test(app) && /details_confirmed: \['send', 'Ready to send', 'p-ok'\]/.test(app) && /onclick: \(\) => dlvSendDialog\(DLV\.cases, load\) \}, 'Send to pharmacy'\)/.test(app) && /body\.replaceChildren\(tabSeg\(\), kpis, paceBox, dueBox, /.test(app), 'board: Ready to send, 📤 Send to pharmacy, the warning, 📅 Pharmacy days');
   ok(/SB\.rpc\('dlv_send_pharmacy', \{ p_cases: ids, p_provider: o\.p\.id, p_day: day, p_new_day: moved \}\)/.test(app) && /disabled: !o \|\| !o\.ok \|\| !n \|\| \(moved && !told\)/.test(app), 'Send only with a pharmacy that fits, and a new day only when the member agreed');
   ok(/if \(s === 'at_provider'\) return dlvSendFromCase\(c, reopen\);/.test(app) && /if \(\/Send to pharmacy\/\.test\(x\.message\)\) return dlvSendDialog\(\[c\]/.test(app) && /c\.stage === 'at_provider' && c\.batch_id \? el\('button'[^\n]*'↩ Take back'\)/.test(app) && /SB\.rpc\('dlv_take_back', \{ p_cases: \[c\.id\], p_reason: r \}\)/.test(app), 'case: "Sent to the provider" goes through the batch check for a portal pharmacy; ↩ Take back with a reason');
   ok(/work_days: W, holidays: H\.days, daily_cap: capV \? \+capV : null, icare_code: ic \|\| null, [^\n]*areas:/.test(app) && /if \(!W\.length\) return toast\('Tick at least one working day'\)/.test(app) && /host, \.\.\.dlvCarrierAdmin\(save\), \.\.\.dlvOfferAdmin\(save\), \.\.\.dlvBatchAdmin\(save\)/.test(app) && /save\('dlvBatch', P\)/.test(app), 'Admin: the pharmacy\'s days, holidays, capacity and areas; the batch rule (saved as a team setting with its history)');
@@ -2716,7 +2716,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const { stripTypeScriptTypes } = await import('node:module'); const srvP = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
   ok(/if \(r\.kind === 'team'\) \{ const why = await dlvAgentCheck\(r\);/.test(srvP) && /not an agent’s number any more/.test(srvP) && /Agents’ WhatsApp \(case updates\)/.test(srvP), 'the PC sends an agent update only to an active agent’s number; the daily report counts them');
   ok(/const tabs = \[\['all', 'All chronic'\], \['dash', 'Dashboard'\], \['board', 'Cases'\]/.test(app) && /r\.params\.get\('case'\) \? 'board' : 'all'/.test(app), 'All chronic first, then Cases; a link with ?case= opens the case');
-  const T = load(app, ['dlvStep', 'DLV_TRACK', 'DLV_PRE_SEND']);
+  const T = load(app, ['DLV_STAGES', 'dlvStep', 'DLV_TRACK', 'DLV_PRE_SEND']);
   ok(T.dlvStep('offered') === 0 && T.dlvStep('details_confirmed') === 2 && T.dlvStep('ready') === 3 && T.dlvStep('dispensed') === 4 && T.dlvStep('rated') === 5 && T.dlvStep('cancelled') === undefined && T.DLV_TRACK.length === 6, 'the progress track of a case');
   ok(T.DLV_PRE_SEND.includes('details_confirmed') && !T.DLV_PRE_SEND.includes('at_provider'), 'the pharmacy is chosen only before the case is sent');
   ok(/chosen: !!g\.pref && p\.id === g\.pref/.test(app) && /\(b\.ok - a\.ok\) \|\| \(b\.chosen - a\.chosen\)/.test(app) && /pref: c\.pref_pharmacy \|\| null/.test(app), '“📤 Send to pharmacy” starts with the pharmacy chosen on the case');
@@ -2865,7 +2865,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const R = L.dlvAgentLoad([{ agent: 'A', stage: 'agreed' }, { agent: 'A', stage: 'at_provider' }, { agent: 'A', stage: 'delivered' }, { agent: null, stage: 'prepared' }], [{ member: '1', agent: 'A' }, { member: '2', agent: 'B' }]);
   const a = R.find(r => r.agent === 'A');
   ok(a.members === 1 && a.cases.length === 3 && a.open === 2 && a.by.details === 1 && a.by.pharmacy === 1 && a.by.done === 1 && R[R.length - 1].agent === '' && R.some(r => r.agent === 'B' && r.members === 1), '21h: the Agents tab counts members and cases by where each stands');
-  ok(/agreedAll: \['Agreed – open', c => c\.decision === 'agreed' && !dlvDone\(c\)/.test(app) && /go\('agreedAll'\)/.test(app), '21h (22x): the Agreed card opens the agreed cases still open (delivered ones are under Delivered)');
+  ok(/agreedAll: \['Agreed – open', c => c\.decision === 'agreed' && !dlvDone\(c\)/.test(app) && /go\('all', 'agreedAll'\)/.test(app), '21h (22x): the Agreed card opens the agreed cases still open (delivered ones are under Delivered)');
   ok(/Array\.isArray\(r\.groups\) \? r\.groups : \[\]/.test(app), '21h: the pharmacy group list reads the groups the portal returns');
   ok(/const APP_VERSION = '2026-12-2(1[h-z]|[2-9][a-z])'/.test(app) && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
   ok(/\/\^للاستفسار: واتساب فريق الأدوية المزمنة 01\[0125\]/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: the offer uses the agent number line');
@@ -5577,8 +5577,65 @@ ok((app.match(/isMgr\(\) \? el\('button', \{ class: 'btn(?: sm)?', type: 'button
     if (mode === 'on') { X.NOTI.nextAt = 1; await X.notiPoll(); await X.notiPoll(); ok(said[1] === 'Updates: 1 agreed' && said.length === 2, '28a: the rest once, together: ' + said.join('|')); } }
   delete globalThis.__bell;
   ok(/box\.replaceWith\(dlvDigestAdmin\(save, isAdm\)\)/.test(grab(app, 'dlvDigestAdmin')), '28b: the summary box shows the saved state after Save');
-  ok(/need: \['Needs a step'/.test(app) && /r\.params\.get\('mine'\) === '1'/.test(app) && /tab=board&g=need&mine=1/.test(mig), '28a: the link in the summary opens my cases that need a step');
+  ok(/need: \['Needs attention'/.test(app) && /r\.params\.get\('mine'\) === '1'/.test(app) && /tab=board&g=need&mine=1/.test(mig), '28a: the link in the summary opens my cases that need a step');
   ok(/APP_VERSION = '2026-12-(2[89]|3\d)[a-z]'/.test(app), '28a: version');
+}
+
+// 28 Dec 2026 (28c): the 7 stages, Needs attention, one next step
+{
+  const names = ['DLV_ST', 'DLV_OFFER_GROUPS', 'DLV_OFFER_STAGES', 'DLV_STAGES', 'DLV_STAGE_OF', 'dlvUnsent', 'dlvQueueOld', 'dlvStageOf', 'dlvSub', 'DLV_NEED', 'DLV', 'dlvNeedOf', 'dlvMobOk', 'dlvNext', 'DLV_ASK', 'DLV_MOVES', 'dlvStep', 'DLV_TRACK'];
+  const S = load(app, names), all = Object.keys(S.DLV_ST), ctx = { mgr: true, offers: true, today: '2026-12-28' }, M = '01000000001', nx = (c, need, o) => S.dlvNext(c, need, { ...ctx, ...o });
+  ok(all.length === 19 && all.every((s) => S.DLV_STAGES[S.DLV_STAGE_OF[s]]) && Object.keys(S.DLV_STAGE_OF).length === all.length && Object.keys(S.DLV_STAGES).length === 7, '28c: each of the 19 statuses is in exactly one of the 7 stages');
+  const want = { offer: 'prepared', wait: 'offered,no_reply,call_list', agreed: 'agreed,details_confirmed', pharm: 'at_provider,received,preparing,item_missing,ready', way: 'dispensed,out_for_delivery,delivery_failed', done: 'delivered,rated', closed: 'closed,not_needed,cancelled' };
+  ok(Object.entries(want).every(([k, v]) => all.filter((s) => S.dlvStageOf({ stage: s }) === k).sort().join() === v.split(',').sort().join()), '28c: the mapping of the approved plan');
+  ok(all.every((s) => { const x = S.dlvSub({ stage: s }); return x[0] && x[1] && /^p-/.test(x[2]); }) && new Set(all.map((s) => S.dlvSub({ stage: s })[0])).size === 19, '28c: every status still shows as its own detail');
+  ok(S.dlvStageOf({ stage: 'offered', offer_status: 'queued' }) === 'offer' && S.dlvStageOf({ stage: 'offered', offer_status: 'failed: x' }) === 'offer' && S.dlvStageOf({ stage: 'offered', offer_status: 'sent' }) === 'wait' && S.dlvStageOf({ stage: 'offered', offer_status: 'reminder 1 failed: x' }) === 'wait', '28c: an offer that did not go out is not “waiting for the client”');
+  ok(S.dlvSub({ stage: 'offered', offer_status: 'reminder 2 sent', reminders: 2 })[1] === 'Reminder 2 sent' && S.dlvSub({ stage: 'offered', offer_status: 'failed: x' })[1] === 'Message failed', '28c: the detail says which reminder went out');
+  // needs attention
+  S.DLV.need = new Map([[1, { case_id: 1, rank: 1, code: 'missing', en: 'x' }]]);
+  ok(S.dlvNeedOf({ id: 1, stage: 'item_missing', agent: 'A' }).code === 'missing' && S.dlvNeedOf({ id: 2, stage: 'offered', offer_status: 'sent' }).code === 'unassigned' && !S.dlvNeedOf({ id: 3, stage: 'offered', offer_status: 'sent', agent: 'A' }) && !S.dlvNeedOf({ id: 4, stage: 'prepared' }) && !S.dlvNeedOf({ id: 5, stage: 'delivered' }), '28c: Needs attention = the database list + a running case without an agent');
+  S.DLV.need = null; ok(!S.dlvNeedOf({ id: 1, stage: 'item_missing', agent: 'A' }), '28c: the list not read yet: nothing is invented');
+  const needSql = fs.readFileSync(path.join(root, 'supabase/migrations/20261231440000_agent_summary.sql'), 'utf8'), codes = needSql.match(/array\['missing'[^\]]+\]/)[0].match(/'([a-z0-9]+)'/g).map((x) => x.slice(1, -1));
+  ok(codes.length === 9 && codes.every((k) => S.DLV_NEED[k]), '28c: every reason of the database has a name on the screen');
+  // the next step
+  const k = (c, need, o) => nx(c, need && { code: need, rank: 1 }, o).k;
+  ok(all.every((s) => { const x = nx({ stage: s, mobile: M, items: [1] }, null); return (x.k && x.label) || x.note; }), '28c: every status has a next step or says who has the turn');
+  ok(all.every((s) => [null, 'PH'].every((ph) => { const m = nx({ stage: s, mobile: M, items: [1], pharmacy_id: ph, missing: [{ choice: 'Wait' }] }, null).k.match(/^move:(.+)/); return !m || (S.DLV_MOVES[s].includes(m[1]) && S.DLV_ASK[m[0]]); })), '28c: a direct step is always one the database allows, and it asks first');
+  ok(k({ stage: 'prepared', mobile: M, items: [1] }) === 'offer' && k({ stage: 'prepared', mobile: M, items: [1] }, null, { mgr: false }) === 'call' && k({ stage: 'prepared', mobile: M, items: [1] }, null, { offers: false }) === 'call' && k({ stage: 'prepared', mobile: '', items: [1] }) === 'mobile', '28c: next step before the offer: send (Supervisor+), call, or the missing mobile');
+  ok(k({ stage: 'offered', offer_status: 'queued', mobile: M }) === '' && k({ stage: 'offered', offer_status: 'failed: not on WhatsApp', mobile: M }) === 'mobile' && k({ stage: 'no_reply', offer_status: 'failed: x', mobile: M }, 'message') === 'mobile' && k({ stage: 'no_reply', mobile: M }) === 'call' && k({ stage: 'call_list' }) === 'call', '28c: next step: failed message → the mobile, no answer → the call');
+  ok(k({ stage: 'agreed' }) === 'details' && k({ stage: 'details_confirmed', slot_date: '2026-12-29' }) === 'send' && k({ stage: 'details_confirmed', slot_date: '2026-12-28' }) === 'send' && k({ stage: 'details_confirmed', slot_date: '2026-12-27' }) === 'details', '28c: next step: details, send, a new day when the day has passed');
+  ok(k({ stage: 'item_missing' }) === 'missing' && k({ stage: 'item_missing', missing: [{ choice: 'Not decided yet' }] }) === 'missing' && k({ stage: 'item_missing', missing: [{ choice: 'Wait until it is available' }] }) === 'move:preparing' && k({ stage: 'delivery_failed' }) === 'details', '28c: next step of the problems');
+  ok(k({ stage: 'at_provider', pharmacy_id: 1 }) === '' && k({ stage: 'at_provider', pharmacy_id: 1 }, 'pharmacy48') === 'open' && k({ stage: 'ready', pharmacy_id: 1 }, 'approval') === 'open' && k({ stage: 'at_provider' }) === 'move:received', '28c: at a portal pharmacy the pharmacy has the turn, until it is late or the approval needs a check');
+  ok(['closed', 'cancelled', 'not_needed', 'rated', 'delivered'].every((s) => k({ stage: s }, 'approval') === ''), '28c: a finished case asks for nothing');
+  ok(S.dlvMobOk('+20 100 000 0001') && S.dlvMobOk('00201000000001') && S.dlvMobOk('1000000001') && !S.dlvMobOk('02 2345 6789') && !S.dlvMobOk(null), '28c: a mobile as the server reads it');
+  // a later "no answer" is counted, once, and never over another person's change
+  { const calls = []; const q = (rows) => { const o = { update: (p) => (calls.push(p), o), eq: (c, v) => (calls.push([c, v]), o), select: async () => ({ data: rows }) }; return o; };
+    const F = (rows) => new Function('SB', 'dlvSave', 'dlvSaved', grab(app, 'dlvNoAnswer') + '\nreturn dlvNoAnswer;')({ from: () => q(rows) }, async (c, p) => ['save', p], async (c, d) => ['saved', d]);
+    const a = await F([])({ id: 1, stage: 'prepared' }), b = await F([{ attempts: 3 }])({ id: 1, stage: 'no_reply', attempts: 2 }); let e = ''; try { await F([])({ id: 1, stage: 'no_reply', attempts: 2 }); } catch (x) { e = x.message; }
+    ok(a[1].stage === 'no_reply' && b[1].attempts === 3 && calls[0].attempts === 3 && calls.some((x) => x[0] === 'attempts' && x[1] === 2) && calls.some((x) => x[0] === 'stage' && x[1] === 'no_reply') && /meanwhile/.test(e), '28c: the second “No answer” is counted too'); }
+  ok(k({ stage: 'offered', offer_status: 'sent', offer_sent_at: 'x' }) === '' && k({ stage: 'offered', offer_status: 'sent', offer_sent_at: 'x' }, null, { remind: false }) === 'call' && k({ stage: 'offered', offer_status: 'link only' }) === 'call' && S.dlvSub({ stage: 'offered', offer_status: 'link only' })[1] === 'Link made' && S.dlvSub({ stage: 'offered', offer_sent_at: 'x', offer_status: 'sent' })[1] === 'Offer sent', '28c: “waiting” only when a message really went out and the reminders run');
+  { const q = (h) => ({ stage: 'offered', offer_status: 'queued', mobile: M, offer_at: new Date(Date.now() - h * 36e5).toISOString() }); ok(k(q(3)) === '' && k(q(60)) === 'offer' && k(q(60), null, { mgr: false }) === 'call', '28c: a cancelled message does not stay “goes out by itself”'); }
+  ok(S.dlvSub({ stage: 'closed', decision: 'not_needed' })[1] === 'Not needed' && S.dlvSub({ stage: 'closed', decision: 'agreed' })[1] === 'After delivery', '28c: a refused case that is closed is not “after delivery”');
+  // the list: forced reads, months and my own saves (run for real with a fake database)
+  { const db = { '2026-12': [{ id: 1, stage: 'agreed', updated_at: '1' }], '2027-01': [{ id: 9, stage: 'prepared', updated_at: '1' }] }; let gate = null, reads = 0;
+    const SB = { from: (t) => { let m = ''; const o = { select: () => o, eq: (c, v) => (m = v.slice(0, 7), o), order: () => o, then: (r, j) => Promise.resolve({ data: [] }).then(r, j), range: async () => { reads++; const snap = db[m].map((x) => ({ ...x })); if (gate) await gate; return { data: snap }; } }; return o; } };
+    const D = { cases: [], events: new Map(), need: null }; let go; const nop = async () => { };
+    const load1 = new Function('DLV', 'SB', 'dlvLoadEvents', 'dlvLoadWa', 'dlvLoadNeed', 'DLV_PH', 'TEAM', 'let DLV_AGPH;\n' + grab(app, 'dlvLoad') + '\nreturn dlvLoad;')(D, SB, nop, nop, nop, new Map(), []);
+    gate = new Promise((r) => { go = r; }); const a = load1('2026-12', true); await new Promise((r) => setTimeout(r, 5)); db['2026-12'][0] = { id: 1, stage: 'details_confirmed', updated_at: '2' };
+    const b = load1('2026-12', true), c = load1('2026-12', true); go(); gate = null; await a; const first = D.cases[0].stage; await b; await c;
+    ok(first === 'agreed' && D.cases[0].stage === 'details_confirmed' && reads === 2, '28c: a forced read sees the change made during the last one; the waiting ones share it');
+    gate = new Promise((r) => { go = r; }); const e = load1('2026-12', true); await new Promise((r) => setTimeout(r, 5)); Object.assign(D.cases[0], { stage: 'at_provider', updated_at: '3' }); go(); gate = null; await e;
+    ok(D.cases[0].stage === 'at_provider' && D.seen === '2', '28c: a case saved during a read keeps its new step, and my save does not hide the others’ changes');
+    const x = load1('2027-01', true), y = load1('2026-12', true); await x; await y; ok(D.month === '2026-12' && D.cases[0].id === 1, '28c: two months asked at once end with the last one'); }
+  { const f = (why, o) => k({ stage: 'offered', offer_status: 'failed: ' + why, mobile: M }, 'message', o); ok(f('not a WhatsApp test number – x') === 'offer' && f('delivery offers are switched off (x)', { offers: false }) === 'call' && f('the member asked not to be contacted (opt-out list)') === 'open' && f('not on WhatsApp') === 'mobile', '28c: a failed offer: the mobile is corrected only when the mobile was the problem'); }
+  ok(S.dlvSub({ stage: 'offered', offer_sent_at: 'x', reminders: 1, offer_status: 'reminder 1 not sent: x' })[1] === 'Reminder 1 not sent', '28c: a reminder that did not go out is not shown as sent');
+  ok(/dlvLoadEvents\(\[c\.id\]\)\.catch\(/.test(grab(app, 'dlvSaved')) && /if \(!\$\('#dlg'\)\.open\) reopen = /.test(grab(app, 'dlvSendFromCase')), '28c: a saved case is never called “not saved”; sending from the list closes no other window');
+  ok(!/\bgrp\(/.test(grab(app, 'dlvDashTab')) && /tab !== 'board' \|\| !tag/.test(grab(app, 'dlvView')) && /DLV\.month !== month\) return root\.isConnected \? load\(\)/.test(grab(app, 'dlvView')), '28c: the dashboard has no old group left; a mark works only in Cases');
+  const v = grab(app, 'dlvView'), d = grab(app, 'dlvCaseDialog');
+  ok(!/p\.set\('q'|p\.set\('prov'/.test(v) && /history\.replaceState\(null, '', h\)/.test(v) && /p\.set\('sub', sub\)/.test(v), '28c: the address keeps the place and never the search text');
+  ok(/if \(!root\.isConnected\) return clearInterval\(timer\)/.test(v) && /\$\('#dlg'\)\.open/.test(v) && /\.gt\('updated_at', last\)\.limit\(1\)/.test(v) && /last = DLV\.seen/.test(v), '28c: the list follows by itself, never under an open window, and stops with the page');
+  ok(/'Other steps'/.test(d) && /moves\.map\(btn\)/.test(d), '28c: the case window has one main step and keeps every other step');
+  ok(/const DLV_NOW = Object\.entries\(DLV_STAGES\)/.test(app) && /dlvStageOf\(c\) === st\.stage/.test(grab(app, 'dlvDashTab')), '28c: the dashboard counts by the same 7 stages');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
