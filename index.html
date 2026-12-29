@@ -10582,7 +10582,7 @@ async function dlvDashLoad(month, cases) {
   await carrier;
   Object.assign(DLV_DASH, { month, at: Date.now(), pulls, msgs, notices, carr, carrErr, err: '' });
 }
-const DASH_VIEWS = [['ops', 'Operations'], ['agents', 'Agents'], ['pharm', 'Pharmacies'], ['biz', 'Business'], ['pulls', 'Approvals'], ['log', 'Notifications']];
+const DASH_VIEWS = [['ops', 'Operations'], ['agents', 'Agents'], ['pharm', 'Pharmacies'], ['biz', 'Business'], ['pulls', 'Approvals'], ['log', 'Notifications'], ['auto', 'Automatic cycle']];
 /* ---- release 7 (28 Dec 2026): the four dashboards of the spec – Operations, Agents, Pharmacies, Business. The counting is pure (tested);
    nothing is saved or sent from here. The carrier comes from the member's contract, the price from the member's own line in the GlobeMed files. */
 const dlvPct = (a, b) => b ? Math.round(a / b * 100) : null;
@@ -10629,6 +10629,166 @@ async function dlvBizLoad(month, cases) {
   for (const part of dlvChunks([...new Set(all.map(c => c.member).filter(Boolean))], 150)) for (const r of await allRows(() => SB.from('member_meds').select('member,med_code,unit_price,last_dist').in('member', part).gt('unit_price', 0).order('last_dist', { ascending: true, nullsFirst: true }).order('member').order('med_code'))) if (codes.has(r.med_code)) price.set(r.member + '|' + r.med_code, +r.unit_price);   // the newest line wins
   Object.assign(DLV_BIZ, { month, at: Date.now(), price, old: L.map(c => dlvOldRow(c, ev)), carr, err: '' });
 }
+/* ---- Part B (28 Dec 2026): the monthly cycle by itself – ON PAPER ONLY. The rules and the answers are in the database (refill_*); from here
+   a person records or stops a member's standing consent, and reads what the paper run says. Nothing here withdraws, sends or changes a case. */
+const DLV_AUTO_RULES = [['consent', 'The member agreed, and the agreement lasts past the last possible day'], ['contact', 'We may contact the member'], ['day', 'The dispense day is known and still to come'], ['data', 'The GlobeMed file is complete and i-CARE was read in the last 24 hours'],
+  ['regimen', 'Exactly the agreed medicines: code, pack and form'], ['approval', 'Every medicine has an approval that holds on the dispense day'], ['free', 'No approval was made for it already'], ['quantity', 'Quantity as in the last cycle'], ['dose', 'Dose as in the last cycle'], ['price', 'Price as in the last cycle'],
+  ['pharmacy', 'The agreed pharmacy, active and with its i-CARE name confirmed'], ['at_pharmacy', 'The approval is at that pharmacy (known only on the day)'], ['cover', 'The cover holds until the last possible day'], ['limit', 'The limits are enough, with room to spare'], ['delivery', 'Address, days and time are the agreed ones'],
+  ['case', 'This month’s case agrees with it'], ['alerts', 'Nothing open on this member'], ['previous', 'The last cycle was complete and the member confirmed it']];
+const DLV_AUTO_WHY = { no_consent: 'No standing consent', consent_not_started: 'The consent starts later', consent_ends_first: 'The consent ends before the last possible day', do_not_contact: 'The member asked not to be contacted', no_mobile: 'No mobile number',
+  day_unknown: 'The dispense day is not known', day_passed: 'The dispense day passed', day_outside: 'The dispense day is outside this cycle', start_day_unknown: 'The contract’s start day is not known', icare_missing: 'i-CARE was not read', icare_old: 'The i-CARE read is older than 24 hours', snapshot_missing: 'The i-CARE Snapshot was not read', snapshot_incomplete: 'The i-CARE Snapshot is not complete', file_incomplete: 'The GlobeMed file is not complete yet',
+  no_medicine: 'No active medicine', new_medicine: 'A medicine the member did not agree to', code_form: 'The medicine code is not in the right form', code_not_found: 'The exact code is not in GlobeMed', description_changed: 'The pack or form is not the agreed one', unit_changed: 'The unit is not the agreed one',
+  approval_expired: 'The approval expired', approval_stopped: 'The approval was stopped', approval_renewal: 'The approval ends before the dispense day', approval_later: 'The approval starts later', approval_dates_unknown: 'The approval dates are not known', approved_recently: 'Approved already in this cycle or in the last 20 days',
+  not_in_new_file: 'Not in this cycle’s GlobeMed file yet', history_missing: 'The last cycle is not known', history_changed: 'The last cycle changed in GlobeMed afterwards', quantity_unknown: 'The quantity is not known', quantity_changed: 'The quantity changed', quantity_not_consented: 'The quantity is not the agreed one', dose_unknown: 'The dose is not known', dose_changed: 'The dose changed', price_unknown: 'The price is not known', price_changed: 'The price changed',
+  pharmacy_unknown: 'No pharmacy chosen', pharmacy_off: 'The pharmacy is switched off', pharmacy_code_missing: 'The pharmacy has no i-CARE code', pharmacy_name_unconfirmed: 'The pharmacy’s name in i-CARE is not confirmed', other_pharmacy: 'Another pharmacy than the agreed one',
+  cover_unknown: 'The end of the cover is not known', contract_end_unknown: 'The end of the contract is not known', cover_ends_first: 'The cover ends before the last possible day', cost_unknown: 'The cost is not known', limit_unknown: 'A limit is not known', limit_aml: 'The annual limit is not enough', limit_chronic: 'The chronic limit is not enough', limit_prescription: 'The prescription limit is not enough', limit_acute: 'The acute prescription limit is used up',
+  no_delivery_day: 'No agreed delivery day in time', address_differs: 'The case has another address', window_differs: 'The case has another delivery time', date_outside: 'The delivery day of the case is not an agreed one', case_stopped: 'This month’s case was stopped', other_case: 'There is another case this month', answer_differs: 'The member chose other medicines this month', case_problem: 'A problem is open on the case', pull_exists: 'An approval was asked for already',
+  blacklisted: 'The member is blacklisted', blacklist_unknown: 'Blacklisting could not be read', open_question: 'A question is open on an earlier approval', same_medicine_twice: 'Another case has the same medicine', not_on_icare: 'A medicine is not on i-CARE', open_ticket: 'A help desk ticket is open',
+  previous_none: 'No case last month', previous_many: 'More than one case last month', previous_not_delivered: 'Last month was not delivered', previous_items_missing: 'An item was missing last month', previous_unproven: 'Last month’s approval is not proven', previous_differs: 'Last month’s approval was different', previous_not_confirmed: 'The member did not confirm last month', previous_low_rating: 'The member was not satisfied last month', previous_not_in_icare: 'Last month’s approval is not in i-CARE' };
+const DLV_AUTO_STEP = { make_case: 'Prepare the case', withdraw: 'Withdraw the approval', send_pharmacy: 'Send it to the pharmacy', tell_member: 'Tell the member on WhatsApp', person_calls: 'A person calls the member' };
+const DLV_AUTO_END = { complete: ['Went as the paper said', 'ok'], approved_only: ['Approved; delivery not proven', ''], differs: ['The approval was different', 'warn'], other_pharmacy: ['Another pharmacy', 'warn'], day_changed: ['Another day', 'warn'], not_seen: ['No approval was seen', 'warn'], not_measured: ['Could not be measured', ''] };
+const DLV_AUTO_SRC = { member_whatsapp: 'WhatsApp from the member', member_call: 'Phone call with the member', member_email: 'Email from the member', member_in_person: 'In person' };
+const dlvAutoWhy = k => DLV_AUTO_WHY[k] || k;
+// the figures of the report (pure; tested). Only a decided answer counts: a run that is still open can change until the evening before its day
+function dlvAutoSum(R) {
+  // the evening before the 1st or the 2nd the new month's file cannot be here yet: that is not an answer about the member, and it is counted apart
+  const early = r => r.verdict === 'stop' && (r.reasons || []).includes('not_in_new_file') && String(r.day || '').slice(8) <= '02' && !!r.day;
+  const A = R.filter(r => !r.revoked_at && (r.decided_at || r.closed_at)), D = A.filter(r => !early(r)), P = D.filter(r => r.verdict === 'pass'), S = D.filter(r => r.verdict === 'stop'), why = new Map(), end = new Map();
+  for (const r of S) for (const k of new Set(r.reasons || [])) why.set(k, (why.get(k) || 0) + 1);
+  for (const r of P) end.set(r.settle || 'open', (end.get(r.settle || 'open') || 0) + 1);
+  return { all: R.length, decided: D.length, pass: P, stop: S, early: A.filter(early), open: R.filter(r => !r.revoked_at && !r.decided_at && !r.closed_at), gone: R.filter(r => r.revoked_at), why: [...why].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)), end, wrong: P.filter(r => ['differs', 'other_pharmacy', 'day_changed', 'not_seen'].includes(r.settle)) };
+}
+const dlvAutoCfg = () => { const v = DB.settings.refillDry || {}; return { on: v.mode === 'paper', pilot: Array.isArray(v.pilot) ? v.pilot : [], name: v.pilotName || '', margin: v.limitMarginPct ?? 25, tol: v.priceTolPct ?? 0 }; };   // any other word is off, as in the database
+const DLV_AUTO = { month: '', at: 0, busy: null, runs: [], consents: 0, err: '' };
+async function dlvAutoLoad(month) {
+  const next = dlvPrevMonth(month, -1), runs = await allRows(() => SB.from('refill_run').select('id,member,cycle,pilot,case_id,consent_id,pharmacy_id,day,verdict,reasons,decided_at,settle,revoked_at,closed_at,last_at').gte('cycle', dlvPrevMonth(month, 2) + '-01').lt('cycle', next + '-01').order('id'));
+  const { count, error } = await SB.from('refill_consent').select('id', { count: 'exact', head: true }).is('ended_at', null); if (error) throw new Error(error.message);
+  Object.assign(DLV_AUTO, { month, at: Date.now(), runs, consents: count || 0, err: '' });
+}
+function dlvAutoRunDialog(id) {
+  const body = el('div', {}, dlvSkeleton()); openDialog(['Automatic cycle', ' · #' + id], body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(820px, calc(100vw - 24px))');
+  SB.from('refill_run').select('*').eq('id', id).maybeSingle().then(({ data, error }) => body.replaceChildren(error || !data ? el('div', { class: 'pspx-pbox bad' }, 'Could not be read: ' + (error ? error.message : '?')) : dlvAutoRunBody(data)));
+}
+// every rule in its order, with what was seen; a rule that does not hold comes with its reason
+function dlvAutoRunBody(r) {
+  const more = (r.reasons || []).filter(k => !(r.checks || []).some(c => c.c === k));   // a reason that is not one of the rules below: the day passed
+  const by = new Map(); for (const c of r.checks || []) { if (!by.has(c.r)) by.set(c.r, []); by.get(c.r).push(c); }
+  const line = ([k, label]) => { const L = by.get(k) || [], bad = L.filter(c => c.ok === false), open = !L.length || L.every(c => c.ok == null);
+    return el('tr', {}, el('td', {}, el('span', { class: 'pspx-flag ' + (bad.length ? 'bad' : open ? '' : 'ok'), style: 'margin:0' }, bad.length ? 'Stops' : open ? 'Not known yet' : 'Holds')), el('td', {}, label, bad.map(c => el('div', { class: 'small', style: 'color:var(--bad)' }, el('span', {}, dlvAutoWhy(c.c)), c.m ? el('span', { class: 'pspx-mono' }, ' · ' + c.m) : null, c.seen != null || c.need != null ? el('span', { class: 'muted', dir: 'auto' }, ' (' + (c.seen ?? '—') + (c.need != null ? ' ≠ ' + c.need : '') + ')') : null)))); };
+  return el('div', {}, el('div', { class: 'pspx-pbox info' }, 'Paper run – nothing is withdrawn, sent or changed.'),
+    el('div', { class: 'small', style: 'margin:6px 0' }, el('b', {}, r.revoked_at ? 'The member stopped it' : r.verdict === 'pass' ? 'It would go by itself' : 'It would stop'), more.map(k => [' · ', el('span', { style: 'color:var(--bad)' }, dlvAutoWhy(k))]), ' · ', el('span', {}, r.day ? 'Dispense day ' + dmy(r.day) : 'No dispense day'), ' · ', el('span', {}, 'Asked ' + fmtDate(r.last_at)), r.decided_at || r.closed_at || r.revoked_at ? null : el('span', { class: 'muted' }, ' – can change until the evening before')),
+    r.revoked_at ? el('div', { class: 'small muted' }, 'The rules below are the last answer before the member stopped it.') : null,
+    pspT(['', 'Rule'], DLV_AUTO_RULES.map(line), ''),
+    (r.plan || []).length && !r.revoked_at ? el('div', {}, el('h4', { style: 'margin:10px 0 4px' }, 'What it would do'), pspT(['When', 'Step', 'By which rule'], r.plan.map(s => el('tr', {}, el('td', { class: 'pspx-mono' }, s.at), el('td', {}, DLV_AUTO_STEP[s.step] || s.step), el('td', { class: 'small' }, s.rule))), '')) : null,
+    r.settle ? el('div', { class: 'small', style: 'margin-top:8px' }, el('b', {}, 'What really happened'), ' · ', el('span', {}, (DLV_AUTO_END[r.settle] || [r.settle])[0])) : null);
+}
+function dlvAutoTab(month, draw) {
+  const C = dlvAutoCfg();
+  if ((DLV_AUTO.month !== month || Date.now() - DLV_AUTO.at > 60000) && !DLV_AUTO.busy) DLV_AUTO.busy = dlvAutoLoad(month).catch(e => Object.assign(DLV_AUTO, { month, at: Date.now(), runs: [], consents: 0, err: e.message || String(e) })).finally(() => { DLV_AUTO.busy = null; (DLV_DASH.draw || draw)(); });
+  if (DLV_AUTO.month !== month) return [dlvSkeleton()];
+  if (DLV_AUTO.err) return [dlvFailBox('Could not be read: ' + DLV_AUTO.err, () => { DLV_AUTO.at = 0; draw(); })];   // not read: no figure, never 0
+  const R = DLV_AUTO.runs, A = dlvAutoSum(R), months = [2, 1, 0].map(k => dlvPrevMonth(month, k)), of = m => dlvAutoSum(R.filter(r => String(r.cycle).slice(0, 7) === m)), pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+  const list = (title, L) => openDialog([title, ' (' + L.length + ')'], [pspT(['Card', 'Month', 'Dispense day', 'Answer', 'Why'], L.slice(0, 300).map(r => el('tr', { class: 'clickable', style: 'cursor:pointer', onclick: () => dlvAutoRunDialog(r.id) }, el('td', { class: 'pspx-mono' }, r.member), el('td', {}, dmyMonth(String(r.cycle).slice(0, 7))), el('td', {}, r.day ? dmy(r.day) : '—'), el('td', {}, r.verdict === 'pass' ? 'It would go by itself' : 'It would stop'), el('td', { class: 'small' }, (r.reasons || []).slice(0, 4).map(k => el('div', {}, dlvAutoWhy(k)))))), 'Nothing here.'), L.length > 300 ? el('p', { class: 'small muted' }, 'The first 300 are shown.') : null], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(900px, calc(100vw - 24px))');
+  const label = k => dlvAutoWhy(k), xl = () => [{ name: 'Months', rows: months.map(m => { const x = of(m); return { 'Month': m, 'Decided': x.decided, 'Would go by itself': x.pass.length, 'Would stop': x.stop.length, 'Went as the paper said': x.end.get('complete') || 0, 'Went differently': x.wrong.length }; }) }, { name: 'Reasons', rows: A.why.map(([k, n]) => ({ 'Reason': label(k), 'Members': n })) },
+    { name: 'Runs', rows: R.map(r => ({ 'Run': r.id, 'Month': String(r.cycle).slice(0, 7), 'Dispense day': r.day || '', 'Case': r.case_id || '', 'Answer': r.verdict === 'pass' ? 'would go' : 'would stop', 'Reasons': (r.reasons || []).map(label).join(' · '), 'What really happened': r.settle ? (DLV_AUTO_END[r.settle] || [r.settle])[0] : '' })) }];
+  return [el('div', { class: 'pspx-pbox ' + (C.on ? 'info' : 'warn') }, el('b', {}, 'Paper run – nothing is withdrawn, sent or changed.'), ' ', el('span', {}, C.on ? 'Every evening it asks: would this cycle go by itself, and if not, why?' : 'It is switched off: nothing new is asked (Admin › Pharmacy portal).')),
+    el('div', { class: 'row', style: 'gap:8px;align-items:center;margin:6px 0' }, el('span', { class: 'small muted' }, 'The last three months, all carriers and pharmacies'), el('button', { class: 'btn sm', type: 'button', title: 'Without member names and cards', onclick: e => { const b = e.target; b.disabled = true; Promise.resolve().then(() => xlsxDownload('Automatic-cycle-' + month, xl())).catch(x => toast('Excel: ' + x.message)).finally(() => { b.disabled = false; }); } }, '⬇ Excel')),
+    el('div', { class: 'pspx-kpis dlv-dk' }, pspxKpi('Would go by itself', A.decided ? pct(A.pass.length, A.decided) : '—', A.pass.length + ' of ' + A.decided + ' decided', '', '✅', () => list('Would go by itself', A.pass)), pspxKpi('Would stop', A.stop.length, 'handed to a person', '', '✋', () => list('Would stop', A.stop)),
+      A.early.length ? pspxKpi('Could not be measured', A.early.length, 'day 1 or 2: the new month’s file was not here yet', 'warn', '📄', () => list('Could not be measured', A.early)) : null,
+      pspxKpi('The paper was wrong', A.wrong.length, 'it said go, and it went differently', A.wrong.length ? 'bad' : 'good', '⚠', () => list('The paper was wrong', A.wrong)), pspxKpi('Still open', A.open.length, 'decided the evening before the day', '', '⏳', () => list('Still open', A.open)), pspxKpi('Standing consents', DLV_AUTO.consents, 'active now', '', '✍️', dlvConsentList)),
+    el('div', { class: 'pspx-grid' }, pspxCard('Why it would stop', 'a member can have more than one reason', A.why.length ? pspxBars(A.why.slice(0, 15).map(([k, n]) => ({ label: label(k), value: n, onClick: () => list(label(k), A.stop.filter(r => (r.reasons || []).includes(k))) }))) : el('p', { class: 'small muted' }, 'Nothing decided yet.')),
+      pspxCard('By month', '', pspT(['Month', ['Decided', 'num'], ['Would go', 'num'], ['Would stop', 'num'], ['Went as said', 'num'], ['Differently', 'num']], months.map(m => { const x = of(m); return el('tr', {}, el('td', {}, dmyMonth(m)), ...[x.decided, x.pass.length, x.stop.length, x.end.get('complete') || 0, x.wrong.length].map(v => el('td', { class: 'num' }, x.decided ? v : '—'))); }), '')),
+      pspxCard('What must hold', 'one that does not hold is enough to stop', el('ol', { class: 'small', style: 'margin:0;padding-inline-start:20px' }, DLV_AUTO_RULES.map(([, l]) => el('li', {}, l))), true))];
+}
+// the case panel: what the paper run says about this member and month
+function dlvAutoBox(c) {
+  const box = el('div'); if (!c.id || c.source !== 'globemed' || !dlvAutoCfg().on) return box;
+  SB.from('refill_run').select('id,day,verdict,reasons,decided_at,last_at,revoked_at,settle').eq('member', c.member).eq('cycle', String(c.cycle).slice(0, 10)).maybeSingle().then(({ data: r, error }) => {
+    if (error) return box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad)' }, 'The automatic cycle could not be read: ' + error.message)); if (!r) return;
+    box.replaceChildren(el('div', { class: 'pspx-pbox info' }, el('b', {}, r.revoked_at ? 'Automatic cycle: the member stopped it' : r.verdict === 'pass' ? 'Automatic cycle: it would go by itself' : 'Automatic cycle: it would stop'), ' ', el('span', { class: 'small muted' }, 'on paper only – this case stays with you'),
+      r.revoked_at ? null : (r.reasons || []).slice(0, 5).map(k => el('div', { class: 'small' }, '• ', el('span', {}, dlvAutoWhy(k)))), (r.reasons || []).length > 5 ? el('div', { class: 'small muted' }, '+' + (r.reasons.length - 5) + ' more') : null, el('div', { style: 'margin-top:4px' }, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvAutoRunDialog(r.id) }, 'All the rules'))));
+  });
+  return box;
+}
+// the member's standing consent: the text the member agreed to, and one button that stops it. add = a new one can be recorded here (the member card)
+function dlvConsentBox(member, name, add, after) {
+  const box = el('div'); if (!member) return box;
+  const again = () => { load().catch(e => toast(e.message)); if (after) after(); };
+  const load = async () => {
+    const { data, error } = await SB.from('refill_consent').select('id,items,pharmacy_id,address,area,days,slot,channel,words,source,evidence,given_at,valid_from,valid_until,added_by_name,ended_at,ended_how,ended_by_name,ended_note').eq('member', member).order('id', { ascending: false }).limit(20);
+    if (error && ['PGRST205', '42P01'].includes(error.code)) return;   // this part of the database is not there yet: nothing to show
+    if (error) return box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad)' }, 'The standing consent could not be read: ' + error.message));
+    const k = data.find(x => !x.ended_at), old = data.filter(x => x.ended_at), over = k && k.valid_until < dlvCairoToday();
+    box.replaceChildren(...[k ? el('div', { class: 'pspx-pbox ' + (over ? 'warn' : 'ok') }, el('b', {}, over ? 'The standing consent is over' : 'Standing consent'), ' ', el('span', { class: 'small' }, 'until ' + dmy(k.valid_until)), el('div', { class: 'small', dir: 'auto', style: 'margin:4px 0' }, k.words),
+        el('div', { class: 'small muted' }, el('span', {}, DLV_AUTO_SRC[k.source] || k.source), ' · ', el('span', {}, fmtDate(k.given_at)), ' · ', el('span', { dir: 'auto' }, k.evidence), ' · ', el('span', { dir: 'auto' }, k.added_by_name)),
+        el('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvConsentStop(k, again) }, '⏹ The member stops it'), add ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvConsentDialog(member, name, k, again) }, 'Record a new one') : null)) : null,
+      !k && add ? el('div', {}, el('span', { class: 'small muted' }, 'No standing consent. '), el('button', { class: 'btn sm', type: 'button', onclick: () => dlvConsentDialog(member, name, null, again) }, '✍️ Record a standing consent')) : null,
+      add && old.length ? el('details', { style: 'margin-top:6px' }, el('summary', { class: 'small' }, 'Earlier consents (' + old.length + ')'), pspT(['Given', 'Ended', 'How', 'By', 'Note'], old.map(x => el('tr', {}, el('td', {}, fmtDate(x.given_at)), el('td', {}, fmtDate(x.ended_at)), el('td', {}, x.ended_how === 'revoked' ? 'Stopped by the member' : 'Replaced by a new one'), el('td', { dir: 'auto' }, x.ended_by_name || ''), el('td', { dir: 'auto' }, x.ended_note || ''))), '')) : null].filter(Boolean));
+  };
+  load().catch(e => box.replaceChildren(el('div', { class: 'small', style: 'color:var(--bad)' }, 'The standing consent could not be read: ' + e.message))); return box;
+}
+// every active consent, also of a member who left the GlobeMed file and has no card any more: each can be stopped here
+function dlvConsentList() {
+  const body = el('div', {}, dlvSkeleton()), open = () => openDialog('Standing consents', body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(820px, calc(100vw - 24px))');
+  const load = () => allRows(() => SB.from('refill_consent').select('id,member,given_at,valid_until,added_by_name').is('ended_at', null).order('id')).then(L => body.replaceChildren(pspT(['Card', 'Given', 'Until', 'By', ''], L.map(k => el('tr', {}, el('td', { class: 'pspx-mono' }, k.member), el('td', {}, fmtDate(k.given_at)), el('td', {}, dmy(k.valid_until)), el('td', { dir: 'auto' }, k.added_by_name), el('td', {}, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvConsentStop(k, () => { DLV_AUTO.at = 0; dlvConsentList(); }) }, '⏹ The member stops it')))), 'No standing consent.')), e => body.replaceChildren(el('div', { class: 'pspx-pbox bad' }, 'Could not be read: ' + e.message)));
+  open(); load();
+}
+function dlvConsentStop(k, done) {
+  const ch = el('select', {}, Object.entries(CHR_CHANNELS).map(([v, l]) => opt(v, l, 'call'))), note = el('input', { type: 'text', maxlength: 300, placeholder: 'Note (optional)', style: 'width:100%;box-sizing:border-box' });
+  openDialog('⏹ The member stops it', [el('p', { class: 'small', style: 'margin-top:0' }, 'It stops at once, for the next cycles and for the one that is running. A case that is open now stays with a person: check it with the member.'), el('label', {}, 'How we heard ', ch), el('div', { style: 'margin-top:8px' }, note)],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { e.target.disabled = true;
+      try { const r = await chrRpc('refill_consent_end', { p_id: k.id, p_source: ch.value, p_note: note.value.trim() }), open = (r && r.cases) || []; closeDialog(); toast(open.length ? 'Stopped. Case #' + open[0].id + ' is open: check it with the member' : 'Stopped'); done && done(); } catch (x) { e.target.disabled = false; toast(x.message); } } }, 'Stop it')], 'min(520px, calc(100vw - 24px))');
+}
+// first the choices, then the text that is read or sent to the member; it is saved only after the member said yes to that text
+async function dlvConsentDialog(member, name, prev, done) {
+  const body = el('div', {}, dlvSkeleton()), foot = el('div', { class: 'row', style: 'gap:6px' }); openDialog([el('span', {}, 'Standing consent'), ' · ', el('span', { dir: 'auto' }, name || member)], body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), foot], 'min(720px, calc(100vw - 24px))');
+  let M, W, last; try {
+    const [a, b, c] = await Promise.all([SB.from('member_meds').select('med_code,med_desc,qty,qty_type,last_dist,cov_end').eq('member', member).order('last_dist', { ascending: false }).limit(200), SB.from('refill_words').select('ver,approved_at').order('made_at', { ascending: false }), SB.from('dlv_case').select('address,area,slot_window,pharmacy_id,pref_pharmacy').eq('member', member).is('removed_at', null).order('id', { ascending: false }).limit(1).maybeSingle()]);
+    const bad = a.error || b.error || c.error; if (bad) throw new Error(bad.message); M = a.data; W = b.data.find(x => x.approved_at) || b.data[0]; last = c.data || {};
+  } catch (e) { return body.replaceChildren(el('div', { class: 'pspx-pbox bad' }, 'Could not be read: ' + e.message)); }
+  const today = dlvCairoToday(), newest = M.length ? String(M[0].last_dist).slice(0, 7) : '', L = M.filter(m => m.med_code && String(m.last_dist).slice(0, 7) === newest && m.cov_end >= today);
+  const old = prev || {}, had = new Set((old.items || []).map(i => i.code)), pick = new Set(L.filter(m => !prev || had.has(m.med_code.trim().toUpperCase())).map(m => m.med_code));
+  const ph = el('select', {}, opt('', 'Choose the pharmacy', String(old.pharmacy_id || last.pharmacy_id || last.pref_pharmacy || '')), [...DLV_PH.values()].filter(p => p.active !== false).map(p => opt(String(p.id), p.name, String(old.pharmacy_id || last.pharmacy_id || last.pref_pharmacy || ''))));
+  const addr = el('textarea', { rows: 2, dir: 'auto', style: 'width:100%;box-sizing:border-box' }, old.address || last.address || ''), area = el('input', { type: 'text', dir: 'auto', value: old.area || last.area || '' });
+  const DN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], days = new Set(old.days || [0, 1, 2, 3, 4, 6]), win0 = old.slot || last.slot_window || DLV_WINDOWS[0], win = el('select', {}, DLV_WINDOWS.map(w => opt(w, w, win0)));
+  const ch = el('select', {}, opt('whatsapp', 'WhatsApp', old.channel || 'whatsapp'), opt('call', 'Call', old.channel || 'whatsapp')), mon = el('select', {}, [1, 2, 3, 6, 12].map(n => opt(String(n), n === 1 ? '1 month' : n + ' months', '3')));
+  const src = el('select', {}, opt('', 'Choose', ''), Object.entries(DLV_AUTO_SRC).map(([v, l]) => opt(v, l, ''))), ev = el('input', { type: 'text', maxlength: 300, dir: 'auto', placeholder: 'Ticket number, or the call’s date and number', style: 'width:100%;box-sizing:border-box' }), when = el('input', { type: 'datetime-local', max: today + 'T23:59' });
+  const sent = el('input', { type: 'date', value: today, max: today }); let shown = null;
+  // an answer that comes on a later day: the member answered the message that was sent, not the text made now. The two must be the same, word for word
+  const got = el('textarea', { rows: 4, dir: 'rtl', style: 'width:100%;box-sizing:border-box' }), later = () => !!sent.value && sent.value < today, flat = s => String(s || '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
+  const args = (save, at) => ({ p_member: member, p_codes: [...pick], p_scope: { pharmacy: +ph.value || null, address: addr.value.trim(), area: area.value.trim(), days: [...days].sort(), slot: win.value, within: 5, channel: ch.value, sent: sent.value || today, shown }, p_ver: W && W.ver, p_source: src.value, p_evidence: ev.value.trim(), p_given_at: at, p_months: +mon.value, p_save: save });
+  const chk = (set, v, label) => el('label', { style: 'display:flex;gap:6px;align-items:center;margin:3px 0' }, el('input', { type: 'checkbox', style: 'width:auto;margin:0;flex:none', checked: set.has(v), onchange: e => { e.target.checked ? set.add(v) : set.delete(v); } }), label);
+  const show = () => { body.replaceChildren(el('p', { class: 'small', style: 'margin-top:0' }, 'What the member agrees to, every month, without being asked again. Anything that changes goes to a person.'),
+      el('h4', { style: 'margin:6px 0' }, 'Medicines'), el('div', {}, L.length ? L.map(m => chk(pick, m.med_code, el('span', { dir: 'auto' }, m.med_desc + ' × ' + m.qty + ' ' + (m.qty_type || '')))) : el('div', { class: 'pspx-pbox warn' }, 'No active medicine in the newest GlobeMed file.')),
+      el('h4', { style: 'margin:10px 0 6px' }, 'Pharmacy and delivery'), el('div', { style: 'display:grid;gap:8px' }, el('label', {}, 'Pharmacy ', ph), el('label', {}, 'Full address ', addr), el('label', {}, 'Area ', area), el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, DN.map((d, i) => chk(days, i, d))), el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', {}, 'Time ', win), el('label', {}, 'We tell the member by ', ch), el('label', {}, 'For ', mon), el('label', {}, 'The member gets the text on ', sent))));
+    foot.replaceChildren(el('button', { class: 'btn primary', type: 'button', onclick: async e => { e.target.disabled = true; try { text(await chrRpc('refill_consent_add', args(false, null))); } catch (x) { e.target.disabled = false; toast(x.message); } } }, 'Show the text')); };
+  const text = r => { shown = r.words; body.replaceChildren(r.approved ? '' : el('div', { class: 'pspx-pbox warn' }, 'This text is not approved yet. An admin approves it in Admin › Pharmacy portal; until then nothing can be saved.'), el('p', { class: 'small', style: 'margin-top:0' }, 'Read this to the member, or send it, and save only after the member says yes.'), el('div', { class: 'pspx-pbox', dir: 'rtl', 'data-no-tr': '1' }, r.words),
+      el('div', { style: 'display:grid;gap:8px;margin-top:8px' }, later() ? el('label', {}, 'Paste the message that was sent to the member ', got) : null, el('label', {}, 'How the member agreed ', src), el('label', {}, 'When ', when), el('label', {}, 'Proof ', ev)));
+    foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: show }, '← Back'), el('button', { class: 'btn primary', type: 'button', disabled: !r.approved, onclick: async e => { if (!src.value || !when.value || ev.value.trim().length < 5) return toast('Fill in how, when and the proof');
+      if (later() && flat(got.value) !== flat(r.words)) return toast('The message that was sent is not this text – send this one, and save after the member says yes to it');
+      e.target.disabled = true; try { await chrRpc('refill_consent_add', args(true, new Date(when.value).toISOString())); closeDialog(); toast('The standing consent is saved'); done && done(); } catch (x) { e.target.disabled = false; toast(x.message); } } }, 'The member agreed – save')); };
+  show();
+}
+// Admin › Pharmacy portal: the switch of the paper run. There is no live switch: this version cannot act
+function dlvAutoAdmin(save) {
+  const cfg = DB.settings.refillDry || {}, C = dlvAutoCfg(), isAdm = ME && ME.role === 'admin', dis = { disabled: !isAdm };
+  const on = el('input', { type: 'checkbox', checked: C.on, ...dis }), name = el('input', { type: 'text', maxlength: 60, value: C.name, placeholder: 'Pilot name', ...dis }), cards = el('textarea', { rows: 3, dir: 'ltr', placeholder: 'One card number per line', style: 'max-width:320px', ...dis }, C.pilot.join('\n'));
+  const mar = el('input', { type: 'number', min: 0, max: 200, value: C.margin, style: 'width:80px', ...dis }), tol = el('input', { type: 'number', min: 0, max: 50, step: 0.1, value: C.tol, style: 'width:80px', ...dis }), words = el('div', {});
+  const seen = o => JSON.stringify(Object.entries(o || {}).sort(([a], [b]) => a < b ? -1 : 1)); let base = seen(cfg);
+  const wl = () => SB.from('refill_words').select('ver,body,approved_at,approved_by_name').order('made_at', { ascending: false }).then(({ data, error }) => words.replaceChildren(...(error ? [el('div', { class: 'small', style: 'color:var(--bad)' }, 'The text could not be read: ' + error.message)] : data.map(w => el('div', { class: 'pspx-pbox ' + (w.approved_at ? 'ok' : 'warn') }, el('div', { dir: 'rtl' }, w.body), el('div', { class: 'small muted' }, w.ver + ' · ' + (w.approved_at ? 'approved by ' + w.approved_by_name + ' ' + fmtDate(w.approved_at) : 'not approved: no consent can be saved')),
+    !w.approved_at && isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm('Members will agree to exactly this text. Approve it?')) return; e.target.disabled = true; const { error: x } = await SB.rpc('refill_words_approve', { p_ver: w.ver }); if (x) { toast(x.message); e.target.disabled = false; } else { toast('Approved'); wl(); } } }, 'Approve this text') : null)))));
+  wl();
+  return [el('h3', { style: 'margin-top:18px' }, 'Automatic cycle (paper run)'),
+    el('p', { class: 'small' }, 'Every evening it asks for the pilot cards, the members with a standing consent and the members with a case: would tomorrow’s cycle go by itself, and if not, why? The answers are in Chronic delivery › Dashboard › Automatic cycle. It cannot withdraw, send or change anything; there is no live switch in this version.'),
+    el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Paper run on'), ' (off = nothing new is asked, at once)'),
+    el('label', {}, 'Pilot group ', name), el('label', {}, 'Pilot cards', cards),
+    el('label', { class: 'row', style: 'gap:6px' }, 'The limits must be enough for the cost plus ', mar, ' %'), el('label', { class: 'row', style: 'gap:6px' }, 'The price may change by at most ', tol, ' %'),
+    el('h4', { style: 'margin:8px 0 4px' }, 'The text of the standing consent'), words,
+    isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => { if (seen(DB.settings.refillDry) !== base) return toast('Someone changed these settings meanwhile – open this page again, then change them');
+      const p = dlvCards(cards.value); const odd = p.bad[0] || p.ok.find(x => !/^\d{4,12}$/.test(x)); if (odd) return toast('Not a card number: ' + odd); if (p.ok.length && !name.value.trim()) return toast('Give the pilot group a name');
+      const n = (x, d, hi, k) => x.value === '' || !Number.isFinite(+x.value) ? d : Math.max(0, Math.min(hi, Math.round(+x.value * k) / k));
+      await save('refillDry', { mode: on.checked ? 'paper' : 'off', pilotName: name.value.trim(), pilot: p.ok, limitMarginPct: n(mar, 25, 200, 1), priceTolPct: n(tol, 0, 50, 10) }); base = seen(DB.settings.refillDry); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
+}
 // st: the view and the filters. draw: after a choice here. more: { picked, agSt } for the agents' own table, after() = draw when a read ends
 function dlvDashTab(all, month, st, draw, more) {
   DLV_DASH.draw = more.after; const ended = o => () => { o.busy = null; DLV_DASH.draw(); };   // the page open now is drawn, not the one that asked
@@ -10654,6 +10814,7 @@ function dlvDashTab(all, month, st, draw, more) {
     isF ? el('button', { class: 'btn sm', type: 'button', onclick: () => { for (const k of KEYS) st[k] = ''; st.more = []; draw(); } }, 'Clear filters') : null, el('span', { class: 'small muted' }, L.length + ' of ' + all.length + ' case(s) · ' + dmyMonth(month)),
     el('button', { class: 'btn sm', type: 'button', title: 'The main tables of this page as an Excel file, without member names', onclick: e => { const b = e.target; b.disabled = true; Promise.resolve().then(() => xlsxDownload('Delivery-' + st.view + '-' + month, [...sheets, { name: 'Filters', rows: chosen() }])).catch(x => toast('Excel: ' + x.message)).finally(() => { b.disabled = false; }); } }, '⬇ Excel'));
   const views = el('div', { class: 'pspx-seg dlv-dseg', role: 'group', 'aria-label': 'Dashboard' }, DASH_VIEWS.map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(st.view === k), class: st.view === k ? 'on' : '', onclick: () => { st.view = k; draw(); } }, l)));
+  if (st.view === 'auto') return [views, ...dlvAutoTab(month, draw)];   // its own three months; the filters are not for it
   const list = (title, rows) => openDialog([title, ' (' + rows.length + ')'], [dlvTable(rows.map(x => x.c), 'No cases.')], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(1100px, calc(100vw - 24px))');
   const openCase = id => { const c = DLV.cases.find(x => x.id === id); if (c) dlvCaseDialog(c); };
   const row = (go, ...tds) => el('tr', { class: 'clickable', tabindex: '0', role: 'button', style: 'cursor:pointer', onclick: go, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } } }, ...tds);
@@ -10863,7 +11024,7 @@ const DLV_PLACE0 = { dv: '', dca: '', dph: '', dag: '', dseg: '', dst: '', tab: 
 // the place on the page ↔ the address / a saved view. Never the search text: it can be a name or a card (pure; tested)
 function dlvPlaceRead(p, tab0) {
   const g = k => p.get(k) || '', has = (o, k) => Object.prototype.hasOwnProperty.call(o, k), isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(d), s = { ...DLV_PLACE0, tab: has(DLV_PAGES, g('tab')) ? g('tab') : tab0 || 'all' };
-  s.dv = ['agents', 'pharm', 'biz', 'pulls', 'log'].includes(g('dv')) ? g('dv') : '';
+  s.dv = ['agents', 'pharm', 'biz', 'pulls', 'log', 'auto'].includes(g('dv')) ? g('dv') : '';
   s.dca = /^(-|\w{1,20})$/.test(g('dca')) ? g('dca') : ''; s.dph = /^\d{1,9}$/.test(g('dph')) ? g('dph') : ''; s.dag = /^(-|[0-9a-f-]{36})$/.test(g('dag')) ? g('dag') : ''; s.dseg = /^[a-z]{1,20}$/.test(g('dseg')) ? g('dseg') : ''; s.dst = has(DLV_STAGES, g('dst')) ? g('dst') : '';
   s.g = g('g') === 'need' || has(DLV_STAGES, g('g')) ? g('g') : 'all'; s.sub = /^[a-z0-9_]{1,30}$/.test(g('sub')) ? g('sub') : ''; s.v = g('v') === 'board' ? 'board' : ''; s.mine = g('mine') === '1';
   s.ph = /^(\d{1,9}|none)$/.test(g('ph')) ? g('ph') : ''; s.day = has(DLV_DAYS, g('day')) || isDay(g('day')) ? g('day') : ''; s.pr = g('pr').slice(0, 80); s.ag = /^(-|[0-9a-f-]{36})$/.test(g('ag')) ? g('ag') : ''; s.tag = has(DLV_TAGS, g('tag')) ? g('tag') : ''; s.area = g('area').slice(0, 80);
@@ -11413,6 +11574,7 @@ function chrMemberCard(r, month, refresh) {
     body.replaceChildren(head, nameBox, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines – GlobeMed file, live from i-CARE'), liveLine, medT,
       el('h4', { style: 'margin:12px 0 0' }, '🩺 i-CARE'), dlvIcareBox({ member: m.member }),
       el('h4', { style: 'margin:12px 0 6px' }, '🚚 Delivery cases'), caseL,
+      el('h4', { style: 'margin:12px 0 6px' }, '✍️ Standing consent'), dlvConsentBox(m.member, nameOk ? m.member_name : '', true),
       fixes.length ? el('details', { style: 'margin-top:12px' }, el('summary', { class: 'small' }, '✏️ Changes by the team (' + fixes.length + ')'),
         pspT(['When', 'Who', 'What', 'Old', 'New', 'Why'], fixes.map(x => el('tr', {}, el('td', { class: 'small' }, fmtDate(x.at)), el('td', {}, x.by || ''), el('td', {}, x.field === 'mobile' ? 'Mobile' + (x.cases ? ' (+' + x.cases + ' case)' : '') : x.field === 'name' ? 'Name' + (x.cases ? ' (+' + x.cases + ' case)' : '') : 'Area'),
           el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.old || '—'), el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.new || '—'), el('td', { dir: 'auto' }, x.why || ''))), '')) : null,
@@ -12932,10 +13094,10 @@ function dlvCaseDialog(c, soft) {
         window.open(data.signedUrl, '_blank', 'noopener'); } }, '📎 open' + (c.approval_at ? ' · uploaded ' + fmtDate(c.approval_at) : '') + (c.approval_by ? ' by ' + c.approval_by : ''))) : null, c.map_link ? el('div', { class: 'pspx-kv2' }, el('span', {}, 'Map'), el('a', { href: /^https?:\/\//.test(c.map_link) ? c.map_link : '#', target: '_blank', rel: 'noopener' }, 'open the location')) : null,
       pspKv('Receiver', [c.receiver, c.receiver_phone].filter(Boolean).join(' · ')), pspKv('Not needed', c.decision === 'not_needed' ? dlvTrX(DLV_REASONS[c.not_needed_reason] || c.not_needed_reason) + (c.not_needed_note ? ' – ' + c.not_needed_note : '') : ''),
       pspKv('Delivery failed', c.fail_reason), pspKv('Cancelled', c.cancel_reason), pspKv('Rating', c.rating ? '★'.repeat(c.rating) + (c.rating_note ? ' – ' + c.rating_note : '') : '')),
-    dlvAnswerBox(c), dlvOfferButtons(c, reopen),
+    dlvAnswerBox(c), dlvOfferButtons(c, reopen), dlvConsentBox(c.member, c.member_name, false, reopen.soft),
     el('h4', { style: 'margin:10px 0 4px' }, 'Medicines'), el('ul', { style: 'margin:0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + (i.qty ? ' × ' + i.qty + ' ' + (i.qty_type || '') : '') + (i.due ? ' · due ' + dmy(i.due) : '') + (i.late ? ' ⛔ past due' : ''), i.med_code || ['closed', 'cancelled', 'not_needed'].includes(c.stage) ? null : el('span', { class: 'pspx-flag warn', style: 'margin-inline-start:6px', title: 'The approval withdrawal stops for a person: link the medicine first in PSP register › Prices › 🔗 Link to GlobeMed items' }, '⚠ no code')))),
     ((c.checks || {}).left || []).length ? el('div', { class: 'dlc-left' }, el('div', { class: 'small' }, el('b', {}, 'Left out of this case'), ' – not sent to the member or the pharmacy'), c.checks.left.map(i => el('div', { class: 'small', dir: 'auto' }, i.medicine + ' – ' + dlvLeftWhy(i)))) : null,
-    dlvTwinsBox(c, reopen.soft), dlvIcareBox(c), dlvPullBox(c, reopen.soft),
+    dlvTwinsBox(c, reopen.soft), dlvIcareBox(c), dlvPullBox(c, reopen.soft), dlvAutoBox(c),
     (c.missing || []).length ? el('div', { class: 'pspx-pbox bad' }, el('b', {}, 'Item missing'), (c.missing || []).map(m => el('div', { dir: 'auto' }, m.medicine + (m.alternatives ? ' – alternatives: ' + m.alternatives : '') + (m.choice ? ' – member chose: ' + m.choice : '')))) : null,
     (c.renewals || []).length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'Renewal needed (tell the member)'), c.renewals.map(x => el('div', { dir: 'auto' }, (DLV_RENEW[x.kind] || x.kind) + ' – ' + x.medicine + (x.by ? ' by ' + dmy(x.by) : '')))) : null,
     issues.length ? el('div', { class: 'small', style: 'margin:6px 0' }, 'Approvals this month: ', issues.map(i => i.approval_no + ' (' + dmy(i.issue_date) + ')').join(' · ')) : null,
@@ -13369,7 +13531,7 @@ function dlvPortalAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:0 0 8px' }, el('span', {}, 'Send passwords by WhatsApp: ', el('b', {}, S.waSend ? 'on (automatic)' : 'off (shown to you)')),
       isAdm ? el('button', { class: 'btn sm ' + (S.waSend ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.waSend ? 'Stop sending portal passwords by WhatsApp? Passwords are then shown to you and sent by hand.' : 'Send portal passwords by WhatsApp from the team number? “Send password” and the pharmacy’s own “forgot password” then send a temporary password to that number’s WhatsApp (only numbers of active pharmacies).')) return; await save('dlvPortal', { ...S, waSend: !S.waSend }); } }, S.waSend ? 'Switch off' : 'Switch on')
         : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
-    host, ...dlvCarrierAdmin(save), ...dlvOfferAdmin(save), ...dlvBatchAdmin(save), ...dlvAgentAdmin(save), ...dlvPullAdmin(save)];
+    host, ...dlvCarrierAdmin(save), ...dlvOfferAdmin(save), ...dlvBatchAdmin(save), ...dlvAutoAdmin(save), ...dlvAgentAdmin(save), ...dlvPullAdmin(save)];
 }
 function pspAdmin(save) {
   const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
@@ -15270,7 +15432,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-28l';
+const APP_VERSION = '2026-12-29a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

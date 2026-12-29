@@ -782,6 +782,7 @@ async function healthHtml(now: number) {
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await pspHealthLine(now).catch((e) => '<p>PSP register: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvHealthLine(now).catch((e) => '<p>Chronic delivery: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await refillHealth(now).catch((e) => '<p>Automatic cycle (paper run): could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvPullHealth(now).catch((e) => '<p>Approval withdrawals: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvOfferHealth(now).catch((e) => '<p>Member offers: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await dlvBatchHealth(now).catch((e) => '<p>Pharmacy batches: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -1941,6 +1942,13 @@ async function portalAccountHealth() {   // (27 Dec 2026) the daily report's lin
   const c: any = await config(), h: any = await getState('health'); if (c.mode !== 'browser') return '';
   const b = c.account === 'backup';
   return `<p>Portal sign-in: <b>${b ? 'the BACKUP account' : 'the main account'}</b>${b && c.accountAt ? ' since ' + cairo(new Date(c.accountAt)) + ' (' + String(c.accountBy || '?').replace(/</g, '&lt;') + ')' : ''} · backup account ${h.backup === true ? 'saved on the PC' : 'not saved'}${h.ok === false && h.loggedIn === false && (h.account || 'main') === (b ? 'backup' : 'main') ? ' · <b>the Portal refuses the sign-in</b>' : ''}</p>`;
+}
+// (Part B) the paper run and the copy of the month: is it on, did it run, what did it answer. It acts on nothing
+async function refillHealth(now: number) {
+  const { data: r, error } = await db.rpc('refill_health'); if (error) throw error;
+  const late = !r.copy_at || now - Date.parse(r.copy_at) > 14 * 3600000, quiet = r.on && now - Math.max(Date.parse(r.last_at || 0) || 0, Date.parse(r.set_at || 0) || 0) > 30 * 3600000;   // from the last run, or from the day it was switched on
+  return `<p>Automatic cycle (paper run, acts on nothing): <b>${r.on ? 'on' : 'off'}</b>${r.on ? ` · last 24 h: ${r.asked} asked, ${r.pass} would go, ${r.stop} would stop${r.errors ? ` · <b>${r.errors} error(s)</b>` : ''}${quiet ? ' · <b>it did not run in the last 30 hours</b>' : r.last_at ? '' : ' · it has not run yet'}` : ''}`
+    + ` · monthly copy: ${late ? '<b>not made in the last 14 hours</b>' : 'made'} (${r.lines} lines)</p>`;
 }
 async function dlvPullHealth(now: number) {   // (22a) the daily report's line
   const cfg = await pullCfg(), since = new Date(now - DAY).toISOString();
