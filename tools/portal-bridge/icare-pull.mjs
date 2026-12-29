@@ -111,6 +111,45 @@ async function jqi(page) {
   });
   return x ? { f: x.f, ...x.r } : null;
 }
+// (29 Dec 2026) i-CARE puts an information window over the screen for some members ("This is a Platinum insured member …", one Close button).
+// It has nothing to answer, but it covers the question under it: pull 137 waited for a "Yes" nobody could press. Only this known window is closed;
+// any other window stays and a person is told what it says.
+const NOTICE = 'platinum\\s+insured\\s+member';
+export async function closeNotices(page) {
+  const said = [];
+  for (let n = 0; n < 3; n++) {
+    const x = await findIn(page, (src) => {
+      const re = new RegExp(src, 'i'), t = (e) => (e.innerText || e.value || '').replace(/\s+/g, ' ').trim();
+      document.querySelectorAll('[data-sc-note]').forEach((e) => e.removeAttribute('data-sc-note'));
+      for (const b of document.querySelectorAll('button,input[type=button]')) {
+        if (b.offsetParent === null || !/^close$/i.test(t(b))) continue;
+        for (let p = b.parentElement, k = 0; p && k < 6; p = p.parentElement, k++) {
+          const s = t(p); if (s.length > 400 || p.querySelector('[id^=jqi_state0_button]')) break;   // never the whole page, never a window with a question
+          if (re.test(s)) { b.setAttribute('data-sc-note', '1'); return s.slice(0, 160); }
+        }
+      }
+      return null;
+    }, NOTICE);
+    if (!x) break;
+    if (!await x.f.click('[data-sc-note]', { timeout: 4000 }).then(() => true, () => false)) break;
+    said.push(x.r); await sleep(400);
+  }
+  return said;
+}
+// what lies over a button, in its own words ('' = nothing, it can be pressed)
+async function coveredBy(f, sel) {
+  return f.evaluate((sel) => {
+    const e = [...document.querySelectorAll(sel)].find((x) => x.offsetParent !== null); if (!e) return '';
+    e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!top || e.contains(top) || top.contains(e)) return '';
+    let p = top; while (p.parentElement && p.parentElement !== document.body && !p.parentElement.contains(e)) p = p.parentElement;
+    return (p.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'a window without text';
+  }, sel).catch(() => '');
+}
+// the words for the team: no program text, no colour codes. The technical text is kept with the step ("Details")
+export const cleanErr = (e) => String(e && e.message || e).replace(/\u001b?\[\d+(;\d+)*m/g, '').replace(/\d{6,}/g, '#').trim();
+export const isNetErr = (msg) => /Sarwa Chronic not reachable|^icare_pull_\w+: .*(fetch failed|timeout|aborted)/i.test(msg);
+const isPageErr = (msg) => /Call log|Timeout \d+ms|^(page|frame|locator|elementHandle)\.|Target .*closed|Execution context|net::ERR/i.test(msg);
 async function waitText(page, re, ms) { for (let t = 0; t < ms; t += 700) { const s = await textOf(page); if (re.test(s)) return s; await sleep(700); } return ''; }
 
 // the medicines screen (seen live 20 Dec 2026): table#tblChronic – Medicine | Signa | Prescribed Qty "3 (Strip)" |
@@ -152,7 +191,8 @@ export async function runPull(page, job, h) {
     let pic = ''; try { pic = (await page.screenshot({ fullPage: true, type: 'png' })).toString('base64'); } catch { }
     if (pic.length > 2_500_000) { try { pic = (await page.screenshot({ type: 'png' })).toString('base64'); } catch { pic = ''; } }   // a very long page: the visible part only
     let pg = null; for (const f of frames(page)) { const l = await layout(f); if (l && (l.buttons.length || l.fields.length)) { pg = l; if (f !== page.mainFrame()) break; } }
-    const x = { id: job.id, step, pic, page: pg, ...extra };
+    const { raw, ...rest } = extra; if (raw) pg = { ...(pg || {}), raw };
+    const x = { id: job.id, step, pic, page: pg, ...rest };
     if (extra.rows) { await flush(); return send(x); }   // must arrive: an error stops the pull before ✓ (code net – asked again by itself)
     await flush();
     try { return await send(x); } catch (e) { late.push(x); log('pull', job.id, 'step picture kept for later:', String(e && e.message || e).slice(0, 80)); return {}; }
@@ -239,12 +279,25 @@ export async function runPull(page, job, h) {
       return result('failed', { code: why, error: popMsg ? 'i-CARE said: ' + popMsg : J ? 'i-CARE said: ' + J.msg.slice(0, 160) : /not\s+eligible/i.test(bodyText) ? 'i-CARE: the member is not eligible' : 'no posted chronic prescription for this card this month (no "already prepared" box)' });
     }
     await shot('2 already prepared');
-    await J.f.click('[id^=jqi_state0_buttonYes]', { timeout: 10000 });
+    // "Yes" is not ✓: it only opens the prescription, so it may be pressed again. Three tries, each after closing the known information window
+    const YES = '[id^=jqi_state0_buttonYes]'; let yes = false, over = '', rawYes = '';
+    for (let i = 0; i < 3 && !yes; i++) {
+      alive(); const note = await closeNotices(page); if (note.length) log('pull', job.id, 'closed an information window of i-CARE');
+      const q = await jqi(page); if (!q || !/already\s+prepared|dispense\s+it\s+now/i.test(q.msg)) { yes = true; break; }   // answered: the last press did go through
+      over = await coveredBy(q.f, YES);
+      yes = await q.f.click(YES, { timeout: 6000 }).then(() => true, (e) => { rawYes = cleanErr(e).slice(0, 1500); return false; });
+      if (!yes) await sleep(1500 * (i + 1));
+    }
+    if (!yes) {
+      await shot('Yes could not be pressed', { raw: rawYes }); page.off('dialog', onDialog); await leave();
+      return result('failed', over ? { code: 'icare_layout', error: 'i-CARE shows another window over the question: “' + over.replace(/\d{6,}/g, '#') + '” – nothing approved. Close it in i-CARE or call support' }
+        : { code: 'icare_down', error: 'i-CARE did not take the answer “Yes” – nothing approved' });
+    }
 
     // 3. Posted Prescription (Invoice Number may stay empty) → Submit (an image link to chronic/med_check0.cfm)
     let f3 = null; for (let i = 0; i < 40 && !f3; i++) { await sleep(700); const x = await findIn(page, () => !!document.getElementById('invoice_number') || null); if (x) f3 = x.f; }
     if (!f3) { await shot('no posted prescription screen'); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'icare_down', error: 'the Posted Prescription screen did not open' }); }
-    await shot('3 posted prescription');
+    await shot('3 posted prescription'); await closeNotices(page);
     await f3.click('a[onclick*="med_check0"]', { timeout: 10000 });
 
     // 4. the medicines (table#tblChronic): read the rows, show them to the agent
@@ -253,7 +306,7 @@ export async function runPull(page, job, h) {
     const fp = rowsFp(R.rows);
     const S4 = await shot('4 medicines', { rows: R.rows, fp, have, part, prov });
     const plan = S4 && S4.plan;
-    const cross = async () => { const x = await R.f.click('a:has(img[src*="X-icon"])', { timeout: 8000 }).then(() => true, () => false); await sleep(1200); return x; };
+    const cross = async () => { await closeNotices(page).catch(() => { }); const x = await R.f.click('a:has(img[src*="X-icon"])', { timeout: 8000 }).then(() => true, () => false); await sleep(1200); return x; };
     if (job.dry) {   // DRY RUN: ✗, never ✓ (22b: the quantities are typed and read back first)
       const want = plan && Array.isArray(plan.want) && plan.want.length === R.rows.length && !plan.none ? plan.want.map((v) => +v) : null;
       const wrong = want ? await typeQty(page, R, want) : ''; if (want) await shot('5 quantities typed');
@@ -300,11 +353,16 @@ export async function runPull(page, job, h) {
     await shot('5 quantities set');
     // (22b) ✓ only when i-CARE's screen shows exactly these quantities
     if (wrongQty) { await cross(); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'qty', error: 'stopped before ✓: ' + wrongQty + ' – nothing approved' }); }
+    await closeNotices(page);
+    // (29b) a trial first: can ✓ be pressed at all? Nothing is sent by it. After that the press counts as done even when the page gives no answer to it –
+    // the Snapshot decides, never “nothing approved” about a ✓ that may have gone through
+    const OKB = 'input[type=image][src*="butt1"]', can = await R.f.click(OKB, { trial: true, timeout: 10000 }).then(() => true, () => false);
+    if (!can) { const w = await coveredBy(R.f, OKB); await shot('no ✓ button'); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'icare_layout', error: w ? 'i-CARE shows another window over ✓: “' + w.replace(/\d{6,}/g, '#') + '” – nothing approved' : 'the ✓ button was not found – nothing approved' }); }
+    alive();
     // ✓ – once. From here the pull is never tried again by itself (never a second approval)
     const pressAt = localStamp(new Date(Date.now() - 2 * 60000));
     const popup = page.context().waitForEvent('page', { timeout: 45000 }).catch(() => null);
-    pressed = await R.f.click('input[type=image][src*="butt1"]', { timeout: 10000 }).then(() => true, () => false);
-    if (!pressed) { await shot('no ✓ button'); page.off('dialog', onDialog); await leave(); return result('failed', { code: 'icare_layout', error: 'the ✓ button was not found – nothing approved' }); }
+    pressed = true; await R.f.click(OKB, { timeout: 10000, noWaitAfter: true }).catch((e) => log('pull', job.id, '✓ gave no answer:', cleanErr(e).split('\n')[0].slice(0, 120)));
     log('pull', job.id, '✓ pressed');
     // 5. the answer: "Posted Prescription" + Ok = saved; the sign-in page = i-CARE had signed out (not saved); a rule message
     let ans5 = '', J5 = null;
@@ -348,11 +406,11 @@ export async function runPull(page, job, h) {
     if (!mine.length) return result('done', { code: 'unconfirmed', qty, error: '✓ was pressed but the Snapshot shows no new approval for this pharmacy – check i-CARE by hand (never pulled again by itself)' });
     return result('done', { qty, ssnbr, seen: mine.map((x) => ({ item: x.item, qty: x.qty, st: x.st, ssnbr: x.ssnbr })), eob: eob.pdf, error: eob.pdf ? '' : eobNote(ssnbr, eob.why) });
   } catch (e) {
-    const msg = String(e && e.message || e).replace(/\d{6,}/g, '#').slice(0, 200);
+    const full = cleanErr(e), net = isNetErr(full), msg = !net && isPageErr(full) ? 'i-CARE did not answer on the screen' : full.replace(/\s+/g, ' ').slice(0, 200);
     page.off('dialog', onDialog);
-    await shot('error').catch(() => { }); await leave();
+    await shot('error', { raw: full.slice(0, 1500) }).catch(() => { }); await leave();
     // (22n) before ✓ and Sarwa Chronic not reachable: nothing was approved in i-CARE – 'net' is asked again by itself (3, 10, 30 min)
     return pressed ? result('done', { code: 'unconfirmed', error: '✓ was pressed, then: ' + msg + ' – check i-CARE and attach the EOB by hand' })
-      : result('failed', { code: /not reachable|fetch failed|timeout|aborted/i.test(msg) ? 'net' : 'icare_down', error: (/not reachable|fetch failed|timeout|aborted/i.test(msg) ? 'stopped before ✓ – nothing approved in i-CARE (Sarwa Chronic not reachable from the PC): ' : '') + msg });
+      : result('failed', { code: net ? 'net' : 'icare_down', error: net ? 'stopped before ✓ – nothing approved in i-CARE (Sarwa Chronic not reachable from the PC): ' + msg : msg + ' – nothing approved' });
   }
 }

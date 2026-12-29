@@ -6,7 +6,7 @@ import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL, 
 import { startMock } from './icare-mock.mjs';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), src = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const { chromium } = await import(pathToFileURL(path.join(process.argv[2], 'node_modules', 'playwright', 'index.mjs')).href);
-const { runPull, rowsFp, approvedSince, pulledRows, typedWrong, newApprovals } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pull.mjs')).href);
+const { cleanErr, isNetErr, runPull, rowsFp, approvedSince, pulledRows, typedWrong, newApprovals } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-pull.mjs')).href);
 const { parseSnapshotRows, snapshotMeds } = await import(pathToFileURL(path.join(root, 'tools/portal-bridge/icare-parse.mjs')).href);
 const MATCH = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(src('supabase/functions/portal/pull-match.ts'))));
 const portal = src('supabase/functions/portal/index.ts'), cut = (a, b) => portal.slice(portal.indexOf(a), portal.indexOf(b, portal.indexOf(a)));
@@ -30,6 +30,7 @@ ok(approvedSince([{ date: '19/12/2026' }, { date: '20/11/2026' }], '2026-12-01')
   ok(P.length === 1 && P[0].ssnbr === '141' && P[0].qty === 3 && P[0].print.npcod === 'P1' && P[0].print.network === 'https://r/rw', 'Snapshot rows: only this pharmacy, since ✓, not rejected – with the SSNBR and the Print details');
 }
 
+ok(cleanErr(new Error('frame.click: Timeout 10000ms\n \u001b[2m- waiting for card 55123456\u001b[22m')) === 'frame.click: Timeout 10000ms\n - waiting for card #' && !isNetErr('frame.click: Timeout 10000ms exceeded') && isNetErr('icare_pull_step: fetch failed (Sarwa Chronic not reachable)'), '29b: a slow i-CARE screen is not called “Sarwa Chronic not reachable”');
 // the bridge's own search / Snapshot reads (same code as icare-bridge.mjs)
 async function search(page, member) {
   await page.evaluate(() => window.ColdFusion.navigate('../Assistance/Index.cfm', 'WorkArea')); await page.locator('#IndNbr').waitFor({ timeout: 10000 });
@@ -55,7 +56,7 @@ async function world(fn) {
     const row = { id: 1, status: 'preparing', dry: !!j.dry, mode: j.auto ? 'auto' : 'assisted', items: j.items || [AML, MET], others: j.others || [], steps: [], pharmacy_id: 9 }, pharm = { icare_name: x.known === undefined ? 'Wasfy Pharmacy' : x.known };
     const db = { from: (t) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: JSON.parse(JSON.stringify(t === 'dlv_provider' ? pharm : row)) }) }) }), update: (u) => ({ eq: async () => { Object.assign(row, u); return {}; } }) }), storage: { from: () => ({ upload: async () => ({}) }) } };
     const srv = new Function('db', 'str', 'nowIso', 'BUCKET', 'pullMatch', 'pullHave', SERVER + '\nreturn { pullCheck, pullStep, pullPoll };')(db, (v, n) => String(v ?? '').slice(0, n), () => new Date().toISOString(), 'b', MATCH.pullMatch, MATCH.pullHave);
-    const S = { row, steps: [], result: null, gates: 0 };
+    const S = { row, steps: [], result: null, gates: 0, page }; if (x.cover !== undefined) await page.addInitScript((c) => { window.mockCover = c[0]; window.mockCoverMs = c[1]; }, [x.cover, x.coverMs || 100]).then(() => page.reload()).then(() => page.waitForSelector('#WorkArea', { state: 'attached' }));
     const call = async (action, b = {}) => {
       if (action === 'icare_pull_check') return x.check ? x.check(b) : srv.pullCheck(b);
       if (action === 'icare_pull_step') { S.steps.push(b.step); if (x.step) await x.step(b); return srv.pullStep(b); }
@@ -215,6 +216,18 @@ await Promise.all([
     M.meds = [M.meds[1]];
     S = await run({ items: [{ ...AML, med_code: 'AML9' }], others: [MET] });
     ok(S.r.status === 'failed' && S.r.code === 'not_posted' && S.row.steps.some((s) => /alike/.test(s.step) && /AML5/.test(s.page.alike[0])), 'exact code: something alike approved, nothing on the screen → kept with the pull for the person', S.row.steps.map((s) => s.step));
+  }),
+  world(async ({ M, run }) => {   // 13. (29 Dec 2026) pull 137: i-CARE's information window for Platinum members lies over the question
+    const PLAT = 'This is a Platinum insured member - Thank you for providing him/her with the best service and processing all claim items on I*Care';
+    let S = await run({ items: [AML], others: [MET] }, say([30, 0]), { cover: PLAT });
+    ok(S.r.status === 'done' && M.approved.length === 1 && M.approved[0] === '30,0', '29b: the Platinum window over “Yes” is closed and the pull goes on, ✓ once', S.r);
+    M.next = null; M.snapshot.splice(0); M.approved.length = 0;
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]), { cover: PLAT, coverMs: 1100 });
+    ok(S.r.status === 'done' && M.approved.length === 1, '29b: the same window when it comes after the question', S.r);
+    M.next = null; M.snapshot.splice(0); M.approved.length = 0;
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]), { cover: 'Do you accept the new terms?' });
+    ok(S.r.status === 'failed' && S.r.code === 'icare_layout' && /another window over the question: “Do you accept the new terms\?/.test(S.r.error) && !/Call log|\[2m|Sarwa Chronic/.test(S.r.error) && M.approved.length === 0, '29b: an unknown window is never closed – three tries, then a person, in clear words', S.r);
+    ok(S.row.steps.some((s) => s.step === 'Yes could not be pressed' && /Call log|Timeout/.test(s.page.raw || '')), '29b: the technical text is kept with the step', S.row.steps.map((s) => s.step));
   }),
   world(async ({ M, url, run }) => {   // 7. i-CARE down (the last one ends the session)
     let S = await run({ auto: true }, null, { snap: async () => ({ error: 'HTTP 503' }) });

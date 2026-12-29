@@ -409,6 +409,7 @@ dialog::backdrop{background:rgba(10,15,20,.5)}
 .dh{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-weight:650;font-size:16px}
 .db{padding:14px 18px;display:grid;gap:10px}
 .db label{display:grid;gap:3px;font-size:13px}
+.db label.ckl{display:flex;align-items:center;gap:10px}.db label.ckl input{width:auto;flex:none;margin:0}.chr-grid>*{min-width:0}
 .df{padding:12px 18px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:9px 16px;border-radius:9px;font-size:13.5px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:100;max-width:calc(100vw - 32px)}
@@ -11174,7 +11175,7 @@ function dlvView(r) {
   // (28 Dec 2026) the strip: what needs a person, all, then the 7 stages; the statuses of the database are the details under it
   const GROUPS = { need: ['Needs attention', c => !!dlvNeedOf(c)], all: ['All', () => true], ...Object.fromEntries(Object.entries(DLV_STAGES).map(([k, l]) => [k, [l, c => dlvStageOf(c) === k]])) };
   // the place is kept in the address (Refresh, Back, a copied link); never the search text – it can be a name or a card
-  const keepPlace = () => { if (!root.isConnected || route().name !== 'delivery') return; const p = new URLSearchParams(dlvPlaceWrite(S)); if (month !== dlvDefaultMonth()) p.set('month', month); if (offerM !== dlvOfferMonth()) p.set('offer', offerM);
+  const keepPlace = () => { if (!root.isConnected || route().name !== 'delivery') return; const p = new URLSearchParams(dlvPlaceWrite(S)); if (month !== dlvDefaultMonth()) p.set('month', month); if (offerM !== dlvOfferMonth()) p.set('offer', offerM); if (S.tab === 'all' && chr && chr.mine()) p.set('own', '1');
     const s = p.toString(), h = '#/delivery' + (s ? '?' + s : ''); if (location.hash === h) return; history.replaceState(null, '', h); const x = route(); CUR.key = x.name + '/' + x.arg + '?' + x.params.toString(); };
   const scr = y => { const w = body.querySelector('.dlb'); if (y === undefined) return w ? w.scrollLeft : null; if (w) w.scrollLeft = y; };   // the board stays where it was scrolled
   const set = o => { Object.assign(S, o); draw(); };
@@ -11193,9 +11194,9 @@ function dlvView(r) {
     const tab = S.tab, page = DLV_PAGES[tab], tabN = { board: (DLV.cases || []).length };
     const tabSeg = () => el('nav', { class: 'pspx-tabs dlh-tabs', role: 'tablist', 'aria-label': 'Chronic delivery' }, tabs.map(([k, l]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(k === page), tabindex: k === page ? '0' : '-1', class: k === page ? 'on' : '', onclick: () => set({ tab: k }), onkeydown: e => { const d = ({ ArrowRight: 1, ArrowLeft: -1 })[e.key]; if (!d) return; e.preventDefault(); const i = tabs.findIndex(x => x[0] === page), j = (i + (DLV_AR.on ? -d : d) + tabs.length) % tabs.length; set({ tab: tabs[j][0] }); const b = body.querySelector('.dlh-tabs .on'); if (b) b.focus(); } },
       l, tabN[k] ? el('span', { class: 'n' }, tabN[k].toLocaleString('en-US')) : null)));
-    if (tab === 'all') { if (!chr) chr = chrView(() => offerM, made); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
+    if (tab === 'all') { if (!chr) chr = chrView(() => offerM, made, { mine: r.params.get('own') === '1', place: () => keepPlace(), toNext: () => setMonth(dlvOfferMonth()) }); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
     if (tab === 'dash' && DLV.month !== month) { body.replaceChildren(tabSeg(), loadErr ? dlvFailBox('Could not load the cases: ' + loadErr.message, load) : dlvSkeleton()); return; }   // never the figures of another month
-    if (tab === 'dash') { body.replaceChildren(tabSeg(), dlvNextBox(offerM, k => { set({ tab: 'all' }); chr.group(k); }), ...[dlvDashTab(DLV.cases, month, dsSt, () => { if (S.tab === 'dash') draw(); }, { picked, agSt, after: dashRead })].flat().filter(Boolean)); return; }
+    if (tab === 'dash') { body.replaceChildren(tabSeg(), dlvPcLine(), dlvNextBox(offerM, k => { set({ tab: 'all' }); chr.group(k); }), ...[dlvDashTab(DLV.cases, month, dsSt, () => { if (S.tab === 'dash') draw(); }, { picked, agSt, after: dashRead })].flat().filter(Boolean)); return; }
     if (tab === 'pharmdays') { body.replaceChildren(tabSeg(), dlvCalendar(calSt, () => { if (S.tab === 'pharmdays') draw(); })); return; }
     const all = DLV.cases; const fx = { me: me(), today: pspToday(), agent: ((TEAM || []).find(p => p.id === S.ag) || {}).name }, L = all.filter(c => dlvSearchHit(c, q) && dlvFilterOk(c, S, fx)), filtered = !!(q.trim() || S.pr || S.mine || S.ph || S.day || S.ag || S.area || (tab === 'board' && S.tag));
     const provs = [...new Map(all.map(c => [pspProvKey(c.provider), c.provider || '—'])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
@@ -11303,7 +11304,7 @@ const CHR_SEL = {
   mobile: [['', 'Any mobile'], ['yes', 'Has a mobile'], ['no', 'No mobile']],
   name: [['', 'Any name'], ['missing', 'Name missing']],
   items: [['', 'Any items'], ['ready', 'Can be offered in this cycle'], ['dispensed', 'All active ones dispensed this month']],
-  next: [['', 'Any group'], ['todo', 'Not dispensed yet'], ['done', 'Already dispensed – next cycle'], ['part', 'Partially dispensed'], ['all', 'All with active medicines'], ['renew', 'Renewal needed'], ['expired', 'Expired – not included']],
+  next: [['', 'Any group'], ['todo', 'Not dispensed yet'], ['done', 'Already dispensed'], ['part', 'Partially dispensed'], ['all', 'All with active medicines'], ['renew', 'Renewal needed'], ['expired', 'Expired – not included']],
   cycle: [['', 'In the cycle or not'], ['out', 'Not in this month’s cycle'], ['in', 'Already in the cycle']],
   optout: [['', 'Contact or not'], ['no', 'May be contacted'], ['yes', 'Asked not to be contacted']],
   ended: [['', 'Active contracts'], ['show', 'Ended contracts too']] };
@@ -11389,7 +11390,7 @@ function chrDefaultPick(tree) {
 }
 // the filter the server gets: empty values left out (pure; tested)
 function chrFilter(s) {
-  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'name', 'items', 'next', 'cycle', 'optout', 'ended', 'area']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
+  const f = {}; for (const k of ['carrier', 'holder', 'contract', 'q', 'provider', 'medicine', 'mobile', 'name', 'items', 'next', 'cycle', 'optout', 'ended', 'area', 'agent']) { const v = String((s && s[k]) ?? '').trim(); if (v) f[k] = v; }
   // (18 Dec 2026) the day of the month the member dispenses, from – to (1–31)
   for (const k of ['dayFrom', 'dayTo']) { const v = String((s && s[k]) ?? '').trim(); if (/^\d{1,2}$/.test(v) && +v >= 1 && +v <= 31) f[k] = String(+v); }
   // (19 Dec 2026) the member's monthly risk net from (EGP, GlobeMed Total Price − Copayment) and VIP Staff Codes (several at once)
@@ -11402,7 +11403,7 @@ function chrFilterLabel(f, carrierName) {
   const p = []; if (f.carrier) p.push(carrierName || 'Carrier ' + f.carrier); if (f.holder) p.push(f.holder); if (f.contract) p.push('contract ' + f.contract);
   if (f.q) p.push('“' + f.q + '”'); if (f.provider) p.push('provider ' + f.provider); if (f.medicine) p.push('medicine ' + f.medicine);
   if (f.dayFrom || f.dayTo) p.push(f.dayFrom && f.dayTo ? (f.dayFrom === f.dayTo ? 'dispense day ' + f.dayFrom : 'dispense day ' + f.dayFrom + '–' + f.dayTo) : f.dayFrom ? 'dispense day ' + f.dayFrom + ' or later' : 'dispense day up to ' + f.dayTo);
-  if (f.area) p.push('area ' + f.area);
+  if (f.area) p.push('area ' + f.area); if (f.agent) p.push(f.agent === '-' ? 'no agent' : 'agent ' + f.agent);
   if (f.netMin) p.push('net ≥ ' + (+f.netMin).toLocaleString('en-US') + ' EGP / month');
   if (f.staff) { const L = f.staff.split(','); p.push('staff code ' + (L.length > 3 ? L.slice(0, 3).join(', ') + ' +' + (L.length - 3) : L.join(', '))); }
   for (const k of ['mobile', 'name', 'items', 'next', 'cycle', 'optout', 'ended']) if (f[k]) { const o = CHR_SEL[k].find(x => x[0] === f[k]); if (o) p.push(o[1].toLowerCase()); }
@@ -11450,12 +11451,17 @@ function pharmArea(p) {
 // (20c) the member's monthly amount: GlobeMed's net when it is in, else the price of the medicines still covered (pure; tested)
 const chrAmount = r => r && r.net != null && +r.net > 0 ? { v: +r.net, kind: 'net' } : r && r.cost != null && +r.cost > 0 ? { v: +r.cost, kind: 'cost' } : null;
 // (28j) the groups of the next cycle – members, active items, cost of a month; the same numbers in the list, the Excel file and the dashboard
-const CHR_NEXT = { todo: ['Not dispensed yet', 'due'], done: ['Already dispensed – next cycle', 'ok'], part: ['Partially dispensed', 'due'], all: ['Total – all active', 'sum'], renew: ['Renewal needed', 'warn'], expired: ['Expired – not included', 'off'] };
-function chrNextCards(next, month, on, click) {
-  if (!next) return null; const n = v => Math.round(+v || 0).toLocaleString('en-US');
-  return el('div', { class: 'chr-nx' }, el('div', { class: 'chr-nx-h' }, el('b', {}, 'Next cycle: ' + dmyMonth(month)), el('span', { class: 'small muted' }, 'Active medicines only – the approval covers the member’s dispense day')),
+// (29b) which month a group is about: the page can stand on this month or on the next one (pure; tested)
+function chrNextWords(month, cur = pspToday().slice(0, 7)) {
+  const nx = dlvNextMonth(month); return month > cur ? { title: 'Next cycle: ' + dmyMonth(month), done: 'Dispensed already – due again in ' + dmyMonth(month), off: false }
+    : { title: 'Cycle: ' + dmyMonth(month), done: 'Dispensed in ' + dmyMonth(month) + ' – next in ' + dmyMonth(nx), off: true };
+}
+const CHR_NEXT = { todo: ['Not dispensed yet', 'due'], done: ['Already dispensed', 'ok'], part: ['Partially dispensed', 'due'], all: ['Total – all active', 'sum'], renew: ['Renewal needed', 'warn'], expired: ['Expired – not included', 'off'] };
+function chrNextCards(next, month, on, click, toNext) {
+  if (!next) return null; const n = v => Math.round(+v || 0).toLocaleString('en-US'), W = chrNextWords(month);
+  return el('div', { class: 'chr-nx' }, el('div', { class: 'chr-nx-h' }, el('b', {}, W.title), el('span', { class: 'small muted' }, 'Active medicines only – the approval covers the member’s dispense day'), W.off && toNext ? el('button', { class: 'btn sm', type: 'button', onclick: toNext }, 'Go to the next cycle: ' + dmyMonth(dlvOfferMonth())) : null),
     el('div', { class: 'chr-nx-g', role: 'group', 'aria-label': 'Groups of the next cycle' }, Object.entries(CHR_NEXT).map(([k, [l, c]]) => { const [m, i, a] = next[k] || [0, 0, 0];
-      return el('button', { type: 'button', class: 'chr-nc ' + c + (on === k ? ' on' : ''), 'aria-pressed': String(on === k), title: on === k ? 'Show everybody again' : 'Show these members', onclick: () => click(k) }, el('span', { class: 'l' }, l), el('b', {}, n(m)), el('span', {}, n(i) + ' item(s)'), el('span', { class: 'c' }, n(a) + ' EGP / month')); })));
+      return el('button', { type: 'button', class: 'chr-nc ' + c + (on === k ? ' on' : ''), 'aria-pressed': String(on === k), title: on === k ? 'Show everybody again' : 'Show these members', onclick: () => click(k) }, el('span', { class: 'l' }, k === 'done' ? W.done : l), el('b', {}, n(m)), el('span', {}, n(i) + ' item(s)'), el('span', { class: 'c' }, n(a) + ' EGP / month')); })));
 }
 // one member's next dispense: the status of this month, the day, the active items and what they cost (pure text; tested)
 function chrNextText(n) {
@@ -11511,6 +11517,13 @@ async function chrOptoutList(box, refresh) {
 /* (19 Dec 2026, 20c) the member card – opened by clicking a member in 📋 All chronic: who, contract and period, contact, money,
    where they dispense (pharmacy + area), every medicine line of the last three months, i-CARE (limits, approvals), the delivery cases. Read-only;
    the mobile stays masked (📞 opens it, logged). */
+function chrOwnerBox(member) {   // (29b) the member's agent now and every change
+  const box = el('div'); Promise.all([SB.from('member_owner').select('agent,by_name,at').eq('member', member).maybeSingle(), SB.from('member_owner_log').select('at,was,now_agent,cases,by_name').eq('member', member).order('at', { ascending: false }).limit(30)]).then(([o, l]) => {
+    if (o.error || l.error) return box.replaceChildren(el('p', { class: 'small', style: 'color:var(--bad)' }, 'The agent could not be read: ' + (o.error || l.error).message));
+    box.replaceChildren(el('h4', { style: 'margin:12px 0 6px' }, '👤 Agent'), o.data ? el('div', {}, el('b', {}, o.data.agent), el('span', { class: 'small muted' }, ' · by ' + (o.data.by_name || '?') + ' · ' + fmtDate(o.data.at))) : el('div', { class: 'small muted' }, 'No agent yet'),
+      (l.data || []).length ? el('details', { class: 'small' }, el('summary', {}, 'Changes of the agent (' + l.data.length + ')'), l.data.map(x => el('div', {}, fmtDate(x.at) + ' · ' + (x.was || '—') + ' → ' + (x.now_agent || '—') + (x.cases ? ' · ' + x.cases + ' open case(s) moved' : '') + ' · ' + (x.by_name || '?')))) : ''); });
+  return box;
+}
 function chrMemberCard(r, month, refresh) {
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading the member…'));
   openDialog('👤 ' + (r.name || r.member), body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(980px, calc(100vw - 24px))');
@@ -11574,7 +11587,7 @@ function chrMemberCard(r, month, refresh) {
     body.replaceChildren(head, nameBox, grid, el('h4', { style: 'margin:6px 0' }, '💊 Medicines – GlobeMed file, live from i-CARE'), liveLine, medT,
       el('h4', { style: 'margin:12px 0 0' }, '🩺 i-CARE'), dlvIcareBox({ member: m.member }),
       el('h4', { style: 'margin:12px 0 6px' }, '🚚 Delivery cases'), caseL,
-      el('h4', { style: 'margin:12px 0 6px' }, '✍️ Standing consent'), dlvConsentBox(m.member, nameOk ? m.member_name : '', true),
+      chrOwnerBox(m.member), el('h4', { style: 'margin:12px 0 6px' }, '✍️ Standing consent'), dlvConsentBox(m.member, nameOk ? m.member_name : '', true),
       fixes.length ? el('details', { style: 'margin-top:12px' }, el('summary', { class: 'small' }, '✏️ Changes by the team (' + fixes.length + ')'),
         pspT(['When', 'Who', 'What', 'Old', 'New', 'Why'], fixes.map(x => el('tr', {}, el('td', { class: 'small' }, fmtDate(x.at)), el('td', {}, x.by || ''), el('td', {}, x.field === 'mobile' ? 'Mobile' + (x.cases ? ' (+' + x.cases + ' case)' : '') : x.field === 'name' ? 'Name' + (x.cases ? ' (+' + x.cases + ' case)' : '') : 'Area'),
           el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.old || '—'), el('td', { dir: 'auto', class: x.field === 'mobile' ? 'pspx-mono' : '' }, x.new || '—'), el('td', { dir: 'auto' }, x.why || ''))), '')) : null,
@@ -11600,10 +11613,63 @@ function chrFreshLine() {
   }, () => { });
   return box;
 }
-function chrView(getMonth, onCases) {
-  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', name: '', items: '', next: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', page: 0, mode: 'members' };
+// (29b) members over the chosen agents, evenly: the counts differ by one at most, the extra ones go to who has fewer open cases (pure; tested)
+function chrSplit(members, agents) {
+  const A = [...agents].sort((a, b) => (a.open || 0) - (b.open || 0) || a.name.localeCompare(b.name)), out = Object.fromEntries(A.map(a => [a.name, []]));
+  members.forEach((m, i) => out[A[i % A.length].name].push(m)); return out;
+}
+// who goes where (pure; tested). owner: member → agent; held: member → the agents of the open cases. A member somebody else has – as a member or through an open case –
+// is counted in “other” and moved only on “Move them too”; a member of a chosen agent stays with that agent, the rest is divided evenly
+function chrPlan(ids, owner, held, agents, move) {
+  const names = agents.map(a => a.name), split = Object.fromEntries(names.map(n => [n, []])), free = [], had = new Map(); let other = 0, same = 0;
+  for (const m of ids) { const o = owner.get(m), H = new Set([...(o ? [o] : []), ...(held.get(m) || [])]), stay = names.includes(o) ? o : names.length === 1 ? names[0] : [...H].find(a => names.includes(a)), not = [...H].filter(a => a !== stay);
+    if (o && o === stay && !not.length) { same++; continue; }
+    if (not.length) { other++; not.forEach(a => had.set(a, (had.get(a) || 0) + 1)); if (move !== true) continue; }
+    if (stay) split[stay].push(m); else free.push(m); }
+  for (const [n, L] of Object.entries(chrSplit(free, agents))) split[n].push(...L);
+  return { split, other, same, had: [...had] };
+}
+const DLV_CLOSED = '("closed","cancelled","delivered","rated","not_needed")';
+// Assign to agent: only active agents with a mobile number, with what each has now; a member with another agent is asked about first
+async function chrAssignDialog(ids, done) {
+  const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…')), go = el('button', { class: 'btn primary', type: 'button', disabled: true }, 'Assign');
+  openDialog('👤 Assign ' + ids.length.toLocaleString('en-US') + ' member(s) to agent', body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), go], 'min(680px, calc(100vw - 24px))');
+  try {
+    const { data: ph, error } = await SB.from('dlv_agent_phone').select('profile_id,mobile,on_wa'); if (error) throw new Error(error.message);
+    const A = (TEAM || []).filter(p => p.active && p.name).map(p => ({ name: p.name, ph: (ph || []).find(x => x.profile_id === p.id) })).filter(a => a.ph && /^01[0125]\d{8}$/.test(a.ph.mobile || ''));
+    const count = async q => { const { count, error } = await q; if (error) throw new Error(error.message); return count || 0; };
+    await Promise.all(A.map(async a => { [a.open, a.members] = await Promise.all([count(SB.from('dlv_case').select('id', { count: 'exact', head: true }).eq('agent', a.name).is('removed_at', null).not('stage', 'in', DLV_CLOSED)), count(SB.from('member_owner').select('member', { count: 'exact', head: true }).eq('agent', a.name))]); }));
+    const cur = new Map(); for (const part of dlvChunks(ids, 200)) { const { data, error: e } = await SB.from('member_owner').select('member,agent').in('member', part).limit(1000); if (e) throw new Error(e.message); for (const o of data || []) cur.set(o.member, o.agent); }
+    const held = new Map(); for (const part of dlvChunks(ids, 200)) { const { data, error: e } = await SB.from('dlv_case').select('member,agent').in('member', part).is('removed_at', null).not('agent', 'is', null).not('stage', 'in', DLV_CLOSED).limit(1000); if (e) throw new Error(e.message); for (const o of data || []) held.set(o.member, (held.get(o.member) || new Set()).add(o.agent)); }
+    const pick = new Set(), sum = el('div', { style: 'margin-top:10px' }); let off = false, move = null;
+    const plan = () => { const names = A.filter(a => pick.has(a.name)); return names.length ? chrPlan(ids, cur, held, names, move) : null; };
+    const show = () => {
+      const P = off ? null : plan(), n = P ? Object.values(P.split).reduce((s, x) => s + x.length, 0) : 0;
+      go.textContent = off ? 'Take the agent off ' + cur.size + ' member(s)' : 'Assign ' + n + ' member(s)'; go.disabled = off ? !cur.size : !n || (P.other > 0 && move == null);
+      sum.replaceChildren(...[P && P.other ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, P.other + ' member(s) have another agent already: '), P.had.map(([a, k]) => a + ' ' + k).join(' · '),
+          el('div', { style: 'margin-top:6px;display:grid;gap:4px' }, [[false, 'Leave them with their agent – assign only the others'], [true, 'Move them too']].map(([v, l]) => el('label', { class: 'ckl', style: 'gap:6px' }, el('input', { type: 'radio', name: 'chr-move', checked: move === v, onchange: () => { move = v; show(); } }), l)))) : null,
+        P && P.same ? el('div', { class: 'small muted' }, P.same + ' member(s) are with the chosen agent already') : null,
+        P && n ? el('div', { style: 'margin-top:8px' }, pick.size > 1 ? el('b', {}, 'Divided evenly: ') : null, Object.entries(P.split).map(([a, x]) => a + ' ' + x.length).join(' · ')) : null].filter(Boolean)); };
+    if (!A.length) return body.replaceChildren(el('p', {}, 'No active agent has a mobile number yet. Add it in Admin › Pharmacy portal.'));
+    const rows = A.map(a => el('label', { class: 'ckl', style: 'gap:10px;padding:8px 4px;border-bottom:1px solid var(--border)' }, el('input', { type: 'checkbox', onchange: e => { e.target.checked ? pick.add(a.name) : pick.delete(a.name); move = null; show(); } }), el('b', { style: 'flex:1' }, a.name),
+      el('span', { class: 'small muted' }, a.open + ' open case(s) · ' + a.members + ' member(s)'), a.ph.on_wa ? null : el('span', { class: 'small', style: 'color:var(--warn)' }, 'WhatsApp off')));
+    const list = el('div', {}, rows);
+    body.replaceChildren(el('p', { class: 'small muted', style: 'margin-top:0' }, 'Choose one agent, or several to divide the members evenly. Their open cases move too, and every new case starts with the agent. Each agent gets one message.'), list, sum,
+      cur.size ? el('label', { class: 'ckl small', style: 'gap:6px;margin-top:12px' }, el('input', { type: 'checkbox', onchange: e => { off = e.target.checked; list.style.opacity = off ? .4 : 1; list.inert = off; show(); } }), 'Take the agent off instead (open cases stay with their agent)') : null);
+    show();
+    go.onclick = async () => { go.disabled = true;
+      try {
+        if (off) { const r = await dlvMemberAssign([...cur.keys()], ''); toast(r.members + ' member(s) have no agent now', 6000); }
+        else { const { data: r, error: e } = await SB.rpc('member_assign_many', { p_plan: Object.fromEntries(Object.entries(plan().split).filter(x => x[1].length)), p_move: move === true }); if (e) throw new Error(e.message); DLV.owners = null; DLV.at = 0;
+          toast(Object.entries(r.agents).map(([a, x]) => a + ': ' + x.members + ' member(s)' + (x.cases ? ', ' + x.cases + ' open case(s)' : '') + (x.told ? ' · told on WhatsApp' : '')).join(' — ') + (r.kept ? ' — ' + r.kept + ' left with their agent' : ''), 9000); }
+        closeDialog(); done();
+      } catch (x) { toast('Not saved: ' + x.message, 8000); go.disabled = false; } };
+  } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load: ' + x.message)); }
+}
+function chrView(getMonth, onCases, own = {}) {
+  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', name: '', items: '', next: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', agent: own.mine ? me() : '', page: 0, mode: 'members' };
   let pharms = null;   // the pharmacy branches seen in i-CARE, for the Area box
-  const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: false };
+  const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: !!own.mine };
   let ticked = new Set(), res = null, seq = 0, timer = 0, owners = new Map();   // owners: member → agent, of the page shown
   const root = el('div', { class: 'chr' }), treeBox = el('div', { class: 'chr-tree' }), main = el('div', { class: 'chr-main' }), listBox = el('div'), actBox = el('div', { class: 'chr-act' });
   const cyc = () => getMonth() + '-01';
@@ -11645,7 +11711,7 @@ function chrView(getMonth, onCases) {
     T.month = getMonth();
     try {
       T.data = await chrRpc('chronic_tree', { p_cycle: cyc() }); T.tree = chrTree(T.data.rows, S.ended === 'show');
-      if (!T.defaulted) { T.defaulted = true; const d = !S.carrier && !S.holder && !S.contract ? chrDefaultPick(T.tree) : null; if (d) { T.open.add('c:' + d.carrier); return pick(d.carrier, d.holder, ''); } }
+      if (!T.defaulted) { T.defaulted = true; const d = !S.agent && !S.carrier && !S.holder && !S.contract ? chrDefaultPick(T.tree) : null; if (d) { T.open.add('c:' + d.carrier); return pick(d.carrier, d.holder, ''); } }
       drawTree();
     }
     catch (x) { treeBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the tree: ' + x.message)); }
@@ -11682,7 +11748,7 @@ function chrView(getMonth, onCases) {
     const allOn = rows.length && rows.every(r => ticked.has(r.member));
     const head = el('input', { type: 'checkbox', 'aria-label': 'Tick this page', checked: allOn, onchange: e => { for (const r of rows) e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawList(); } });
     listBox.replaceChildren(
-      chrNextCards(res.next, getMonth(), S.next, pickNext), chrSumBox(), pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract · period', 'Medicines (GlobeMed ' + (T.data && T.data.month ? dmyMonth(T.data.month) : 'file') + ')', 'Mobile', 'Next dispense', dmyMonth(getMonth()), ''], rows.map(r => el('tr', pspClick({ class: ticked.has(r.member) ? 'sel' : '', title: 'Open the member card' }, () => chrMemberCard(r, getMonth(), () => { load(); loadTree(); })),
+      chrNextCards(res.next, getMonth(), S.next, pickNext, own.toNext), chrSumBox(), pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract · period', 'Medicines (GlobeMed ' + (T.data && T.data.month ? dmyMonth(T.data.month) : 'file') + ')', 'Mobile', 'Next dispense', dmyMonth(getMonth()), ''], rows.map(r => el('tr', pspClick({ class: ticked.has(r.member) ? 'sel' : '', title: 'Open the member card' }, () => chrMemberCard(r, getMonth(), () => { load(); loadTree(); })),
         el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, chrNameOk(r.name) ? r.name : el('span', { class: 'pspx-flag warn', style: 'margin:0' }, '⚠ Name missing')), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · ')),
           r.staff ? el('div', { class: 'pspx-sub', title: 'GlobeMed Staff Code' }, '⭐ Staff ' + r.staff) : null),
@@ -11729,10 +11795,7 @@ function chrView(getMonth, onCases) {
         catch (x) { e.target.disabled = false; toast(x.message); }
       } }, 'Tick all ' + Math.min(total, DLV_RUN_MAX).toLocaleString() + ' that match') : null,
       ticked.size ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { ticked = new Set(); drawList(); } }, 'Clear') : null,
-      isMgr() && ticked.size ? el('select', { 'aria-label': 'Assign the ticked members to an agent', title: 'Their open cases move, every new case starts with this agent, and the agent is told on WhatsApp', onchange: async e => { const s = e.target, v = s.value; if (!v) return; const ids = [...ticked];
-        if (ids.length > 20 && !confirm((v === '-' ? 'Take the agent off ' : 'Assign ') + ids.length.toLocaleString() + ' member(s)' + (v === '-' ? '?' : ' to ' + v + '?'))) { s.value = ''; return; } s.disabled = true;
-        try { const r = await dlvMemberAssign(ids, v === '-' ? '' : v); toast(v === '-' ? r.members + ' member(s) have no agent now' : r.members + ' member(s) → ' + v + ' · ' + r.cases + ' open case(s) moved' + dlvToldText(r, v), 7000); load(); onCases && onCases(); }
-        catch (x) { toast('Not saved: ' + x.message); s.disabled = false; s.value = ''; } } }, opt('', '👤 Assign to agent…', ''), dlvTeamOpts(), opt('-', '— no agent', '')) : null,
+      isMgr() ? el('button', { class: 'btn sm', type: 'button', disabled: !ticked.size || ticked.size > 3000, title: 'Their open cases move, every new case starts with this agent, and the agent is told once', onclick: () => chrAssignDialog([...ticked], () => { load(); onCases && onCases(); }) }, '👤 Assign to agent (' + ticked.size.toLocaleString() + ')') : null,
       el('span', { style: 'flex:1' }),
       total ? el('button', { class: 'btn sm', type: 'button', title: 'Every matching member (up to ' + CHR_EXPORT_MAX.toLocaleString() + '), masked mobiles', onclick: e => chrExport(e, f, label) }, '⬇ Excel') : null,
       isMgr() ? el('button', { class: 'btn primary', type: 'button', disabled: !ticked.size || ticked.size > DLV_RUN_MAX, title: 'The New-cycle check: limits, coverage, dispensed, mobile, opt-out – nothing is made before you confirm',
@@ -11750,9 +11813,10 @@ function chrView(getMonth, onCases) {
     } catch (x) { toast(x.message); }
     e.target.disabled = false;
   }
-  function draw() {
+  function draw() { if (own.place) own.place();
     if (T.month !== getMonth()) { T.month = getMonth(); loadTree(); load(); }
-    const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => el('button', { type: 'button', class: S.mode === k ? 'on' : '', onclick: () => { S.mode = k; draw(); } }, l)));
+    const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['mine', '👤 My members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => { const mine = S.mode === 'members' && S.agent === me() && !S.carrier, on = k === 'mine' ? mine : S.mode === k && !(k === 'members' && mine);
+      return el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { if (k === 'optout') { S.mode = k; return draw(); } if (k === 'mine') { S.agent = me(); return pick('', '', ''); } if (S.mode === 'members' && !mine) return; if (S.agent === me() && !S.carrier) S.agent = ''; S.mode = 'members'; S.page = 0; draw(); load(); } }, l); }));
     if (S.mode === 'optout') { const box = el('div'); main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg), box); chrOptoutList(box, () => { load(); loadTree(); }); root.replaceChildren(main); return; }
     const dayIn = k => el('input', { type: 'number', min: 1, max: 31, value: S[k], placeholder: k === 'dayFrom' ? 'From' : 'To', 'aria-label': k === 'dayFrom' ? 'Dispense day from' : 'Dispense day to',
       oninput: e => { S[k] = e.target.value; S.page = 0; soon(); } });
@@ -11763,7 +11827,7 @@ function chrView(getMonth, onCases) {
       oninput: e => { S.area = e.target.value; S.page = 0; soon(); } });
     const dl = el('datalist', { id: 'chr-pharms' }, ...(pharms || []).map(([p, n]) => el('option', { value: p }, n + ' member(s)')));
     // (20d) a labelled filter panel: one search, then each filter with its name; a used filter is marked; one “Clear filters”
-    const KEYS = ['q', 'medicine', 'provider', 'items', 'next', 'mobile', 'cycle', 'optout', 'ended', 'area', 'dayFrom', 'dayTo', 'netMin', 'staff'];
+    const KEYS = ['q', 'medicine', 'provider', 'items', 'next', 'mobile', 'cycle', 'optout', 'ended', 'area', 'dayFrom', 'dayTo', 'netMin', 'staff', 'agent'];
     const used = KEYS.filter(k => String(S[k] || '').trim()).length;
     const F = (label, keys, ...c) => el('div', { class: 'chr-f' + (keys.some(k => String(S[k] || '').trim()) ? ' on' : '') + (keys.includes('dayFrom') ? ' wide' : '') }, el('span', { class: 'chr-fl' }, label), ...c);
     const netIn = el('input', { type: 'number', min: 1, step: 500, value: S.netMin, placeholder: 'Any amount', list: 'chr-net', 'aria-label': 'Net or cost per month from (EGP)',
@@ -11777,6 +11841,7 @@ function chrView(getMonth, onCases) {
         (S.carrier || S.holder || S.contract) ? el('span', { class: 'chr-branch', dir: 'auto' }, chrFilterLabel({ carrier: S.carrier, holder: S.holder, contract: S.contract }, carrierName(S.carrier)), el('button', { type: 'button', 'aria-label': 'Show all carriers', title: 'Show all carriers', onclick: () => pick('', '', '') }, '×')) : null),
       el('div', { class: 'chr-filters' },
         F('Group', ['next'], sel('next')), F('Items', ['items'], sel('items')), F('Mobile', ['mobile'], sel('mobile')), F('Name', ['name'], sel('name')), F('This month’s cycle', ['cycle'], sel('cycle')), F('Contact', ['optout'], sel('optout')), F('Contracts', ['ended'], sel('ended')),
+        F('Agent', ['agent'], el('select', { 'aria-label': 'Agent', onchange: e => { S.agent = e.target.value; S.page = 0; draw(); load(); } }, opt('', 'Any agent', S.agent), opt('-', 'No agent', S.agent), (TEAM || []).filter(p => p.active && p.name).map(p => opt(p.name, p.name, S.agent)))),
         F('Dispense day', ['dayFrom', 'dayTo'], el('div', { class: 'chr-fr' }, dayIn('dayFrom'), el('span', { class: 'muted' }, '–'), dayIn('dayTo'),
           thisMonth ? el('button', { class: 'btn sm', type: 'button', title: 'Members who dispense from today (' + dmy(today) + ') to the month end', onclick: () => { S.dayFrom = String(+today.slice(8, 10)); S.dayTo = ''; S.page = 0; draw(); load(); } }, 'From today') : null)),
         F('Medicine', ['medicine'], inp('medicine', 'Any medicine')), F('Provider (GlobeMed file)', ['provider'], inp('provider', 'Any provider')),
@@ -11788,7 +11853,7 @@ function chrView(getMonth, onCases) {
   }
   T.month = getMonth(); draw(); loadTree().finally(() => { if (!seq) load(); });   // the default branch first, so the 48,000 are not counted twice
   // (28k) from the dashboard: the group over all carriers, with no other filter – the same members the card counted
-  return { el: root, draw, group: k => { for (const x of Object.keys(S)) if (typeof S[x] === 'string') S[x] = ''; T.defaulted = true; S.next = k; S.mode = 'members'; S.page = 0; draw(); if (T.data) { T.tree = chrTree(T.data.rows, false); drawTree(); } load(); } };
+  return { el: root, draw, mine: () => S.mode === 'members' && S.agent === me() && !S.carrier, group: k => { for (const x of Object.keys(S)) if (typeof S[x] === 'string') S[x] = ''; T.defaulted = true; S.next = k; S.mode = 'members'; S.page = 0; draw(); if (T.data) { T.tree = chrTree(T.data.rows, false); drawTree(); } load(); } };
 }
 const dmyMonth = month => new Date(month + '-01T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 // (20 Dec 2026) the Cases table – professional look: who, medicines, pharmacy, stage with its progress, delivery day, agent; tick to act on many
@@ -12803,6 +12868,49 @@ function dlvProvAsk(r, pv, err) {
   if (dlvProvKey(pv.icare_name) && dlvProvKey(pv.icare_name) === dlvProvKey(r.prov_name)) return '';
   return pv.icare_name ? '⛔ Another name than before (' + pv.icare_name + '). Our pharmacy: ' + pv.name : 'Our pharmacy: ' + pv.name + '. Is it the same one? It is asked once.';
 }
+// (29 Dec 2026, 29b) the reason of a stopped withdrawal in plain words; the program's own text only under “Details” (pure; tested)
+function dlvPullErr(err, steps) {
+  const all = String(err || '').replace(/\u001b?\[\d+(;\d+)*m/g, ''), kept = (steps || []).map(s => s && s.page && s.page.raw).filter(Boolean).pop() || '';
+  if (!/Call log|Timeout \d+ms|(frame|page|locator)\.\w+:/i.test(all)) return { text: all, raw: kept };
+  if (/✓ was pressed/.test(all)) return { text: '✓ was pressed, but i-CARE didn’t confirm – check i-CARE by hand before anything else.', raw: kept || all };
+  return { text: 'i-CARE didn’t confirm – nothing was approved. If it happens again, call support.', raw: kept || all };
+}
+// the Chronic PC and i-CARE at this moment, from the reader's health (pure; tested): online | code | trouble | offline
+function dlvPcState(rd, now = Date.now()) {
+  if (!rd) return { k: '', cls: 'p-muted', label: 'Chronic PC: checking…', ok: null };
+  const at = Date.parse(rd.at || ''), seen = at ? fmtDate(rd.at) : '';
+  if (!at || now - at > 20 * 60000) return { k: 'offline', cls: 'p-over', label: 'Chronic PC: Offline', seen, ok: false };
+  if (rd.state === 'ok') return { k: 'online', cls: 'p-ok', label: 'Chronic PC: Online', seen, ok: true };
+  return rd.state === 'otp_needed' ? { k: 'code', cls: 'p-over', label: 'i-CARE asks for a verification code', seen, ok: false } : { k: 'trouble', cls: 'p-over', label: 'i-CARE is not open on the Chronic PC', seen, ok: false };
+}
+const dlvPcChip = p => el('span', { class: 'row small', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, el('span', { class: 'pill ' + p.cls }, p.label), p.seen ? el('span', { class: 'muted' }, 'Last seen ' + p.seen) : null);
+let DLV_PC = { at: 0, rd: null, busy: null };
+async function dlvPcRead() {   // asked at most once in 30 seconds, whoever draws it
+  if (Date.now() - DLV_PC.at < 30000) return DLV_PC.rd;
+  if (!DLV_PC.busy) DLV_PC.busy = otpRefresh().then(r => { if (r) DLV_PC.rd = r.reader || null; DLV_PC.at = Date.now(); }).finally(() => { DLV_PC.busy = null; });
+  await DLV_PC.busy; return DLV_PC.rd;
+}
+function dlvPcLine() { const box = el('div', { style: 'margin:0 0 8px' }, dlvPcChip(dlvPcState(DLV_PC.rd))); dlvPcRead().then(rd => box.replaceChildren(dlvPcChip(dlvPcState(rd)))); return box; }
+// may “Pull now” be pressed? '' = yes, null = not this person / nothing to pull, else the reason (pure; tested). The database checks the same
+function dlvNowNo(r, cfg, role, name, pc, today) {
+  if (r.status !== 'queued' || !(['admin', 'supervisor', 'senior'].includes(role) || (cfg.nowAgents || []).includes(name))) return null;
+  if (cfg.on !== true) return 'The approval pull is switched off (Admin › Pharmacy portal)';
+  if (r.plan_day && r.plan_day > today) return 'Available from ' + dmy(r.plan_day).slice(0, 5) + ' 00:01';
+  return pc && pc.ok === false ? pc.label : '';
+}
+async function dlvPullNow(c, r, done) {
+  const { data: pv } = await SB.from('dlv_provider').select('name').eq('id', c.pharmacy_id || c.pref_pharmacy || r.pharmacy_id).maybeSingle(), cfg = DB.settings.icarePull || {};
+  const go = el('button', { class: 'btn primary', type: 'button', onclick: async () => { go.disabled = true;
+    const { data, error } = await SB.rpc('icare_pull_now', { p_id: r.id }); if (error) { err.textContent = '✖ ' + dlvTr(error.message); err.hidden = false; go.disabled = false; return; }
+    d.close(); toast(data && data.busy ? 'Asked – another withdrawal is running, this one is next' : 'Asked – the Chronic PC starts in a moment', 6000); done(); } }, r.dry ? 'Start the dry run now' : 'Pull now');
+  const err = el('div', { class: 'pspx-flag bad', role: 'alert', style: 'display:block;margin:8px 0 0' }); err.hidden = true;
+  const d = el('dialog', { style: 'width:min(560px,94vw)', 'aria-label': 'Pull now' }, el('h3', { style: 'margin:0 0 8px' }, 'Pull the approval now?'),
+    el('div', { class: 'mc-kv' }, el('span', {}, 'Member'), el('span', { dir: 'auto' }, (c.member_name || '') + ' · ' + c.member), el('span', {}, 'Pharmacy'), el('span', { dir: 'auto' }, (pv && pv.name) || '?')),
+    el('div', { style: 'margin-top:8px' }, el('b', {}, 'Will be withdrawn')), el('ul', { style: 'margin:4px 0 8px' }, (r.items || []).map(i => el('li', { dir: 'auto' }, i.medicine + ' × ' + (i.qty ?? '?') + (i.qty_type ? ' ' + i.qty_type : '')))),
+    el('div', { class: 'pspx-pbox warn' }, el('b', {}, 'This cannot be undone.'), ' ', cfg.auto ? 'It may be approved by itself for the members Admin chose; for everyone else the case’s agent checks the screen and presses ✓ within 10 minutes.' : 'The case’s agent checks the screen and presses ✓ within 10 minutes.'),
+    err, el('div', { class: 'row', style: 'gap:8px;justify-content:flex-end;margin-top:12px' }, el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Close'), go));
+  d.addEventListener('close', () => d.remove()); document.body.append(d); if (DLV_AR.on) { d.dir = 'rtl'; d.lang = 'ar'; dlvArNode(d); } d.showModal();
+}
 function dlvPullBox(c, reopen) {
   const box = el('div', { class: 'pspx-pbox', style: 'margin:8px 0' }, el('b', {}, 'i-CARE approval'), el('span', { class: 'small muted' }, ' – loading…'));
   let timer = null, last = ''; const draft = { t: '', p: null };   // what is being typed or chosen survives a redraw
@@ -12811,7 +12919,8 @@ function dlvPullBox(c, reopen) {
     if (!box.isConnected && timer) { clearInterval(timer); return; }
     const { data, error } = await SB.from('icare_pull').select('*').eq('case_id', c.id).order('id', { ascending: false }).limit(5);
     if (error) { last = ''; return box.replaceChildren(el('b', {}, 'i-CARE approval'), el('span', { class: 'small', style: 'color:var(--bad)' }, ' – ' + error.message)); }
-    const now = JSON.stringify([data, DB.settings.icarePull]); if (now === last) return; last = now;   // nothing new: keep what the agent typed
+    const pc = (data || []).some(x => x.status === 'queued') ? dlvPcState(await dlvPcRead()) : null;
+    const now = JSON.stringify([data, DB.settings.icarePull, pc && pc.k]); if (now === last) return; last = now;   // nothing new: keep what the agent typed
     const P = data || [], r = P[0], cfg = DB.settings.icarePull || {};
     const own = P.find(x => dlvPullOut(x) && x.eob_path); if (own && !c.approval_path) { c.approval_path = own.eob_path; DLV.at = 0; }   // (22e) it came by itself while the window is open
     const live = P.some(x => ['queued', 'preparing', 'waiting', 'approved', 'cancel'].includes(x.status)), openQ = P.find(x => x.status === 'done' && ['unconfirmed', 'wrong_pharmacy', 'items_changed', 'items_differ'].includes(x.alert));
@@ -12834,6 +12943,7 @@ function dlvPullBox(c, reopen) {
     const why = cfg.on !== true || c.approval_path ? '' : c.decision !== 'agreed' ? ' It starts by itself when the member agrees and the pharmacy is chosen.' : !(c.pharmacy_id || c.pref_pharmacy) ? ' It starts by itself when you choose the pharmacy.' : '';
     if (!r) return box.replaceChildren(...[...head, el('div', { class: 'small muted' }, c.approval_path ? 'The case has its approval.' : 'Not withdrawn yet.' + why), ask].filter(Boolean));
     const st = dlvPullPill(r), noPdf = P.filter(x => dlvPullOut(x) && x.ssnbr && !x.eob_path && (!c.approval_path || P.some(y => y.eob_path)));
+    const bad = dlvPullErr(r.error, (r.steps || []).length ? r.steps : ((r.hist || [])[(r.hist || []).length - 1] || {}).steps), nowNo = dlvNowNo(r, cfg, roleOf(), me(), pc, dlvCairo(Date.now()));
     const steps = (r.steps || []).filter(s => s.pic).map(s => el('a', { href: '#', onclick: e => { e.preventDefault(); pic(s.pic); } }, '🖼 ' + s.step));
     let check = null;
     if (r.status === 'waiting' && Array.isArray(r.rows)) {
@@ -12891,14 +13001,16 @@ function dlvPullBox(c, reopen) {
     const plan = dlvPullWhen(r, cfg), extra = [plan ? el('div', { class: 'small' }, el('b', {}, plan[0]), ' ', el('span', { dir: 'ltr' }, plan[1]), ' ', plan[2], plan[3] ? el('div', { class: 'muted' }, plan[3]) : null) : null, alike.length && !alike.every(a => (r.error || '').includes(a)) ? el('div', { class: 'small', style: 'color:var(--warn)', dir: 'auto' }, '⚠ ' + alike.join(' · ')) : null, r.status === 'queued' && (r.items || []).length ? el('div', { class: 'small' }, 'Will withdraw only: ' + med(r.items.map(i => ({ ...i, unit: i.qty_type })))) : null,
       (r.got || []).length ? el('div', { class: 'small' }, (r.dry ? 'Would withdraw: ' : r.alert === 'unconfirmed' ? 'Asked, not confirmed: ' : r.alert === 'reversed' ? 'Was withdrawn, then cancelled: ' : '✓ Withdrawn: ') + med(r.got)) : null,
       (r.missing || []).length ? el('div', { class: 'small', style: 'color:var(--warn)' }, 'Agreed but not withdrawn: ' + r.missing.map(x => x.medicine + (x.why ? ' (' + x.why + ')' : '')).join(' + ')) : null,
-      (r.hist || []).length ? el('details', { class: 'small' }, el('summary', {}, r.hist.length + ' earlier tr' + (r.hist.length > 1 ? 'ies' : 'y')), r.hist.map(h => el('div', {}, fmtDate(h.at) + ' – ' + (DLV_PULL_WHY[h.code] || h.code || '') + (h.error ? ': ' + h.error : '')))) : null,
+      (r.hist || []).length ? el('details', { class: 'small' }, el('summary', {}, r.hist.length + ' earlier tr' + (r.hist.length > 1 ? 'ies' : 'y')), r.hist.map(h => el('div', {}, fmtDate(h.at) + ' – ' + (/another window over|frame\.click/.test(h.error || '') ? '' : (DLV_PULL_WHY[h.code] || h.code || '') + (h.error ? ': ' : '')) + dlvPullErr(h.error).text))) : null,
       r.preview ? el('details', { class: 'small' }, el('summary', {}, 'Messages that would go out'), [['Member' + (r.preview.member_to && r.preview.member_to !== 'yes' ? ' (' + r.preview.member_to + ')' : ''), r.preview.member], ['Pharmacy group', r.preview.group], ['Agent', r.preview.agent]].map(([k, v]) => el('div', { style: 'margin-top:6px' }, el('b', {}, k), el('div', { class: 'muted', dir: 'auto', style: 'white-space:pre-wrap' }, v || '—')))) : null].filter(Boolean);
     const shown = r.dry && Array.isArray(r.rows) ? el('div', { class: 'small', style: 'margin-top:4px' }, 'Medicines screen seen (dry run): ' + r.rows.map(x => x.name + ' × ' + (x.m ? x.want : x.qty) + (x.m === 'other' ? ' (not agreed)' : x.m === 'check' ? ' (check' + (x.why ? ': ' + x.why : '') + ')' : '')).join(' · ')) : null;
     box.replaceChildren(...[...head,
       el('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px' }, el('span', { class: 'pill ' + st[0] }, st[1]), r.dry ? el('span', { class: 'dlc-tag' }, 'dry run') : null, r.mode === 'auto' ? el('span', { class: 'dlc-tag' }, 'automatic') : null,
         el('span', { class: 'small muted' }, 'asked by ' + (r.requested_by || '?') + ' ' + fmtDate(r.created_at) + (r.decided_by ? ' · ' + r.decided_by : '') + (r.ssnbr ? ' · No. ' + r.ssnbr : '')),
+        nowNo != null ? el('button', { class: 'btn sm primary', type: 'button', disabled: !!nowNo, title: nowNo || 'Start this withdrawal at once, not at its planned time', onclick: () => dlvPullNow(c, r, draw) }, '⚡ Pull now') : null, nowNo ? el('span', { class: 'small', style: 'color:var(--warn)' }, nowNo) : null,
         r.status === 'queued' ? el('button', { class: 'btn sm', type: 'button', onclick: async () => { const { error: e2 } = await SB.rpc('icare_pull_cancel', { p_id: r.id }); if (e2) return toast(e2.message); draw(); } }, 'Cancel') : null),
-      r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, r.error) : null,
+      pc ? dlvPcChip(pc) : null,
+      r.error ? el('div', { class: 'small', style: 'color:' + (r.status === 'done' ? 'var(--warn)' : 'var(--muted)') }, bad.text, nowNo === '' ? ' Press “Pull now” to try again.' : null, bad.raw ? el('details', {}, el('summary', {}, 'Details'), el('div', { class: 'pspx-mono', dir: 'ltr', style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, bad.raw)) : null) : null,
       cfg.notice !== false && P.some(x => dlvPullOut(x) && x.ssnbr) ? el('div', { style: 'margin-top:4px' }, el('button', { class: 'btn sm', type: 'button', title: 'The PDF the member gets: the approval number and the items, with the Sarwa Life logo', onclick: () => dlvNoticeOpen(c.id) }, '🧾 Sarwa Life approval notice')) : null,
       own ? el('div', { class: 'small' }, el('a', { href: '#', onclick: e => { e.preventDefault(); pic(own.eob_path); } }, '📄 Open the approval PDF')) : null,
       qBox, waitErr ? el('div', { class: 'small', style: 'color:var(--bad)' }, 'Items without an approval could not be read: ' + waitErr) : dlvWaitBox(c, wait, cfg, draw, draft), noPdf.length ? dlvEobBox(c, noPdf, () => reopen ? reopen() : draw()) : null, ...extra, steps.length ? el('div', { class: 'pull-steps' }, steps) : null, shown, check, ask].filter(Boolean));
@@ -12932,6 +13044,7 @@ function dlvPullAdmin(save) {
   const ntc = el('input', { type: 'checkbox', checked: cfg.notice !== false, disabled: !isAdm });
   const rem = el('input', { type: 'checkbox', checked: cfg.remind !== false, disabled: !isAdm });
   const pAuto = el('input', { type: 'checkbox', checked: cfg.pdfAuto !== false, disabled: !isAdm }), pGrp = el('input', { type: 'checkbox', checked: cfg.pdfGroup === true, disabled: !isAdm });
+  const nowA = (TEAM || []).filter(p => p.active && p.name && !['admin', 'supervisor', 'senior'].includes(p.role)).map(p => [p.name, el('input', { type: 'checkbox', checked: (cfg.nowAgents || []).includes(p.name), disabled: !isAdm })]);
   const seen = o => JSON.stringify(Object.entries(o || {}).sort(([a], [b]) => a < b ? -1 : 1)); let base = seen(cfg);   // what this form was drawn from
   const pilot = el('span', { class: 'small muted' }, 'pilot: …');
   SB.rpc('icare_pull_pilot_done').then(({ data }) => { pilot.textContent = 'pilot: ' + (+data || 0) + ' of 20 pulls approved by an agent' + ((+data || 0) >= 20 ? ' – automatic may be turned on' : ' – automatic stays off until 20'); });
@@ -12947,11 +13060,12 @@ function dlvPullAdmin(save) {
     el('label', { class: 'row', style: 'gap:6px' }, pAuto, 'Attach the approval PDF by itself – press Print in i-CARE and download on the Chronic PC; the number and the card must match the case'),
     el('label', { class: 'row', style: 'gap:6px' }, pGrp, 'Send that PDF to the pharmacy’s WhatsApp group too'),
     el('label', { class: 'row', style: 'gap:6px' }, rem, 'Daily reminder to the team (🔔, from 09:00) of agreed items still without an approval – nothing goes to the member or the pharmacy'),
+    el('div', {}, el('b', {}, '⚡ Pull now'), ' – a Supervisor / Senior / Admin always may. Agents who may too:', el('div', { class: 'row', style: 'gap:4px 14px;flex-wrap:wrap;margin:2px 0 6px' }, nowA.length ? nowA.map(([n, i]) => el('label', { class: 'row', style: 'gap:6px' }, i, n)) : el('span', { class: 'small muted' }, 'No active agents'))),
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' pulls a day'),
     isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
       if (seen(DB.settings.icarePull) !== base) return toast('Someone changed these settings meanwhile – open this page again, then change them');
       const cards = dlvCards(aCards.value); if (cards.bad.length) return toast('Not a card number: ' + cards.bad[0]);
-      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, autoAll: aAll.checked, autoCards: cards.ok, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, remind: rem.checked, cap: Math.max(1, Math.min(500, +cap.value || 150)) };
+      const v = { on: on.checked, dry: dry.checked, auto: auto.checked, autoAll: aAll.checked, autoCards: cards.ok, tellMember: tell.checked, notice: ntc.checked, pdfAuto: pAuto.checked, pdfGroup: pGrp.checked, remind: rem.checked, nowAgents: nowA.filter(x => x[1].checked).map(x => x[0]), cap: Math.max(1, Math.min(500, +cap.value || 150)) };
       if (v.on && !v.dry && !confirm('The pull will make REAL approvals in i-CARE after an agent’s ✓. Save?')) return;
       if (v.auto && !confirm('Automatic ✓ presses ✓ in i-CARE without an agent (after the 20-pull pilot), for ' + (v.autoAll ? 'EVERY member' : v.autoCards.length ? v.autoCards.length + ' card(s) on the list' : 'nobody yet: the list is empty') + '. Save?')) return;
       await save('icarePull', v); base = seen(DB.settings.icarePull); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
@@ -15432,7 +15546,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-29a';
+const APP_VERSION = '2026-12-29b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

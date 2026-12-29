@@ -28,6 +28,7 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
     window.mockNext = () => { const m = document.getElementById("IndNbr").value;
       fetch("/__ctl/next?m=" + m + "&p=" + document.getElementById("txtProviderId").value + "&r=" + document.getElementById("getReasons").value);
       document.getElementById("Benefits").innerHTML = "<a>Administrative Info</a> <a>Snap shot</a><p>Prescription Date <input> Prescribing Doctor <select></select></p>";
+      if (window.mockCover) setTimeout(() => { const w = document.createElement("div"); w.style = "position:fixed;inset:0;z-index:9999;background:#fff"; w.innerHTML = "<div><p>" + window.mockCover + "</p><div><button type=button>Close</button></div></div>"; w.querySelector("button").onclick = () => { w.remove(); window.mockClosed = (window.mockClosed || 0) + 1; }; document.body.appendChild(w); }, window.mockCoverMs || 100);
       if (/^55/.test(m)) setTimeout(() => jqiBox("Chronic prescription is already prepared for this month ;your patient needs to dispense it now!", ["Yes", "No"], (n) => { if (n === "Yes") L("Chronic/index.cfm", "WorkArea"); }), 300);
       return false; };
     window.checkdispensedQty = () => { const q = [...document.querySelectorAll("input[name=txtQtyDispensed]")];
