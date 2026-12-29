@@ -2912,6 +2912,14 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   }
 }
 
+{ // 29 Dec 2026: the groups of the next cycle, faster and by the same rule
+  const rd = f => fs.readFileSync(path.join(root, 'supabase/migrations', f), 'utf8').replace(/\r\n/g, '\n'), cut = s => { const i = s.indexOf('create or replace function public.chronic_next(p_cycle date)'); return s.slice(i, s.indexOf('\n$$;', i)); };
+  const was = cut(rd('20261231490000_next_cycle_active_only.sql')), mig = rd('20261231530000_next_cycle_faster.sql'), now = cut(mig), top = s => s.slice(0, s.indexOf('$$'));
+  ok(was && now && top(was) === top(now), 'next cycle: the same columns, rights and search path as before');
+  ok((mig.match(/create or replace function/g) || []).length === 1 && !/\b(insert into|update |delete from|drop |alter |grant |revoke )/.test(mig.replace(/^--.*$/gm, '')), 'next cycle: only this one function is replaced');
+  ok((now.match(/public\.cairo_today\(\)/g) || []).length === 1 && (now.match(/public\.cycle_day_in\(/g) || []).length === 2 && (now.match(/select distinct nd0?, ld from/g) || []).length === 2 && /case when v\.live is null then m\.status else public\.med_status_live/.test(now), 'next cycle: nothing is asked again for every line');
+}
+
 { // 21n (21 Dec 2026): the agent from the start of the cycle (told at once) + "Send it now"
   const { stripTypeScriptTypes } = await import('node:module');
   const srvS = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8').replace(/^export /gm, ''), mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231120000_agent_from_start_send_now.sql'), 'utf8');
