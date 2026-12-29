@@ -10583,7 +10583,119 @@ async function dlvDashLoad(month, cases) {
   await carrier;
   Object.assign(DLV_DASH, { month, at: Date.now(), pulls, msgs, notices, carr, carrErr, err: '' });
 }
-const DASH_VIEWS = [['ops', 'Operations'], ['agents', 'Agents'], ['pharm', 'Pharmacies'], ['biz', 'Business'], ['pulls', 'Approvals'], ['log', 'Notifications'], ['auto', 'Automatic cycle']];
+/* ---- (29 Dec 2026, 30a) System health: what works and what does not, the open problems with one button each, and the log of every incident.
+   The database looks every 2 minutes (incident_tick) and closes a problem by itself when it is over; this page only shows it. ---- */
+const HEALTH_AREA = { pc: 'Chronic PC', icare: 'i-CARE', wa: 'WhatsApp', portal: 'Portal', mailpc: 'Email program', pull: 'Withdrawals', msg: 'WhatsApp messages', reply: 'Portal replies', mail: 'Emails', job: 'Planned jobs', data: 'Member list' };
+const HEALTH = { at: 0, busy: null, h: null, rows: [], err: '', show: 'all' };
+// the monitoring itself: silent for 10 minutes = it does not watch (pure; tested)
+function healthStale(m, now = Date.now()) { return !!m && m.on !== false && !(now - Date.parse(m.at || '') <= 10 * 60000); }
+// one card per program: [key, label, value, line under it, tone, icon] (pure; tested)
+function healthCards(h, now = Date.now()) {
+  const old = (t, m) => !(now - Date.parse(t || '') <= m * 60000), when = t => t ? fmtDate(t) : 'never', p = h.pc || {}, w = h.wa || {}, i = h.icare || {}, o = h.portal || {}, m = h.mail || {}, J = h.jobs || [], late = J.filter(j => ['late', 'off', 'missing'].includes(j.state));
+  const off = old(p.at, 10), pw = p.power || {}, batt = !off && pw.ac === false;
+  const wOk = w.state === 'ready' && !old(w.at, 3), iOk = i.state === 'ok' && !old(i.at, 20), oOk = o.ok && !old(o.at, 10), mOk = m.state === 'ok' && !old(m.at, 10) && !/^mailbox_access/.test(m.web || '');
+  return [
+    ['pc', 'Chronic PC', off ? 'Offline' : batt ? 'On battery' : 'Online', 'Last seen ' + when(p.at) + (batt && pw.pct != null ? ' · ' + pw.pct + ' %' : ''), off || (batt && pw.pct <= 25) ? 'bad' : batt ? 'warn' : 'good', '🖥'],
+    ['wa', 'WhatsApp', w.on === false ? 'Switched off' : wOk ? 'Connected' : 'Not connected', w.errors + ' error(s) in the last hour · ' + w.sent + ' sent · ' + w.waiting + ' waiting', w.on === false ? 'warn' : !wOk ? 'bad' : w.errors ? 'warn' : 'good', '💬'],
+    ['icare', 'i-CARE', iOk ? 'Open' : i.state === 'otp_needed' ? 'Asks for the code' : 'Not open', 'Last good withdrawal: ' + when(i.pull) + (i.next ? ' · next ' + fmtDate(i.next) : ''), iOk ? 'good' : 'bad', '💊'],
+    ['portal', 'Portal', oOk ? 'Connected' : 'Not connected', 'Last read ' + when(o.read) + ' · last reply ' + when(o.last) + ' · ' + o.waiting + ' waiting', oOk ? 'good' : 'bad', '🌐'],
+    ['mail', 'Email', mOk ? 'Works' : 'Does not work', 'Last sent ' + when(m.last) + ' · ' + m.waiting + ' waiting', mOk ? 'good' : 'bad', '✉'],
+    ['jobs', 'Planned jobs', !J.length ? 'Not known' : late.length ? late.length + ' late' : 'On time', late.length ? late.map(j => j.job).join(', ') : J.length + ' job(s) are watched', !J.length ? 'warn' : late.length ? 'bad' : 'good', '⏱'],
+  ];
+}
+// what one press can do about a problem (pure; tested). Nothing here asks i-CARE again: that stays in the case, with its own checks
+function healthActs(i) {
+  const A = []; if (i.case_id) A.push('case'); if (i.ticket) A.push('ticket');
+  if (i.kind === 'msg_failed' && i.case_id && !/no answer from the PC|may have been sent|not on WhatsApp|not in this group|not a |group no longer|– not sent/i.test(i.cause || '')) A.push('again');
+  return A;
+}
+// how long it lasted, in words (pure; tested)
+function healthLong(a, b) { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + m % 60 + ' min' : Math.floor(m / 1440) + ' d ' + Math.floor(m % 1440 / 60) + ' h'; }
+async function healthLoad(force) {
+  if (!force && Date.now() - HEALTH.at < 25000) return; if (HEALTH.busy) return force ? HEALTH.busy.then(() => healthLoad(true)) : HEALTH.busy;   // a read that began before the change does not show it
+  HEALTH.busy = (async () => {
+    const from = new Date(Date.now() - 30 * 86400000).toISOString();
+    const [a, op, b] = await Promise.all([SB.rpc('incident_health'), SB.from('incident').select('*').is('closed_at', null).order('id', { ascending: false }).limit(200), SB.from('incident').select('*').gte('opened_at', from).order('id', { ascending: false }).limit(500)]);
+    const e = a.error || op.error || b.error; if (e) HEALTH.err = e.message; else Object.assign(HEALTH, { h: a.data, rows: [...new Map([...op.data, ...b.data].map(x => [x.id, x])).values()].sort((x, y) => y.id - x.id), err: '' });
+  })().catch(e => { HEALTH.err = e.message || String(e); }).finally(() => { HEALTH.at = Date.now(); HEALTH.busy = null; });
+  return HEALTH.busy;
+}
+function healthSolve(i, done) {
+  const t = el('textarea', { rows: 3, dir: 'auto', 'aria-label': 'How was it solved?', placeholder: 'What was done' }), err = el('div', { class: 'pspx-flag bad', role: 'alert', style: 'display:block;margin:8px 0 0' }); err.hidden = true;
+  openDialog('How was it solved?', [el('p', { class: 'small' }, el('b', {}, i.title)), t, err, ['pull', 'msg', 'reply', 'mail'].includes(i.area) ? el('p', { class: 'small muted' }, 'It is not told again for this one.') : el('p', { class: 'small muted' }, 'If the problem is still there after an hour, it is told again.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { const b = e.target; b.disabled = true; const { error } = await SB.rpc('incident_close', { p_id: i.id, p_how: t.value }); if (error) { err.textContent = error.message; err.hidden = false; b.disabled = false; return; } closeDialog(); toast('Saved'); done(); } }, 'Solved')]);
+}
+function healthRow(i, again) {
+  const A = healthActs(i), run = (fn, args, okText) => async e => { const b = e.target; b.disabled = true; const { error } = await SB.rpc(fn, args); if (error) { b.disabled = false; return toast(dlvTr(error.message), 6000); } toast(okText); again(); };
+  return el('tr', {}, el('td', {}, el('span', { class: 'pill ' + (i.level === 'bad' ? 'p-over' : 'p-due') }, i.level === 'bad' ? 'Critical' : 'Warning')),
+    el('td', {}, el('b', {}, i.title), i.case_id ? el('span', { class: 'small muted' }, ' case #' + i.case_id) : null, i.ticket ? el('span', { class: 'small muted' }, ' ' + i.ticket) : null, i.cause ? el('div', { class: 'small muted', dir: 'auto', style: 'overflow-wrap:anywhere;max-width:560px' }, i.cause) : null, i.step ? el('div', { class: 'small' }, i.step) : null),
+    el('td', { class: 'small' }, fmtDate(i.opened_at), el('div', { class: 'muted' }, healthLong(i.opened_at, new Date().toISOString())), i.again ? el('div', { class: 'muted' }, 'Came back ' + i.again + ' time(s)') : null),
+    el('td', { class: 'small', dir: 'auto' }, i.taken_by || '—'),
+    el('td', {}, el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, A.includes('again') ? el('button', { class: 'btn sm primary', type: 'button', onclick: run('incident_retry', { p_id: i.id }, 'It goes again now') }, 'Send again') : null,
+      A.includes('case') ? el('a', { class: 'btn sm', href: '#/delivery?tab=board&case=' + i.case_id, onclick: e => { const c = (DLV.cases || []).find(x => x.id === i.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case') : null,
+      A.includes('ticket') ? el('a', { class: 'btn sm', href: '#/t/' + i.ticket }, 'Open ticket') : null,
+      i.taken_by ? null : el('button', { class: 'btn sm', type: 'button', onclick: run('incident_take', { p_id: i.id }, 'Saved') }, 'I’m on it'), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => healthSolve(i, again) }, 'Solved…'))));
+}
+function healthBox() {
+  const box = el('div', {}, dlvSkeleton()); let last = '';
+  const again = () => healthLoad(true).then(() => { last = ''; draw(); healthChip(true); });
+  const draw = () => {
+    if (!HEALTH.h) return box.replaceChildren(HEALTH.err ? dlvFailBox('Could not be read: ' + HEALTH.err, again) : dlvSkeleton());
+    const now = JSON.stringify([HEALTH.h, HEALTH.rows, HEALTH.err, HEALTH.show]); if (now === last) return; last = now;
+    const h = HEALTH.h, open = HEALTH.rows.filter(i => !i.closed_at).sort((a, b) => (a.level === 'bad' ? 0 : 1) - (b.level === 'bad' ? 0 : 1) || b.id - a.id), done = HEALTH.rows.filter(i => i.closed_at), at = Date.parse(h.now) || Date.now(), stale = healthStale(h.monitor, at), off = h.monitor && h.monitor.on === false, blind = off || stale || !h.monitor;   // the server's clock, not this PC's
+    const areas = [...new Set(done.map(i => i.area))], L = done.filter(i => HEALTH.show === 'all' || i.area === HEALTH.show), who = i => i.closed_by === 'system' ? 'By itself' : i.closed_by;
+    box.replaceChildren(...[HEALTH.err ? el('div', { class: 'pspx-pbox bad', role: 'alert' }, 'Could not be read: ' + HEALTH.err) : null,
+      off ? el('div', { class: 'pspx-pbox warn' }, 'The monitoring is switched off (Admin › Pharmacy portal).') : !h.monitor || stale ? el('div', { class: 'pspx-pbox bad', role: 'alert' }, el('b', {}, 'The monitoring itself has stopped.'), ' ', el('span', {}, 'The problems below may be old.'), h.monitor ? el('span', { class: 'small muted' }, ' ' + fmtDate(h.monitor.at)) : null) : el('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'Checked every 2 minutes – last ' + fmtDate(h.monitor.at)),
+      el('div', { class: 'pspx-kpis dlv-dk' }, healthCards(h, at).map(([, label, value, sub, tone, icon]) => pspxKpi(label, value, sub, tone, icon))),
+      pspxCard('Open problems', open.length ? open.length + ' open' : blind ? 'not known' : 'none now', open.length ? pspT(['Level', 'Problem', 'Since', 'Who is on it', ''], open.map(i => healthRow(i, again))) : el('p', { class: 'small muted' }, blind ? 'Not known – the monitoring does not run.' : 'No open problems.'), true),
+      pspxCard('Incident log', 'the last 30 days', [el('div', { class: 'row', style: 'gap:8px;align-items:center;margin:0 0 6px;flex-wrap:wrap' }, el('select', { 'aria-label': 'Area', style: 'width:auto', onchange: e => { HEALTH.show = e.target.value; draw(); } }, el('option', { value: 'all', selected: HEALTH.show === 'all' }, 'All areas'), areas.map(a => el('option', { value: a, selected: HEALTH.show === a }, HEALTH_AREA[a] || a))),
+        el('button', { class: 'btn sm', type: 'button', onclick: e => { const b = e.target; b.disabled = true; Promise.resolve().then(() => xlsxDownload('Incidents', [{ name: 'Incidents', rows: HEALTH.rows.map(i => ({ 'No.': i.id, 'Area': HEALTH_AREA[i.area] || i.area, 'Level': i.level === 'bad' ? 'Critical' : 'Warning', 'Problem': i.title, 'Cause': i.cause || '', 'Case': i.case_id || '', 'Ticket': i.ticket || '', 'Opened': fmtDate(i.opened_at), 'Closed': i.closed_at ? fmtDate(i.closed_at) : '', 'Lasted': healthLong(i.opened_at, i.closed_at || new Date().toISOString()), 'Solved by': i.closed_at ? who(i) : '', 'How': i.how || '' })) }])).catch(x => toast('Excel: ' + x.message)).finally(() => { b.disabled = false; }); } }, '⬇ Excel')),
+        pspT(['Area', 'Problem', 'Opened', 'Lasted', 'Solved by', 'How'], L.slice(0, 200).map(i => el('tr', {}, el('td', { class: 'small' }, HEALTH_AREA[i.area] || i.area), el('td', {}, el('span', {}, i.title), i.case_id ? el('span', { class: 'small muted' }, ' case #' + i.case_id) : null, i.ticket ? el('span', { class: 'small muted' }, ' ' + i.ticket) : null, i.cause ? el('div', { class: 'small muted', dir: 'auto', style: 'overflow-wrap:anywhere;max-width:480px' }, i.cause) : null), el('td', { class: 'small' }, fmtDate(i.opened_at)), el('td', { class: 'small' }, healthLong(i.opened_at, i.closed_at)), el('td', { class: 'small', dir: i.closed_by === 'system' ? null : 'auto' }, who(i)), el('td', { class: 'small' }, i.closed_by === 'system' ? i.how || '' : el('span', { dir: 'auto' }, i.how || '')))), 'Nothing was closed yet.'), L.length > 200 ? el('p', { class: 'small muted' }, 'The newest 200 are shown.') : null], true)].filter(Boolean));
+  };
+  draw(); healthLoad().then(draw);
+  const timer = setInterval(() => { if (!box.isConnected) return clearInterval(timer); if (!document.hidden) healthLoad().then(() => { const a = document.activeElement; if (!(a && box.contains(a) && a.tagName === 'SELECT')) draw(); }); }, 30000);   // not under someone's hand
+  return box;
+}
+// the red chip at the top, for Admin / Supervisor / Senior: how many critical problems, or that nobody is watching (pure part tested)
+function healthChipView(m, now = Date.now()) {
+  if (!m || !m.at || m.on === false) return null;
+  if (healthStale(m, now)) return { text: '🚨 Monitoring stopped', title: 'The system check has not run since ' + fmtDate(m.at) };
+  return m.bad ? { text: '🚨 ' + m.bad, title: m.bad + ' critical problem' + (m.bad > 1 ? 's' : '') + ' – open System health' } : null;
+}
+let HEALTH_CHIP = 0;
+async function healthChip(force) {
+  if (!ME || !isMgr()) { const x = document.getElementById('healthChip'); if (x) x.remove(); HEALTH_CHIP = 0; return; }   // signed out, or the next person on this tab is an agent
+  if (!SB || !ME || !DB || !isMgr() || (!force && Date.now() - HEALTH_CHIP < 110000)) return; HEALTH_CHIP = Date.now();
+  const { data, error } = await SB.rpc('incident_now'); if (error) return;
+  const v = healthChipView(data, Date.parse((data || {}).now) || Date.now()); let c = document.getElementById('healthChip'); if (!v) { if (c) c.remove(); return; }
+  if (!c) { const at = document.getElementById('sync'); if (!at) return; c = el('a', { id: 'healthChip', class: 'pill p-over', href: '#/delivery?tab=dash&dv=health', style: 'text-decoration:none;font-size:12px;white-space:nowrap;align-self:center' }); at.before(c); }
+  c.textContent = v.text; c.title = v.title; c.setAttribute('aria-label', v.title);
+}
+// Admin › Pharmacy portal › Monitoring
+function healthAdmin(save) {
+  const C = DB.settings.monitor || {}, isAdm = ME && ME.role === 'admin', seen = o => JSON.stringify(o || {}); let base = seen(C);
+  const on = el('input', { type: 'checkbox', checked: C.on !== false, disabled: !isAdm }), wa = el('input', { type: 'checkbox', checked: C.wa === true, disabled: !isAdm });
+  const num = (v, a) => el('input', { type: 'number', min: 0, max: 24, value: v, disabled: !isAdm, style: 'width:64px', 'aria-label': a }), from = num(C.from ?? 9, 'From hour'), to = num(C.to ?? 21, 'To hour'), host = el('div', {}, el('p', { class: 'small muted' }, 'Loading…')), pick = new Map();
+  SB.from('dlv_agent_phone').select('profile_id,on_wa').then(({ data, error }) => {
+    const has = new Set((data || []).filter(a => a.on_wa).map(a => a.profile_id)), P = (TEAM || []).filter(p => p.active && p.name && ['admin', 'supervisor', 'senior'].includes(p.role));
+    host.replaceChildren(dlvpT(['Person', 'Role', 'Hears it', 'WhatsApp number'], P.map(p => { const s = el('select', { disabled: !isAdm, 'aria-label': 'Alerts of ' + p.name }, [['', 'No'], ['always', 'Always'], ['duty', 'On duty – while online here']].map(([k, l]) => el('option', { value: k, selected: ((C.people || {})[p.id] || '') === k }, l))); pick.set(p.id, s);
+      return [el('span', { dir: 'auto' }, p.name), p.role, s, error ? '?' : has.has(p.id) ? '✓' : el('span', { class: 'small', style: 'color:var(--bad)' }, 'none – write it in “Agents’ WhatsApp” below')]; }), 'Nobody'));
+  });
+  return [el('h3', { style: 'margin-top:18px' }, 'Monitoring and alerts'),
+    el('p', { class: 'small' }, 'Every 2 minutes the system looks at the Chronic PC, i-CARE, WhatsApp, the Portal, email, the withdrawals, the messages and the planned jobs. A critical problem goes to the 🔔 at once; everything is in Dashboard › System health.'),
+    el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Monitoring on')), el('label', { class: 'row', style: 'gap:6px' }, wa, 'Send critical problems on WhatsApp too (one message in 10 minutes at most, never to a member or a pharmacy)'),
+    el('div', { class: 'row', style: 'gap:6px;align-items:center' }, 'WhatsApp from', from, 'to', to, el('span', { class: 'small muted' }, 'outside these hours only the battery, and i-CARE when a withdrawal is due within 5 hours')),
+    el('p', { class: 'small muted', style: 'margin:8px 0 4px' }, 'Nobody chosen = every Admin and Supervisor, always.'), (DB.settings.dlvAgentWa || {}).on === false ? el('div', { class: 'pspx-pbox warn' }, 'The agents’ WhatsApp updates are switched off below: these alerts do not go on WhatsApp either.') : null, host,
+    isAdm ? el('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
+      if (seen(DB.settings.monitor) !== base) return toast('Someone changed these settings meanwhile – open this page again, then change them'); if (!pick.size) return toast('Wait until the list is loaded');
+      const f = +from.value, t = +to.value; if (!(Number.isInteger(f) && Number.isInteger(t) && f >= 0 && t <= 24 && f < t)) return toast('Write the hours like 9 to 21');
+      const people = {}; for (const [id, s] of pick) if (s.value) people[id] = s.value;
+      if (!on.checked && !confirm('Stop the monitoring? Nobody is told about a failure then.')) return;
+      if (wa.checked && C.wa !== true && !confirm('Send critical problems on WhatsApp to the chosen people. Save?')) return;
+      await save('monitor', { on: on.checked, wa: wa.checked, from: f, to: t, people }); base = seen(DB.settings.monitor); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes it)')];
+}
+const DASH_VIEWS = [['ops', 'Operations'], ['agents', 'Agents'], ['pharm', 'Pharmacies'], ['biz', 'Business'], ['pulls', 'Approvals'], ['log', 'Notifications'], ['auto', 'Automatic cycle'], ['health', 'System health']];
+const dashViews = (st, draw) => el('div', { class: 'pspx-seg dlv-dseg', role: 'group', 'aria-label': 'Dashboard' }, DASH_VIEWS.filter(([k]) => k !== 'health' || isMgr()).map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(st.view === k), class: st.view === k ? 'on' : '', onclick: () => { st.view = k; draw(); } }, l)));
 /* ---- release 7 (28 Dec 2026): the four dashboards of the spec – Operations, Agents, Pharmacies, Business. The counting is pure (tested);
    nothing is saved or sent from here. The carrier comes from the member's contract, the price from the member's own line in the GlobeMed files. */
 const dlvPct = (a, b) => b ? Math.round(a / b * 100) : null;
@@ -10814,7 +10926,7 @@ function dlvDashTab(all, month, st, draw, more) {
     rest.length ? el('select', { 'aria-label': 'Add a filter', onchange: e => { st.more = [...(st.more || []), e.target.value]; draw(); } }, opt('', '+ Add filter', ''), rest.map(k => opt(k, MORE[k][0], ''))) : null,
     isF ? el('button', { class: 'btn sm', type: 'button', onclick: () => { for (const k of KEYS) st[k] = ''; st.more = []; draw(); } }, 'Clear filters') : null, el('span', { class: 'small muted' }, L.length + ' of ' + all.length + ' case(s) · ' + dmyMonth(month)),
     el('button', { class: 'btn sm', type: 'button', title: 'The main tables of this page as an Excel file, without member names', onclick: e => { const b = e.target; b.disabled = true; Promise.resolve().then(() => xlsxDownload('Delivery-' + st.view + '-' + month, [...sheets, { name: 'Filters', rows: chosen() }])).catch(x => toast('Excel: ' + x.message)).finally(() => { b.disabled = false; }); } }, '⬇ Excel'));
-  const views = el('div', { class: 'pspx-seg dlv-dseg', role: 'group', 'aria-label': 'Dashboard' }, DASH_VIEWS.map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(st.view === k), class: st.view === k ? 'on' : '', onclick: () => { st.view = k; draw(); } }, l)));
+  const views = dashViews(st, draw);
   if (st.view === 'auto') return [views, ...dlvAutoTab(month, draw)];   // its own three months; the filters are not for it
   const list = (title, rows) => openDialog([title, ' (' + rows.length + ')'], [dlvTable(rows.map(x => x.c), 'No cases.')], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(1100px, calc(100vw - 24px))');
   const openCase = id => { const c = DLV.cases.find(x => x.id === id); if (c) dlvCaseDialog(c); };
@@ -10910,7 +11022,7 @@ const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null
 const notiMine = n => !n.agent || n.agent === me();
 const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
 // (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
-const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', summary: 'morning summary' };
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', summary: 'morning summary', incident: 'system problems' };
 function notiSum(L) {
   const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
   return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
@@ -10931,7 +11043,7 @@ async function notiPoll() {
   const joined = NOTI.db && (DB.settings.dlvDigest || {}).mode === 'on';
   if (joined && !NOTI.pref) { NOTI.pref = { every: 'hour' }; SB.from('dlv_note_pref').select('every').eq('profile_id', ME.id).maybeSingle().then(({ data: p }) => { if (p) { NOTI.pref = p; NOTI.nextAt = 0; } }, () => { }); }
   const pop = (title, body, n) => { toast(title);
-    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(title, { body, tag: 'dlv' + (n ? n.id : 'sum') }); x.onclick = () => { window.focus(); if (n && n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; else if ($('#dlg').open) toast('Open the bell to see the updates'); else notiDialog(); }; } } catch { } };
+    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(title, { body, tag: 'dlv' + (n ? n.id : 'sum') }); x.onclick = () => { window.focus(); if (n && n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; else if (n && n.kind === 'incident') location.hash = '#/delivery?tab=dash&dv=health'; else if ($('#dlg').open) toast('Open the bell to see the updates'); else notiDialog(); }; } } catch { } };
   for (const n of fresh) {
     if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.id <= NOTI.top) continue;   // an old one that came into the list is not news
     if (joined && !notiUrgent(n)) { NOTI.hold.push(n.id); continue; }
@@ -10949,7 +11061,7 @@ function notiDialog() {
   const read = async ids => { if (!ids.length) return; const { error } = await SB.rpc('dlv_notice_seen', { p_ids: ids }); if (error) return toast(error.message); await notiPoll(); };
   const mineNew = G => G.filter(n => notiMine(n) && !n.seen_at).map(n => n.id);
   const card = n => el('div', { class: 'noti ' + n.level + (n.seen_at ? '' : ' new'), dir: 'auto' }, el('div', { class: 'row', style: 'gap:8px;align-items:baseline' }, el('b', { style: 'flex:1' }, n.title), el('span', { class: 'small muted' }, fmtDate(n.at))), n.body ? el('div', { class: 'small', style: 'white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext' }, n.body) : null,
-    el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(mineNew([n])); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, el('span', { class: 'muted' }, n.agent || 'the team'),
+    el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(mineNew([n])); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, n.kind === 'incident' ? el('a', { href: '#/delivery?tab=dash&dv=health', onclick: () => { closeDialog(); read(mineNew([n])); } }, 'Open System health') : null, el('span', { class: 'muted' }, n.agent || 'the team'),
       mineNew([n]).length ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { await read([n.id]); again(); } }, 'Mark as read') : null));
   const groups = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || (notiUrgent(n) ? 'urgent – read' : 'other'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
   openDialogEn('🔔 Notices', [
@@ -11025,7 +11137,7 @@ const DLV_PLACE0 = { dv: '', dca: '', dph: '', dag: '', dseg: '', dst: '', tab: 
 // the place on the page ↔ the address / a saved view. Never the search text: it can be a name or a card (pure; tested)
 function dlvPlaceRead(p, tab0) {
   const g = k => p.get(k) || '', has = (o, k) => Object.prototype.hasOwnProperty.call(o, k), isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(d), s = { ...DLV_PLACE0, tab: has(DLV_PAGES, g('tab')) ? g('tab') : tab0 || 'all' };
-  s.dv = ['agents', 'pharm', 'biz', 'pulls', 'log', 'auto'].includes(g('dv')) ? g('dv') : '';
+  s.dv = ['health', 'agents', 'pharm', 'biz', 'pulls', 'log', 'auto'].includes(g('dv')) ? g('dv') : '';
   s.dca = /^(-|\w{1,20})$/.test(g('dca')) ? g('dca') : ''; s.dph = /^\d{1,9}$/.test(g('dph')) ? g('dph') : ''; s.dag = /^(-|[0-9a-f-]{36})$/.test(g('dag')) ? g('dag') : ''; s.dseg = /^[a-z]{1,20}$/.test(g('dseg')) ? g('dseg') : ''; s.dst = has(DLV_STAGES, g('dst')) ? g('dst') : '';
   s.g = g('g') === 'need' || has(DLV_STAGES, g('g')) ? g('g') : 'all'; s.sub = /^[a-z0-9_]{1,30}$/.test(g('sub')) ? g('sub') : ''; s.v = g('v') === 'board' ? 'board' : ''; s.mine = g('mine') === '1';
   s.ph = /^(\d{1,9}|none)$/.test(g('ph')) ? g('ph') : ''; s.day = has(DLV_DAYS, g('day')) || isDay(g('day')) ? g('day') : ''; s.pr = g('pr').slice(0, 80); s.ag = /^(-|[0-9a-f-]{36})$/.test(g('ag')) ? g('ag') : ''; s.tag = has(DLV_TAGS, g('tag')) ? g('tag') : ''; s.area = g('area').slice(0, 80);
@@ -11162,6 +11274,7 @@ function dlvNextBox(month, go) {
 function dlvView(r) {
   const root = el('div', { class: 'panel pspx', style: 'width:100%;max-width:none;box-sizing:border-box' }); const mgr = isMgr();
   const tabs = [['all', 'Members'], ['board', 'Work'], ['pharmdays', 'Calendar'], ['dash', 'Dashboard']];
+  let hBox = null; const healthOn = () => S.tab === 'dash' && dsSt.view === 'health' && isMgr();   // it does not wait for the cases
   const agSt = { agent: null }, dsSt = { view: 'ops', ca: '', ph: '', ag: '', seg: '', stage: '', more: [] };
   const S = dlvPlaceRead(r.params, r.params.get('case') ? 'board' : 'all'), calSt = { from: '', n: 7 }, more = new Set(); if (S.dv) dsSt.view = S.dv; let month = /^\d{4}-\d{2}$/.test(r.params.get('month') || '') ? r.params.get('month') : dlvDefaultMonth();
   let offerM = /^\d{4}-\d{2}$/.test(r.params.get('offer') || '') ? r.params.get('offer') : dlvOfferMonth();   // (28j) Members: the cycle offered
@@ -11195,7 +11308,10 @@ function dlvView(r) {
     const tabSeg = () => el('nav', { class: 'pspx-tabs dlh-tabs', role: 'tablist', 'aria-label': 'Chronic delivery' }, tabs.map(([k, l]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(k === page), tabindex: k === page ? '0' : '-1', class: k === page ? 'on' : '', onclick: () => set({ tab: k }), onkeydown: e => { const d = ({ ArrowRight: 1, ArrowLeft: -1 })[e.key]; if (!d) return; e.preventDefault(); const i = tabs.findIndex(x => x[0] === page), j = (i + (DLV_AR.on ? -d : d) + tabs.length) % tabs.length; set({ tab: tabs[j][0] }); const b = body.querySelector('.dlh-tabs .on'); if (b) b.focus(); } },
       l, tabN[k] ? el('span', { class: 'n' }, tabN[k].toLocaleString('en-US')) : null)));
     if (tab === 'all') { if (!chr) chr = chrView(() => offerM, made, { mine: r.params.get('own') === '1', place: () => keepPlace(), toNext: () => setMonth(dlvOfferMonth()) }); else chr.draw(); body.replaceChildren(tabSeg(), chr.el); return; }
-    if (tab === 'dash' && DLV.month !== month) { body.replaceChildren(tabSeg(), loadErr ? dlvFailBox('Could not load the cases: ' + loadErr.message, load) : dlvSkeleton()); return; }   // never the figures of another month
+    if (tab === 'dash' && dsSt.view === 'health') {   // (30a) its own reading: it opens also when the cases cannot be read
+      if (!isMgr()) dsSt.view = 'ops'; else { if (!hBox || !hBox.isConnected) hBox = healthBox(); body.replaceChildren(tabSeg(), dashViews(dsSt, () => draw()), hBox); return; }
+    }
+    if (tab !== 'pharmdays' && (DLV.month !== month || loadErr)) { body.replaceChildren(tabSeg(), loadErr ? dlvFailBox('Could not load the cases: ' + loadErr.message, load) : dlvSkeleton()); return; }   // never the figures of another month
     if (tab === 'dash') { body.replaceChildren(tabSeg(), dlvPcLine(), dlvNextBox(offerM, k => { set({ tab: 'all' }); chr.group(k); }), ...[dlvDashTab(DLV.cases, month, dsSt, () => { if (S.tab === 'dash') draw(); }, { picked, agSt, after: dashRead })].flat().filter(Boolean)); return; }
     if (tab === 'pharmdays') { body.replaceChildren(tabSeg(), dlvCalendar(calSt, () => { if (S.tab === 'pharmdays') draw(); })); return; }
     const all = DLV.cases; const fx = { me: me(), today: pspToday(), agent: ((TEAM || []).find(p => p.id === S.ag) || {}).name }, L = all.filter(c => dlvSearchHit(c, q) && dlvFilterOk(c, S, fx)), filtered = !!(q.trim() || S.pr || S.mine || S.ph || S.day || S.ag || S.area || (tab === 'board' && S.tag));
@@ -11244,13 +11360,13 @@ function dlvView(r) {
     body.replaceChildren(...[tabSeg(), paceBox, dueBox, bar, ...[content].flat()].filter(Boolean));
   }
   async function load() {
-    body.replaceChildren(dlvSkeleton()); loadErr = null;
+    loadErr = null; if (healthOn()) draw(); else body.replaceChildren(dlvSkeleton());
     DLV_DASH.at = 0; DLV_BIZ.at = 0;
     try { await Promise.all([dlvLoad(month, true), dlvLoadViews().catch(e => { DLV.viewsErr = e.message; DLV.views = []; })]); if (DLV.month !== month) return root.isConnected ? load() : undefined;   // quick month steps: another month came in last
       draw();
       const oc = +r.params.get('case'); if (oc && opened < 2) { const c = DLV.cases.find(x => x.id === oc); opened++;   // the link in an agent's WhatsApp
         if (c) { opened = 2; dlvCaseDialog(c); } else SB.from('dlv_case').select('cycle').eq('id', oc).maybeSingle().then(({ data }) => { if (data && data.cycle.slice(0, 7) !== month) { month = data.cycle.slice(0, 7); mIn.value = month; load(); } }); }
-    } catch (x) { loadErr = x; body.replaceChildren(dlvFailBox('Could not load the cases: ' + x.message, load)); }
+    } catch (x) { loadErr = x; if (healthOn()) draw(); else body.replaceChildren(dlvFailBox('Could not load the cases: ' + x.message, load)); }
     // pharmacies waiting for a portal sign-in code (Supervisor / Senior / Admin)
     const remN = (DLV.removed || []).length, remEl = dlvRmOk() && remN ? el('div', { class: 'small muted', style: 'margin:0 0 8px' }, '🗑 ' + remN + ' removed case(s) this month – ', el('a', { href: '#', onclick: e => { e.preventDefault(); dlvRemovedDialog(); } }, 'view / restore')) : null;
     reqBox.replaceChildren(...(remEl ? [remEl] : []));
@@ -13645,7 +13761,7 @@ function dlvPortalAdmin(save) {
     el('div', { class: 'row', style: 'gap:10px;margin:0 0 8px' }, el('span', {}, 'Send passwords by WhatsApp: ', el('b', {}, S.waSend ? 'on (automatic)' : 'off (shown to you)')),
       isAdm ? el('button', { class: 'btn sm ' + (S.waSend ? '' : 'primary'), type: 'button', onclick: async () => { if (!confirm(S.waSend ? 'Stop sending portal passwords by WhatsApp? Passwords are then shown to you and sent by hand.' : 'Send portal passwords by WhatsApp from the team number? “Send password” and the pharmacy’s own “forgot password” then send a temporary password to that number’s WhatsApp (only numbers of active pharmacies).')) return; await save('dlvPortal', { ...S, waSend: !S.waSend }); } }, S.waSend ? 'Switch off' : 'Switch on')
         : el('span', { class: 'small muted' }, '(an Admin switches it on / off)')),
-    host, ...dlvCarrierAdmin(save), ...dlvOfferAdmin(save), ...dlvBatchAdmin(save), ...dlvAutoAdmin(save), ...dlvAgentAdmin(save), ...dlvPullAdmin(save)];
+    host, ...dlvCarrierAdmin(save), ...dlvOfferAdmin(save), ...dlvBatchAdmin(save), ...dlvAutoAdmin(save), ...healthAdmin(save), ...dlvAgentAdmin(save), ...dlvPullAdmin(save)];
 }
 function pspAdmin(save) {
   const S = (DB.settings.psp || {}); const isAdm = ME && ME.role === 'admin';
@@ -15362,6 +15478,7 @@ function serverDownCard() {
 }
 const setMe = (n, label) => { $('#meName').textContent = n; const b = $('#meBtn'); b.title = label; b.setAttribute('aria-label', label); };
 async function showSetup(msg) {
+  { const x = document.getElementById('healthChip'); if (x) x.remove(); HEALTH_CHIP = 0; HEALTH.h = null; HEALTH.rows = []; HEALTH.at = 0; }
   dlvPanelClose(); DLV_DRAFT.clear(); DLV.views = null; if (DRAWER) DRAWER.d.close();
   setSync('err', 'Signed out'); STORE.connected = false;
   setMe('Sign in', 'Sign in'); $('#meAv').textContent = '?';
@@ -15546,7 +15663,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-29b';
+const APP_VERSION = '2026-12-29c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
@@ -15578,7 +15695,7 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('focus', () => poll());
 setInterval(() => poll(), 30000);
-$('#bellBtn').addEventListener('click', notiDialog); setInterval(() => notiPoll().catch(() => { }), 45000); setTimeout(() => notiPoll().catch(() => { }), 8000);
+$('#bellBtn').addEventListener('click', notiDialog); setInterval(() => { notiPoll().catch(() => { }); healthChip().catch(() => { }); }, 45000); setTimeout(() => notiPoll().catch(() => { }), 8000);
 (async () => {
   await IDB.open();
   if (!SB) return showSetup();
