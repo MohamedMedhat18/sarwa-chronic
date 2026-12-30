@@ -3560,7 +3560,7 @@ function msgCard(m, t, fromNo) {
         m.error && failed ? el('div', { class: 'small', style: 'color:var(--bad)' }, m.error) : m.error && m.state === 'retrying' ? el('div', { class: 'small', style: 'color:#8a5200' }, String(m.error).split('\n')[0].slice(0, 200)) : null)),
       htmlBox(m),
       visAtts(m).length ? el('div', { class: 'atts' }, visAtts(m).map(attChip)) : null,
-      t.mcc ? null : portalFilesLine(t, m),
+      t.mcc ? mccLinkLine(m) : portalFilesLine(t, m),
       failed ? el('div', { class: 'row', style: 'padding:0 14px 12px 54px;gap:6px' },
         // Try again only where it can succeed: a decided request needs a Message; a too-long comment needs a shorter text
         portalFinalConflict(m.error) && !t.mcc ? el('button', { class: 'btn sm primary', type: 'button', title: 'The member gets this text; the portal decision stays as it is', onclick: e => portalResendAs(e.target, t, m, 'message') }, 'Send as message')
@@ -5026,9 +5026,9 @@ function ticketView(r) {
   // Info Desk: the Call Center's Team Comment holds 1000 bytes – counted while typing, with "Shorten" (26 Nov 2026, CHR-000917)
   const mccCount = el('span', { class: 'small', 'aria-live': 'polite', style: 'margin-left:auto' });
   const drawMccCount = () => {
-    const tk = DB.tickets.get(no); if (!tk || !tk.mcc) return; const b = portalBytes(htmlToPlain(ce.innerHTML).trim()), over = b > MCC_COMMENT_MAX;
-    mccCount.replaceChildren(el('span', { style: over ? 'color:var(--bad);font-weight:600' : 'color:var(--muted)' }, 'Team Comment ' + b + ' / ' + MCC_COMMENT_MAX + ' bytes' + (over ? ' – too long for the portal' : '')),
-      over ? el('button', { class: 'btn sm', type: 'button', style: 'margin-left:6px', title: 'Removes greeting, reference and closing lines – the Call Center knows the member', onclick: () => { const s = mccShorten(htmlToPlain(ce.innerHTML)); ce.innerHTML = textToHtml(s); drawMccCount(); toast(portalBytes(s) > MCC_COMMENT_MAX ? 'Still ' + portalBytes(s) + ' bytes – shorten the item list or the notes' : 'Shortened – check the text before sending'); } }, 'Shorten') : null);
+    const tk = DB.tickets.get(no); if (!tk || !tk.mcc) return; const nf = files.length + inlineImgs.size, b = mccFullBytes(htmlToPlain(ce.innerHTML).trim(), nf), over = b > MCC_COMMENT_MAX;
+    mccCount.replaceChildren(el('span', { style: over ? 'color:var(--bad);font-weight:600' : 'color:var(--muted)' }, 'Team Comment ' + b + ' / ' + MCC_COMMENT_MAX + ' bytes' + (nf ? ' (with the link to the files)' : '') + (over ? ' – too long for the portal' : '')),
+      over ? el('button', { class: 'btn sm', type: 'button', style: 'margin-left:6px', title: 'Removes greeting, reference and closing lines – the Call Center knows the member', onclick: () => { drawFiles(); const s = mccShorten(htmlToPlain(ce.innerHTML)); files.push(...inlineImgs.values()); inlineImgs.clear(); ce.innerHTML = textToHtml(s); drawFiles(); /* (30h) pasted pictures stay, as files */ const n = mccFullBytes(s, files.length + inlineImgs.size); toast(n > MCC_COMMENT_MAX ? 'Still ' + n + ' bytes – shorten the item list or the notes' : 'Shortened – check the text before sending'); } }, 'Shorten') : null);
   };
   ce.addEventListener('input', drawMccCount);
   ce.addEventListener('input', () => { if (mode !== 'note' && htmlToPlain(ce.innerHTML).trim()) markTyping(no); });   // the automatic documents request waits while someone writes here
@@ -5091,7 +5091,9 @@ function ticketView(r) {
     for (const cid of [...inlineImgs.keys()]) if (!ce.querySelector(`img[data-cid="${cid}"]`)) inlineImgs.delete(cid);
     filesBox.replaceChildren(...files.map((f, i) => el('span', { class: 'tag' }, '📎 ' + f.name + ' (' + fmtSize(f.size) + ')', el('button', { type: 'button', 'aria-label': 'Remove', onclick: () => { files.splice(i, 1); drawFiles(); } }, '×'))),
       inlineImgs.size ? el('span', { class: 'small muted' }, '🖼 ' + inlineImgs.size + ' picture(s) in the text') : null,
-      files.length || inlineImgs.size ? el('span', { class: 'small muted' }, fmtSize(totalSize()) + ' of 20 MB') : null);
+      files.length || inlineImgs.size ? el('span', { class: 'small muted' }, fmtSize(totalSize()) + ' of 20 MB') : null,
+      (files.length || inlineImgs.size) && mode === 'reply' && (DB.tickets.get(no) || {}).mcc ? el('span', { class: 'small', style: 'color:#6b4fa0' }, '🔒 Goes as a protected link in the comment') : null);
+    drawMccCount();
   }
   ce.addEventListener('input', () => { if (inlineImgs.size) drawFiles(); });
   // the email body for sending: inline pictures point to their attachment (cid:), their files go along as inline attachments
@@ -5122,7 +5124,7 @@ function ticketView(r) {
   const fwdSubject = m => 'FW: ' + String((m && m.subject) || DB.tickets.get(no).subject).replace(/^\s*((RE|FW|FWD|TR)\s*:\s*)+/i, '');
   function drawEditor() {
     const t = DB.tickets.get(no);
-    attBtn.disabled = mode === 'reply' && !!t.mcc; attBtn.title = attBtn.disabled ? 'The Call Center form on the portal has no place for a file. A Private note can keep files.' : 'Attach files (20 MB together)';
+    attBtn.disabled = mode === 'reply' && !!t.mcc && !MCC_FILES_ON; attBtn.title = attBtn.disabled ? 'Files on Call Center replies are switched off (Admin › Portal). A Private note can keep files.' : mode === 'reply' && t.mcc ? 'Attach files (20 MB together). They go as a protected link at the end of the comment: it asks for the last 4 digits of the card and works 14 days.' : 'Attach files (20 MB together)';
     if (t && t.mergedInto && mode !== 'note') mode = 'note';   // 18 Dec 2026 (CHR-002309): a merged ticket sends nothing – work goes on in the ticket it was merged into
     const tab = (k, label) => el('button', { type: 'button', class: mode === k ? 'on' : '', onclick: () => { mode = k; drawEditor(); } }, label);
     tabs.replaceChildren(...(t && t.mergedInto ? [tab('note', '🔒 Private note')] : [tab('reply', t && t.waThread ? '💬 Reply on WhatsApp' : '↩ Reply'), tab('forward', '↪ Forward'), tab('note', '🔒 Private note')]));
@@ -5144,7 +5146,7 @@ function ticketView(r) {
       el('div', { class: 'efoot' }, el('span', { class: 'small muted' }, mode === 'reply' && t.mcc ? 'Posted on the request with your decision and confirmed from its Timeline; the ticket waits for the Call Center to close it (or choose Then set Closed).' : mode === 'reply' && isDual(t) ? 'Each channel shows its own status in the conversation (email: Outlook · portal: confirmed in the portal Timeline). Nothing stays waiting: after 15 min it shows Failed with Try again.' : mode === 'reply' && isPortal(t) ? (PORTAL_DRY ? 'Dry run is on: Send shows the preview only – nothing goes to the portal.' : !portalLiveOk(t) ? 'Live sending is not on for request #' + t.portal.requestId + ' yet: Send shows the preview only.' : 'Sent by the portal’s own Reply (WhatsApp / broker email). Use short text: the portal adds its greeting and closing.') : mode === 'reply' ? 'Sent from ' + DB.settings.general.mailbox + ' (in the same email thread).' : mode === 'forward' ? 'Forwarded from ' + DB.settings.general.mailbox + ' with the original email and attachments – saved in this ticket.' : 'Only the team sees notes.'), el('div', { class: 'row' }, afterSel, sendBtn))));
   }
   fwdSel.addEventListener('change', () => drawEditor());
-  const drawEditor0 = drawEditor; drawEditor = (...a) => { drawEditor0(...a); drawMccCount(); };   // the Team Comment counter follows every redraw
+  const drawEditor0 = drawEditor; drawEditor = (...a) => { drawEditor0(...a); drawFiles(); };   // the Team Comment counter follows every redraw
   // email + portal ticket: tick the channels; who receives it is shown before sending
   function channelBox(t) {
     const p = t.portal; const fin = PORTAL_FINAL.includes(+p.statusCode);
@@ -5198,11 +5200,12 @@ function ticketView(r) {
         if (after) await setAfter();
         fwdTo.value = ''; toast('Forward queued – Outlook sends it within a minute');
       } else if (t.mcc) {   // Info Desk: Team Status (decision + comment) on the Call Center request
-        if (files.length || B.inline.length) { toast(MCC_NO_FILES, 9000); sendBtn.disabled = false; return; }   // before 27 Dec 2026 they were dropped and the toast said "sent"
+        const all = [...files, ...B.inline.map(x => x.file)];   // (30h) files and pasted pictures go as one protected link; before 27 Dec 2026 they were dropped and the toast said "sent"
+        if (all.length && !MCC_FILES_ON) { toast(MCC_NO_FILES, 9000); sendBtn.disabled = false; return; }
         if (!mccDec.value) { toast('Choose the decision – the portal requires one on every reply'); mccDec.focus(); sendBtn.disabled = false; return; }
         const txt = htmlToPlain(body).trim(); if (!txt) { toast('Write the comment for the Call Center'); sendBtn.disabled = false; return; }
-        if (await queueMcc(t, { teamStatus: mccDec.value, text: txt, after }) === 'cancelled') { sendBtn.disabled = false; return; }
-        toast(mccDec.value + ' sent to Call Center request ' + t.mcc.requestNo + ' – confirmed from its Timeline in a moment'); mccDec.value = '';
+        if (await queueMcc(t, { teamStatus: mccDec.value, text: txt, after, files: all }) === 'cancelled') { sendBtn.disabled = false; return; }
+        toast(mccDec.value + (all.length ? ' and the link to ' + all.length + ' file' + (all.length === 1 ? '' : 's') : '') + ' sent to Call Center request ' + t.mcc.requestNo + ' – confirmed from its Timeline in a moment'); mccDec.value = '';
       } else if (isDual(t)) {   // email + portal ticket: the same reply to every ticked channel; each shows its own delivery status
         if (!chMail && !chPortal) { toast('Tick at least one channel (Email / Portal).'); sendBtn.disabled = false; return; }
         if (chPortal && after && isDone(after.status)) { toast('Close a portal request with the Decision buttons (Approved / Partial / Rejected) – so it closes on the portal too.'); sendBtn.disabled = false; return; }
@@ -5376,7 +5379,7 @@ function ticketView(r) {
   const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => (m.state || '') + (m.senderNew || m.senderOk != null ? '?' + m.senderOk : '')).join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + familyOf(t).slice(1).map(x => x.no + ':' + x.msgs.length + x.msgs.map(m => m.senderNew || m.senderOk != null ? '?' + m.senderOk : '').join('')).join(',');
   const drawThreadIfChanged = () => { const s = sigOf(DB.tickets.get(no)); if (s !== threadSig) { threadSig = s; drawThread(); } };
   drawTop(); drawThreadIfChanged(); drawEditor(); drawSide();
-  const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawMccCount(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); fillRecipients(false); const a = document.activeElement; if (!sideDirty && (!side.contains(a) || a.hasAttribute('data-upd'))) { const f = side.contains(a); drawSide(); if (f) { const b = side.querySelector('[data-upd]'); if (b) b.focus({ preventScroll: true }); } } }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
+  const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawFiles(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); fillRecipients(false); const a = document.activeElement; if (!sideDirty && (!side.contains(a) || a.hasAttribute('data-upd'))) { const f = side.contains(a); drawSide(); if (f) { const b = side.querySelector('[data-upd]'); if (b) b.focus({ preventScroll: true }); } } }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
   return view;
 }
 
@@ -7701,7 +7704,7 @@ function portalPreview(t, status, core) {
 let PORTAL_DRY = true;
 let PORTAL_LIVE = { all: false, requests: [] };   // with dry run off, only these requests really go to the portal
 const portalLiveOk = t => PORTAL_LIVE.all || PORTAL_LIVE.requests.map(String).includes(String((t.portal || {}).requestId));
-const portalSetDry = r => { if (r && r.pendingClose) PORTAL_PCLOSE = { mode: r.pendingClose, cards: r.pendingCloseCards || [] }; if (r && typeof r.dryRun === 'boolean') PORTAL_DRY = r.dryRun; if (r && Array.isArray(r.liveRequests)) PORTAL_LIVE = { all: r.liveAll === true, requests: r.liveRequests }; if (r && r.levels && typeof PORTAL_LEVELS !== 'undefined') { PORTAL_LEVELS = { ...PORTAL_LEVELS, ...r.levels }; PORTAL_LEVELS_AT = Date.now(); } };
+const portalSetDry = r => { if (r && r.pendingClose) PORTAL_PCLOSE = { mode: r.pendingClose, cards: r.pendingCloseCards || [] }; if (r && typeof r.dryRun === 'boolean') PORTAL_DRY = r.dryRun; if (r && typeof r.mccFiles === 'boolean') MCC_FILES_ON = r.mccFiles; if (r && Array.isArray(r.liveRequests)) PORTAL_LIVE = { all: r.liveAll === true, requests: r.liveRequests }; if (r && r.levels && typeof PORTAL_LEVELS !== 'undefined') { PORTAL_LEVELS = { ...PORTAL_LEVELS, ...r.levels }; PORTAL_LEVELS_AT = Date.now(); } };
 let PORTAL_LEVELS_AT = 0;
 function portalDryRun(t, { decision, text, files = [], ticketUpdate = {}, close = false }) {
   const p = t.portal || {}; const code = close ? 8 : PORTAL_STATUS_OF[decision] ?? null;
@@ -7862,7 +7865,7 @@ const MCC_DECISIONS = ['Approved', 'Partially Approved Rejected', 'Rejected', 'P
 const normTxt = x => String(x || '').replace(/\s+/g, ' ').trim();
 function portalSameText(t, text) {
   const n = normTxt(text); if (n.length < 10) return null;
-  return t.msgs.filter(m => m.kind === 'out' && m.portal && ['queued', 'sending', 'retrying', 'sent'].includes(m.state) && Date.now() - Date.parse(m.at) < 30 * 60000 && normTxt(m.text) === n).sort((a, b) => a.at < b.at ? 1 : -1)[0] || null;
+  return t.msgs.filter(m => m.kind === 'out' && m.portal && ['queued', 'sending', 'retrying', 'sent'].includes(m.state) && Date.now() - Date.parse(m.at) < 30 * 60000 && normTxt(mccBare(m.text)) === n).sort((a, b) => a.at < b.at ? 1 : -1)[0] || null;
 }
 function confirmSameText(t, text, decision) {
   const m = portalSameText(t, text); if (!m) return true;
@@ -7899,7 +7902,14 @@ function confirmOtherTicketNo(t, text) {
 // (27 Dec 2026) 28 portal replies and 44 Call Center comments said "attached" and carried no file. Pure (tested)
 const saysAttached = s => /(^|[\s،,.:(])و?(مرفق(ا|اً|ة|ه)?|بالمرفق(ات)?|مرفقات?)(?=$|[\s،,.:)])/.test(String(s || '')) || /\b(please find|find|see|as|is|are|herewith|kindly find)\s+(the\s+)?(attached|enclosed)\b|\b(attached|enclosed)\s+(is|are|please|herewith|you will find)\b/i.test(String(s || ''));
 const confirmNoFile = (text, n) => !!n || !saysAttached(text) || confirm('This text says something is attached, but no file is attached to this reply.\n\nOK = send it without a file\nCancel = go back and attach the file');
-const MCC_NO_FILES = 'The Call Center form on the portal has no place for a file – nothing was sent. Your text and files are still here: take the files off to send the text, or keep them on the ticket as a Private note.';
+const MCC_NO_FILES = 'Files on Call Center replies are switched off (Admin › Portal) – nothing was sent. Your text and files are still here: take the files off to send the text, or keep them on the ticket as a Private note.';
+// (30h, 30 Dec 2026) the Call Center form on the portal has no place for a file: the files go as ONE protected link at the END of the comment (the
+// bridge finds our line on the Timeline by the first 40 letters of the text). The page asks for the last 4 digits of the card; 14 days; logged.
+let MCC_FILES_ON = true;   // the switch in Admin › Portal, read with every sync; the server checks it again
+const MCC_LINK_PAGE = 'https://sarwalifechronic-coder.github.io/m.html#f.';
+const mccLinkText = (text, n, url) => { const ar = isAr(text); return String(text || '').trim() + '\n' + (ar ? 'المرفقات (' + n + ') – افتح اللينك واكتب آخر 4 أرقام من الكارت:' : 'Attachments (' + n + ') – open the link and type the last 4 digits of the card:') + '\n' + url; };
+const mccBare = s => String(s || '').replace(/\r?\n(?:المرفقات \(\d+\) – [^\n]*|Attachments \(\d+\) – [^\n]*)\r?\nhttps:\/\/\S+\/m\.html#f\.[a-f0-9]+\s*$/, '');   // what the agent wrote, without the link line
+const mccFullBytes = (text, n) => portalBytes(n ? mccLinkText(text, n, MCC_LINK_PAGE + '0'.repeat(32)) : text);
 // (27 Dec 2026) the bridge looks in "Sarwa Attachments" of the request after each reply with files. '' = no files, 'way' = on its way, 'all' = every file is there,
 // 'some' = files are missing there, 'unknown' = sent, but nobody could look (also every reply before this change). Pure (tested)
 function portalFilesState(m) {
@@ -7931,6 +7941,25 @@ function filesAlert() {
   if (FILES_SEEN === null) { FILES_SEEN = new Set(L.map(t => t.no)); return; }
   for (const t of L) { if (FILES_SEEN.has(t.no)) continue; FILES_SEEN.add(t.no); toast('⚠ ' + t.no + ': the reply went, but some of its files did not arrive – open the ticket, a button sends them', 9000); }
   for (const no of [...FILES_SEEN]) if (!L.some(t => t.no === no)) FILES_SEEN.delete(no);
+}
+// (30h) the protected link of a Call Center reply: how often it was opened, until when it works; the team stops it or lets it work again
+const MCC_LINKS = new Map();   // reply id → { at, r }: read when the reply is shown, at most once a minute
+function mccLinkView(r, now = Date.now()) {   // pure (tested)
+  if (!r) return null; const day = x => fmtDate(x), used = r.opens ? 'opened ' + r.opens + ' time' + (r.opens === 1 ? '' : 's') + ', last ' + day(r.last_open_at) : 'not opened yet';
+  const off = r.revoked_at ? 'stopped by ' + (r.revoked_by || 'the team') : Date.parse(r.expires_at) <= now ? 'ended ' + day(r.expires_at) : '', shut = !off && Date.parse(r.locked_until || 0) > now;
+  return { live: !off && !shut, open: !off, text: '🔒 Link to the files: ' + used + ' · ' + (off || (shut ? 'locked until ' + day(r.locked_until) + ' (5 wrong tries)' : 'works until ' + day(r.expires_at))) + (r.wrong_all ? ' · ' + r.wrong_all + ' wrong tr' + (r.wrong_all === 1 ? 'y' : 'ies') : '') };
+}
+function mccLinkLine(m) {
+  if (!(m.atts || []).length || !/m\.html#f\./.test(m.text || '') || !['sent', 'resolved', 'error', 'dead', 'conflict'].includes(m.state)) return null;
+  const box = el('div', { class: 'row small', style: 'padding:0 14px 10px 54px;gap:8px;flex-wrap:wrap;align-items:center', 'aria-live': 'polite' }, el('span', { class: 'muted' }, '🔒 Link to the files…'));
+  const draw = r => { const v = mccLinkView(r); if (!v) return box.replaceChildren(el('span', { class: 'muted' }, '🔒 Link to the files: no information yet'));
+    const press = (d, label, ask) => el('button', { class: 'btn sm', type: 'button', onclick: async e => { if (!confirm(ask)) return; const b = e.currentTarget; b.disabled = true; const { data, error } = await SB.rpc('mcc_link_set', { p_id: r.id, p_do: d }); if (error) { toast(error.message); b.disabled = false; return; } MCC_LINKS.set(m.jobId, { at: Date.now(), r: data }); draw(data); } }, label);
+    box.replaceChildren(el('span', { style: v.live ? 'color:#1b7344;font-weight:600' : 'color:#8a5200;font-weight:600' }, v.text),
+      v.open ? press('stop', 'Stop the link', 'Stop this link now?\n\nIt will not open any more from the Call Center comment. A page that is already open can still open the files for up to 5 minutes. You can let the same link work again later.') : null,
+      press('renew', v.live ? '14 more days' : 'Open it again', 'Let the same link work for 14 days from now?\n\nIt is already in the comment on the portal – nothing is sent.')); };
+  const c = MCC_LINKS.get(m.jobId); if (c) draw(c.r);
+  if (!c || Date.now() - c.at > 60000) SB.from('mcc_file_link').select('id,job_id,created_at,expires_at,revoked_at,revoked_by,opens,last_open_at,wrong_all,locked_until').eq('job_id', m.jobId).maybeSingle().then(({ data, error }) => { if (error) { if (!c) box.replaceChildren(el('span', { class: 'muted' }, '🔒 Link to the files: could not be read')); return; } MCC_LINKS.set(m.jobId, { at: Date.now(), r: data }); draw(data); });
+  return box;
 }
 const portalFilesFail = t => !!t && !t.mergedInto && (t.msgs || []).some(m => portalFilesLeft(t, m).length);
 function portalFilesLine(t, m) {
@@ -7970,7 +7999,9 @@ async function portalResendAs(btn, t, m, how) {
       id = await queuePortal(t, { decision: 'Message', text: m.text, files: await storedFiles((m.atts || []).filter(a => a.path)), ticketUpdate: {} }); if (!id || id === 'cancelled' || id === 'dry') return;
       await portalCall({ action: 'resolve', id: m.jobId, note: 'Sent as a Message instead (the request was already decided on the portal)' });
     } else {   // too long for the Call Center's Team Comment: the shortened text goes into the reply box to check and send
-      const s = mccShorten(m.text); CUR.view && CUR.view.insertReply && CUR.view.insertReply(textToHtml(s));
+      const s = mccShorten(mccBare(m.text)), kept = (m.atts || []).filter(a => a.path), v = CUR.view, here = () => CUR.view === v && window.__hdAttachNo === t.no, fl = kept.length && here() ? await storedFiles(kept) : [];
+      if (kept.length && !here()) return toast('Another ticket was opened meanwhile – nothing was put in its reply box. Open ' + t.no + ' and press “Shorten & edit” again');
+      v && v.insertReply && v.insertReply(textToHtml(s)); const in0 = window.__hdBox && window.__hdBox.no === t.no ? window.__hdBox.files() : [], add = fl.filter(f => !in0.some(x => x.name === f.name && x.size === f.size)); if (add.length) window.__hdAttach(add);   // (30h) the files come back too, the new reply makes its own link
       toast('Shortened to ' + portalBytes(s) + ' of ' + MCC_COMMENT_MAX + ' bytes – check it, choose the decision and send. The failed reply is closed when the new one is queued.');
     }
   } catch (x) { toast(x.message); } finally { btn.disabled = false; }
@@ -7993,19 +8024,31 @@ function portalWhy(err) {
 }
 const APPROVAL_MAIL = 'Approval@sarwa.life';
 const MCC_FORWARD_LIVE = false;   // the Approval forward template is waiting for the admin's approval: preview only until then
-async function queueMcc(t, { teamStatus, text, after, files = 0 }) {
+async function queueMcc(t, { teamStatus, text, after, files = [] }) {
   if (!t.mcc) throw new Error('Not a Call Center request');
-  if (files) throw new Error(MCC_NO_FILES);
+  if (files.length && !MCC_FILES_ON) throw new Error(MCC_NO_FILES);
   if (!MCC_DECISIONS.includes(teamStatus)) throw new Error('Choose the decision – the portal requires one');
-  const bytes = portalBytes(text); if (bytes > MCC_COMMENT_MAX) throw new Error('Too long for the portal: ' + bytes + ' of ' + MCC_COMMENT_MAX + ' bytes in the Team Comment (an Arabic letter counts as 2). Press "Shorten" above the text, or write a shorter comment.');
-  if (saysAttached(text) && !confirm('This text says something is attached. The Call Center form on the portal has no place for a file, so they will not find one.\n\nSend it anyway?')) return 'cancelled';
+  const bytes = mccFullBytes(text, files.length); if (bytes > MCC_COMMENT_MAX) throw new Error('Too long for the portal: ' + bytes + ' of ' + MCC_COMMENT_MAX + ' bytes in the Team Comment (an Arabic letter counts as 2' + (files.length ? '; the link to the files is counted too' : '') + '). Press "Shorten" above the text, or write a shorter comment.');
+  if (!confirmNoFile(text, files.length)) return 'cancelled';
   const asked = !!portalSameText(t, text); if (!confirmSameText(t, text, teamStatus)) return 'cancelled';
   if (mccWithCallCenter(t) && !confirm(t.mcc.requestNo + ' is still Open at the Call Center – they are working on it and have not handed it to the Chronic team yet.\n\nSend this reply to the portal anyway?')) return 'cancelled';
   if (portalBusy(t)) throw new Error('A reply for ' + t.no + ' is already on its way to the portal – wait for the confirmation');
-  const pk = pendKey(['mcc', t.no, t.mcc.requestNo, teamStatus, pendText(text)]), kept = await pendResolve(t, pk, 'portal_outbox', { asked }), id = kept || 'pd_' + Date.now().toString(36) + rand(4); if (!kept) pendSet(pk, id); const html = textToHtml(text || '');
+  const pk = pendKey(['mcc', t.no, t.mcc.requestNo, teamStatus, pendText(text), ...(files.length ? [files.map(pendFile)] : [])]), kept = await pendResolve(t, pk, 'portal_outbox', { asked }), id = kept || 'pd_' + Date.now().toString(36) + rand(4); if (!kept) pendSet(pk, id);
+  // the files are stored and the link is made BEFORE anything is queued: a file that did not get there stops the reply, with the text still in the box
+  const atts = []; let full = text || '';
+  if (files.length) {
+    const { data: was, error: we } = kept ? await SB.from('portal_outbox').select('job').eq('id', id).maybeSingle() : { data: null }; if (we) throw new Error('could not check the first try (' + we.message + ') – try again in a moment');
+    if (was) { full = was.job.text; atts.push(...(was.job.linkFiles || [])); }   // the first try is queued with its own link: only its line on the ticket is missing
+    else {
+      for (const f of files) { const p = upPath('mccfile', id, atts.length, f); await FS.write(p, f); atts.push({ name: f.name, size: f.size, mime: f.type, path: p, cls: 'readable' }); }
+      const r = await portalCall({ action: 'mcc_link', id, ticket: t.no, request: t.mcc.requestNo, files: atts.map(a => ({ name: a.name, size: a.size, path: a.path })) });
+      if (!r || !r.url) throw new Error('the link to the files was not made – nothing was sent'); full = mccLinkText(text, atts.length, r.url);
+    }
+  }
+  const html = textToHtml(full);
   const ticketUpdate = after && isDone(after.status) ? after : { status: 'Pending', pendingReason: 'Awaiting Call Center' };
-  const job = { kind: 'mcc', mccKind: t.mcc.kind, decision: teamStatus, teamStatus, text: text || '', html, agent: me(), agentEmail: (ME && ME.email) || '', attachments: [], attachmentNames: [], ticketUpdate, queuedAt: new Date().toISOString() };
-  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.mcc.requestNo, job, status: 'queued' }, { jobId: id, decision: teamStatus, reason: '', text: text || '', html, atts: [], to: 'Call Center request ' + t.mcc.requestNo, channel: 'callcenter' })
+  const job = { kind: 'mcc', mccKind: t.mcc.kind, decision: teamStatus, teamStatus, text: full, html, agent: me(), agentEmail: (ME && ME.email) || '', attachments: [], attachmentNames: [], ...(atts.length ? { linkFiles: atts } : {}), ticketUpdate, queuedAt: new Date().toISOString() };
+  await portalQueueRow(t, pk, { id, ticket: t.no, request_id: t.mcc.requestNo, job, status: 'queued' }, { jobId: id, decision: teamStatus, reason: '', text: full, html, atts, to: 'Call Center request ' + t.mcc.requestNo, channel: 'callcenter' })
     .catch(error => { throw error instanceof Error && !error.code ? error : new Error(/portal_outbox_one_open/.test(error.message) ? 'A reply for this ticket is already on its way' : 'Not queued: ' + error.message); });
   // an earlier reply of this ticket that was too long leaves "Sync failed": this one replaces it
   for (const old of t.msgs.filter(x => x.portal && x.jobId && x.jobId !== id && ['error', 'dead'].includes(x.state) && /Too long for the portal|ORA-12899/.test(x.error || '')))
@@ -8177,6 +8220,7 @@ function portalAdmin() {
     const liveReq = inp((s.liveRequests || []).join(', '), { placeholder: 'portal request numbers, e.g. 38232' });
     const liveAll = el('input', { type: 'checkbox', checked: s.liveAll === true });
     const pcl = el('select', {}, [['off', 'Off – a Pending keeps the request open on the portal (as before)'], ['test', 'Test cards only'], ['on', 'On – for every portal request']].map(([v, l]) => opt(v, l, s.pendingClose || 'off'))), pclCards = inp((s.pendingCloseCards || []).join(', '), { placeholder: 'test card numbers' });
+    const mccF = el('input', { type: 'checkbox', checked: s.mccFiles !== false });
     const LV = { missing_docs: 'Pending – missing documents', approve: 'Approve', reject: 'Reject', partial: 'Partially approved', duplicate: 'Duplicate request', review: 'Needs review', medical_team: 'Refer to medical team' };
     const lvNow = { ...PORTAL_LEVELS, ...(s.levels || {}) }; const lvSel = {};
     const levelSel = Object.entries(LV).map(([k, label]) => { const sel = el('select', { disabled: k === 'medical_team' }, [[1, 'Level 1 – automatic (locked)'], [2, 'Level 2 – one click'], [3, 'Level 3 – manual']].map(([v, l]) => { const o = opt(String(v), l, String(lvNow[k] ?? 3)); if (v === 1) o.disabled = true; return o; })); lvSel[k] = sel; return el('label', { class: 'blk' }, label, sel); });
@@ -8207,13 +8251,16 @@ function portalAdmin() {
         el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Pending closes the portal request'),
           el('div', { class: 'small muted' }, 'When we wait for the client (missing documents, information, pharmacy): the request is closed on the portal with the list of what is needed, the ticket stays Pending here, and the next request with the same card number joins it. The portal shows it as Rejected (it has no other closed status). Info Desk requests are closed by the Call Center only.'),
           pcl, el('label', { class: 'blk' }, 'Test cards', pclCards)),
+        el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Files on Call Center (Info Desk) replies'),
+          el('label', { class: 'row', style: 'gap:8px;align-items:flex-start' }, mccF, el('span', {}, 'Send them as a protected link in the comment')),
+          el('div', { class: 'small muted' }, 'The Call Center form on the portal has no place for a file. The link asks for the last 4 digits of the member card, works 14 days, and every opening shows on the ticket. Off = Attach is closed on these replies; links already sent keep working until they end or somebody stops them.')),
         el('div', { class: 'slabox', style: 'display:grid;gap:6px' }, el('b', {}, 'Automation level per decision type'),
           el('div', { class: 'small muted' }, 'Level 2 = the decision is prepared on the ticket and the agent confirms with one click. Level 3 = manual. Level 1 (fully automatic) stays locked until you approve a rule; Refer to medical team is always manual.'),
           el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px' }, levelSel)),
         el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap' }, el('label', { class: 'blk' }, 'Check every (minutes)', every), el('label', { class: 'blk', style: 'flex:1;min-width:220px' }, 'Group for new portal tickets', grp)),
         el('label', { class: 'blk' }, 'Start with requests changed after (first run only)', since), el('label', { class: 'blk' }, 'Alert emails', alert),
         el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' },
-          el('button', { class: 'btn primary', type: 'button', onclick: e => run(e.target, { action: 'set_config', mode: mode.value, baseUrl: base.value, tokenUrl: tok.value, clientId: cid.value, clientSecret: sec.value, intervalMin: +every.value, since: since.value.trim(), group: grp.value, alertTo: alert.value.trim(), dryRun: dry.checked, liveRequests: liveReq.value, liveAll: liveAll.checked, pendingClose: pcl.value, pendingCloseCards: pclCards.value, levels: Object.fromEntries(Object.entries(lvSel).map(([k, sel]) => [k, +sel.value])) }, () => 'Portal connection saved' + (dry.checked ? ' – dry run ON' : ' – dry run OFF')) }, 'Save'),
+          el('button', { class: 'btn primary', type: 'button', onclick: e => run(e.target, { action: 'set_config', mode: mode.value, baseUrl: base.value, tokenUrl: tok.value, clientId: cid.value, clientSecret: sec.value, intervalMin: +every.value, since: since.value.trim(), group: grp.value, alertTo: alert.value.trim(), dryRun: dry.checked, liveRequests: liveReq.value, liveAll: liveAll.checked, pendingClose: pcl.value, pendingCloseCards: pclCards.value, mccFiles: mccF.checked, levels: Object.fromEntries(Object.entries(lvSel).map(([k, sel]) => [k, +sel.value])) }, () => 'Portal connection saved' + (dry.checked ? ' – dry run ON' : ' – dry run OFF')) }, 'Save'),
           el('button', { class: 'btn', type: 'button', disabled: s.mode === 'off', onclick: e => run(e.target, { action: 'test_connection' }, r => r.browser ? 'Bridge PC last report: ' + (r.health && r.health.at ? (r.health.ok ? 'OK ' : 'problem – ' + (r.health.error || '')) + rel(r.health.at) : 'none yet') : 'Signed in to the portal ✓ (' + r.sample + ' request(s) in the last day)') }, 'Test connection'),
           el('button', { class: 'btn', type: 'button', disabled: s.mode === 'off', onclick: e => run(e.target, { action: 'sync_now' }, r => r.browser ? 'In this mode the Outlook bridge PC syncs every few minutes' : 'Synced: ' + ((r.in && r.in.created) || 0) + ' new, ' + ((r.in && r.in.updated) || 0) + ' updated, ' + ((r.out && r.out.sent) || 0) + ' decision(s) sent') }, 'Sync now'),
           // token for the Outlook bridge PC (portal bridge): shown ONCE, only its hash is kept; a new one replaces the old one
@@ -15718,7 +15765,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-30c';
+const APP_VERSION = '2026-12-30d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

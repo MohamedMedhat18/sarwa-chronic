@@ -167,6 +167,16 @@ async function linkOf(token: unknown) {
   const { data } = await db.from('dlv_link').select('*').eq('token_hash', await sha256(t)).maybeSingle();
   return data as any;
 }
+// (30h, 30 Dec 2026) the files of a Call Center reply: m.html#f.<token>. The database counts the tries and keeps the log (mcc_link_open);
+// only after the last 4 digits of the card are right are the files named and opened, by addresses that work 5 minutes (a stopped link must not stay open for long).
+const FILE_URL_SEC = 300;
+async function fileLink(b: any, ua: string) {
+  const t = String(b.t || ''); if (!/^[a-f0-9]{32}$/.test(t)) return { state: 'gone' };
+  const { data, error } = await db.rpc('mcc_link_open', { p_hash: await sha256(t), p_last4: String(b.code ?? '').slice(0, 20), p_who: clean(ua, 200) });
+  if (error || !data) throw new Error('link not read'); const r = data as any; if (r.state !== 'ok') return r;
+  const { data: su, error: e2 } = await db.storage.from('chronic').createSignedUrls(r.files.map((f: any) => String(f.path)), FILE_URL_SEC); if (e2) throw new Error(e2.message);
+  return { state: 'ok', request: r.request, until: r.until, files: r.files.map((f: any, i: number) => ({ name: clean(f.name, 160), size: +f.size || 0, url: (su || [])[i]?.signedUrl || '' })) };
+}
 const GONE = 'الرابط ده مبقاش شغال. لو محتاج تعدّل طلبك كلّمنا على واتساب فريق الأدوية المزمنة ' + HELP.wa + '.';
 
 Deno.serve(async (req) => {
@@ -174,6 +184,7 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json().catch(() => ({}));
     const a = String(b.action || '');
+    if (a === 'files') return json(await fileLink(b, req.headers.get('user-agent') || ''));
     if (a !== 'open' && a !== 'answer') return json({ error: 'unknown action' }, 400);
     const L = await linkOf(b.t);
     if (!L || L.revoked_at || Date.parse(L.expires_at) < Date.now() || L.opens >= MAX_OPENS) return json({ gone: true, why: GONE });

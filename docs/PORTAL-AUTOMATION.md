@@ -177,6 +177,13 @@ Filter does not apply to it); a request closed by the Call Center leaves the lis
 | left the list | note "Closed by the Call Center on ..."; the ticket closes if our team had decided, else stays open |
 | reply after the Call Center closed it | Resolved: "reply saved on the ticket only" (never Waiting / Failed) |
 
+**Files on a reply (30 Dec 2026, 30h).** The Team Status form has no place for a file, so the files go as one protected link at the
+end of the comment: `m.html#f.<token>` on the Sarwa address. Order: upload to `hd/mccfile/<reply id>/` -> portal action `mcc_link`
+(checks the files, takes the card from `mcc_links`, stores only the hash in `mcc_file_link`) -> only then the reply is queued. No upload or
+no link = no reply. The page (server function `member`, action `files`) asks for the last 4 digits of the card; 14 days; 5 wrong tries = 30
+minutes closed, 20 = stopped; every opening is in `mcc_file_open` and on the ticket, where the team can stop the link or give it 14 more
+days. The link counts in the 1000 bytes. Switch: Admin > Portal. The PC programs are not involved.
+
 No email / WhatsApp to the member. Linked (not merged) to a Chronic Attach ticket of the same card. Approval requests: same
 folder, tag approval, "Forward to Approval team" (Approval@sarwa.life) – preview only until the template is approved
 (`MCC_FORWARD_LIVE`). Same safeguards as the other portal flows (queue, Timeline check, retries, sweep, alerts, sync light).

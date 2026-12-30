@@ -77,6 +77,8 @@ footer a{color:var(--pri);font-weight:600;text-decoration:none}
 .trust{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:4px 0 0}
 .spin{display:inline-block;width:22px;height:22px;border:3px solid var(--line);border-top-color:var(--pri);border-radius:50%;animation:s 1s linear infinite;vertical-align:middle}@keyframes s{to{transform:rotate(360deg)}}
 @media (max-width:360px){.choice{grid-template-columns:1fr}.choice button{min-height:96px;flex-direction:row;justify-content:flex-start}}
+.fbtn{flex:0 0 auto;display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border-radius:12px;background:var(--pri);color:#fff;text-decoration:none;font-weight:600;font-size:14px}.fbtn:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+@media (prefers-color-scheme:dark){.fbtn{color:#0f1513}}   /* (30h) */
 </style>
 </head>
 <body>
@@ -99,6 +101,8 @@ const REASONS = [['self', 'بفضّل أصرفه بنفسي'], ['other_pharmacy'
 const PLACES = [['home', '🏠 البيت'], ['work', '🏢 الشغل'], ['other', '📍 مكان تاني']];
 const OTHER_AREA = '__other';
 const T = (location.hash || '').slice(1).split('&')[0];
+// (30h, 30 Dec 2026) m.html#f.<token>: the files of a reply to the Call Center. The last 4 digits of the card open them; nothing is shown before.
+const FT = T.startsWith('f.') ? T.slice(2) : '';
 const $app = document.getElementById('app'), $bar = document.getElementById('bar'), $send = document.getElementById('send'), $sum = document.getElementById('sum');
 let V = null, F = null;
 
@@ -257,7 +261,34 @@ $send.addEventListener('click', async () => {
   } catch (e) { toastBox('مفيش اتصال – جرّب تاني.'); }
   finally { $send.disabled = false; $send.textContent = was; }
 });
+// ---- the files of a Call Center reply ----
+const mb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const FMSG = r => r.state === 'wrong' ? 'الأرقام مش مطابقة للكارت. باقي ' + (r.left > 2 ? r.left + ' محاولات.' : r.left === 2 ? 'محاولتين.' : 'محاولة واحدة.') : r.state === 'digits' ? 'اكتب 4 أرقام.' : r.state === 'locked' ? 'محاولات غلط كتير. جرّب تاني بعد ' + (r.minutes === 1 ? 'دقيقة' : r.minutes === 2 ? 'دقيقتين' : r.minutes + (r.minutes <= 10 ? ' دقايق' : ' دقيقة')) + '.' : '';
+function fileGone() { $app.replaceChildren(el('div', { class: 'card done' }, el('div', { class: 'ok', style: 'background:var(--warn2);color:var(--warn)' }, 'ℹ'), el('h2', {}, 'اللينك مش شغال'), el('p', { class: 'muted' }, 'مدة اللينك خلصت أو اتقفل. اطلب من فريق الأدوية المزمنة يفتحه تاني.'), el('p', { class: 'muted small', dir: 'ltr' }, 'This link has ended or was stopped. Ask the Chronic team to open it again.'))); }
+function fileList(r) {
+  $app.replaceChildren(el('div', { class: 'card' }, el('h2', {}, 'ملفات طلب ', el('span', { class: 'ltr' }, r.request)),
+    el('p', { class: 'muted small' }, 'اللينك شغال لحد ' + new Date(r.until).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'long' }) + '. لو ملف ما فتحش بعد شوية، حدّث الصفحة واكتب الأرقام تاني.'),
+    r.files.map(f => el('div', { class: 'item' }, el('div', { style: 'flex:1;min-width:0' }, el('div', { class: 'nm', dir: 'auto', style: 'overflow-wrap:anywhere' }, f.name), el('div', { class: 'small muted' }, el('span', { class: 'ltr' }, mb(f.size)))),
+      f.url ? el('a', { class: 'fbtn', href: f.url, target: '_blank', rel: 'noopener noreferrer' }, 'افتح الملف') : el('span', { class: 'small', style: 'color:var(--bad)' }, 'مش متاح دلوقتي')))));
+}
+function fileAsk(first) {
+  const inp = el('input', { id: 'code', inputmode: 'numeric', autocomplete: 'off', maxlength: '20', dir: 'ltr', style: 'text-align:center;font-size:24px;letter-spacing:8px', 'aria-describedby': 'cmsg' }), msg = el('p', { id: 'cmsg', class: 'small', role: 'alert', style: 'color:var(--bad);min-height:1.6em;margin:8px 0' }, FMSG(first)), btn = el('button', { class: 'pri wide', type: 'submit' }, 'افتح الملفات');
+  const go = async e => { e.preventDefault(); if (btn.disabled) return; btn.disabled = true; msg.textContent = '';
+    try { const r = await call('files', { t: FT, code: inp.value.replace(/\s/g, '').slice(-4) || '-' }); if (r.state === 'gone') return fileGone(); if (r.state === 'ok') return fileList(r); msg.textContent = FMSG(r); inp.value = ''; inp.focus(); }
+    catch (x) { msg.textContent = 'مفيش اتصال – جرّب تاني.'; } finally { btn.disabled = false; } };
+  $app.replaceChildren(el('form', { class: 'card', onsubmit: go }, el('h2', {}, first.request ? ['ملفات طلب ', el('span', { class: 'ltr' }, first.request)] : 'ملفات طلب الكول سنتر'),
+    el('p', { class: 'muted small' }, (first.count ? (first.count === 1 ? 'ملف واحد' : first.count === 2 ? 'ملفين' : first.count + ' ملفات') + ' من فريق الأدوية المزمنة. ' : '') + 'الملفات فيها بيانات طبية، علشان كده بنتأكد الأول.'),
+    el('label', { for: 'code' }, 'آخر 4 أرقام من كارت العميل'), el('div', { class: 'small muted', dir: 'ltr', style: 'text-align:right;margin:-4px 0 6px' }, 'Last 4 digits of the member card'), inp, msg, btn));
+  inp.focus();
+}
+addEventListener('hashchange', () => location.reload());   // another link opened in the same tab: only the part after # changes, the page must start again
+async function filePage() {
+  document.title = 'ملفات طلب الكول سنتر – ثروة لايف للتأمين'; const tr = document.querySelector('.trust'); if (tr) tr.remove();
+  try { const r = await call('files', { t: FT }); if (r.state === 'gone') fileGone(); else fileAsk(r); }
+  catch (e) { $app.replaceChildren(el('div', { class: 'card done' }, el('h2', {}, 'مفيش اتصال'), el('p', { class: 'muted' }, 'اتأكد من الإنترنت وافتح اللينك تاني.'), el('button', { class: 'wide', type: 'button', onclick: () => location.reload() }, 'حاول تاني'))); }
+}
 (async () => {
+  if (FT) return filePage();
   if (!/^[A-Za-z0-9_-]{32,64}$/.test(T)) return gone('افتح الرابط اللي وصلك على واتساب من فريق الأدوية المزمنة.');
   try {
     const r = await call('open');

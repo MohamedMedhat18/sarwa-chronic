@@ -760,7 +760,8 @@ async function healthHtml(now: number) {
   // the same text sent twice to one portal request within 30 minutes (e.g. Message, then Approved with the same letter)
   const { data: ps } = await db.from('portal_outbox').select('ticket,request_id,job,created_at').eq('status', 'sent').gte('created_at', new Date(now - DAY - 1800000).toISOString()).order('created_at');
   const twice: string[] = []; const seen = new Map<string, number>();
-  for (const r of (ps || []) as any[]) { const tx = String(r.job?.text || '').trim(); if (!tx) continue; const key = r.request_id + '|' + tx; const at = Date.parse(r.created_at); const prev = seen.get(key); if (prev && at - prev < 1800000 && at > now - DAY) twice.push(`${r.ticket} (${r.request_id})`); seen.set(key, at); }
+  for (const r of (ps || []) as any[]) { const tx = String(r.job?.text || '').trim().split('\n').slice(0, r.job?.linkFiles?.length ? -2 : undefined).join('\n').trim(); if (!tx) continue;   // (30h) without its link line: every link is different
+    const key = r.request_id + '|' + tx; const at = Date.parse(r.created_at); const prev = seen.get(key); if (prev && at - prev < 1800000 && at > now - DAY) twice.push(`${r.ticket} (${r.request_id})`); seen.set(key, at); }
   const { data: em } = await db.from('outbox').select('ticket,status,error,created_at,job').or(`and(status.eq.error,created_at.gte.${new Date(now - DAY).toISOString()}),and(status.eq.queued,created_at.lte.${new Date(now - 15 * 60000).toISOString()})`).limit(50);
   const emails = ((em || []) as any[]).filter((x) => x.status === 'error' || !x.job?.sendAt);
   const mr = await getState('mcc_reconcile'); const mh = await mailHealth(); const ih = await getState('icare_health');
@@ -777,6 +778,7 @@ async function healthHtml(now: number) {
     + (ih.at ? `<p>i-CARE reader: <b>${now - Date.parse(ih.at) > 30 * 60000 ? 'not reporting since ' + cairo(new Date(ih.at)) : esc2(ih.state)}</b>${ih.detail && ih.state !== 'ok' ? ' – ' + esc2(ih.detail) : ''} · ${icDone || 0} member(s) read, ${icBad || 0} not found / failed · last good report ${ih.lastOk ? cairo(new Date(ih.lastOk)) : 'never'} · automatic queue every 10 min (last ${(await getState('icare_auto')).at ? cairo(new Date((await getState('icare_auto')).at)) : 'not yet'}, ${(await getState('icare_auto')).waiting ?? '?'} waiting)${icareProblem(ih, now) ? ' · <b>' + esc2(icareProblem(ih, now)) + '</b>' : ''}</p>` : '')
     + await slaModeHealth().catch((e) => '<p>SLA clock: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await portalAccountHealth().catch((e) => '<p>Portal account: could not be read (' + esc2(errMsg(e)) + ')</p>')
+    + await config().then((c) => mccFilesHealth(c, now)).catch((e) => '<p>Files on Call Center replies: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await config().then((c) => papersHealth(c, now)).catch((e) => '<p>Pending on the portal: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await mailJoinHealth(now).catch((e) => '<p>Emails added to tickets: could not be read (' + esc2(errMsg(e)) + ')</p>')
     + await otpHealthLine(now).catch((e) => '<p>i-CARE verification codes: could not be read (' + esc2(errMsg(e)) + ')</p>')
@@ -4194,7 +4196,7 @@ async function statusOf(c: Cfg) {
   for (const s of ['queued', 'sending', 'conflict', 'error', 'dead']) { const { count } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).eq('status', s); counts[s] = count || 0; }
   const { count: links } = await db.from('portal_links').select('request_id', { count: 'exact', head: true });
   const health = c.mode === 'browser' ? await getState('health') : null;
-  return { mailLink: await mailHealth(), mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], ...papersMode(c), levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
+  return { mailLink: await mailHealth(), mode: c.mode, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], ...papersMode(c), mccFiles: mccFilesOn(c), levels: { ...DEFAULT_LEVELS, ...((c as any).levels || {}) }, configured: c.mode === 'mock' || c.mode === 'browser' || !!(c.baseUrl && c.clientId && c.clientSecret), baseUrl: c.mode === 'live' ? c.baseUrl : c.mode === 'mock' ? 'mock (test requests only)' : c.mode === 'browser' ? 'portal UI via the Outlook bridge PC (no IT)' : '', tokenUrl: c.mode === 'live' ? c.tokenUrl : '',
     account: (c as any).account === 'backup' ? 'backup' : 'main', accountAt: (c as any).accountAt || null, accountBy: (c as any).accountBy || '', signinAt: (c as any).signinAt || null,
     clientId: c.mode === 'live' ? c.clientId : '', hasSecret: !!c.clientSecret, intervalMin: c.intervalMin, group: c.group, alertTo: c.alertTo, since: c.since,
     cursor: cur.since || null, lastRun: cur.lastRun || null, lastOk: cur.lastOk || null, lastError: cur.lastError || null, last: cur.last || null, queue: counts, linked: links || 0, health,
@@ -4853,6 +4855,40 @@ async function papersWatch(): Promise<string[]> {
   if (i < all.length) { const left = new Set(all.slice(i).map(([id]) => id)); out.push(...((kept.list || []) as string[]).filter((x) => left.has(x))); await log({ direction: 'system', action: 'papers_watch', ok: false, error: 'only ' + i + ' of ' + all.length + ' closed requests were looked at in time' }); }
   await setState('papers_watch', { at: new Date(now).toISOString(), list: out }); return out;
 }
+// (30h, 30 Dec 2026) files on a Call Center reply: the portal's Team Status form has no place for a file, so the comment carries one protected
+// link. The app uploads the files first (hd/mccfile/<reply id>/…), this makes the link, and only then the reply is queued: no link = no reply.
+export const mccFilesOn = (c: any) => c.mccFiles !== false;
+export const MCC_LINK_DAYS = 14;
+async function mccLinkMake(b: any, actor: string) {
+  const id = String(b.id || ''), ticket = String(b.ticket || ''), no = String(b.request || ''), said = Array.isArray(b.files) ? b.files.slice(0, 51) : [];
+  if (!/^pd_[a-z0-9]{6,40}$/.test(id) || !said.length || said.length > 50) return { error: 'bad file list' };
+  const { data: l } = await db.from('mcc_links').select('request_no,ticket,member_id').eq('request_no', no).maybeSingle();
+  if (!l) return { error: 'Not a Call Center request' };
+  let at = ticket; if (l.ticket !== at) { const root = async (x: string) => (await mergedInto(x)) || x; if ((await root(l.ticket)) !== (await root(at))) return { error: 'This request belongs to another ticket' }; }
+  const card = String(l.member_id || '').replace(/\D/g, ''); if (card.length < 8) return { error: 'This request has no card number, so the link cannot be protected. Send the text without the file.' };
+  const { data: sent, error: qe } = await db.from('portal_outbox').select('id').eq('id', id).maybeSingle(); if (qe) return { error: qe.message };
+  if (sent) return { error: 'This reply is already queued' };   // its link is in its text: never changed afterwards
+  const dir = `${HD}/mccfile/${id}`, { data: have, error } = await db.storage.from(BUCKET).list(dir, { limit: 200 }); if (error) return { error: 'the files could not be checked: ' + error.message };
+  const files = [];
+  for (const f of said) {
+    const path = String(f?.path || ''), name = path.slice(dir.length + 1), o = (have || []).find((x: any) => x.name === name) as any;
+    if (!path.startsWith(dir + '/') || !name || name.includes('/') || !o) return { error: 'the file ' + str(f?.name, 80) + ' was not uploaded' };
+    const size = +(o.metadata?.size ?? 0); if (!size || (+f.size && size !== +f.size)) return { error: 'the file ' + str(f?.name, 80) + ' was not uploaded completely' };
+    files.push({ name: str(f.name, 160) || name, size, mime: str(o.metadata?.mimetype, 100), path });
+  }
+  const token = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const { error: e2 } = await db.from('mcc_file_link').upsert({ job_id: id, ticket, request_no: no, member: card, token_hash: await sha256(token), files, created_by_name: actor, expires_at: new Date(Date.now() + MCC_LINK_DAYS * DAY).toISOString() }, { onConflict: 'job_id' });
+  if (e2) return { error: 'the link was not made: ' + e2.message };
+  await log({ direction: 'system', action: 'mcc_file_link', ok: true, actor, request_id: no, ticket, detail: { job: id, files: files.length } });
+  return { ok: true, url: DLV_PAGE + '#f.' + token, days: MCC_LINK_DAYS };
+}
+async function mccFilesHealth(c: Cfg, now: number) {
+  const since = new Date(now - DAY).toISOString();
+  const { data: made, error } = await db.from('mcc_file_link').select('id').gte('created_at', since).limit(1000); if (error) throw new Error(error.message);
+  const { data: op, error: e2 } = await db.from('mcc_file_open').select('what,link_id').gte('at', since).limit(5000); if (e2) throw new Error(e2.message);
+  const n = (w: string) => ((op || []) as any[]).filter((x) => x.what === w), shut = new Set([...n('locked'), ...n('stopped')].map((x) => x.link_id)).size;
+  return `<p>Files on Call Center replies (protected link): <b>${mccFilesOn(c) ? 'on' : 'off'}</b> · last 24 h: ${(made || []).length} link(s) made, ${n('opened').length} opening(s), ${n('wrong').length + n('locked').length} wrong tries${shut ? ` · <b>${shut} locked or stopped</b>` : ''}</p>`;
+}
 const papersMode = (c: any) => ({ pendingClose: ['test', 'on'].includes(c.pendingClose) ? c.pendingClose : 'off', pendingCloseCards: ((c.pendingCloseCards || []) as unknown[]).map(String) });
 async function papersHealth(c: Cfg, now: number) {
   const m = papersMode(c), L = await closedForPapers({ days: 30 }), day = L.filter((r) => Date.parse(r.sent_at) > now - DAY).length;
@@ -5029,7 +5065,7 @@ Deno.serve(async (req) => {
           const { count: waiting } = await db.from('portal_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending']);
           const mr = await getState('mcc_reconcile');
           const sync = { at: h.at || null, problem: bridgeProblem(c, h, Date.now()), waiting: waiting || 0, missing: (rc.missing || []).length + (mr.missing || []).length, checkedAt: rc.at || null, infoDesk: mr.at ? { open: mr.portal_open, missing: (mr.missing || []).length, watching: mr.watching || 0, at: mr.at } : null, mail: await mailHealth(), icare: { ...(await getState('icare_health')), auto: await getState('icare_auto'), problem: icareProblem(await getState('icare_health'), Date.now()), otp: otpPublic(await otpRead()) } };
-          return json({ ok: true, browser: true, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], ...papersMode(c), sync });
+          return json({ ok: true, browser: true, dryRun: c.dryRun !== false, liveAll: (c as any).liveAll === true, liveRequests: (c as any).liveRequests || [], ...papersMode(c), mccFiles: mccFilesOn(c), sync });
         }
         const out = c.dryRun !== false ? { dryRun: true } : await pushOut(c);   // dry run pauses OUT only; requests still come IN
         let inn: unknown = null; try { inn = await syncIn(c, false); } catch (e) { inn = { error: errMsg(e) }; }
@@ -5075,6 +5111,11 @@ Deno.serve(async (req) => {
         return json({ ok: true, out });
       }
 
+      case 'mcc_link': {   // (30h) the protected link for the files of one Call Center reply; nothing is sent from here
+        if (who.kind !== 'user') return json({ error: 'Team members only' }, 403);
+        if (!mccFilesOn(c)) return json({ error: 'Files on Call Center replies are switched off (Admin › Portal)' }, 400);
+        const r = await mccLinkMake(body, actor) as any; return json(r, r.error ? 400 : 200);
+      }
       case 'mcc_watch': {   // Info Desk > Call Center working: requests still Open at the Call Center (no ticket), oldest first
         const { data: w } = await db.from('mcc_watch').select('*').order('first_seen');
         const { data: lo } = await db.from('mcc_links').select('request_no,ticket,kind,member_id,current_status').eq('in_list', true).ilike('current_status', 'open');
@@ -5204,6 +5245,7 @@ Deno.serve(async (req) => {
         const next = { ...old, mode, levels: lv, dryRun: typeof body.dryRun === 'boolean' ? body.dryRun : old.dryRun !== false,
           liveRequests: [...new Set(liveRequests.map((x: unknown) => String(x).trim()).filter((x: string) => /^\d{1,12}$/.test(x)))].slice(0, 200),
           liveAll: typeof body.liveAll === 'boolean' ? body.liveAll : old.liveAll === true,
+          mccFiles: typeof body.mccFiles === 'boolean' ? body.mccFiles : mccFilesOn(old),
           pendingClose: ['off', 'test', 'on'].includes(body.pendingClose) ? body.pendingClose : papersMode(old).pendingClose,
           pendingCloseCards: typeof body.pendingCloseCards === 'string' ? [...new Set(body.pendingCloseCards.split(/[\s,;]+/).filter((x: string) => /^\d{5,12}$/.test(x)))].slice(0, 20) : papersMode(old).pendingCloseCards,
           baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl.trim() : old.baseUrl || '', tokenUrl: typeof body.tokenUrl === 'string' ? body.tokenUrl.trim() : old.tokenUrl || '',
@@ -5215,7 +5257,7 @@ Deno.serve(async (req) => {
         if (mode === 'mock') await mockSetup();
         await writeSecret('portal', next, who.kind === 'user' ? who.id : undefined);
         TOK.v = '';
-        await log({ direction: 'system', action: 'set_config', actor, detail: { mode, baseUrl: next.baseUrl, intervalMin: next.intervalMin, dryRun: next.dryRun, levels: next.levels, liveRequests: next.liveRequests, liveAll: next.liveAll, pendingClose: next.pendingClose, pendingCloseTestCards: next.pendingCloseCards.length } });
+        await log({ direction: 'system', action: 'set_config', actor, detail: { mode, baseUrl: next.baseUrl, intervalMin: next.intervalMin, dryRun: next.dryRun, levels: next.levels, liveRequests: next.liveRequests, liveAll: next.liveAll, pendingClose: next.pendingClose, pendingCloseTestCards: next.pendingCloseCards.length, mccFiles: next.mccFiles } });
         return json({ ok: true, ...(await statusOf(await config())) });
       }
       case 'rules_run': { const { data: l } = await db.from('portal_links').select('ticket,request_id').eq('ticket', String(body.ticket || '')).order('created_at', { ascending: false }).limit(1).maybeSingle(); if (!l) return json({ error: 'Not a portal ticket' }, 400); return json({ ok: true, ...(await runRules(l.ticket, l.request_id)) }); }
