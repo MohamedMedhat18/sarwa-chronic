@@ -91,6 +91,7 @@ export function openInbox(file, o = {}) {
     done(k, id) { const i = list.findIndex((e) => e.k === k && e.id === id); if (i >= 0) { list.splice(i, 1); save(); } for (const e of list) if (e.down) { e.down = 0; e.nx = 0; } },   // the server answers again: the others now
     fail(k, id, chat, down, big) { if (!id) return; let e = find(k, id); if (!e) { e = { k, id, chat: String(chat || ''), at: now(), n: 0, t: 0 }; list.push(e); } if (!down) e.n++; if (big) e.b = (e.b || 0) + 1; e.down = down ? 1 : 0; e.t = (e.t || 0) + 1; e.nx = now() + Math.min((down ? 5 : 60) * 60000, 15000 * 2 ** Math.min(e.t - 1, 8)); save(); },
     due() { const seen = new Set(), out = []; for (const e of list) { if (seen.has(e.chat)) continue; if (holds(e)) seen.add(e.chat); if (!(e.nx > now())) out.push({ k: e.k, id: e.id, chat: e.chat, at: e.at, n: e.n }); } return out; },   // the oldest of each chat
+    owes: () => list.some((e) => e.k === 'msg' && holds(e)),   // a member's message is still to be passed on, now or at its next try
     prune() { if (list.some((e) => !(now() - e.at < WJ.keepMs))) save(); },
   };
 }

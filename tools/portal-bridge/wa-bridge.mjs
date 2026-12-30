@@ -122,9 +122,10 @@ client.on('authenticated', () => { S.detail = 'linked – loading chats'; log('l
 client.on('auth_failure', async (m) => { S.state = 'error'; S.detail = 'WhatsApp refused the saved link (' + safe(m) + ') – scan a new QR'; log(S.detail); await report(); });
 client.on('ready', async () => {
   const w = client.info && client.info.wid ? client.info.wid.user : ''; S.phone = /^20\d{10}$/.test(w) ? '0' + w.slice(2) : w; S.name = (client.info && client.info.pushname) || '';
+  CAUGHT.at = Date.now(); CAUGHT.read = false; ACK.looked = 0; ACK.askAt = 0;
   S.state = 'ready'; S.qr = ''; S.code = ''; S.detail = S.restored ? 'the link came back from its kept copy – no new QR was needed' : ''; S.readyAt = Date.now(); log('ready as the team number ending ' + String(S.phone).slice(-3) + (S.restored ? ' (the kept copy of the link worked)' : '')); writeStuck(STUCK_FILE, 0);
   if (PAIRING) dropFile(PAIR_FILE);
-  await refreshGroups(); await report(); catchUpPolls(); catchUpMembers();
+  await refreshGroups(); await report(); catchUpPolls(); catchUpMembers().finally(() => { CAUGHT.read = true; });
 });
 // (22x, 24 Dec 2026) a member's private message to the team number → Sarwa Chronic, which makes / continues the member's ticket.
 // Read only: nothing is sent and the chat is not marked as read (the team phone still shows it unread). A picture, voice note or
@@ -144,6 +145,8 @@ async function memberIn1(msg, catchup = false) {
   // 24 Dec 2026 (live test): WhatsApp now shows many chats under a private id (…@lid) without the number – WhatsApp Web's own
   // lid → phone lookup gives the real number, so the member is found and can be answered
   if (!phone && /@lid$/.test(String(msg.from))) { try { const [x] = await client.getContactLidAndPhone([msg.from]); phone = wiPhone('', x && x.pn); } catch { } }
+  // (30b) which of our messages this one answers (its id only), and a location as a map link (its "text" is a picture)
+  const qid = String((msg._data && msg._data.quotedStanzaID) || ''), loc = msg.type === 'location' && msg.location && isFinite(msg.location.latitude) && isFinite(msg.location.longitude) ? 'https://maps.google.com/?q=' + (+msg.location.latitude).toFixed(6) + ',' + (+msg.location.longitude).toFixed(6) : '';
   let media = null;
   if (msg.hasMedia && IN.heavy('msg', mid) >= 2) media = { name: (msg._data && msg._data.filename) || msg.type, why: 'could not be uploaded' };   // (23b) twice only its file was the problem: the ticket is made without it and says so
   else if (msg.hasMedia) {
@@ -151,7 +154,7 @@ async function memberIn1(msg, catchup = false) {
     if (wiFetch(msg.type) && (!size || size <= WI.mediaMax)) { try { const md = await msg.downloadMedia(); if (md && md.data && md.data.length * 0.75 <= WI.mediaMax) media = { name: md.filename || name || msg.type, mime: md.mimetype || '', data: md.data }; else media = { name: name || msg.type, why: 'larger than 5 MB' }; } catch { media = { name: name || msg.type, why: 'could not be downloaded' }; } }
     else media = { name: name || msg.type, why: size > WI.mediaMax ? 'larger than 5 MB' : 'not downloaded' };
   }
-  const t0 = Date.now(), r = await call('wa_member_in', { msg_id: mid, chat_id: msg.from, phone, from, type: msg.type, text: String(msg.body || '').slice(0, 4000), media, at: new Date((msg.timestamp || Date.now() / 1000) * 1000).toISOString(), catchup: !!catchup, ...(catchup ? { late: true } : {}) })   // late: also when read after a start – the bot does not answer an old one
+  const t0 = Date.now(), r = await call('wa_member_in', { msg_id: mid, chat_id: msg.from, phone, from, type: msg.type, text: loc || (msg.type === 'location' ? '' : String(msg.body || '').slice(0, 4000)), ...(/^[0-9A-Za-z]{12,60}$/.test(qid) ? { quoted: 'q_' + qid } : {}), media, at: new Date((msg.timestamp || Date.now() / 1000) * 1000).toISOString(), catchup: !!catchup, ...(catchup ? { late: true } : {}) })   // late: also when read after a start – the bot does not answer an old one
     .then(taken).catch((e) => { const was = e.down, down = isDown(e, t0); IN.fail('msg', mid, msg.from, down, !!(media && media.data) && ((was && !down) || /: (413|546)$/.test(e.message))); throw e; });
   IN.done('msg', mid);
   // (23b) not awaited: the next messages do not wait. One at a time per file; noted as well, so it goes on after a restart or later (30 min: these tries are over)
@@ -338,6 +341,28 @@ async function htmlToPdf(html) {
 }
 // (23b) did this job's message go out? Our own messages in the chat with the same text, from the start of the send. { id } = WhatsApp has it ·
 // { hit } = there, not taken yet · { none } = surely not there · {} = not known. Never decides "not sent" when the chat could not be read far enough back.
+// (30b, 29 Dec 2026) the ticks of our own private messages (1 sent, 2 on the phone, 3 read) → Sarwa Chronic keeps them for the offers and
+// reminders only. Ids and ticks, no text. Collected and passed on every 30 s; an id the server does not know yet (its "sent" report is on
+// the way) is said again 3 times. Every 30 min and after a start: the offers without "read" are looked up in WhatsApp. Reading only.
+const ACK = { m: new Map(), askAt: 0, warned: false, looked: 0 };   // looked: after a start, 1 = the open offers were looked up, still to be told; 2 = told
+// the members' messages and the ticks of the time the PC was off are read and passed on: before that no reminder is asked for (10 minutes at most)
+const CAUGHT = { at: 0, read: false };
+const caughtUp = () => CAUGHT.at > 0 && (Date.now() - CAUGHT.at > 10 * 60000 || (CAUGHT.read && ACK.looked === 2 && !IN.owes()));
+function ackNote(id, ack, at = Date.now(), seen = false) {   // seen: read from the message itself, not only heard
+  if (!id || !(ack >= 1)) return; const was = ACK.m.get(id); if (was && was.ack >= ack) { if (seen) was.seen = true; return; }
+  ACK.m.set(id, { id, ack: Math.min(4, ack), at: new Date(at).toISOString(), n: 0, seen: seen || !!(was && was.seen) }); while (ACK.m.size > 2000) ACK.m.delete(ACK.m.keys().next().value);
+}
+client.on('message_ack', (m, ack) => { try { if (m && m.fromMe && /@(c\.us|lid)$/.test(String((m.id && m.id.remote && (m.id.remote._serialized || m.id.remote)) || m.to || ''))) ackNote(m.id && m.id._serialized, +ack); } catch { } });
+async function ackFlush() {
+  if (S.state !== 'ready' || restarting) return; const want = Date.now() >= ACK.askAt; if (!ACK.m.size && !want && ACK.looked !== 1) return;
+  const L = [...ACK.m.values()].slice(0, 200), all = ACK.looked === 1 && ACK.m.size <= 200, r = taken(await call('wa_ack', { list: L.map(({ id, ack, at, seen }) => ({ id, ack, at, ...(seen ? { seen: true } : {}) })), want })), un = new Set(r.unknown || []);
+  for (const x of L) if (ACK.m.get(x.id) === x) { if (un.has(x.id) && ++x.n < 3) continue; ACK.m.delete(x.id); }
+  if (all) ACK.looked = 2;
+  if (!want) return; ACK.askAt = Date.now() + 30 * 60000;
+  for (const id of r.read || []) { try { const m = await client.getMessageById(id); if (m) ackNote(id, +m.ack, Date.now(), true); } catch (e) { if (DEAD.test((e && e.message) || '')) return; } await sleep(200); }
+  ACK.looked = 1;
+}
+async function ackLoop() { for (;;) { await sleep(ACK.looked === 2 ? 30000 : 10000); try { await ackFlush(); ACK.warned = false; } catch (e) { ACK.askAt = Math.max(ACK.askAt, Date.now() + 5 * 60000); if (!ACK.warned) log('message ticks not passed on yet:', safe((e && e.message) || e)); ACK.warned = true; } } }
 client.on('message_create', (m) => { if (m && m.fromMe) S.ownAt = Date.now(); });
 const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 async function lookSent(chatId, job, since) {
@@ -354,8 +379,8 @@ async function lookSent(chatId, job, since) {
 }
 // tell Sarwa Chronic how a job ended, from the journal; not reached = said again later (flushSent), never sent again
 async function tell(id) {
-  const { s, msg, warn } = J.get(id);
-  try { taken(await call('wa_result', s === 'sent' ? { id: +id, ok: true, msg_id: msg, ...(warn ? { warn } : {}) } : { id: +id, ok: false, retry: false, error: MAYBE })); J.reported(id); return true; }
+  const { s, msg, warn, at } = J.get(id);
+  try { taken(await call('wa_result', s === 'sent' ? { id: +id, ok: true, msg_id: msg, ...(at ? { at: new Date(at).toISOString() } : {}), ...(warn ? { warn } : {}) } : { id: +id, ok: false, retry: false, error: MAYBE })); J.reported(id); return true; }
   catch (e) { log('the result of message', id, 'was not taken yet – said again later:', safe(e.message)); if (/Unknown job/.test(e.message)) J.reported(id); else if (!e.down) J.later(id); return e.down ? 'down' : false; }
 }
 async function flushSent() {   // before new jobs are asked for: the results that are still owed
@@ -439,7 +464,7 @@ async function loop() {
       if (S.state === 'ready' && !S.sending) {
         const age = Date.now() - S.groupsAt;
         if (age > GROUPS_MS || (S.groupsSoon && age > GROUPS_SOON_MS)) { if (await refreshGroups()) await report(); }
-        const r = await call('wa_next'); S.on = !r.off;
+        const r = await call('wa_next', caughtUp() ? {} : { caught: false }); S.on = !r.off;
         if (r.refreshGroups) { await refreshGroups(); await report(); }   // someone pressed ↻ Refresh in PSP › Providers & groups
         for (const j of r.joins || []) await joinOne(j);
         for (const job of r.jobs || []) { S.sending = true; try { await sendOne(job); } finally { S.sending = false; } }
@@ -477,4 +502,4 @@ watchStart(client, { onStuck: stuckStart });
 log('starting WhatsApp (team number) with Chrome', HEADLESS ? '(hidden)' : '(window)', PAIRING ? '– code mode (asked by an admin)' : '');
 await report();
 client.initialize().catch(async (e) => { S.state = 'error'; S.detail = 'could not start WhatsApp Web: ' + safe(e.message); log(S.detail); await report(); process.exit(5); });
-loop(); passOnLoop();
+loop(); passOnLoop(); ackLoop();

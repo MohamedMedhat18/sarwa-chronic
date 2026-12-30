@@ -40,6 +40,8 @@ ok(A.portalFinalConflict('the request is already Rejected on the portal'), 'reco
 ok(A.portalFinalConflict('Not posted: request 1 is already Partially approved on the portal – decided by X'), 'recognises the new message');
 ok(!A.portalFinalConflict('status changed on the portal to Rejected') && !A.portalFinalConflict('portal refused the request page'), 'other refusals keep Try again');
 ok(/if \(decision !== 'Message' && PORTAL_FINAL\.includes\(\+t\.portal\.statusCode\)\)/.test(grab(app, 'queuePortal')), 'the app checks a decided request BEFORE queuing');
+// the version of the app, compared as a date and a letter (a pattern per month would stop at the month's end)
+const verFrom = (v) => { const m = /const APP_VERSION = '(\d{4}-\d\d-\d\d[a-z]?)'/.exec(app); return !!m && m[1] >= v; };
 const srv = fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8');
 ok(/async function conflictWhy/.test(srv) && /Try again cannot help/.test(srv), 'the server explains who decided and that Try again cannot help');
 ok(/ORA-12899/.test(srv) && /Too long for the portal/.test(srv), 'the server turns ORA-12899 into words');
@@ -1381,7 +1383,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const lag = Date\.parse\(e\.ts\) - Date\.parse\(at\), overtaken = !d\.initial && !d\.historical && !d\.resumed && lag > 5 \* 60000 && lag < 3 \* 864e5 && Date\.parse\(at\) <= ref && Date\.parse\(e\.ts\) > ref && ref > 0;/.test(app) && /\(Date\.parse\(at\) > ref \|\| overtaken\);/.test(app), 'an email handed over late (5 min – 3 days) and overtaken by our reply or the closing counts as new; an older one is history and stays quiet');
   const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261208100000_answered_means_answered.sql'), 'utf8');
   ok(/create or replace function public\.answered_due\(p_since timestamptz, p_days int default 3\)/.test(sql) && /_noReplyWhy/.test(sql) && /revoke all on function public\.answered_due\(timestamptz, int\) from public, anon, authenticated;/.test(sql) && !/\b(delete|drop table|truncate)\b/i.test(sql), 'server: an Answered ticket closes by itself only when a reply follows the last email, or somebody said why none was needed');
-  ok(/const APP_VERSION = '2026-12-(08[a-z]|09[a-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-08');
+  ok(verFrom('2026-12-08a'), 'version 2026-12-08');
 }
 
 // ---- 8 Dec 2026 (b): the emails never wait for Outlook – a send that waits on Outlook's question is not waited for ----
@@ -1439,7 +1441,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const S = { processed: new Set(), ignored: new Map(), mids: new Set() }; const d = { key: 'inbox/x/a.msg', file: 'inbox/x/a.msg', mid: '<M@x.example>', why: 'set aside by A – Spam or advertising', setAsideBy: 'A' };
   ok(/case 'email\.ignored': S\.processed\.add\(d\.key\); if \(!d\.silent\) S\.ignored\.set\(d\.key, \{ \.\.\.d, ts: e\.ts \}\); if \(d\.mid\) S\.mids\.add\(String\(d\.mid\)\.toLowerCase\(\)\); break;/.test(app), 'fold: a set-aside email is handled, listed, and its message id is known (not imported again)');
   ok(/const \{ count: setAside \} = await db\.from\('events'\)\.select\('id', \{ count: 'exact', head: true \}\)\.eq\('type', 'email\.ignored'\)\.not\('d->>setAsideBy', 'is', null\)/.test(srv) && /email\(s\) set aside by a supervisor/.test(srv), 'daily health report: counts the emails set aside in the last 24 h');
-  ok(/const APP_VERSION = '2026-12-(08[b-z]|09[a-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-08b or later');
+  ok(verFrom('2026-12-08b'), 'version 2026-12-08b or later');
 }
 
 // ---- 8 Dec 2026 (c): "Attachment missing" for a file that WAS saved – the mail server writes the name with two spaces, the saved file has one ----
@@ -1462,7 +1464,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(attProblems(m([{ name: 'x y.jpeg', failed: true, why: 'could not be saved' }], [{ name: 'x  y.jpeg' }])).length === 1 && attProblems(m([], [{ name: 'pic.png', inline: true }])).length === 0, 'ticket warning: a file that failed to save stays a problem (listed once); pictures inside the email text are not counted');
   ok(/const mi = m\.attCheck\.missing\.findIndex\(x => attKey\(x\.name\) === attKey\(a\.name\)\);/.test(app) && /const a = all\.find\(x => attKey\(x\.name\) === attKey\(p\.name\) &&/.test(app), 'Retry and a recovered file use the same name comparison');
   ok(!/daily attachment check also recovers|the daily check takes it from Outlook/.test(app), 'attachment warning: no promise of a daily Outlook check (mail is web only)');
-  ok(/const APP_VERSION = '2026-12-(08c|09[a-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-08c or later');
+  ok(verFrom('2026-12-08c'), 'version 2026-12-08c or later');
 }
 
 // ---- 9 Dec 2026: lighter database load (the database was overloaded from 21:50 Cairo on 8 Dec) ----
@@ -1485,7 +1487,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/try \{ const s = await teamCall\(\{ action: 'status' \}\); hasUsers = !\(s && s\.hasUsers === false\); \} catch \(x\) \{ down = true; \}/.test(f) && /if \(down\) return serverDownCard\(\);/.test(f) && f.indexOf('if (down) return serverDownCard();') < f.indexOf("'Set up the helpdesk'"), 'app: only an explicit "no users yet" shows the setup form; a server that cannot be reached shows "server busy"');
   const c = app.slice(app.indexOf('function serverDownCard() {'), app.indexOf('async function showSetup(msg) {'));
   ok(/serverDownCard\.t = setTimeout\(again, 20000\);/.test(c) && /'Try now'/.test(c) && /clearTimeout\(serverDownCard\.t\)/.test(c) && !/signOut\(/.test(c), '"server busy" card: tries again every 20 s and on "Try now", keeps the session');
-  ok(/const APP_VERSION = '2026-12-(09|1\d|2\d)[a-z]';/.test(app), 'version 2026-12-09a or later');
+  ok(verFrom('2026-12-09a'), 'version 2026-12-09a or later');
 }
 
 // ---- 9 Dec 2026 (b): a 224,000-line history upload in working hours took the database down; start-up hung on an empty page ----
@@ -1497,7 +1499,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/function Save-Progress/.test(h) && /\$state\.hashes\[\$kk\] = \$newHashes\[\$kk\]/.test(h) && /\$try -le 3/.test(h), 'history upload: progress saved as it goes, so a stopped run never re-sends the same lines');
   ok(/function start\(\) \{\s*if \(start\.running\) return start\.running;/.test(app) && /setTimeout\(\(\) => \{ if \(!\(ME && STORE\.connected\) && !\$\('#view form'\)\) serverDownCard\(\); \}, 15000\)/.test(app), 'app: one start-up at a time; after 15 s without an answer the "server busy" card shows (no empty page)');
   ok(/if \(ME && STORE\.connected\) return; start\(\)/.test(app) && /clearTimeout\(serverDownCard\.t\); render\(true\); setSync\('ok', 'Synced'\)/.test(app), 'app: the busy card stops retrying once the helpdesk is connected');
-  ok(/const APP_VERSION = '2026-12-(09b|09[c-z]|1\d[a-z]|2\d[a-z])';/.test(app), 'version 2026-12-09b or later');
+  ok(verFrom('2026-12-09b'), 'version 2026-12-09b or later');
 }
 
 // ---- 9 Dec 2026 (c): the portal sweep read every portal.status event ever written once a minute ----
@@ -1529,7 +1531,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/d\.close\(\); onPick\(fill\(x\.html\), x\)/.test(pk) && /fillPlaceholders\(h, t\)/.test(pk) && !/queueReply|queuePortal|emit\(/.test(pk), 'picker: only inserts into the editor – never sends anything');
   ok(/\{ once: true \}\);   \/\/ #dlg2 is shared/.test(pk) && /norm = s =>/.test(pk), 'picker: Arabic search ignores alef/taa-marbuta forms; the shared dialog is cleaned up on close');
   ok(/save\('canned', list\.map\(c => \(\{ title: c\.title, cat: c\.cat \|\| 'team', lang: c\.lang \|\| '', html: sanitize\(c\.html\) \}\)\)\)/.test(app), 'settings: team templates keep their topic and language (saved through the audited settings save)');
-  ok(/const APP_VERSION = '2026-12-(1[0-9]|[23][0-9])[a-z]';/.test(app), 'version 2026-12-10a or later');
+  ok(verFrom('2026-12-10a'), 'version 2026-12-10a or later');
 }
 
 // ---- 10 Dec 2026: "portal page 168 did not open" – the portal session's last minutes, not a changed page (full run: tests/portal-session-e2e.mjs) ----
@@ -2213,7 +2215,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   // the portal server: never an offer to a member on the opt-out list
   ok(/if \(eo\) \{ skipped\.push\(\{ id: c\.id, why: 'the opt-out list could not be read' \}\); continue; \}/.test(srvS) && /optOut\.has\(String\(c\.member \|\| ''\)\)/.test(srvS), 'Send offers: opted-out members are skipped; if the list cannot be read nothing is queued');
   const chk = grab(srvS, 'dlvOfferCheck');
-  ok(/from\('dlv_optout'\)/.test(chk) && /if \(eo\) return 'the opt-out list could not be read'/.test(chk), 'the last check before sending reads the opt-out list again (and stops if it cannot)');
+  ok(/from\('dlv_optout'\)/.test(chk) && /if \(eo\) return DLV_NOT_NOW/.test(chk) && /if \(why === DLV_NOT_NOW\) continue;/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), 'the last check before sending reads the opt-out list again (and stops if it cannot)');
   const CS = new Function(stripTypeScriptTypes(grab(srvS, 'chronicSummary')) + '; return chronicSummary;')();
   const now = Date.parse('2026-12-15T08:00:00Z');
   let x = CS({ last_at: '2026-12-15T04:07:00Z', last: { month: '2026-12', members: 48398, mobile: { icare: 35, psp: 37, file: 42000, none: 6326 }, carrier_missing: 0 } }, 2, [{ member: '9000001', n: 1 }, { member: null, n: 150 }, { member: null, n: 40 }], now);
@@ -2481,7 +2483,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(MM.offerDays('2027-01-01', '2026-12-18', { closedDays: [] }, '2027-02-15')[0] === '2027-01-01', 'member page: a cycle start outside the case month is ignored');
   ok(MM.nextSameDay('2027-01-31') === '2027-02-28' && MM.nextSameDay('2026-12-20') === '2027-01-20', 'next cycle: same day next month (or its last day)');
   ok(/offerDays\(String\(c\.cycle\), (cairoToday\(\)|today), cfg, c\.cycle_start \? String\(c\.cycle_start\) : ''\)/.test(ms), 'the member page passes the case\'s cycle start');
-  ok(/const APP_VERSION = '2026-12-2(1[b-z]|[2-9][a-z])'/.test(app), 'app version 2026-12-21b or later');
+  ok(verFrom('2026-12-21b'), 'app version 2026-12-21b or later');
   ok(/el\('header', \{ class: 'dlh' \}/.test(app) && /'aria-label': 'Previous month'/.test(app) && /class: 'pspx-tabs dlh-tabs', role: 'tablist'/.test(app), '20e: the Chronic delivery header and underlined tabs');
   ok(/el\('div', \{ class: 'chr-filters' \},/.test(app) && /'Clear filters \(' \+ used \+ '\)'/.test(app) && /list: 'chr-net'/.test(app), '20d: All chronic filters in a labelled panel with one Clear');
   // ---- 20b (20 Dec 2026): i-CARE reads every chronic member; the case window shows the limits and the dispensing pharmacy ----
@@ -2786,7 +2788,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const C = { id: 7, member_name: 'TEST Member', items: [{ medicine: 'A' }], slot_date: '2026-12-26', slot_window: '09:00–13:00' }, A = 'متابعة طلبك: Saad Taha – واتساب 01000000000';
   ok(V.dispensedText(C, 'P', true, A).includes(A) && !V.dispensedText(C, 'P', true, A).includes('01011990539') && V.deliveredText(C, 'P', A).includes(A) && V.deliveredText(C, 'P').includes('01011990539'), '21c: dispensed / delivered carry the agent’s line (the team line without one)');
   ok(/rpc\('dlv_contact_line_for', \{ p_case: c\.id \}\)/.test(pv) && /dispensedText\(c, p\.name, !!p\.delivers, contact\)/.test(pv), '21c (pharmacy): the agent’s line is read for every member message');
-  ok(/const APP_VERSION = '2026-12-2(1[c-z]|[2-9][a-z])'/.test(app) && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /(dlvBoss|dlvRmOk)\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
+  ok(verFrom('2026-12-21c') && /const dlvBoss = \(\) => \['admin', 'supervisor'\]\.includes\(roleOf\(\)\)/.test(app) && /(dlvBoss|dlvRmOk)\(\) \? el\('button', \{ class: 'btn danger'[^\n]*'🗑 Remove case'\)/.test(app) && /SB\.rpc\('dlv_case_remove'/.test(app) && /SB\.rpc\('dlv_case_restore'/.test(app), '21c (app): 🗑 Remove case / ↩ Restore for supervisors and admins');
   ok(/DLV\.cases = out\.filter\(c => !c\.removed_at\); DLV\.removed = out\.filter\(c => c\.removed_at\)/.test(app) && /is\('removed_at', null\)\.in\('member', part\)/.test(app), '21c (app): removed cases leave every list and never block a new case');
   ok(/dlvBoss\(\) \? dlvMsgBox\(c\) : null/.test(app) && /\.like\('ref', 'dlv:' \+ c\.id \+ ':%'\)/.test(app) && /dlvMaskChat/.test(app) && /i-CARE pull not asked: /.test(app), '21c (app): the case’s WhatsApp messages (masked) for managers; the send says whether the pull was asked');
 }
@@ -2805,7 +2807,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const now = Date.parse('2026-12-21T08:00:00Z');
   ok(/wait for the night upload/.test(G.globemedFresh({ name: '12-2026.xls', saved_at: '2026-12-21T07:05:00Z', waiting: 32084 }, now)) && /sample check 40\/40 ✓/.test(G.globemedFresh({ name: '12-2026.xls', at: '2026-12-21T07:40:00Z', kind: 'day', uploaded: 900, check_n: 40, check_bad: 0 }, now))
     && /2 of 40 lines differ/.test(G.globemedFresh({ name: 'x', at: '2026-12-21T07:40:00Z', check_n: 40, check_bad: 2 }, now)) && /more than 36 h/.test(G.globemedFresh({ name: 'x', at: '2026-12-19T07:40:00Z' }, now)), '21d: the daily report line (waiting, check, stale)');
-  ok(/const APP_VERSION = '2026-12-2(1[d-z]|[2-9][a-z])'/.test(app) && /function chrFreshLine\(\)/.test(app) && /from\('chronic_member_state'\)\.select\('file,last_at'\)/.test(app) && (app.match(/chrFreshLine\(\)/g) || []).length >= 3, '21d (app): the GlobeMed file, its time and the check on All chronic and in the cycle window');
+  ok(verFrom('2026-12-21d') && /function chrFreshLine\(\)/.test(app) && /from\('chronic_member_state'\)\.select\('file,last_at'\)/.test(app) && (app.match(/chrFreshLine\(\)/g) || []).length >= 3, '21d (app): the GlobeMed file, its time and the check on All chronic and in the cycle window');
 }
 { // 21e (20 Dec 2026): the team corrects a member's area and mobile in the member window – logged; the mobile also goes to the open delivery case
   const { stripTypeScriptTypes } = await import('node:module');
@@ -2822,7 +2824,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/function chrFixArea\(box, m, cur, back\)/.test(app) && /function chrFixMobile\(box, m, back\)/.test(app) && /chrRpc\('member_fix_area'/.test(app) && /chrRpc\('member_fix_mobile'/.test(app) && /'Maadi', 'Mokattam', 'New Cairo'/.test(app) && /✏️ Changes by the team/.test(app), '21e (app): ✏️ Edit on Contact and Where, area list + new, change history');
   const X = load(stripTypeScriptTypes(srv.slice(srv.indexOf('export function memberFixLine'), srv.indexOf('async function chronicHealth'))).replace(/^export /gm, ''), ['memberFixLine']);
   ok(X.memberFixLine([{ field: 'area' }, { field: 'mobile', cases: 1 }, { field: 'mobile' }]) === 'Member corrections in 24 h: 1 area, 2 mobile (1 open delivery case(s) got the new number)' && /member_fix_log/.test(srv), '21e: the daily report counts the corrections');
-  ok(/const APP_VERSION = '2026-12-2(1[e-z]|[2-9][a-z])'/.test(app), '21e: version');
+  ok(verFrom('2026-12-21e'), '21e: version');
 }
 { // 21g (20 Dec 2026): the pharmacy's WhatsApp group – new cases at each send, the pulled approval PDF right after the pull
   const { stripTypeScriptTypes } = await import('node:module');
@@ -2836,7 +2838,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if \(r\.kind === 'pgroup'\) \{ const why = await dlvGroupCheck\(r\)/.test(srv) && /the group is no longer linked to an active pharmacy/.test(srv) && /the case was removed \/ cancelled/.test(srv), '21g: before sending, the group must still be an active pharmacy’s and the case not removed');
   const L = load(stripTypeScriptTypes(srv.slice(srv.indexOf('export function dlvGroupLine'), srv.indexOf('async function dlvPwCheck'))).replace(/^export /gm, ''), ['dlvGroupLine']);
   ok(L.dlvGroupLine(2, [{ status: 'sent', purpose: 'dlv_group_new' }, { status: 'sent', purpose: 'dlv_group_approval' }, { status: 'failed', purpose: 'dlv_group_new' }]) === 'Pharmacy WhatsApp groups: 2 pharmacy(ies) linked · in 24 h 1 new-cases message(s), 1 approval(s) sent · <b>1 not sent</b>', '21g: the daily report line');
-  ok(/wa_group: wgrp\.value \|\| null/.test(app) && /portalCall\(\{ action: 'wa_groups_refresh' \}\)/.test(app) && /pgroup: 'Pharmacy group'/.test(app) && /const APP_VERSION = '2026-12-2(1[g-z]|[2-9][a-z])'/.test(app), '21g (app): the group is chosen in the pharmacy editor');
+  ok(/wa_group: wgrp\.value \|\| null/.test(app) && /portalCall\(\{ action: 'wa_groups_refresh' \}\)/.test(app) && /pgroup: 'Pharmacy group'/.test(app) && verFrom('2026-12-21g'), '21g (app): the group is chosen in the pharmacy editor');
 }
 { // 21h (20 Dec 2026): chosen items only to the pharmacy, full name + card + print, agent NUMBER (no name), today/tomorrow, member's agent, Agents tab
   const { stripTypeScriptTypes } = await import('node:module');
@@ -2867,7 +2869,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(a.members === 1 && a.cases.length === 3 && a.open === 2 && a.by.details === 1 && a.by.pharmacy === 1 && a.by.done === 1 && R[R.length - 1].agent === '' && R.some(r => r.agent === 'B' && r.members === 1), '21h: the Agents tab counts members and cases by where each stands');
   ok(/agreedAll: \['Agreed – open', c => c\.decision === 'agreed' && !dlvDone\(c\)/.test(app) && /list\('Agreed', D\.rows\.filter\(x => x\.agreed\)\)/.test(app), '21h (22x): the Agreed card opens the agreed cases still open (delivered ones are under Delivered)');
   ok(/Array\.isArray\(r\.groups\) \? r\.groups : \[\]/.test(app), '21h: the pharmacy group list reads the groups the portal returns');
-  ok(/const APP_VERSION = '2026-12-2(1[h-z]|[2-9][a-z])'/.test(app) && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
+  ok(verFrom('2026-12-21h') && /export function memberOwnerLine/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: version and the daily report line for member agents');
   ok(/\/\^للاستفسار: واتساب فريق الأدوية المزمنة 01\[0125\]/.test(fs.readFileSync(path.join(root, 'supabase/functions/portal/index.ts'), 'utf8')), '21h: the offer uses the agent number line');
 }
 
@@ -2880,7 +2882,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(L.dlvNextSend(cfg, at('2026-12-21T05:00:00Z')).text.includes('10:00 today'), '21j: 07:00 – it goes at 10:00 today');
   ok(L.dlvNextSend(cfg, at('2026-12-24T19:00:00Z')).day === '2026-12-26' && L.dlvNextSend(cfg, at('2026-12-25T09:00:00Z')).day === '2026-12-26', '21j: Thursday night and Friday – it goes on Saturday');
   ok(/if \(\/already waiting\/i\.test\(why \|\| ''\)\)/.test(app) && /'Offer queued'/.test(app) && /toast\(dlvQueuedToast\(\), 9000\)/.test(app), '21j: "already queued" explains when it goes; the toast says when');
-  ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && /const APP_VERSION = '2026-12-2(1[j-z]|[2-9][a-z])'/.test(app), '21j: style fixes and version');
+  ok(/\['agents', 'Agents'\]/.test(app) && /grid-template-columns:78px 1fr/.test(app) && verFrom('2026-12-21j'), '21j: style fixes and version');
 }
 
 { // 21k (20 Dec 2026): Remove / Restore admin only; 🗑 Delete forever for a removed test case (everything of it, one audit line)
@@ -2889,7 +2891,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if c\.removed_at is null then raise exception 'Remove the case first/.test(mig) && /where id = p_actor and active and role = 'admin'/.test(mig) && /grant execute on function public\.dlv_case_purge\(bigint, text, uuid\) to service_role;/.test(mig) && /from public, anon, authenticated;\ngrant execute on function public\.dlv_case_purge/.test(mig), '21k: delete forever only a removed case, only an admin, only through the portal function');
   ok(['delete from wa_outbox where ref like', 'delete from icare_pull where case_id', 'delete from dlv_link where case_id', 'delete from dlv_event where case_id', 'delete from dlv_case where id = c.id', "'delivery case deleted forever'"].every(x => mig.includes(x)), '21k: the case, its WhatsApp rows, pulls, links and history go; one audit line stays');
   ok(/case 'dlv_purge': \{\n\s*if \(!isAdmin\(who\) \|\| who\.kind !== 'user'\)/.test(srv) && /body\.confirm !== 'DELETE'/.test(srv) && /storage\.from\('chronic'\)\.remove\(paths\)/.test(srv), '21k: the portal checks admin + DELETE and removes the files');
-  ok(/const dlvRmOk = \(\) => roleOf\(\) === 'admin';/.test(app) && /remEl = dlvRmOk\(\) && remN/.test(app) && /function dlvPurgeDialog\(c\)/.test(app) && /k\.value\.trim\(\) !== 'DELETE'/.test(app) && /const APP_VERSION = '2026-12-2(1[k-z]|[2-9][a-z])'/.test(app), '21k (app): admins see Remove, Restore and Delete forever (typed DELETE)');
+  ok(/const dlvRmOk = \(\) => roleOf\(\) === 'admin';/.test(app) && /remEl = dlvRmOk\(\) && remN/.test(app) && /function dlvPurgeDialog\(c\)/.test(app) && /k\.value\.trim\(\) !== 'DELETE'/.test(app) && verFrom('2026-12-21k'), '21k (app): admins see Remove, Restore and Delete forever (typed DELETE)');
 }
 
 { // 21l (21 Dec 2026): every portal action the app calls must reach a handler (Delete forever answered "Unknown action")
@@ -2931,7 +2933,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     const from = t => { const fl = []; let up = null, ins = null, head = false; const hit = () => T[t].filter(r => fl.every(x => x(r)));
       const q = { select: (c, p) => { if (p && p.head) head = true; return q; }, eq: (c, v) => (fl.push(r => r[c] === v), q), in: (c, v) => (fl.push(r => v.includes(r[c])), q), is: () => q, not: () => (fl.push(r => !['queued', 'sending'].includes(r.status)), q),
         update: p => (up = p, q), insert: p => (ins = p, q), then: (a, b) => { try { if (ins) { T[t].push({ status: 'queued', ...ins }); return Promise.resolve({ data: null, error: null }).then(a, b); } const h = hit(); if (up) h.forEach(r => Object.assign(r, up)); return Promise.resolve({ data: h, count: h.length, error: null }).then(a, b); } catch (e) { return Promise.reject(e).then(a, b); } } }; return q; };
-    const env = { db: { from, rpc: async (n, a) => { st.push([n, a.p_status]); return n === 'dlv_items_now' && o.fresh ? o.fresh(T) : { data: null, error: null }; } }, isSupervisor: () => true, dlvOfferCfg: async () => ({ on: true, testOnly: false }), waCfg: async () => ({ on: true, testNumbers: o.test || [] }), waLocal: x => x, str: x => String(x), dlvToken: () => 't', DLV_PAGE: 'p', sha256: async () => 'h',
+    const env = { wiCfgOf: () => ({ testCards: ['1'] }), getState: async () => null, dlvReplyOn: (c, m, L) => c.reply === 'on' || (c.reply === 'test' && L.includes(m)), dlvAskText: (c, l, g) => 'ask ' + g, db: { from, rpc: async (n, a) => { st.push([n, a.p_status]); return n === 'dlv_items_now' && o.fresh ? o.fresh(T) : { data: null, error: null }; } }, isSupervisor: () => true, dlvOfferCfg: async () => ({ on: true, testOnly: false, reply: o.reply }), waCfg: async () => ({ on: true, testNumbers: o.test || [] }), waLocal: x => x, str: x => String(x), dlvToken: () => 't', DLV_PAGE: 'p', sha256: async () => 'h',
       dlvLinkUntil: () => new Date(), dlvPeriodAr: () => '', dlvOfferText: () => 'x', waChatOfPhone: x => x, dlvOfferStatus: async (id, s) => st.push(['status', s]), log: async () => { }, cairoOffsetMs: () => 0, dlvNowWhy, Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(2026, 11, 21); } getUTCHours() { return o.hour; } } };
     const fn = new Function(...Object.keys(env), stripTypeScriptTypes(grab(srvS, 'dlvOffer')) + '\nreturn dlvOffer;')(...Object.values(env));
     return { r: await fn({ kind: 'user', id: 'u', name: 'T', role: 'admin' }, body), box: T.wa_outbox, st }; };
@@ -2943,6 +2945,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   x = await run({ ids: [93] }, { box: Q, hour: 9 }); ok(x.r.sent === 0 && x.box[0].send_now === false && /already waiting/.test(x.r.skipped[0].why), '21n: without “now” a waiting offer stays as it was');
   x = await run({ ids: [93], now: true }, { hour: 9 }); ok(x.r.sent === 1 && x.box.length === 1 && x.box[0].send_now === true, '21n: a new offer can go now');
   x = await run({ ids: [93] }, { hour: 9 }); ok(x.r.sent === 1 && x.box[0].send_now === false, '21n: a normal offer keeps the safe pace');
+  x = [await run({ ids: [93] }, { hour: 9 }), await run({ ids: [93], lang: 'en' }, { hour: 9, reply: 'test' }), await run({ ids: [93] }, { hour: 9, reply: 'on' }), await run({ ids: [93] }, { hour: 9, reply: 'test', c: { member: '2' } })].map(r => r.box[0]);
+  ok(x[0].text === 'x' && !('flow' in x[0].doc) && x[1].text === 'ask en' && x[1].doc.flow === 'en' && x[2].text === 'ask ar' && x[2].doc.flow === 'ar' && x[3].text === 'x' && !('flow' in x[3].doc), '30b: switched off, or a member who is not a test card → the offer as before; else the three choices, in the chosen language');
   x = await run({ ids: [93] }, { hour: 9, box: [{ ref: 'dlv:93:offer', status: 'sent' }], fresh: () => ({ data: { checked: true, items: 0 }, error: null }) }); ok(x.r.sent === 0 && /renewal needed/.test(x.r.skipped[0].why) && x.box.length === 1 && x.box[0].ref === 'dlv:93:offer' && !x.st.some(s => s[0] === 'dlv_offer_open'), '28k: every approval ends before the day → no offer (the database closes the open link)');
   { const left = { source: 'globemed', items: [], checks: { left: [{ medicine: 'R', state: 'renewal' }] } };
     x = await run({ ids: [93] }, { hour: 9, c: left, fresh: T => { T.dlv_case[0] = { ...T.dlv_case[0], items: [{ medicine: 'R' }] }; return { data: { checked: true, items: 1, day: '2027-01-04' }, error: null }; } }); ok(x.r.sent === 1 && x.box[0].doc.items[0].medicine === 'R', '28k: a case emptied by the check is offered after the renewal');
@@ -2953,7 +2957,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   x = await run({ ids: [1, 2, 3, 4, 5, 6], now: true }, { hour: 9 }); ok(/at most 5/.test(x.r.error), '21n: send now is for a few offers only');
   ok(/after insert on public\.dlv_case referencing new table as added for each statement/.test(mig) && /after update on public\.dlv_case referencing old table as was_rows new table as now_rows for each statement/.test(mig) && /if new\.agent is distinct from old\.agent then return null;/.test(mig), '21n: the agent is told once per action, also for new cases');
   ok(/p_quiet boolean default false/.test(mig) && /drop function if exists public\.member_assign\(text\[\], text\)/.test(mig) && /not public\.is_psp_mgr\(\)/.test(mig), '21n: member_assign keeps its rule and has one version');
-  ok(/'👤 Assign to agent \('/.test(app) && /dlvMemberAssign\(go\.map\(r => r\.member\), agent, true\)/.test(app) && /each member’s own agent/.test(app) && /'📲 Send it now'/.test(app) && /const APP_VERSION = '2026-12-2(1[n-z]|[2-9][a-z])'/.test(app), '21n (app): assign in All chronic and in New cycle; Send it now');
+  ok(/'👤 Assign to agent \('/.test(app) && /dlvMemberAssign\(go\.map\(r => r\.member\), agent, true\)/.test(app) && /each member’s own agent/.test(app) && /'📲 Send it now'/.test(app) && verFrom('2026-12-21n'), '21n (app): assign in All chronic and in New cycle; Send it now');
 }
 
 { // 21n: two faults found by the full trial of 21 Dec
@@ -3340,7 +3344,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/if icare_pull_auto\(cid, 'sent to the pharmacy', who\) then pulls := pulls \+ 1; end if;/.test(m) && !/perform icare_pull_request\(cid\)/.test(m) && /Too late for/.test(m), '22g: Send to pharmacy keeps its checks and does not ask twice');
   ok(/it was real already/.test(sw) && /limit 50/.test(sw) && /d\.pharmacy_id is null and d\.pref_pharmacy is not null/.test(sw) && /stage in \('agreed', 'details_confirmed'\)/.test(sw) && /not p\.dry and p\.status in \('queued', 'preparing', 'waiting', 'approved', 'cancel', 'done'\)/.test(sw) && /never blocks saving/.test(sw), '22g: switching to real asks the waiting cases once, at most 50');
   ok(/dlv_test_card\(c\.member\)/.test(tc) && /new\.purpose is distinct from 'dlv_agent'/.test(tc) && /if d is null then return null/.test(tc) && /array\['53911657'\]/.test(m), '22g: an agent message of the test card goes to the test number, else not at all');
-  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && /APP_VERSION = '2026-12-2(2[g-z]|[3-9][a-z])'/.test(app), '22g: the case says what the next withdrawal will do');
+  ok(/Dry run is ON for everyone/.test(app) && /Pilot \(first 20\)/.test(app) && /It starts by itself when you choose the pharmacy/.test(app) && verFrom('2026-12-22g'), '22g: the case says what the next withdrawal will do');
 }
 
 { // 22h (22 Dec 2026): the team corrects a member's name; it is kept for good
@@ -3355,7 +3359,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/not exists \(select 1 from member_name_fix f where f\.member = c\.member\)/.test(ic) && /not public\.member_name_ok\(c\.member_name\) or c\.name_src = 'icare'/.test(ic) && /never blocks the i-CARE read/.test(ic), '22h: an i-CARE read never overwrites a correction or a real GlobeMed name');
   ok(/if auth\.uid\(\) is null or not public\.is_member\(\)/.test(fx) && /insert into member_fix_log/.test(fx) && /'name'/.test(fx) && /update dlv_case set member_name = now_name/.test(fx) && /stage not in \('closed', 'cancelled', 'delivered', 'rated', 'not_needed'\)/.test(fx) && /member_fix_name\(text, text, text\) from public, anon;/.test(m), '22h: only the team, always logged, the open case follows');
   ok(/field in \('area', 'mobile', 'name'\)/.test(m) && /f->>'name', ''\) <> 'missing' or not public\.member_name_ok/.test(mt) && /'name_fix'/.test(cd) && /'area_fix'/.test(cd) && /'fixes'/.test(cd) && /'cycle', ''\) = '' or/.test(mt), '22h: the list filter and the card are the 21j versions plus the name');
-  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && /APP_VERSION = '2026-12-2(2[h-z]|[3-9][a-z])'/.test(app), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
+  ok(/chrFixName\(nameBox, m, load\)/.test(app) && /member_fix_name/.test(app) && /⚠ Name missing/.test(app) && /F\('Name', \['name'\], sel\('name'\)\)/.test(app) && verFrom('2026-12-22h'), '22h: ✏️ on the name, "Name missing" in the list and the card, the filter');
 }
 
 { // 22i (22 Dec 2026): a member who already has a case this month shows as "Offer on its case", not as a red "Excluded"
@@ -3365,8 +3369,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const t = W(r, { id: 160, stage: 'prepared' }).filter(Boolean).map((x) => x.text()).join(' | ');
   ok(/Case #160 \(To contact\) – the offer goes on this case/.test(t) && !/Already has a case this month/.test(t) && /⚠ Annual limit/.test(t) && /Contract ends/.test(t) && /1 item\(s\): the approval ends/.test(t), '22i: the case, then the other findings as notes – never "Already has a case" as a refusal');
   ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /dlvExistOfferable\(res\.exist\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
-  ok(/APP_VERSION = '2026-12-2(2[i-z]|[3-9][a-z])'/.test(app), '22i: version');
-  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && /APP_VERSION = '2026-12-2(2[j-z]|[3-9][a-z])'/.test(app), '22j: nobody new → the check opens on "Offer on its case"');
+  ok(verFrom('2026-12-22i'), '22i: version');
+  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && verFrom('2026-12-22j'), '22j: nobody new → the check opens on "Offer on its case"');
 }
 
 { // 22k (22 Dec 2026): an i-CARE read updates the member's mobile at once (list, card, open cases); a correction that cannot be saved says why in its box
@@ -3377,7 +3381,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/revoke all on function public\.member_mobile_sync\(text, text\) from public, anon, authenticated/.test(mig) && /22k catch-up/.test(mig) && /d\.mobile is null/.test(mig), '22k: the sync is server-only; the catch-up covers late reads and open cases without a number');
   ok(/function chrFixErr\(\)/.test(app) && /bad\('Write why the number changes \(required/.test(app) && /return bad\('Not a valid Egyptian mobile/.test(app) && !/return toast\('Write why the number changes'\)/.test(app), '22k: the mobile box shows a missing reason or a wrong number in the box, not in a toast');
   ok((app.match(/const \{ err, bad \} = chrFixErr\(\);/g) || []).length === 3 && (app.match(/bad\('Not saved: ' \+ x\.message\)/g) || []).length === 3 && /inp, why, err,/.test(app) && /inp, dl, why, err,/.test(app), '22k: name, area and mobile boxes all show why a save failed');
-  ok(/APP_VERSION = '2026-12-2(2[k-z]|[3-9][a-z])'/.test(app), '22k: version');
+  ok(verFrom('2026-12-22k'), '22k: version');
 }
 
 { // 22l (22 Dec 2026): the portal answered a job before the agent's "queued" event was written (CHR-001479, 2 s) – the answer is kept and applied, never lost
@@ -3394,7 +3398,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const a = run('status'), b = run('queued');
   ok(a.m.state === 'sent' && a.t.portalSync.state === 'sent' && a.m.delivered && a.m.delivered.channel === 'whatsapp' && !a.S.portalEarly.size, '22l: the answer first, then "queued" → the reply shows sent (CHR-001479), nothing left waiting');
   ok(b.m.state === 'sent' && b.t.portalSync.state === 'sent', '22l: the usual order still gives sent');
-  ok(/APP_VERSION = '2026-12-2(2[l-z]|[3-9][a-z])'/.test(app), '22l: version');
+  ok(verFrom('2026-12-22l'), '22l: version');
 }
 
 { const { stripTypeScriptTypes } = await import('node:module'); // 22m (22 Dec 2026): the member's page never runs out of days; the dispense day (GlobeMed, else i-CARE) and the day after come first
@@ -3420,7 +3424,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const mh = fs.readFileSync(path.join(root, 'm.html'), 'utf8');
   ok(/V\.due && V\.days\.includes\(V\.due\) \? V\.due : ''/.test(mh) && /'ميعاد صرفك'/.test(mh), '22m: the page chooses the dispense day and marks it');
   ok(/shut >= 7\) return toast\('“Closed days” are the days with NO delivery/.test(app) && /Closed days – no delivery on:/.test(app), '22m: Admin cannot save all seven days closed');
-  ok(/APP_VERSION = '2026-12-2(2[m-z]|[3-9][a-z])'/.test(app), '22m: version');
+  ok(verFrom('2026-12-22m'), '22m: version');
 }
 
 { // 22n (22 Dec 2026): pull 124 – a step picture could not reach Sarwa Chronic after the agent's ✓, the PC stopped (nothing approved)
@@ -3430,7 +3434,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const pull = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-pull.mjs'), 'utf8'), br = fs.readFileSync(path.join(root, 'tools/portal-bridge/icare-bridge.mjs'), 'utf8');
   ok(/if \(extra\.rows\) \{ await flush\(\); return send\(x\); \}/.test(pull) && /catch \(e\) \{ late\.push\(x\);/.test(pull) && /return pressed \? result\('done', \{ code: 'unconfirmed'/.test(pull) && /net = isNetErr\(full\)/.test(pull) && /result\('failed', \{ code: net \? 'net' : 'icare_down'/.test(pull), '22n: only the medicines screen must reach the server; other pictures are kept for later; "net" only before ✓');
   ok(/async function call\(action, body = \{\}, opts = \{\}\)/.test(br) && /const W = Array\.isArray\(opts\.waits\)/.test(br), '22n: the PC can wait longer between tries');
-  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && /APP_VERSION = '2026-12-2(2[n-z]|[3-9][a-z])'/.test(app), '22n: the case says what happened and that nothing was approved');
+  ok(/net: 'Stopped before ✓ – the PC could not reach Sarwa Chronic; nothing approved in i-CARE, asked again by itself'/.test(app) && verFrom('2026-12-22n'), '22n: the case says what happened and that nothing was approved');
 }
 
 { const { stripTypeScriptTypes } = await import('node:module'); // 22o (22 Dec 2026): a full hour never refuses a password; agents' notices wait and join
@@ -3439,7 +3443,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(W.waReserve(20) === 5 && W.waReserve(8) === 3 && W.waReserve(60) === 15 && W.waLowOk(14, 20) && !W.waLowOk(15, 20) && !W.waLowOk(31, 20), '22o: 20 an hour → the agents’ notices stop at 15, the last 5 are kept for passwords and members');
   ok(/'purpose\.not\.in\.\(' \+ \[\.\.\.DLV_MEMBER_PURPOSES, \.\.\.WA_LOW_PURPOSES,/.test(ps) && /if \(!\(data \|\| \[\]\)\.length && waLowOk\(sentH \|\| 0, cfg\.perHour\)\)/.test(ps) && /\.in\('purpose', WA_LOW_PURPOSES\)\.lt\('created_at', new Date\(Date\.now\(\) - 2 \* 60000\)/.test(ps), '22o: urgent messages first; agent notices after 2 min and only below the reserve');
   ok(!/fail\('WhatsApp hourly limit reached/.test(pv) && !/fail\('WhatsApp daily limit reached/.test(pv) && /const full = await cnt\(1\) >= wa\.perHour \? 'hour'/.test(pv) && /state: wa\.state, full \}/.test(pv), '22o: a password is queued even when the hour is full (never refused)');
-  ok(/r\.full \? 'Queued first in line/.test(app) && /APP_VERSION = '2026-12-2(2[o-z]|[3-9][a-z])'/.test(app), '22o: the screen says the password waits its turn');
+  ok(/r\.full \? 'Queued first in line/.test(app) && verFrom('2026-12-22o'), '22o: the screen says the password waits its turn');
   const mig = fs.readFileSync(path.join(root, 'supabase/migrations/20261231230000_wa_agent_digest.sql'), 'utf8');
   ok(/new\.purpose is distinct from 'dlv_agent' or coalesce\(new\.send_now, false\) or new\.media_path is not null/.test(mig) && /interval '15 minutes'/.test(mig) && /new\.status := 'cancelled'; new\.error := 'joined into message #'/.test(mig) && /create trigger wa_outbox_zz_agent_digest before insert/.test(mig) && /exception when others then/.test(mig) && /if new\.ref is not null and exists \(select 1 from wa_outbox w where w\.ref = new\.ref\) then return new; end if;/.test(mig), '22o: an agent notice joins the waiting one (no file, not "send now", 15 min); its ref is kept; never blocks a notice');
   ok(/const joined = G\.filter\(\(x\) => x\.status === 'cancelled' && \/\^joined into message #\//.test(ps), '22o: the daily report does not count joined notices as "not sent"');
@@ -3491,7 +3495,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/it was on battery \(12 %\), it probably went to sleep/.test(V.waDownWhy({ state: 'offline' }, { power: { ac: false, pct: 12 } })) && V.waDownWhy({ state: 'offline' }, { power: { ac: true } }) === 'the Chronic PC is not reporting – off, asleep or no network', '22q: an offline PC that was on battery is said plainly');
   const A = load(app, ['pcPowerNote']);
   ok(/^🔋 The Chronic PC is running on battery \(45 %\) – plug the charger in/.test(A.pcPowerNote({ link: { power: { ac: false, pct: 45 } } })) && A.pcPowerNote({ link: { power: { ac: true, pct: 45 } } }) === '' && A.pcPowerNote({ link: {} }) === '' && A.pcPowerNote(null) === '', '22q: everyone sees the battery warning');
-  ok(/action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && /APP_VERSION = '2026-12-2(2[q-z]|[3-9][a-z])'/.test(app), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
+  ok(/action: 'wa_pair', phone: \(DB\.settings\.messaging \|\| \{\}\)\.sender/.test(app) && /Link with phone number instead/.test(app) && verFrom('2026-12-22q'), '22q: the banner and Admin › WhatsApp & SMS (battery, link code)');
 }
 
 { // 22r (23 Dec 2026): the member's link shows a Sarwa Life address, not the developer's
@@ -3514,7 +3518,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(A.pcPowerChipView(S, false) === null && A.pcPowerChipView({ link: { power: { ac: true, pct: 46 } } }, true) === null && A.pcPowerChipView(null, true) === null, '22s: only admins see the battery, and only while on battery');
   const v = A.pcPowerChipView(S, true), lo = A.pcPowerChipView({ link: { power: { ac: false, pct: 25 } } }, true);
   ok(v.text === '🔋 PC 46 %' && !v.low && /only admins see this/.test(v.title) && lo.low, '22s: a small chip (red at 25 % or less) with the full text on hover');
-  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && /APP_VERSION = '2026-12-2(2[s-z]|[3-9][a-z])'/.test(app), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
+  ok(!/pcPower \? el\('b'/.test(app) && /c = el\('a', \{ id: 'pcPowerChip', href: '#\/admin\/messaging' \}\); at\.before\(c\);/.test(app) && verFrom('2026-12-22s'), '22s: the battery left the banner for everyone; the chip sits beside the sync status and opens Admin › WhatsApp & SMS');
 }
 
 { // 22t (23 Dec 2026): the medicines' state LIVE from i-CARE (53911657: approvals deleted in i-CARE, the card still said "dispensed")
@@ -3545,7 +3549,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(L.icareLiveDiff(gm, [], [], [{ med_code: 'GONE1', live: 'approved', icare_date: '2026-12-20' }], today).drop.includes('GONE1'), '22t: a live line whose medicine is no longer in the GlobeMed file is dropped');
   const A2 = load(app, ['dlvAddDays', 'CHR_ST', 'chrMeds', 'chrLiveNote', 'chrLiveUnseen', 'CHR_LIVE_STALE_MS', 'chrLiveStale'], 'const dmy = (d) => String(d).split("-").reverse().join("/");');
   const Lm = A2.chrMeds({ meds: [{ m: 'LIMITLESS', s: 'Ready to be dispensed', g: 'Totally dispensed', c: 'LIMIT92', d: '2026-12-01', lv: 'cancelled', ld: '2026-12-22' }, { m: 'OMEGAL', s: 'Totally dispensed', c: 'OMEGA89', d: '2026-12-01' }] });
-  ok(A2.chrLiveNote({ live: 'cancelled', live_date: '2026-12-01', live_prov: 'not in i-CARE' }) === '↺ GlobeMed says dispensed 01/12/2026 – no approval in i-CARE, ready again' && /APP_VERSION = '2026-12-2(2[v-z]|[3-9][a-z])'/.test(app), '22v: the card says why the line is ready again');
+  ok(A2.chrLiveNote({ live: 'cancelled', live_date: '2026-12-01', live_prov: 'not in i-CARE' }) === '↺ GlobeMed says dispensed 01/12/2026 – no approval in i-CARE, ready again' && verFrom('2026-12-22v'), '22v: the card says why the line is ready again');
   ok(Lm[0].state === 'available' && A2.chrLiveNote(Lm[0]) === '↺ approval of 22/12/2026 cancelled in i-CARE', '22t: the card shows the line ready again, with why');
   ok(A2.chrLiveUnseen(Lm[1], [{ code: 'LIMIT13', date: '2026-11-05' }], '2026-12-23T11:20:30Z') && !A2.chrLiveUnseen(Lm[1], [{ code: 'OMEGA89', date: '2026-12-01' }], '2026-12-23T11:20:30Z') && !A2.chrLiveUnseen(Lm[0], [], '2026-12-23T11:20:30Z'), '22t: "not on the Snapshot" hint only for a GlobeMed-dispensed line i-CARE does not show');
   ok(A2.chrLiveStale('2026-12-23T04:00:00Z', Date.parse('2026-12-23T11:00:00Z')) && !A2.chrLiveStale('2026-12-23T08:00:00Z', Date.parse('2026-12-23T11:00:00Z')) && A2.chrLiveStale(null), '22t: the card reads again by itself when the read is older than 6 h');
@@ -3558,7 +3562,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/const prevMeds = await icarePrevMeds\(member\);   \/\/ \(22t\) the read before/.test(srv) && (srv.match(/await icareLive\(member, prevMeds, icareMeds\(b\.meds\)\)/g) || []).length === 2, '22t: both member reads compare with the read before');
   ok(/kind: 'icare_cancelled', level: 'warn'/.test(srv) && /once_key: 'icx:' \+ c\.id/.test(srv), '22t: a cancelled approval on an open case tells its agent once');
   ok(/if \(body\.action === 'live_config'\)/.test(srv) && /if \(!isAdmin\(who\)\) throw new Error\('Only an admin can change the live i-CARE reads'\)/.test(srv) && /action: 'icare_live_config', ok: true, actor: by/.test(srv) && /i-CARE live state: <b>/.test(srv), '22t: the setting has an Admin screen, an audit log and a line in the daily report');
-  ok(/'i-CARE live'/.test(app) && /SB\.rpc\('member_icare_ask'/.test(app) && /liveBox\(r\.live \|\| \{\}\)/.test(app) && /APP_VERSION = '2026-12-2(2[t-z]|[3-9][a-z])'/.test(app), '22t: the card has the live column and 🔄 Read i-CARE now; Admin › i-CARE reader has the live box');
+  ok(/'i-CARE live'/.test(app) && /SB\.rpc\('member_icare_ask'/.test(app) && /liveBox\(r\.live \|\| \{\}\)/.test(app) && verFrom('2026-12-22t'), '22t: the card has the live column and 🔄 Read i-CARE now; Admin › i-CARE reader has the live box');
 }
 
 { // 22u (23 Dec 2026): Power BI Desktop's refresh took all the memory of the Chronic PC – the four bridges froze for an hour, the banner said "went to sleep"
@@ -3581,7 +3585,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const v = A.pcPowerChipView({ link: { power: { ac: false, pct: 40 }, mem: { note: 'the Chronic PC is out of memory' } } }, true);
   ok(v.text === '🧠 PC memory full' && v.low === true && A.pcPowerChipView({ link: { mem: { note: 'x' } } }, false) === null && A.pcPowerChipView({ link: { power: { ac: false, pct: 40 }, mem: { note: '' } } }, true).text === '🔋 PC 40 %', '22u: the admins\' chip shows memory first (red), battery otherwise; nobody else sees it');
   ok(/^🧠 Chronic PC memory OK – 12\.5 GB free · biggest: Google Chrome 5\.7 GB/.test(A.pcMemLine({ at: '2026-12-23T14:00:00Z', commitFreeMb: 12836, top: [{ name: 'Google Chrome', mb: 5873 }, { name: 'tiny', mb: 10 }] })) && /has not reported yet/.test(A.pcMemLine(null)), '22u: Admin › WhatsApp & SMS memory line');
-  ok(/if \(m\.stale && PC_MEM_NOTE\) return 'the mail PC \(' \+ pc/.test(app2) && /PC_MEM_NOTE = \(ws\.link && ws\.link\.mem && ws\.link\.mem\.note\) \|\| '';/.test(app2) && /powerRow, memRow,/.test(app2) && /action: 'pc_health_config', watchdog: on\.checked/.test(app2) && /APP_VERSION = '2026-12-2(2[u-z]|[3-9][a-z])'/.test(app2), '22u: the mail-PC banner says memory too; the Admin box saves the settings; version');
+  ok(/if \(m\.stale && PC_MEM_NOTE\) return 'the mail PC \(' \+ pc/.test(app2) && /PC_MEM_NOTE = \(ws\.link && ws\.link\.mem && ws\.link\.mem\.note\) \|\| '';/.test(app2) && /powerRow, memRow,/.test(app2) && /action: 'pc_health_config', watchdog: on\.checked/.test(app2) && verFrom('2026-12-22u'), '22u: the mail-PC banner says memory too; the Admin box saves the settings; version');
   const pc = fs.readFileSync('tools/portal-bridge/Pc-Health.ps1', 'utf8'), inst = fs.readFileSync('tools/portal-bridge/Install-PcHealthTask.ps1', 'utf8');
   ok(/if \(\$low\) \{ Write-Log "\$kind frozen for \$frozenMin min – NOT ended: memory is low/.test(pc) && /elseif \(\$st\.cfg\.watchdog\)/.test(pc) && /taskkill\.exe \/T \/F \/PID \$p\.ProcessId/.test(pc) && /PriorityClass = 'AboveNormal'/.test(pc) && /if \(\$DryRun\) \{ \$body \| ConvertTo-Json -Depth 4; exit 0 \}/.test(pc), '22u: the PC check ends a frozen bridge only while memory is fine and the watchdog is on, raises priority, dry run sends nothing');
   ok(!/MainWindowTitle|CommandLine \}/.test(pc.replace(/-match \[regex\]::Escape/g, '')) && /RepetitionInterval \(New-TimeSpan -Minutes 10\)/.test(inst) && /-Loop" -WorkingDirectory/.test(inst) && !/conhost/.test(inst.replace(/^#.*$/gm, '')) && /-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries/.test(inst) && /TaskName 'ChronicPcHealth'/.test(inst), '22u: no window titles reported; task every 2 min, on battery too');
@@ -3589,7 +3593,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
 }
 { // 22w (24 Dec 2026): "mail PC lost the Chronic mailbox" is the admins' business – only the mailbox admin can fix it
   const a = app.replace(/\r\n/g, '\n');
-  ok(/const mbxLost = mailAccessLost\(\), noMbx = mbxLost && !!\(ME && ME\.role === 'admin'\);/.test(a) && /stuck\.length && !mbxLost \? el\('span'/.test(a) && /if \(!noMbx && !\(stuck\.length && !mbxLost\) && !failed\.length/.test(a) && /APP_VERSION = '2026-12-2(2[w-z]|[3-9][a-z])'/.test(a), '22w: the mailbox-lost banner shows to admins only; the team sees no "replies waiting" line for it either');
+  ok(/const mbxLost = mailAccessLost\(\), noMbx = mbxLost && !!\(ME && ME\.role === 'admin'\);/.test(a) && /stuck\.length && !mbxLost \? el\('span'/.test(a) && /if \(!noMbx && !\(stuck\.length && !mbxLost\) && !failed\.length/.test(a) && verFrom('2026-12-22w'), '22w: the mailbox-lost banner shows to admins only; the team sees no "replies waiting" line for it either');
 }
 { // 22x (24 Dec 2026): a member's WhatsApp to the team number → a ticket; the Agreed tab; the delivered case's flags
   const { stripTypeScriptTypes } = await import('node:module');
@@ -3620,7 +3624,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     && K.wiFetch('image') && K.wiFetch('ptt') && !K.wiFetch('video') && K.wiCatch({ fromMe: false, timestamp: now / 1000 - 3600 }, now) && !K.wiCatch({ fromMe: true, timestamp: now / 1000 }, now) && !K.wiCatch({ fromMe: false, timestamp: now / 1000 - 5 * 86400 }, now),
     '22x (PC): private chats only (not groups / status), the phone from the contact, pictures / voice / files up to 5 MB, unread messages of the last 3 days read again after a start');
   const wb = fs.readFileSync(path.join(root, 'tools/portal-bridge/wa-bridge.mjs'), 'utf8');
-  ok(/if \(isMemberChat\(msg\.from\)\) \{ if \(!msg\.fromMe\) await memberIn\(msg\); return; \}/.test(wb) && /catchUpPolls\(\); catchUpMembers\(\);/.test(wb) && !/sendSeen|markUnread/.test(wb.slice(wb.indexOf('async function memberIn'), wb.indexOf('async function catchUpMembers') + 900)), '22x (PC): member messages are passed on, also after a start; the chat is not marked read');
+  ok(/if \(isMemberChat\(msg\.from\)\) \{ if \(!msg\.fromMe\) await memberIn\(msg\); return; \}/.test(wb) && /catchUpPolls\(\);[^\n]*catchUpMembers\(\)/.test(wb) && !/sendSeen|markUnread/.test(wb.slice(wb.indexOf('async function memberIn'), wb.indexOf('async function catchUpMembers') + 900)), '22x (PC): member messages are passed on, also after a start; the chat is not marked read');
   ok(/const dlvDone = c => \['delivered', 'rated'\]\.includes\(c\.stage\) \|\| !!dlvFirst\(c, 'delivered'\);/.test(a) && /if \(dlvDone\(c\)\) return \[el\('span', \{ class: 'dlc-tag done'/.test(a) && /'Next month: '/.test(a) && /await dlvLoadWa\(out\.map\(c => c\.id\)\)/.test(a) && /'💬 Member wrote'/.test(a),
     '22x (app): a delivered case shows "✓ Delivered this month" instead of Top urgent / posted / renew-now; "💬 Member wrote" opens the ticket');
   ok(/\.\.\.\(d\.waThread \? \{ waThread: true, waPhone: d\.waPhone \|\| '', dlvCase: d\.dlvCase \|\| null \} : \{\}\)/.test(a) && /if \(channel === 'whatsapp' && t && t\.waThread\) return waThreadDialog\(no\);/.test(a) && /action: 'wa_thread_reply', ticket: no, text: txt\.value, ref: ev\.id/.test(a) && /'↩ Reply on WhatsApp'/.test(a) && /action: 'wa_in_config'/.test(a),
@@ -3693,7 +3697,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(ack.every(X.wiIsAck), '22y.2: a plain thank-you / ok / emoji is recognised: ' + ack.filter((x) => !X.wiIsAck(x)).join(' | '));
   ok(real.every((x) => !X.wiIsAck(x)), '22y.2: a real message (a problem, a question, a number, a request) is never taken as a thank-you: ' + real.filter(X.wiIsAck).join(' | '));
   const mi = grab(S, 'waAction');
-  ok(/if \(\/\^01\[0125\]\\d\{8\}\$\/\.test\(phone\) && !body\.media && wiIsAck\(text\)\)/.test(mi) && /\.is\('created_by', null\)/.test(mi) && /if \(\(auto \|\| 0\) > 0 && !live\)/.test(mi) && mi.indexOf('wiIsAck(text)') < mi.indexOf("rpc('portal_next_ticket')"),
+  ok(/if \(!talk && \/\^01\[0125\]\\d\{8\}\$\/\.test\(phone\) && !body\.media && wiIsAck\(text\)\)/.test(mi) && /\.is\('created_by', null\)/.test(mi) && /if \(\(auto \|\| 0\) > 0 && !live\)/.test(mi) && mi.indexOf('wiIsAck(text)') < mi.indexOf("rpc('portal_next_ticket')"),
     '22y.2: only after one of OUR automatic messages (24 h, no person sent it), outside a live conversation, before any ticket number – and it is logged');
 }
 { // 22y.3 (24 Dec 2026, live CHR-003745): the bot answered a WhatsApp test number but the agent's reply was refused
@@ -3961,7 +3965,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const mkDb = (T, H = {}) => {
     const col = (r, c) => { const p = c.split(/->>?/); let v = r[p[0]]; for (const k of p.slice(1)) v = v == null ? undefined : v[k]; return v == null ? null : c.includes('->>') && typeof v !== 'object' ? String(v) : v; };
     const cmp = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return typeof a === 'string' && /^\d{4}-/.test(a) && !isNaN(x) && !isNaN(y) ? x - y : a < b ? -1 : a > b ? 1 : 0; };
-    const one = (s) => { const m = /^([^.]+)\.(eq|is|lt|lte|gte|gt)\.(.*)$/.exec(s); return (r) => { const v = col(r, m[1]); if (m[2] === 'eq') return String(v) === m[3]; if (m[2] === 'is') return String(v) === m[3]; if (v == null) return false; const c = cmp(v, m[3]); return m[2] === 'lt' ? c < 0 : m[2] === 'lte' ? c <= 0 : m[2] === 'gt' ? c > 0 : c >= 0; }; };
+    const one = (s) => { const ni = /^([^.]+)\.not\.in\.\((.*)\)$/.exec(s); if (ni) return (r) => col(r, ni[1]) != null && !ni[2].split(',').includes(String(col(r, ni[1]))); const m = /^([^.]+)\.(eq|is|lt|lte|gte|gt)\.(.*)$/.exec(s); return (r) => { const v = col(r, m[1]); if (m[2] === 'eq') return String(v) === m[3]; if (m[2] === 'is') return String(v) === m[3]; if (v == null) return false; const c = cmp(v, m[3]); return m[2] === 'lt' ? c < 0 : m[2] === 'lte' ? c <= 0 : m[2] === 'gt' ? c > 0 : c >= 0; }; };
     const or = (s) => { const P = []; let d = 0, x = ''; for (const c of s) { if (c === '(') d++; if (c === ')') d--; if (c === ',' && !d) { P.push(x); x = ''; } else x += c; } P.push(x); const F = P.map((p) => /^and\(/.test(p) ? p.slice(4, -1).split(',').map(one) : [one(p)]); return (r) => F.some((L) => L.every((f) => f(r))); };
     const UK = { events: 'id', wa_inbox: 'msg_id', wa_thread: 'phone', wa_outbox: 'ref', portal_state: 'key', dlv_case_wa: 'case_id' }; let seq = 1000;
     const from = (t) => {
@@ -3986,7 +3990,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
       q.then = (a, b) => Promise.resolve().then(run).then(a, b); q.catch = (b) => q.then((x) => x, b); return q;
     };
     let tno = 900; const files = H.files || (H.files = new Map());
-    return { from, rpc: async (n) => n === 'portal_next_ticket' ? { data: { no: 'CHR-' + (++tno), seq: tno }, error: null } : { data: true, error: null },
+    return { from, rpc: async (n, a) => H.rpc && H.rpc[n] ? H.rpc[n](a) : n === 'portal_next_ticket' ? { data: { no: 'CHR-' + (++tno), seq: tno }, error: null } : { data: true, error: null },
       storage: { from: () => ({ upload: async (p, b) => { if (H.noSave && H.noSave()) return { error: { message: 'storage is busy' } }; files.set(p, b); return { error: null }; }, download: async (p) => files.has(p) ? { data: { arrayBuffer: async () => new Uint8Array(files.get(p)).buffer }, error: null } : { data: null, error: { message: 'no file' } }, remove: async () => ({ data: [] }), createSignedUrl: async () => ({ data: { signedUrl: 'x' } }) }) } };
   };
   // the whole server file, as it is written, with that database in place of the real one
@@ -3994,7 +3998,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     let src = fs.readFileSync(path.join(root, 'supabase/functions/' + file + '/index.ts'), 'utf8').replace(/\r\n/g, '\n').replace('constructor(public status: number, msg: string) { super(msg); }', 'constructor(status, msg) { super(msg); this.status = status; }').replace(/^import .*$/gm, '');
     const js = stripTypeScriptTypes(src).replace(/^export /gm, '');
     const Deno = { env: { get: () => 'x' }, serve: (f) => { H.serve = f; } };
-    return new Function('createClient', 'Deno', 'pullMatch', 'pullHave', 'setTimeout', 'console', js + '\nreturn {' + names.map((n) => n + ': typeof ' + n + ' === "undefined" ? null : ' + n).join(',') + '};')(() => mkDb(T, H), Deno, null, null, (f) => { f(); return 0; }, { ...console, warn: () => {} });
+    return new Function('createClient', 'Deno', 'pullMatch', 'pullHave', 'setTimeout', 'console', 'Date', js + '\nreturn {' + names.map((n) => n + ': typeof ' + n + ' === "undefined" ? null : ' + n).join(',') + '};')(() => mkDb(T, H), Deno, null, null, (f) => { f(); return 0; }, { ...console, warn: () => {} }, H.Date || Date);
   };
   const Tm = (m) => new Date(Date.parse('2026-12-20T08:00:00.000Z') + m * 60000).toISOString();
   let n = 0; const E = (type, t, d, at, actor = 'Someone') => ({ id: 'e' + String(++n).padStart(4, '0'), ts: at, inserted_at: at, actor, type, t, d });
@@ -4106,6 +4110,81 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     ok(u1.member === '50000002' && u1.dlvCase === 9 && u1.agent === 'Agent B' && u1.group === 'Chronic review' && u2.member === '50000003' && u3.member === '50000002', '23b: B6 one card with the number → linked as before; a card whose mobile the team corrected to another number does not count');
   }
 
+  // ---- 30b (29 Dec 2026): the offer answered on WhatsApp, reminders 8 h after it was read ----
+  {
+    const S = server('portal', ['dlvFastStep', 'dlvFastWhy', 'dlvAnswerOf', 'dlvTalkStep', 'dlvTalkText', 'dlvAskText', 'dlvAskAgainText', 'dlvAddressOk', 'dlvReplyOn'], {});
+    const off = 2 * 3600e3, at = (dd, h, m = 0) => Date.UTC(2026, 11, dd, h - 2, m), iso = (x) => new Date(x).toISOString(), P0 = { noFriday: true };
+    const c = (o = {}) => ({ stage: 'offered', answer_at: null, offer_sent_at: iso(at(14, 10)), reminders: 0, reminded_at: null, ...o }), w = (o = {}) => ({ lang: 'ar', ack: 3, delivered_at: iso(at(14, 10, 1)), read_at: iso(at(14, 11)), replied_at: null, ...o }), st = (a, b, n) => S.dlvFastStep(a, b, n, off, P0);
+    ok(st(c(), w(), at(14, 18, 59)) === '' && st(c(), w(), at(14, 19)) === 'r1', '30b: read and no answer → the first reminder 8 h after it was READ');
+    ok(st(c({ reminders: 1, reminded_at: iso(at(15, 9)) }), w(), at(15, 16, 59)) === '' && st(c({ reminders: 1, reminded_at: iso(at(15, 9)) }), w(), at(15, 17)) === 'r2' && st(c({ reminders: 2, reminded_at: iso(at(15, 9)) }), w(), at(15, 17)) === 'no_reply', '30b: the second 8 h later, 8 h after that "No reply → call"; never a third reminder');
+    ok(st(c(), w({ read_at: iso(at(14, 15)) }), at(14, 23)) === '' && st(c(), w({ read_at: iso(at(14, 15)) }), at(15, 8, 59)) === '' && st(c(), w({ read_at: iso(at(14, 15)) }), at(15, 9)) === 'r1' && st(c({ reminders: 2, reminded_at: iso(at(14, 15)) }), w(), at(15, 3)) === '', '30b: quiet 22:00–09:00 – due at 23:00 goes at 09:00; nor is the agent told at night');
+    ok(st(c(), w({ read_at: null, ack: 2 }), at(14, 18, 1)) === 'r1' && st(c(), w({ read_at: null, delivered_at: null, ack: null }), at(14, 18)) === 'r1', '30b: read receipts off → 8 h after it was delivered; no ticks known at all → after it was sent');
+    ok(st(c(), w({ read_at: null, delivered_at: null, ack: 1 }), at(14, 20)) === '' && st(c(), w({ read_at: null, delivered_at: null, ack: 1 }), at(15, 10)) === '' && st(c(), w({ read_at: null, delivered_at: null, ack: 1, looked_at: iso(at(15, 10, 5)) }), at(15, 11)) === 'undelivered' && S.dlvFastStep(c(), w({ replied_at: 'x', asked_at: 'x' }), at(15, 11), off, P0) === '' && S.dlvFastStep(c(), w({ replied_at: iso(at(14, 12)), asked_at: iso(at(14, 12)) }), at(14, 20), off, P0) === 'unclear' && S.dlvFastStep(c(), w({ replied_at: iso(at(14, 13)), asked_at: iso(at(14, 12)) }), at(14, 21), off, P0) === '', '30b: "OK" without a choice, then nothing for 8 h → a person calls; never reached the phone → no reminder; after 24 h, and only when the PC looked at the ticks again, a person calls');
+    ok([c({ answer_at: 'x' }), c({ stage: 'agreed' }), c({ stage: 'not_needed' })].every((x) => st(x, w(), at(15, 12)) === '') && st(c(), w({ replied_at: iso(at(14, 12)) }), at(15, 12)) === '' && st(c({ offer_sent_at: iso(at(17, 10)) }), w({ read_at: iso(at(17, 11)) }), at(18, 12)) === '', '30b: agreed, declined, wrote anything, or a Friday → no reminder');
+    const say = { 1: ['1', '١', '1️⃣', 'أيوه', 'ايوه وصّلوه', 'نعم', 'Yes', 'YES!'], 2: ['2', '٢', '2️⃣', 'وصلوه الشغل', 'work'], 3: ['3', '۳', 'لا', 'لا شكراً', 'مش محتاج', 'No, thanks'], ok: ['تمام', '👍', 'شكرا'], stop: ['إيقاف', 'STOP', 'ايقاف'], 0: ['12', '1 او 2', 'لا اعرف', 'ايوه بس عايز اغير العنوان', 'فين الدواء', 'مش محتاج الدواء ده بس التاني', '21', 'no problem yes'] };
+    const wrong = Object.entries(say).flatMap(([k, L]) => L.filter((x) => String(S.dlvAnswerOf(x)) !== k)); ok(!wrong.length, '30b: an answer counts only when the whole message is a known one: ' + wrong.join(' | '));
+    const W = ['09:00–13:00', '13:00–17:00', '17:00–21:00'], t = (step, text, o = {}) => { const r = S.dlvTalkStep({ step, text, windows: W, ...o }); return r.kind + (r.p ? ':' + Object.values(r.p).join('|') : ''); };
+    ok(t('', '1') === 'yes' && t('', '2') === 'work' && t('', '3') === 'no' && t('', 'تمام') === 'ask' && t('', 'تمام', { asked: true }) === 'help' && t('', '1', { media: true }) === 'help' && t('', 'فين الدوا') === 'help' && t('address', 'stop') === 'stop', '30b: 1 / 2 / 3; a bare "ok" is asked again once; a file or anything else → a person');
+    ok(t('address', '12 شارع النيل، المعادي، الدور 3') === 'address:12 شارع النيل، المعادي، الدور 3' && t('address', 'https://maps.google.com/?q=30.1,31.2') === 'address:https://maps.google.com/?q=30.1,31.2|' && t('address', 'ليه محتاجين العنوان؟') === 'help' && t('address', '1') === 'help' && t('address', 'https://evil.example/x y') === 'help', '30b: the address – words or a map link; a question, a number or another link → a person');
+    const bad = ['لا خلاص مش عايز توصيل', 'هبعتلك العنوان بعد شوية', 'العنوان عندكم من الشهر اللي فات', 'العلاج ناقص صنف المرة اللي فاتت', 'كلموني لو سمحت النهارده', 'مش في البيت، شارع تاني', 'I will send it later'], good = ['شارع 9 المعادي عمارة 12 الدور 3', 'مدينة نصر، ش عباس العقاد', '٦ أكتوبر الحي المتميز فيلا ٥', 'Street 9, Maadi, building 12', 'طنطا الغربية شارع البحر عمارة 5', 'الغردقة شارع النصر عمارة 5'];
+    ok(bad.every((s) => t('address', s) === 'help') && good.every((s) => t('address', s) === 'address:' + s) && t('address', 'شارع 9 المعادي عمارة 12 https://maps.app.goo.gl/abc') === 'address:https://maps.app.goo.gl/abc|شارع 9 المعادي عمارة 12', '30b: a refusal, "later" or a complaint is never saved as the address; the words beside a map link are kept: ' + bad.filter((s) => t('address', s) !== 'help').concat(good.filter((s) => t('address', s) !== 'address:' + s)).join(' | '));
+    ok(t('reason', 'أيوه وصلوه البيت') === 'help' && S.dlvTalkStep({ step: 'reason', text: 'كلموني لو سمحت' }).person === true && !S.dlvTalkStep({ step: 'reason', text: '1' }).person && S.dlvTalkText('help', { next: 'address' }, 'ar', '', W) === '' && /عنوان الشغل/.test(S.dlvTalkText('work', { next: 'address', dest: 'work' }, 'ar', '', W)), '30b: after "no": a change of mind goes to a person, a reason in words is kept and read; a question gets no machine answer');
+    ok(t('window', '٢') === 'window:13:00–17:00' && t('window', '4') === 'help' && t('window', '0') === 'help' && t('reason', '1') === 'reason:self' && t('reason', '2') === 'reason:stopped' && t('reason', 'شكرا') === 'skip' && t('reason', 'مسافر الشهر ده') === 'reason:other|مسافر الشهر ده' && t('reason', 'ممكن ترجعوه؟') === 'help', '30b: the time and the optional reason');
+    const big = { member_name: 'Abdelrahmaaaaaan Test', cycle: '2027-01-01', items: [1, 2, 3, 4].map(() => ({ ends_soon: true, cov_end: '2027-01-20', medicine: 'M'.repeat(80) })) }, link = 'https://sarwalifechronic-coder.github.io/m.html#' + 'a'.repeat(43), A1 = S.dlvAskText(big, link, 'ar', true, ''), E1 = S.dlvAskText(big, link, 'en', true, ''), R = [1, 2].flatMap((n) => ['ar', 'en'].map((l) => S.dlvAskAgainText(big, link, n, l, false)));
+    ok(A1.length <= 1024 && E1.length <= 1024 && [A1, E1, ...R].every((x) => x.includes(link) && /1️⃣[^]*2️⃣[^]*3️⃣/.test(x)) && /ثروة لايف للتأمين/.test(A1) && !/ساروا/.test(A1 + R) && /من غير ما تروح الصيدلية/.test(A1) && /إيقاف/.test(R[0]) && /stop/.test(R[1]) && !/undefined|null/.test(A1 + E1 + R), '30b: the texts – the three choices, the link as a fallback, under 1,024 characters (' + A1.length + ', ' + E1.length + ')');
+
+    // the whole message path, with the database function played as in the migration
+    const world = (o = {}) => { const tm = Date.now(), ago = (h) => new Date(tm - h * 3600e3).toISOString(), ids = o.ids || [5], calls = [];
+      const T = { events: [{ id: 's', ts: ago(99), seq: 1, type: 'settings', d: { section: 'dlvOffer', value: { on: true, testOnly: false, reply: o.reply ?? 'test' } } }], portal_state: cfgS(), dlv_offer_wa: ids.map((id) => ({ case_id: id, offer_id: id * 10, lang: o.old ? null : 'ar', sent_at: ago(5), step: '', replied_at: null, asked_at: null })),
+        dlv_case: ids.map((id, i) => ({ id, member: o.member || (o.family && i ? '5000000' + i : '53911657'), member_name: 'Omar Test', mobile: PH, agent: 'Agent A', stage: 'offered', answer_at: null, answer_via: null, removed_at: null })), wa_outbox: ids.map((id) => ({ id: id * 10, kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + id + ':offer', chat_id: '201011112222@c.us', status: 'sent', sent_at: ago(5), created_at: ago(5), text: 'x https://a/m.html#' + 'b'.repeat(43), wa_msg_id: 'true_201011112222@c.us_3EB0AAAAAAAAAA' + id })), wa_inbox: [], dlv_link: ids.map((id) => ({ case_id: id, token_hash: o.deadLink ? 'other' : crypto.createHash('sha256').update('b'.repeat(43)).digest('hex'), revoked_at: null, expires_at: o.ended ? ago(24) : '2099-01-01' })) };
+      const H = { rpc: { dlv_wa_answer: async ({ p_case, p_kind, p }) => { calls.push([p_case, p_kind, p]); if (o.dbDown) return { data: null, error: { message: 'time-out' } }; const C = T.dlv_case.find((x) => x.id === p_case), X = T.dlv_offer_wa.find((x) => x.case_id === p_case); if (o.moved && p_kind !== 'help') return { data: null, error: { message: 'locked' } };
+        let next = ''; if (p_kind === 'yes' || p_kind === 'work') { Object.assign(C, { stage: 'agreed', decision: 'agreed', destination: p_kind === 'work' ? 'work' : 'home', answer_at: 'x', answer_via: 'whatsapp' }); next = 'address'; } if (p_kind === 'no') { Object.assign(C, { stage: 'not_needed', answer_at: 'x', answer_via: 'whatsapp' }); next = 'reason'; } if (p_kind === 'address') { C.address = p.address; next = 'window'; } if (p_kind === 'help' || p_kind === 'ask') next = X.step;
+        Object.assign(X, { step: next, step_at: new Date().toISOString(), replied_at: new Date().toISOString(), asked_at: p_kind === 'ask' ? 'x' : X.asked_at, last_msg: p.msg, last_out: { kind: p_kind, stage: C.stage, next, address: C.address || '', map: '', dest: C.destination || '' } }); return { data: X.last_out, error: null }; } } }; if (o.fail) H.fail = o.fail;
+      const go = wa(T, H); return { T, calls, go, msg: (id, text, x = {}) => go(inMsg('false_201011112222@c.us_3EB0BBBBBBBBBBB' + id, { text, ...x })), tk: () => T.events.filter((e) => e.type === 'ticket.create').length, said: () => T.wa_outbox.filter((r) => r.purpose === 'dlv_reply').map((r) => r.text) }; };
+    let x = world(), r = await x.msg(1, '2'); const again = await x.msg(1, '2'); await x.msg(2, '12 شارع النيل، المعادي'); await x.msg(3, '1');
+    ok(r.offer === true && again.already && !x.tk() && x.calls.map((k) => k[1]).join() === 'work,address,window' && x.calls[2][2].window === '09:00–13:00' && x.said().length === 3 && /عنوان الشغل/.test(x.said()[0]) && /المعاد/.test(x.said()[1]) && /m\.html#/.test(x.said()[2]), '30b: "2" → the work address → the time: the whole talk, no ticket, one reply per message (' + x.calls.map((k) => k[1]) + ')');
+    { let bad = true; x = world({ fail: ({ t, op, val }) => bad && t === 'wa_outbox' && op === 'insert' && val.purpose === 'dlv_reply' ? 'busy' : '' }); const e1 = await x.msg(1, '1').then(() => '', (e) => e.message); bad = false; const r2 = await x.msg(1, '1'); ok(/busy/.test(e1) && r2.offer && x.calls.length === 1 && x.said().length === 1 && /عنوان البيت/.test(x.said()[0]) && !x.tk(), '30b: stopped between the case and the reply → passed on again: the reply is made up for, the "1" is not taken twice'); }
+    x = world(); await x.msg(1, 'لا شكراً'); await x.msg(2, '1'); ok(!x.tk() && x.calls.map((k) => k[1]).join() === 'no,reason' && x.calls[1][2].reason === 'self' && x.T.dlv_case[0].stage === 'not_needed', '30b: "no" → the reason, one tap');
+    x = world(); r = await x.msg(1, 'فين الدواء اللي طلبته؟'); ok(r.ticket && x.tk() === 1 && x.calls[0][1] === 'help' && !x.said().length, '30b: anything else → the ticket as today, the agent is told, no answer by the machine');
+    x = world({ ids: [5, 6], family: true, reply: 'on' }); r = await x.msg(1, '1'); ok(r.ticket && x.calls.every((k) => k[1] === 'help') && x.T.dlv_case.every((k) => k.stage === 'offered') && /أكتر من عرض/.test(x.said()[0]), '30b: two open offers on one number: never guessed which one');
+    x = world({ ids: [5, 6], family: true, reply: 'on' }); await x.msg(1, '1', { quoted: 'q_3EB0AAAAAAAAAA6' }); ok(x.calls.length === 1 && x.calls[0][0] === 6 && x.calls[0][1] === 'yes' && !x.tk(), '30b: … unless the member answers one of the messages itself');
+    x = world(); x.T.wa_outbox.push({ id: 999, kind: 'ticket', purpose: 'wa_reply', chat_id: '201011112222@c.us', status: 'sent', created_at: new Date(Date.now() - 3600e3).toISOString(), ref: 'e1', text: 'q' }); r = await x.msg(1, '1'); ok(r.ticket && x.calls[0][1] === 'help' && x.T.dlv_case[0].stage === 'offered', '30b: an agent is writing with the member: "1" answers the agent, not the offer');
+    for (const [name, o] of [['switched off', { reply: 'off' }], ['a member who is not a test card', { member: '54044325' }], ['an offer of the old kind', { old: true, reply: 'on' }]]) { x = world(o); r = await x.msg(1, '1'); ok(r.ticket && !x.calls.length && !x.said().length, '30b: ' + name + ' → exactly as before (a ticket)'); }
+    x = world({ ids: [5, 6] }); x.T.dlv_offer_wa[0].sent_at = new Date(Date.now() - 30 * 86400e3).toISOString(); x.T.dlv_case[0].stage = 'no_reply'; r = await x.msg(1, '1'); ok(r.offer && x.calls.map((k) => k[0] + k[1]).join() === '6yes' && !x.tk(), '30b: last month was never answered: "1" is for this month only (' + x.calls.map((k) => k[0] + k[1]) + ')');
+    x = world({ ids: [5, 6], family: true, reply: 'on' }); r = await x.msg(1, 'إيقاف'); ok(!x.tk() && x.calls.map((k) => k[1]).join() === 'stop,stop' && x.said().length === 1 && /مش هنبعت لك/.test(x.said()[0]), '30b: "stop" from a shared number is carried out, never answered with a question');
+    x = world({ ended: true }); r = await x.msg(1, '1'); ok(r.ticket && !x.calls.length, '30b: an offer whose link has ended is over: a late "1" → a person');
+    x = world(); r = await x.msg(1, '1', { at: new Date(Date.now() - 6 * 3600e3).toISOString() }); ok(r.ticket && !x.calls.length, '30b: written before the offer went out: not its answer');
+    x = world(); r = await x.msg(1, '1', { quoted: 'q_3EB0ZZZZZZZZZZ9' }); ok(r.ticket && x.calls.map((k) => k[1]).join() === 'help' && x.T.dlv_case[0].stage === 'offered', '30b: the member answers another message of ours: a person reads it');
+    x = world(); x.T.wa_outbox.push({ id: 998, kind: 'ticket', purpose: 'wa_reply', chat_id: '201011112222@c.us', status: 'sent', created_at: new Date(Date.now() - 5.2 * 3600e3).toISOString(), ref: 'e1', text: 'q' }); r = await x.msg(1, 'لا'); ok(r.ticket && x.calls[0][1] === 'help', '30b: an agent asked just before the offer and waits for the answer: "no" is not taken for the offer');
+    x = world(); await x.msg(1, '1'); const ask = x.T.wa_outbox.find((k) => k.purpose === 'dlv_reply'); Object.assign(ask, { status: 'sent', sent_at: new Date().toISOString(), wa_msg_id: 'true_201011112222@c.us_3EB0CCCCCCCCCC1' }); r = await x.msg(2, '12 شارع النيل، المعادي', { quoted: 'q_3EB0CCCCCCCCCC1' }); ok(r.offer && x.calls.map((k) => k[1]).join() === 'yes,address' && !x.tk(), '30b: the member swipes our question and answers it: the same as writing it (' + x.calls.map((k) => k[1]) + ')');
+    x = world({ deadLink: true }); x.T.dlv_case[0].address = 'x'; await x.msg(1, '2'); await x.msg(2, '12 شارع النيل، المعادي'); await x.msg(3, '1'); ok(x.said().length === 3 && !/m\.html/.test(x.said()[2]) && /هنأكد معاك/.test(x.said()[2]), '30b: a link that no longer works is never sent');
+    x = world(); Object.assign(x.T.wa_outbox[0], { status: 'sending', taken_at: new Date(Date.now() - 60e3).toISOString(), doc: { flow: 'ar' } }); const early = await x.msg(1, '1').then(() => '', (e) => e.message); ok(/again in a moment/.test(early) && !x.tk() && !(x.T.wa_inbox || []).length, '30b: the answer came before the "sent" report: the PC passes it on again');
+    x = world({ moved: true }); r = await x.msg(1, '1'); ok(r.ticket && x.calls.map((k) => k[1]).join() === 'yes,help' && !x.said().length, '30b: the case moved on meanwhile: a person reads it, the member is promised nothing');
+    x = world({ dbDown: true }); const err = await x.msg(1, '1').then(() => '', (e) => e.message); ok(/time-out/.test(err) && !(x.T.wa_inbox || []).length && !x.tk(), '30b: the database did not answer: the message is not lost, the PC passes it on again');
+
+    // the reminders themselves, at a chosen time
+    const rem = async (now, o = {}) => { const T = { events: [{ id: 's', ts: '2026-12-01', seq: 1, type: 'settings', d: { section: 'dlvOffer', value: { on: true, testOnly: false, reply: 'on', ...o.cfg } } }], portal_state: cfgS(), dlv_offer_wa: [{ case_id: 5, offer_id: 50, ...w(), ...o.w }], dlv_case_wa: o.wrote ? [{ case_id: 5, last_in_at: iso(at(14, 13)) }] : [], dlv_optout: o.stop ? [{ member: '53911657', removed_at: null }] : [],
+        dlv_case: [{ id: 5, member: '53911657', member_name: 'Omar', cycle: '2027-01-01', items: [{ medicine: 'A' }], removed_at: null, ...c(), ...o.c }], wa_outbox: [{ id: 50, kind: 'member', purpose: 'dlv_offer', ref: 'dlv:5:offer', chat_id: 'x@c.us', chat_name: 'm', status: 'sent', sent_at: iso(at(14, 10)), text: 'https://a/m.html#' + 'b'.repeat(43) }] }, marks = [];
+      const p = server('portal', ['dlvReminders'], T, { rpc: { dlv_offer_mark: async (a) => { marks.push(a.p_kind + ':' + a.p_status); return { data: null, error: null }; } } }); await p.dlvReminders(now); await p.dlvReminders(now); return { R: T.wa_outbox.filter((z) => z.purpose === 'dlv_remind'), marks }; };
+    const a1 = await rem(at(14, 19)), a2 = await rem(at(14, 19), { wrote: true }), a3 = await rem(at(14, 19), { w: { lang: null } }), a4 = await rem(at(15, 10), { w: { lang: null } }), a5 = await rem(at(14, 19), { cfg: { reply: 'off' } }), a6 = await rem(at(14, 19), { stop: true }), a7 = await rem(at(15, 17), { c: { reminders: 2, reminded_at: iso(at(15, 9)) } }), a8 = await rem(at(15, 11), { w: { ack: 1, read_at: null, delivered_at: null, looked_at: iso(at(15, 10, 30)) } }), a9 = await rem(at(16, 10), { w: { lang: null }, wrote: true }), a10 = await rem(at(14, 21), { w: { replied_at: iso(at(14, 12)), asked_at: iso(at(14, 12)) } });
+    ok(a1.R.length === 1 && a1.R[0].doc.flow === 'ar' && /1️⃣/.test(a1.R[0].text) && a1.R[0].ref === 'dlv:5:remind1:50', '30b: 8 h after "read" one reminder is queued, once (' + a1.R.length + ')');
+    ok(!a2.R.length && !a3.R.length && a4.R.length === 1 && !a4.R[0].doc && !a5.R.length && !a6.R.length && !a9.R.length, '30b: wrote / switched off / no messages wanted → none; an offer of the old kind keeps its 24 h and its text');
+    ok(a7.marks.length >= 1 && /^no_reply:/.test(a7.marks[0]) && !a7.R.length && /^no_reply:not delivered/.test(a8.marks[0]) && !a8.R.length, '30b: after two reminders, or when it never arrived, the case goes to "No reply → call"');
+
+    const a11 = await rem(at(15, 10), { cfg: { reply: 'off' }, w: { lang: null }, wrote: true }); ok(a11.R.length === 1 && !a11.R[0].doc, '30b: switched off → the 24 h reminder as always, also when the member wrote');
+    ok(!a10.R.length && /^no_reply:unclear/.test(a10.marks[0] || ''), '30b: an unclear OK ends with a call by a person, no reminder');
+    // the queue at 21:00: the 8-hour reminder goes, a new offer and an old reminder wait
+    const q9 = async (hour, rows, dd = 14, x = {}) => { const fixed = at(dd, hour); class D extends Date { constructor(...z) { z.length ? super(...z) : super(fixed); } static now() { return fixed; } } const T = { events: [{ id: 's', ts: '2026-12-01', seq: 1, type: 'settings', d: { section: 'dlvOffer', value: { on: true, testOnly: false, reply: 'on', ...x.cfg } } }], portal_state: [{ key: 'wa_config', value: { on: true, memberOn: true, memberTestOnly: false, perHour: 50, perDay: 200, testNumbers: [] } }, { key: 'wa_follow', value: { at: iso(fixed) } }], dlv_optout: [], dlv_offer_wa: [{ case_id: 5, sent_at: iso(at(14, 10)), lang: 'ar' }], dlv_case_wa: [],
+        dlv_case: [{ id: 5, member: '1', mobile: PH, items: [{ medicine: 'A' }], cycle: '2027-01-01', ...c(), removed_at: null }], wa_outbox: rows.map((z, i) => ({ id: i + 1, kind: 'member', chat_id: '201011112222@c.us', chat_name: 'm', status: 'queued', tries: 0, taken_at: null, send_now: false, created_at: iso(fixed), text: 'T' + i + ' m.html#' + 'b'.repeat(43), ...z })), dlv_link: [{ token_hash: crypto.createHash('sha256').update('b'.repeat(43)).digest('hex'), revoked_at: null, expires_at: '2099-01-01' }] };
+      const z = await wa(T, { Date: D })({ action: 'wa_next', ...x.body }); if (x.out) x.out(T); return z.jobs.map((j) => j.text.slice(0, 2)).join() + (z.error || ''); };
+    const fr = { purpose: 'dlv_remind', ref: 'dlv:5:remind1:50', doc: { flow: 'ar' } }, or = { purpose: 'dlv_remind', ref: 'dlv:5:remind1:51' }, of = { purpose: 'dlv_offer', ref: 'dlv:5:offer', doc: {} };
+    const n1 = await q9(21, [of, or, fr]), n2 = await q9(22, [fr]), n3 = await q9(8, [fr]), n4 = await q9(9, [fr]), n5 = await q9(12, [fr], 18);
+    ok(n1 === 'T2' && n2 === '' && n3 === '' && n4 === 'T0' && n5 === '', '30b: 09:00–22:00 only the 8-hour reminders go outside the offer hours; at night and on Fridays nothing (' + [n1, n2, n3, n4, n5].join('/') + ')');
+    let row; const n6 = await q9(12, [fr], 14, { body: { caught: false } }), n7 = await q9(23, [fr], 14, { cfg: { sendFrom: 8, sendTo: 24 } }), n8 = await q9(12, [fr], 14, { cfg: { reply: 'off' }, out: (T) => { row = T.wa_outbox[0]; } }), n9 = await q9(12, [of], 14, { body: { caught: false } }); let ro; const n10 = await q9(12, [{ ...of, doc: { flow: 'ar' } }], 14, { cfg: { reply: 'off' }, out: (T) => { ro = T; } }); ok(n10 === '' && ro.wa_outbox[0].status === 'cancelled' && /send the offer again/.test(ro.wa_outbox[0].error), '30b: an offer with 1 / 2 / 3 still in the queue when the switch is turned off does not go out');
+    ok(n6 === '' && n7 === '' && n8 === '' && row.status === 'cancelled' && row.ref === fr.ref + ':x1' && n9 === 'T0', '30b: no reminder while the PC still reads what came in while it was off, none at night whatever the sending hours are, none after the switch is turned off (' + [n6, n7, n8, n9].join('/') + ')');
+    const denied = await wa({ portal_state: cfgS(), events: [] })({ action: 'wa_ack', list: [] }, agent); ok(denied.status === 403, '30b: only the Chronic PC reports the ticks');
+  }
+
   // ---- B7: the mail PC reports a reply as sent ----
   {
     const run = (H, status = 'queued') => { const T = { events: [], bridge_tokens: [{ id: 1, label: 'x' }], outbox: [{ id: 'out_1', ticket: 'CHR-1', status }] }; server('bridge', [], T, H); T.bridge_tokens[0].token_hash = crypto.createHash('sha256').update('chb_test').digest('hex');
@@ -4207,6 +4286,16 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     ok(w.sent(mem) === 2 && a.status === 'failed' && b.status === 'sent' && w.logs.some((l) => /wa-sent\.json was damaged/.test(l)) && w.logs.some((l) => /wa-in\.json was damaged/.test(l)) && nodeFs.existsSync(path.join(w.dir, 'wa-sent.json.bad')), `23b: damaged files are put aside and the link goes on (${w.sent(mem)}, ${a.status}, ${b.status}) ${crashed(w)}`); w.end();
   }
 
+  {   // 30b: the ticks of our own messages, the quoted message, a location
+    const w = world(), acks = []; let unknown = 1, want = 0; const srv = w.server; w.server = (b) => { if (b.action === 'wa_ack') { acks.push(...b.list); if (b.want) want++; const u = unknown-- > 0 ? b.list.map((x) => x.id) : []; return [200, { ok: true, unknown: u, ...(b.want ? { read: [w.old.id._serialized] } : {}) }]; } return srv(b); };
+    w.old = w.mk(mem, 'an offer from yesterday', { fromMe: true, x: { ack: 3 } }); await w.start(); const mine = w.mk(mem, 'offer', { fromMe: true }), inG = w.mk(grp, 'g', { fromMe: true }); mine.to = mem; inG.to = grp; const ack = (m, n) => { for (const f of w.run.h.message_ack || []) f(m, n); };
+    ack(mine, 1); ack(mine, 3); ack(mine, 2); ack(inG, 3); await w.go(4 * MIN);
+    const of = (m) => acks.filter((x) => x.id === m.id._serialized);
+    ok(of(mine).length === 2 && of(mine).every((x) => x.ack === 3) && !of(inG).length && of(w.old).length >= 1 && of(w.old).at(-1).ack === 3 && want === 1 && !JSON.stringify(acks).includes('offer'), '30b (PC): the highest tick once, said again while the server does not know the message; groups never; an unread offer is looked up again; no text (' + of(mine).length + ', ' + want + ') ' + crashed(w));
+    w.run.emit('message', w.mk(mem, '/9j/4AAQ', { x: { type: 'location', location: { latitude: 30.05, longitude: 31.25 }, _data: { quotedStanzaID: '3EB0AAAAAAAAAAAA' } } })); await w.go(5000); const b = w.calls.filter((k) => k.action === 'wa_member_in').at(-1);
+    ok(b.text === 'https://maps.google.com/?q=30.050000,31.250000' && b.quoted === 'q_3EB0AAAAAAAAAAAA', '30b (PC): a location comes as a map link, with the id of the message it answers'); w.end();
+  }
+
   // C2: the server cannot be reached when members, a provider group and a poll answer
   for (const restart of [false, true]) {
     const w = world(); await w.start(); w.up = false;
@@ -4236,6 +4325,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
     t += 8 * 864e5; J.start(3); ok(J.size() === 1 && L.some((x) => /1 send report\(s\) older than 7 days/.test(x)), '23b: the send journal drops lines older than 7 days and says so when a report was lost');
     const B = JM.openJobs(path.join(dir, 'no', 'such', 'b.json'), o); let e1 = ''; try { B.start(9); } catch (e) { e1 = e.message; } ok(/nothing was sent/.test(e1) && B.get(9) === null, '23b: when the journal cannot be written the message is not sent');
     const q = path.join(dir, 'q.json'), I = JM.openInbox(q, o); I.add('msg', 'm1', 'A'); I.add('msg', 'm2', 'A'); for (let i = 0; i < 5; i++) I.fail('msg', 'm1', 'A', false); t += 6 * MIN; ok(!I.waits('msg', 'm2') && I.due().some((e) => e.id === 'm2'), '23b: a message the server refuses 5 times no longer holds up the rest of its chat');
+    ok(I.owes() === true, '30b: a member message waiting for its next try still holds the reminders back');
     const D2 = JM.openInbox(q, o); D2.fail('msg', 'm1', 'A', true); ok(D2.size() === 2, '23b: the waiting list is read again after a restart'); nodeFs.rmSync(dir, { recursive: true, force: true });
   } else ok(false, '23b: the journal file exists');
 
@@ -4253,7 +4343,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok((await run(msg(5, { catchup: true }), { id: 1, provider_status: 'delivered', provider_status_at: ago(1) })).length === 0, '23b (server): an old group answer passed on later does not undo a newer status');
   const l5 = await run(msg(5, { catchup: true }), { id: 1, provider_status: null, provider_status_at: null }), l0 = await run(msg(0), { id: 1, provider_status: 'postponed', provider_status_at: ago(1) });
   ok(l5.length === 1 && !!l5[0][7] && l0.length === 1 && !l0[0][7], '23b (server): an answer read 5 h late is recorded without a member message; a normal one works as before');
-  ok(/wi: body\.late === true && Date\.now\(\) - Date\.parse\(at\) > WA_LATE_MS \? \{ \.\.\.wi, botOn: false \} : wi/.test(S), '23b (server): the bot does not answer a message that was passed on more than 3 h late');
+  ok(/wi: body\.late === true && Date\.now\(\) - Date\.parse\(at\) > WA_LATE_MS \|\| talk \? \{ \.\.\.wi, botOn: false \} : wi/.test(S), '23b (server): the bot does not answer a message that was passed on more than 3 h late');
   ok(/'wa-journal\.mjs'/.test(rd('tools/portal-bridge/Install-WaBridgeTask.ps1')), '23b: the installer copies the new file');
 }
 // ===== STEP2-C END =====

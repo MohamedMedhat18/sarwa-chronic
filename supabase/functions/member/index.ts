@@ -135,7 +135,8 @@ export function viewOf(c: any, days: string[], windows: string[], areas: string[
     first: firstName(c.member_name), card: maskCard(c.member), month: monthAr(c.cycle), cycle: String(c.cycle).slice(0, 7), locked,
     items: (c.items || []).map((i: any, k: number) => ({ k, medicine: clean(i.medicine, 160), qty: i.qty ?? null, qty_type: clean(i.qty_type, 30), ends: i.ends_soon && i.cov_end ? i.cov_end : null })),
     days: locked ? [] : days, windows, areas, help: HELP,
-    answer: c.answer_via ? { choice: c.stage === 'not_needed' ? 'self' : c.decision === 'agreed' ? 'delivery' : '', items: c.chosen || [], slot_date: c.slot_date, slot_window: c.slot_window,
+    // (30b) "yes" on WhatsApp has no day yet: the page opens on the choices, filled with what is known
+    answer: c.answer_via ? { choice: c.stage === 'not_needed' ? 'self' : c.decision === 'agreed' && !(c.answer_via === 'whatsapp' && !c.slot_date) ? 'delivery' : '', items: c.chosen || [], slot_date: c.slot_date, slot_window: c.slot_window,
       destination: c.destination, address: c.address, map_link: c.map_link, area: c.area, receiver: c.receiver, receiver_phone: c.receiver_phone, alt_phone: c.alt_phone,
       reason: c.not_needed_reason, code: c.decision === 'agreed' ? c.delivery_code : null, at: c.answer_at } : null,
   };
