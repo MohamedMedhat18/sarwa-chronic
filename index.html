@@ -12705,8 +12705,10 @@ function dlvOfferAdmin(save) {
   const lead = el('input', { type: 'number', min: 1, max: 10, value: S.leadDays, disabled: !isAdm, style: 'width:70px' });
   const linkD = el('input', { type: 'number', min: 1, max: 10, value: S.linkDays, disabled: !isAdm, style: 'width:70px' });
   const closed = DLV_WEEKDAYS.map((d, i) => el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', value: i, checked: (S.closedDays || []).includes(i), disabled: !isAdm }), d));
-  const flip = (k, ask) => async () => { if (!confirm(ask)) return; await save('dlvOffer', { ...S, [k]: k === 'remind' ? S.remind === false : !S[k] }); };
-  const rm = dlvReplyMode(S), setReply = (v, ask) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await save('dlvOffer', { ...S, reply: v }); } }, v === 'off' ? 'Switch off' : v === 'test' ? 'Test cards only' : 'Every member');   // (30b)
+  // (31a) only what was pressed changes, on top of the settings of this moment: this page stays as it was drawn, so its other values may be old. Then it is drawn again.
+  const put = async ch => { await save('dlvOffer', { ...dlvOfferCfg(), ...ch }); const y = $('#view').scrollTop; if (route().name === 'admin') { render(true); $('#view').scrollTop = y; } };
+  const flip = (k, ask) => async () => { if (!confirm(ask)) return; await put({ [k]: k === 'remind' ? S.remind === false : !S[k] }); };
+  const rm = dlvReplyMode(S), setReply = (v, ask) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put({ reply: v }); } }, v === 'off' ? 'Switch off' : v === 'test' ? 'Test cards only' : 'Every member');   // (30b)
   const num = (v, min, max, w) => el('input', { type: 'number', min, max, value: v, disabled: !isAdm, style: 'width:' + (w || 64) + 'px' });
   const cap = num(S.dailyCap, 1, 5000, 80), from = num(S.sendFrom, 0, 23), to = num(S.sendTo, 1, 24), gMin = num(S.gapMin, 5, 600), gMax = num(S.gapMax, 5, 900);
   const noFri = el('input', { type: 'checkbox', checked: S.noFriday !== false, disabled: !isAdm });
@@ -12742,7 +12744,7 @@ function dlvOfferAdmin(save) {
       // (22m) closed days are the days WITHOUT delivery: all seven would leave the member's page without a day (it happened on 22 Dec)
       const shut = closed.map(l => l.querySelector('input')).filter(x => x.checked).length; if (shut >= 7) return toast('“Closed days” are the days with NO delivery – they cannot all be ticked. Untick the delivery days (usually only Friday stays ticked).');
       if (shut >= 4 && !confirm(shut + ' of 7 days have no delivery. Members then have only ' + (7 - shut) + ' day(s) a week to choose. Save anyway?')) return;
-      save('dlvOffer', { ...S, ...P, noFriday: noFri.checked, leadDays: Math.max(1, Math.min(10, +lead.value || 2)), linkDays: Math.max(1, Math.min(10, +linkD.value || 3)),
+      return put({ ...P, noFriday: noFri.checked, leadDays: Math.max(1, Math.min(10, +lead.value || 2)), linkDays: Math.max(1, Math.min(10, +linkD.value || 3)),
       closedDays: closed.map(l => l.querySelector('input')).filter(x => x.checked).map(x => +x.value), areas: dlvAreasInput(areas.value) }); } }, 'Save') : null,
     el('h4', { style: 'margin:14px 0 4px' }, 'Areas on the member’s page'),
     el('p', { class: 'small', style: 'margin:0 0 6px' }, 'The member picks the area from this list (or writes another one); the board and the pharmacy portal count the orders per area. One area per line, “Arabic | English”. Empty = the default list (' + DLV_AREAS_DEFAULT.length + ' areas of Cairo, Giza and Alexandria). Saved with “Save” above.'),
@@ -15838,7 +15840,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-31a';
+const APP_VERSION = '2026-12-31b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
