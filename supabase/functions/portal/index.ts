@@ -5114,7 +5114,7 @@ Deno.serve(async (req) => {
       case 'mcc_link': {   // (30h) the protected link for the files of one Call Center reply; nothing is sent from here
         if (who.kind !== 'user') return json({ error: 'Team members only' }, 403);
         if (!mccFilesOn(c)) return json({ error: 'Files on Call Center replies are switched off (Admin › Portal)' }, 400);
-        const r = await mccLinkMake(body, actor) as any; return json(r, r.error ? 400 : 200);
+        const r = await mccLinkMake(body, who.name) as any; return json(r, r.error ? 400 : 200);
       }
       case 'mcc_watch': {   // Info Desk > Call Center working: requests still Open at the Call Center (no ticket), oldest first
         const { data: w } = await db.from('mcc_watch').select('*').order('first_seen');
