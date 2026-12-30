@@ -13731,7 +13731,7 @@ function dlvpEditDialog(p, after) {
     el('label', { class: 'row', style: 'gap:6px' }, 'At most ', cap, ' cases a day (empty = no limit)'),
     el('label', { class: 'row', style: 'gap:6px' }, 'i-CARE provider code ', icode, el('span', { class: 'small muted' }, ' – as in i-CARE Provider search (for the approval pull)' + (cur.icare_name ? ' · in i-CARE: ' + cur.icare_name + ' (confirmed by ' + (cur.icare_name_by || '?') + ')' : ' · its name in i-CARE is confirmed at the next withdrawal'))),
     el('label', {}, 'WhatsApp group of the pharmacy', wgrp, el('div', { class: 'row', style: 'gap:6px' }, wgNote, el('button', { class: 'btn ghost sm', type: 'button', title: 'Read the team number’s groups again (a group just made)', onclick: () => { wgNote.textContent = ' asking the Chronic PC for its groups…'; portalCall({ action: 'wa_groups_refresh' }).catch(() => {}).then(() => setTimeout(wgLoad, 10000)); } }, '↻'))),
-    el('div', { class: 'small muted' }, 'The group gets: the cases of each “📤 Send to pharmacy” (first names + items, no card / mobile / address) and the i-CARE approval PDF right after it is pulled.'),
+    el('div', { class: 'small muted' }, 'The group gets: the cases of each “📤 Send to pharmacy” (first names + items, no card / mobile / address), and right after each i-CARE approval is pulled: the approval number, the items, the member’s card number (ID) and mobile, and the PDF when there is one.'),
     el('label', {}, 'Holidays (closed)', hols), el('label', {}, 'Areas it serves (a hint for the suggestion)', areas),
     el('label', {}, 'Note (team only)', note)],
     [el('button', { class: 'btn primary', type: 'button', onclick: async e => {
@@ -15718,7 +15718,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-30b';
+const APP_VERSION = '2026-12-30c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
