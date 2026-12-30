@@ -11,7 +11,7 @@
 import { chromium } from 'playwright';
 import { join } from 'node:path';
 import { parseAdmin, parseClasses, pdfItems, parseCoverage, parseSnapshotRows, snapshotMeds } from './icare-parse.mjs';
-import { runPull } from './icare-pull.mjs';
+import { runPull, settle } from './icare-pull.mjs';
 import { pdfWatch } from './icare-pdf.mjs';
 import { webcrypto, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -188,6 +188,7 @@ async function login(page) {
   throw new SlowLogin('the i-CARE sign-in did not finish in 90 s' + (s.text.trim() ? ' – the page shows: ' + safe(norm(s.text).slice(0, 120)) : ''));
 }
 async function onSignedIn(fresh) {
+  if (fresh && CTX && CTX.pages()[0]) await settle(CTX.pages()[0]);   // (30 Dec 2026) the home page fills itself late after a sign-in and would replace the next screen
   if (fresh || !SESS.signedInAt) SESS.signedInAt = Date.now();
   if (!fresh && !SESS.okAt) SESS.restored = true;
   SESS.ended = null; markOk(); await saveSession(true);
@@ -342,6 +343,7 @@ const NOT_ELIGIBLE_MSG = (txt) => { const m = txt.match(/adherent\s+not\s+eligib
 // Patient Information: card number → the result area (HTML) with the member's links; null = not found; { notEligible } = not a Sarwa Life member
 async function search(page, member) {
   if (!(await signedIn(page))) throw new SignedOut('signed out');
+  await settle(page);   // the home page's late dashboard would replace this screen: “card not found” about a real card
   await page.evaluate(() => window.ColdFusion.navigate('../Assistance/Index.cfm', 'WorkArea'));
   try { await page.locator('#IndNbr').waitFor({ timeout: 30000 }); } catch { if (await page.locator('input[type=password]').count()) throw new SignedOut('signed out'); throw new Layout('Patient Information did not open (no card number field)'); }
   await page.fill('#Contnbr', ''); await page.fill('#txtReference', ''); await page.fill('#IndNbr', member);

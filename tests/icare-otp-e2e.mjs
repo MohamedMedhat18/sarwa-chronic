@@ -31,12 +31,12 @@ const resultAfter = () => until(async () => { const s = (await status()).otp; re
 const mock = await startMock({ idleMs: 45000 });
 const mst = () => fetch(mock.url + '/__ctl/state').then((r) => r.json());
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'icare-otp-e2e-'));
-for (const f of ['icare-bridge.mjs', 'icare-parse.mjs']) fs.copyFileSync(path.join(root, 'tools/portal-bridge', f), path.join(work, f));
+for (const f of ['icare-bridge.mjs', 'icare-parse.mjs', 'icare-pull.mjs', 'icare-pdf.mjs']) fs.copyFileSync(path.join(root, 'tools/portal-bridge', f), path.join(work, f));
 fs.symlinkSync(path.join(modDir, 'node_modules'), path.join(work, 'node_modules'), 'junction');
 const KEY = randomBytes(32).toString('hex'); const logFile = path.join(work, 'reader.log');
 let child = null;
 function startReader() {
-  child = spawn(process.execPath, ['icare-bridge.mjs'], { cwd: work, env: { ...process.env, SUPABASE_URL: SB, PORTAL_TOKEN: TOKEN, ICARE_USER: 'mock-user', ICARE_PASS: 'mock-pass-not-real', BRIDGE_DIR: work, HEADLESS: '1', ICARE_TEST_URL: mock.url, ICARE_TEST_KEEP_MS: '8000', ICARE_SESSION_KEY: KEY, NODE_USE_SYSTEM_CA: '1' } });
+  child = spawn(process.execPath, ['icare-bridge.mjs'], { cwd: work, env: { ...process.env, SUPABASE_URL: SB, PORTAL_TOKEN: TOKEN, ICARE_USER: 'mock-user', ICARE_PASS: 'mock-pass-not-real', BRIDGE_DIR: work, EOB_DIR: work, HEADLESS: '1', ICARE_TEST_URL: mock.url, ICARE_TEST_KEEP_MS: '8000', ICARE_SESSION_KEY: KEY, NODE_USE_SYSTEM_CA: '1' } });
   const out = fs.createWriteStream(logFile, { flags: 'a' }); child.stdout.pipe(out); child.stderr.pipe(out);
 }
 async function stopReader() { if (!child) return; child.kill(); await sleep(6000); child = null; }

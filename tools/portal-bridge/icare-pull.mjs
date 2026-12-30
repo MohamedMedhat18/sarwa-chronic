@@ -150,6 +150,10 @@ async function coveredBy(f, sel) {
 export const cleanErr = (e) => String(e && e.message || e).replace(/\u001b?\[\d+(;\d+)*m/g, '').replace(/\d{6,}/g, '#').trim();
 export const isNetErr = (msg) => /Sarwa Chronic not reachable|^icare_pull_\w+: .*(fetch failed|timeout|aborted)/i.test(msg);
 const isPageErr = (msg) => /Call log|Timeout \d+ms|^(page|frame|locator|elementHandle)\.|Target .*closed|Execution context|net::ERR/i.test(msg);
+// (30 Dec 2026) i-CARE's home page fills itself AFTER it opened (its dashboard, slow after a sign-in) and then replaces whatever is on the screen.
+// settle: wait until the page has stopped loading (at most ms – a page that never stops is no reason to stand still). onHome: that dashboard is what shows now
+export const settle = (page, ms = 15000) => page.waitForLoadState('networkidle', { timeout: ms }).then(() => true, () => false);
+const onHome = async (page) => !!(await findIn(page, () => { const w = document.getElementById('WorkArea'); return !!w && /last visited at|refresh notifications|requests? awaiting approval/i.test(w.innerText || ''); }));
 async function waitText(page, re, ms) { for (let t = 0; t < ms; t += 700) { const s = await textOf(page); if (re.test(s)) return s; await sleep(700); } return ''; }
 
 // the medicines screen (seen live 20 Dec 2026): table#tblChronic – Medicine | Signa | Prescribed Qty "3 (Strip)" |
@@ -203,7 +207,9 @@ export async function runPull(page, job, h) {
   let pressed = false, onDialog = () => { };
   try {
     // 0. the Snapshot: approved already in this period?
-    const html = await search(page, job.member);
+    await settle(page);
+    let html = await search(page, job.member);
+    if (!html && await onHome(page)) { await settle(page); html = await search(page, job.member); if (!html && await onHome(page)) { await shot('the home page came back'); await leave(); return result('failed', { code: 'icare_down', error: 'i-CARE showed its home page instead of Patient Information' }); } }
     const m = html && typeof html === 'string' ? html.match(/AdministrativeInfo\.cfm\?indnbr=(\d+)&(?:amp;)?contnbr=(\d+)/i) : null;
     if (!m || m[1] !== job.member) { await shot('member not found'); await leave(); return result('failed', { code: 'no_member', error: 'the card was not found in i-CARE Patient Information' }); }
     const sn = await readSnapshot(page, job.member, m[2]);
@@ -221,51 +227,72 @@ export async function runPull(page, job, h) {
     }
 
     // 1. Enter Claim (seen live 20 Dec 2026): Provider search by the i-CARE code, the card, Reason Type/Reasons → Next
-    await page.evaluate(() => window.ColdFusion.navigate('../Eligibility/Index.cfm?src=FC', 'WorkArea'));
-    const f1 = await (async () => { for (let i = 0; i < 40; i++) { const x = await findIn(page, () => !!document.getElementById('IndNbr') && !!document.getElementById('txtProviderId')); if (x) return x.f; await sleep(700); } return null; })();
-    if (!f1) { await shot('enter claim did not open'); await leave(); return result('failed', { code: 'icare_down', error: 'Enter Claim did not open' }); }
-    await f1.click('img[alt="Search providers"]', { timeout: 15000 });
-    // the Provider Search window: div#ProviderSearch_body – txtnpcod (code), ddlprvType (P = Pharmacy), an image button
-    let ps = null; for (let i = 0; i < 30 && !ps; i++) { await sleep(500); ps = await findIn(page, () => !!document.querySelector('#ProviderSearch_body input[name=txtnpcod]') || null); }
-    if (!ps) { await shot('provider search did not open'); await leave(); return result('failed', { code: 'icare_down', error: 'Provider search did not open' }); }
-    await ps.f.evaluate((code) => {
-      const b = document.getElementById('ProviderSearch_body'); b.querySelector('input[name=txtnpcod]').value = code;
-      const t = b.querySelector('select[name=ddlprvType]'); if (t) t.value = 'P';
-    }, job.code);
-    await ps.f.click('#ProviderSearch_body input[type=image]', { timeout: 10000 });
-    // one match → i-CARE picks it by itself; a list → the one active row whose link is setProvider(…,'CODE') (no "Enddate")
-    let picked = '';
-    for (let i = 0; i < 30 && !picked; i++) {
-      await sleep(700);
-      picked = await f1.evaluate((code) => {
-        if (document.getElementById('txtProviderId').value) return 'auto';
-        const b = document.getElementById('ProviderSearch_body'); if (!b) return '';
-        const links = [...b.querySelectorAll('a[onclick]')].filter((a) => (a.getAttribute('onclick') || '').includes("'" + code + "'"));
-        if (!links.length) return /no\s+(record|provider)|not\s+found/i.test(b.innerText) ? 'none' : '';
-        const live = links.filter((a) => !/end\s*date/i.test((a.closest('tr') || a.parentElement).innerText));
-        if (live.length !== 1) return 'many';
-        live[0].click(); return 'list';
-      }, job.code).catch(() => '');
-      if (picked === 'none' || picked === 'many') break;
+    // (30 Dec 2026) pull 137: right after the sign-in i-CARE's own home page came late and replaced Enter Claim under the open search window; it was
+    // reported as "code not found". The form is watched now: gone → the home page is opened again, waited for, and the form filled again (3 tries,
+    // all before Next: nothing has been sent to i-CARE yet). A code is "not found" only when i-CARE itself says so.
+    const claim = async () => {
+      await page.evaluate(() => window.ColdFusion.navigate('../Eligibility/Index.cfm?src=FC', 'WorkArea'));
+      const f1 = await (async () => { for (let i = 0; i < 40; i++) { const x = await findIn(page, () => !!document.getElementById('IndNbr') && !!document.getElementById('txtProviderId')); if (x) return x.f; await sleep(700); } return null; })();
+      if (!f1) return (await onHome(page)) ? { gone: 1 } : { step: 'enter claim did not open', code: 'icare_down', error: 'Enter Claim did not open' };
+      const here = () => f1.evaluate(() => !!document.getElementById('IndNbr') && !!document.getElementById('txtProviderId')).catch(() => false);
+      try { await f1.click('img[alt="Search providers"]', { timeout: 15000 }); } catch (e) { if (!(await here())) return { gone: 1 }; throw e; }
+      // the Provider Search window: div#ProviderSearch_body – txtnpcod (code), ddlprvType (P = Pharmacy), an image button
+      let ps = null; for (let i = 0; i < 30 && !ps; i++) { await sleep(500); ps = await findIn(page, () => !!document.querySelector('#ProviderSearch_body input[name=txtnpcod]') || null); }
+      if (!ps) return (await here()) ? { step: 'provider search did not open', code: 'icare_down', error: 'Provider search did not open' } : { gone: 1 };
+      await ps.f.evaluate((code) => {
+        const b = document.getElementById('ProviderSearch_body'); b.querySelector('input[name=txtnpcod]').value = code;
+        const t = b.querySelector('select[name=ddlprvType]'); if (t) t.value = 'P';
+      }, job.code);
+      await ps.f.click('#ProviderSearch_body input[type=image]', { timeout: 10000 });
+      // one match → i-CARE picks it by itself; a list → the one active row whose link is setProvider(…,'CODE') (no "Enddate")
+      let picked = '', others = 0;   // others = rounds in which i-CARE listed pharmacies, none with this code: that is an answer too
+      for (let i = 0; i < 30 && !picked; i++) {
+        await sleep(700);
+        picked = await f1.evaluate((code) => {
+          const id = document.getElementById('txtProviderId'); if (!id) return 'gone';
+          if (id.value) return 'auto';
+          const b = document.getElementById('ProviderSearch_body'); if (!b) return '';
+          const links = [...b.querySelectorAll('a[onclick]')].filter((a) => (a.getAttribute('onclick') || '').includes("'" + code + "'"));
+          if (!links.length) return /no\s+(record|provider)|not\s+found/i.test(b.innerText) ? 'none' : [...b.querySelectorAll('a[onclick]')].some((a) => /setProvider\s*\(/.test(a.getAttribute('onclick') || '')) ? 'other' : '';
+          const live = links.filter((a) => !/end\s*date/i.test((a.closest('tr') || a.parentElement).innerText));
+          if (live.length !== 1) return 'many';
+          live[0].click(); return 'list';
+        }, job.code).catch(() => '');
+        if (picked === 'other' && ++others < 6) picked = '';   // about 4 s: the list may still be filling
+      }
+      if (!(await here())) return { gone: 1 };
+      const pid = await f1.evaluate(() => (document.getElementById('txtProviderId') || {}).value || '').catch(() => '');
+      if (!picked || (!pid && picked === 'auto')) return { step: 'provider search did not answer', code: 'icare_down', error: 'Provider search did not answer for the pharmacy code ' + job.code };
+      if (!pid || (pid !== job.code && /^[A-Z]\d+$/i.test(pid))) return { step: 'provider not picked', code: 'no_code', error: picked === 'many' ? 'the pharmacy code ' + job.code + ' matches more than one active pharmacy in Provider search' : 'the pharmacy code ' + job.code + ' was not found (exactly once, active) in Provider search' };
+      // (28 Dec 2026) the name i-CARE shows for this code: Sarwa Chronic compares it with the name a person confirmed. Another name is never automatic
+      const prov = norm(await f1.evaluate(() => (document.getElementById('txtProvider') || {}).value || '').catch(() => '')).slice(0, 120);
+      const ok1 = await f1.evaluate(({ member }) => {
+        const now = new Date(), sel = (n, v) => { const s = document.querySelector('select[name=' + n + ']'); if (s && s.value !== String(v)) { s.value = String(v); s.dispatchEvent(new Event('change', { bubbles: true })); } };
+        const ind = document.getElementById('IndNbr'); if (!ind) return 'gone';
+        sel('hours', now.getHours()); sel('minutes', now.getMinutes());
+        const r = document.querySelector('select[name=ddlReason]'); const o = r && [...r.options].find((x) => /prior\s*approval\s*reason/i.test(x.text));
+        if (!o) return 'no reason type "Prior Approval Reason"';
+        if (r.value !== o.value) { r.value = o.value; r.dispatchEvent(new Event('change', { bubbles: true })); }
+        ind.value = member; ind.dispatchEvent(new Event('blur', { bubbles: true })); return '';
+      }, { member: job.member });
+      if (ok1) return (await here()) ? { step: 'enter claim', code: 'icare_layout', error: 'Enter Claim: ' + ok1 } : { gone: 1 };
+      // Reasons (filled by i-CARE after the Reason Type): "IN Patient- Prior Approval" – the team's choice (20 Dec)
+      let ok2 = 'no reason "IN Patient- Prior Approval"';
+      for (let i = 0; i < 15 && ok2; i++) { ok2 = await f1.evaluate(() => { const s = document.getElementById('getReasons'); const o = s && [...s.options].find((x) => /in\s*patient/i.test(x.text) && /prior\s*approval/i.test(x.text)); if (!o) return 'no reason "IN Patient- Prior Approval"'; if (s.value !== o.value) { s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); } return ''; }); if (ok2) await sleep(700); }
+      if (ok2) return (await here()) ? { step: 'enter claim', code: 'icare_layout', error: 'Enter Claim: ' + ok2 } : { gone: 1 };
+      await shot('1 enter claim');
+      // the last look before Next: still this form, this pharmacy and this card
+      const same = await f1.evaluate(() => [(document.getElementById('txtProviderId') || {}).value || '', (document.getElementById('IndNbr') || {}).value || '']).catch(() => ['', '']);
+      return same[0] === pid && same[1] === job.member ? { f1, prov } : { gone: 1 };
+    };
+    let C = null;
+    for (let k = 1; k <= 3 && !(C && !C.gone); k++) {
+      if (C) { log('pull', job.id, 'i-CARE left the Enter Claim screen – try', k); await leave(); await settle(page); }
+      alive(); C = await claim();
     }
-    const pid = await f1.evaluate(() => document.getElementById('txtProviderId').value).catch(() => '');
-    if (!pid || (pid !== job.code && /^[A-Z]\d+$/i.test(pid))) { await shot('provider not picked'); await leave(); return result('failed', { code: 'no_code', error: picked === 'many' ? 'the pharmacy code ' + job.code + ' matches more than one active pharmacy in Provider search' : 'the pharmacy code ' + job.code + ' was not found (exactly once, active) in Provider search' }); }
-    // (28 Dec 2026) the name i-CARE shows for this code: Sarwa Chronic compares it with the name a person confirmed. Another name is never automatic
-    const prov = norm(await f1.evaluate(() => (document.getElementById('txtProvider') || {}).value || '').catch(() => '')).slice(0, 120);
-    const ok1 = await f1.evaluate(({ member }) => {
-      const now = new Date(), sel = (n, v) => { const s = document.querySelector('select[name=' + n + ']'); if (s && s.value !== String(v)) { s.value = String(v); s.dispatchEvent(new Event('change', { bubbles: true })); } };
-      sel('hours', now.getHours()); sel('minutes', now.getMinutes());
-      const r = document.querySelector('select[name=ddlReason]'); const o = r && [...r.options].find((x) => /prior\s*approval\s*reason/i.test(x.text));
-      if (!o) return 'no reason type "Prior Approval Reason"';
-      if (r.value !== o.value) { r.value = o.value; r.dispatchEvent(new Event('change', { bubbles: true })); }
-      const ind = document.getElementById('IndNbr'); ind.value = member; ind.dispatchEvent(new Event('blur', { bubbles: true })); return '';
-    }, { member: job.member });
-    if (ok1) { await shot('enter claim'); await leave(); return result('failed', { code: 'icare_layout', error: 'Enter Claim: ' + ok1 }); }
-    // Reasons (filled by i-CARE after the Reason Type): "IN Patient- Prior Approval" – the team's choice (20 Dec)
-    let ok2 = 'no reason "IN Patient- Prior Approval"';
-    for (let i = 0; i < 15 && ok2; i++) { ok2 = await f1.evaluate(() => { const s = document.getElementById('getReasons'); const o = s && [...s.options].find((x) => /in\s*patient/i.test(x.text) && /prior\s*approval/i.test(x.text)); if (!o) return 'no reason "IN Patient- Prior Approval"'; if (s.value !== o.value) { s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); } return ''; }); if (ok2) await sleep(700); }
-    if (ok2) { await shot('enter claim'); await leave(); return result('failed', { code: 'icare_layout', error: 'Enter Claim: ' + ok2 }); }
-    await shot('1 enter claim');
+    if (C.gone) C = { step: 'enter claim was replaced', code: 'icare_down', error: 'i-CARE left the Enter Claim screen 3 times – nothing approved' };
+    if (!C.f1) { await shot(C.step); await leave(); return result('failed', { code: C.code, error: C.error }); }
+    const { f1, prov } = C;
     let popMsg = '';
     onDialog = async (d) => { popMsg = d.message().replace(/\d{6,}/g, '#').slice(0, 200); await d.dismiss().catch(() => { }); };
     page.on('dialog', onDialog);

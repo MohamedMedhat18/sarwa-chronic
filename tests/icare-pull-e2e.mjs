@@ -56,7 +56,7 @@ async function world(fn) {
     const row = { id: 1, status: 'preparing', dry: !!j.dry, mode: j.auto ? 'auto' : 'assisted', items: j.items || [AML, MET], others: j.others || [], steps: [], pharmacy_id: 9 }, pharm = { icare_name: x.known === undefined ? 'Wasfy Pharmacy' : x.known };
     const db = { from: (t) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: JSON.parse(JSON.stringify(t === 'dlv_provider' ? pharm : row)) }) }) }), update: (u) => ({ eq: async () => { Object.assign(row, u); return {}; } }) }), storage: { from: () => ({ upload: async () => ({}) }) } };
     const srv = new Function('db', 'str', 'nowIso', 'BUCKET', 'pullMatch', 'pullHave', SERVER + '\nreturn { pullCheck, pullStep, pullPoll };')(db, (v, n) => String(v ?? '').slice(0, n), () => new Date().toISOString(), 'b', MATCH.pullMatch, MATCH.pullHave);
-    const S = { row, steps: [], result: null, gates: 0, page }; if (x.cover !== undefined) await page.addInitScript((c) => { window.mockCover = c[0]; window.mockCoverMs = c[1]; }, [x.cover, x.coverMs || 100]).then(() => page.reload()).then(() => page.waitForSelector('#WorkArea', { state: 'attached' }));
+    const S = { row, steps: [], result: null, gates: 0, page }; if (x.reload) { await page.reload(); await page.waitForSelector('#WorkArea', { state: 'attached' }); } if (x.cover !== undefined) await page.addInitScript((c) => { window.mockCover = c[0]; window.mockCoverMs = c[1]; }, [x.cover, x.coverMs || 100]).then(() => page.reload()).then(() => page.waitForSelector('#WorkArea', { state: 'attached' }));
     const call = async (action, b = {}) => {
       if (action === 'icare_pull_check') return x.check ? x.check(b) : srv.pullCheck(b);
       if (action === 'icare_pull_step') { S.steps.push(b.step); if (x.step) await x.step(b); return srv.pullStep(b); }
@@ -146,6 +146,8 @@ await Promise.all([
   world(async ({ M, run }) => {   // 5. not possible yet
     let S = await run({ code: 'ZZ9' });
     ok(S.r.status === 'failed' && S.r.code === 'no_code' && /was not found/.test(S.r.error), 'unknown pharmacy code → failed, nothing approved', S.r);
+    S = await run({ code: 'P99' });
+    ok(S.r.status === 'failed' && S.r.code === 'no_code' && M.approved.length === 0, '30d: a list without this code → “not found” at once, never the pharmacy that looks alike', S.r);
     S = await run({ code: 'P555', dry: true });
     ok(S.r.status === 'skipped' && M.next.p === 'P555', 'Provider search list: the active pharmacy is picked, the ended one skipped');
     S = await run({ member: '56123456' });
@@ -236,6 +238,17 @@ await Promise.all([
     ok(S.r.status === 'failed' && S.r.code === 'icare_down' && M.approved.length === 0, 'the server cannot compare the Snapshot → stops before Enter Claim');
     S = await run({}, async (row) => { await fetch(url + '/__ctl/drop'); row.status = 'approved'; row.qty = [30, 60]; });
     ok(S.r.status === 'failed' && S.r.code === 'unsaved' && /signed out/.test(S.r.error) && /NOT saved/.test(S.r.error) && M.approved.length === 0, 'i-CARE signed out at ✓ → failed, NOT saved', S.r);
+  }),
+  world(async ({ M, run }) => {   // 9. (30 Dec 2026) pull 137: i-CARE's home page comes late, over Enter Claim
+    M.landMs = 2000;
+    let S = await run({ items: [AML], others: [MET] }, say([30, 0]), { reload: true });
+    ok(S.r.status === 'done' && M.approved.length === 1 && M.approved[0] === '30,0' && S.steps.filter((s) => s === '1 enter claim').length === 1, '30d: the home page fills itself late after the sign-in → it is waited for, the pull goes through at the first try', [S.r, S.steps]);
+    M.landMs = 0; M.wipe = 2; M.nexts = 0; M.approved.length = 0; M.snapshot.splice(0);
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]));
+    ok(S.r.status === 'done' && M.approved.length === 1 && M.approved[0] === '30,0' && M.nexts === 1 && M.wipe === 0, '30d: Enter Claim replaced twice → filled again, Next pressed once, approved once', [S.r, S.steps]);
+    M.wipe = 9; M.nexts = 0; M.approved.length = 0; M.snapshot.splice(0);
+    S = await run({ items: [AML], others: [MET] }, say([30, 0]));
+    ok(S.r.status === 'failed' && S.r.code === 'icare_down' && /left the Enter Claim screen/.test(S.r.error) && !/code/.test(S.r.error) && M.nexts === 0 && M.approved.length === 0 && M.wipe === 6, '30d: always replaced → 3 tries, the real cause (never “code not found”), nothing sent – the server asks again by itself', [S.r, M.wipe]);
   }),
   world(async ({ M, run }) => {   // 8. (22n) Sarwa Chronic not reachable from the PC during a pull
     // (22n) pull 124: Sarwa Chronic not reachable for a step picture after the agent's ✓

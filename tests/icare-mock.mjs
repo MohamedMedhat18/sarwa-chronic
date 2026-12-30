@@ -20,10 +20,12 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
       d.innerHTML = "<div class=jqimessage>" + msg + "</div><div class=jqibuttons>" + names.map((n) => "<button id=jqi_state0_button" + n + ">" + n + "</button>").join("") + "</div>";
       document.body.appendChild(d); names.forEach((n) => { d.querySelector("#jqi_state0_button" + n).onclick = () => { d.remove(); if (cb) cb(n); }; }); };
     window.setProvider = (n, c) => { document.getElementById("txtProvider").value = n; document.getElementById("txtProviderId").value = c; document.getElementById("Win").innerHTML = ""; };
-    window.mockProvSearch = () => { const b = document.getElementById("ProviderSearch_body"); const c = b.querySelector("input[name=txtnpcod]").value; const r = b.querySelector("#provRes");
+    window.mockDash = "<p>( Last visited at December 30, 2026 9:49:43. Click to refresh notifications.)</p>You have 0 Requests awaiting Approval";
+    window.mockProvSearch = async () => { if ((await (await fetch("/__ctl/wipe")).text()) === "1") { document.getElementById("WorkArea").innerHTML = window.mockDash; return; } const b = document.getElementById("ProviderSearch_body"); const c = b.querySelector("input[name=txtnpcod]").value; const r = b.querySelector("#provRes");
       if (c === "P123") return setProvider("Wasfy Pharmacy", "P123");
       if (c === "P555") { r.innerHTML = "<table><tr><td><a href=# onclick=\"setProvider('Old Pharm','P555');\">Old Pharm ( )</a></td><td>Pharmacy Enddate: 01/04/2013</td></tr>"
         + "<tr><td><a href=# onclick=\"setProvider('New Pharm','P555');\">New Pharm ( Giza )</a></td><td>Pharmacy</td></tr></table>"; return; }
+      if (c === "P99") { r.innerHTML = "<table><tr><td><a href=# onclick=\"setProvider('Near Pharm','P991');\">Near Pharm ( )</a></td><td>Pharmacy</td></tr></table>"; return; }
       r.innerHTML = "No record found"; };
     window.mockNext = () => { const m = document.getElementById("IndNbr").value;
       fetch("/__ctl/next?m=" + m + "&p=" + document.getElementById("txtProviderId").value + "&r=" + document.getElementById("getReasons").value);
@@ -38,8 +40,9 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
         document.getElementById("WorkArea").innerHTML = ""; jqiBox("Posted Prescription", ["Ok"]);
         fetch("/common/openEOB.cfm?&dbname=x&SSNBR=&npcod=P123&mcn=111&numSeq=48306").then((r) => r.json()).then((d) => window.open("/reports/rwservlet?cmdkey=k&report=eob.rdf&P_REP_SEQ=" + d)); });
       return false; };`;
+  // st.landMs: the home page fills itself (dashboard) this late, over whatever is on the screen (seen live 30 Dec 2026) · st.wipe: it does so N times at the provider search
   const home = () => page('i-CARE', '<div>User Name : MOCK TEST USER &nbsp; <a href="/logout">[Log Out]</a></div><div>Check Eligibility · Prior Approval · Patient Information</div><div id="WorkArea"></div><div id="Win"></div>'
-    + '<script>' + load + homeJs + '</script>');
+    + '<script>' + load + homeJs + (st.landMs ? 'L("Dashboard.cfm", "WorkArea");' : '') + '</script>');
   const enter = () => '<form id="FormName" name="FormName" onsubmit="return mockNext()"><input type="text" name="txtProvider" id="txtProvider" readonly> <img src="../images/search.gif" alt="Search providers" onclick="WinName=\'ProviderSearch\';ColdFusion.Window.create(WinName, \'Provider Search\', \'Administration/ProviderSearch.cfm?SRC=FC\')"><input type="hidden" name="txtProviderId" id="txtProviderId">'
     + '<input name="TrxDate" id="TrxDate" value="20/12/2026"><select name="hours">' + [...Array(24).keys()].map((h) => '<option>' + h + '</option>').join('') + '</select><select name="minutes">' + [...Array(60).keys()].map((h) => '<option>' + h + '</option>').join('') + '</select>'
     + '<select name="ddlReason"><option value="1" selected>Prior Approval Reason</option><option value="2">Technical Reason</option></select><select name="getReasons" id="getReasons"><option value="96" selected>IN Patient- Prior Approval</option><option value="95">Dental- Prior Approval</option><option value="98">Pharmacies - Prior Approval</option></select>'
@@ -71,7 +74,8 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
       if (k === 'drop') { S.clear(); st.dropped++; return send(res, 200, '{}'); }                 // i-CARE ends every session
       if (k === 'expire-code') { for (const s of S.values()) s.codeAt = 0; return send(res, 200, '{}'); }
       if (k === 'searched') { st.searches.push(u.searchParams.get('m') || ''); return send(res, 200, '{}'); }
-      if (k === 'next') { st.next = { m: u.searchParams.get('m'), p: u.searchParams.get('p'), r: u.searchParams.get('r') }; return send(res, 200, '{}'); }
+      if (k === 'wipe') { const w = st.wipe > 0; if (w) st.wipe--; return send(res, 200, w ? '1' : '0'); }
+      if (k === 'next') { st.nexts = (st.nexts || 0) + 1; st.next = { m: u.searchParams.get('m'), p: u.searchParams.get('p'), r: u.searchParams.get('r') }; return send(res, 200, '{}'); }
       return send(res, 404, '{}');
     }
     let sid = sidOf(req); let s = S.get(sid);
@@ -93,6 +97,7 @@ export function startMock({ port = 0, idleMs = 45000, codeMs = 5 * 60000 } = {})
       if (u.pathname === '/resend') { newCode(s); s.err = ''; return go(res, '/otpVerification.cfm'); }
       const e = s.err; return send(res, 200, otpPage(e));
     }
+    if (u.pathname === '/Dashboard.cfm') { await new Promise((r) => setTimeout(r, st.landMs || 0)); return send(res, 200, '<p>( Last visited at December 30, 2026 9:49:43. Click to refresh notifications.)</p>You have 0 Requests awaiting Approval'); }
     if (u.pathname === '/Assistance/Index.cfm') return send(res, 200, search());
     if (u.pathname === '/Eligibility/Index.cfm') return send(res, 200, enter());
     if (u.pathname === '/Administration/ProviderSearch.cfm') return send(res, 200, provSearch());
