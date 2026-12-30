@@ -1447,7 +1447,13 @@ export function dlvRemindStep(c: any, nowMs: number, off: number) {
 // Switch: dlvOffer.reply = 'off' (default) | 'test' (the test cards of Admin › WhatsApp & SMS › Member messages) | 'on'. Only an offer whose own message
 // carried the three choices works this way (dlv_offer_wa.lang); every other one keeps the 24 / 48 / 72 h above. Buttons need the official
 // WhatsApp platform, so the member sends the number; the link stays in the message.
-export const dlvReplyOn = (cfg: any, member: unknown, testCards: string[]) => cfg?.reply === 'on' || (cfg?.reply === 'test' && !!member && (testCards || []).includes(String(member)));
+export const dlvReplyOn = (cfg: any, member: unknown, testCards: string[]) => cfg?.reply === 'on' || (cfg?.reply === 'test' && !!member && (testCards || []).includes(dlvCardOf(member)));
+// (30c) a TRIAL offer of the test card: a case whose member is 'TRIAL-<card>' (made only by dlv_trial_open). The database never lets it reach a pharmacy or a pull.
+export const dlvIsTrial = (c: any) => /^TRIAL-\d{4,12}$/.test(String(c?.member ?? ''));
+export const dlvCardOf = (member: unknown) => String(member ?? '').replace(/^TRIAL-(?=\d{4,12}$)/, '');
+export const DLV_TRIAL_MARK = '🧪 تجربة – مش عرض حقيقي\n';
+// minutes between the steps of a trial's reminders (10 … 480); every other case: the 8 hours, whatever is written on it (pure; tested)
+export const dlvEveryH = (c: any) => { const m = dlvIsTrial(c) ? +(c.checks?.trial?.every) : 0; return m >= 10 && m <= 480 ? m / 60 : DLV_FAST.every; };
 export const DLV_FAST = { every: 8, max: 2, from: 9, to: 22, undelivered: 24 };
 // may a message of these reminders go now? 09:00–22:00 Cairo, never on a Friday when the Admin keeps Fridays free ('' = yes) (pure; tested)
 export function dlvFastWhy(p: any, nowMs: number, off: number) { return p.noFriday && new Date(nowMs + off).getUTCDay() === 5 ? 'no member messages on Fridays' : dlvQuiet(nowMs, off) ? 'quiet hours (22:00–9:00 Cairo)' : ''; }
@@ -1455,12 +1461,12 @@ export function dlvFastWhy(p: any, nowMs: number, off: number) { return p.noFrid
 // else from "delivered" (read receipts switched off), else – when the PC never told anything – from the send. On no phone after 24 h: a person calls.
 export function dlvFastStep(c: any, w: any, nowMs: number, off: number, p: any) {
   if (!c || c.stage !== 'offered' || c.answer_at || !c.offer_sent_at || !w || dlvFastWhy(p, nowMs, off)) return '';
-  const h = (t: unknown) => (nowMs - Date.parse(String(t))) / 3600000;
-  if (w.replied_at) return w.asked_at && w.asked_at === w.replied_at && h(w.asked_at) >= DLV_FAST.every ? 'unclear' : '';   // "ok", asked for 1 / 2 / 3, then nothing: a person calls
+  const h = (t: unknown) => (nowMs - Date.parse(String(t))) / 3600000, every = dlvEveryH(c);
+  if (w.replied_at) return w.asked_at && w.asked_at === w.replied_at && h(w.asked_at) >= every ? 'unclear' : '';   // "ok", asked for 1 / 2 / 3, then nothing: a person calls
   const r = +c.reminders || 0, base = w.read_at || w.delivered_at || (w.ack == null ? c.offer_sent_at : null);
   // "on no phone" only when the PC looked at this very message again after those 24 h (it may have been off meanwhile)
-  if (r === 0) return !base ? (h(c.offer_sent_at) >= DLV_FAST.undelivered && (Date.parse(w.looked_at) || 0) >= Date.parse(c.offer_sent_at) + DLV_FAST.undelivered * 3600000 ? 'undelivered' : '') : h(base) >= DLV_FAST.every ? 'r1' : '';
-  if (h(c.reminded_at || c.offer_sent_at) < DLV_FAST.every) return '';
+  if (r === 0) return !base ? (h(c.offer_sent_at) >= DLV_FAST.undelivered && (Date.parse(w.looked_at) || 0) >= Date.parse(c.offer_sent_at) + DLV_FAST.undelivered * 3600000 ? 'undelivered' : '') : h(base) >= every ? 'r1' : '';
+  if (h(c.reminded_at || c.offer_sent_at) < every) return '';
   return r < DLV_FAST.max ? 'r2' : 'no_reply';
 }
 const dlvEnMonth = (cycle: unknown) => new Date(Date.UTC(+String(cycle).slice(0, 4), +String(cycle).slice(5, 7) - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
@@ -1543,7 +1549,7 @@ async function dlvOfferMark(r: any, kind: string, status: string) {
 }
 // member offers / reminders sent (or being sent) since midnight Cairo
 async function dlvSentToday(now: number, off: number) {
-  const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).in('status', ['sent', 'sending'])
+  const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).is('doc->>trial', null).in('status', ['sent', 'sending'])
     .gte('taken_at', new Date(cairoDayStart(now, off)).toISOString());
   return count || 0;
 }
@@ -1553,7 +1559,7 @@ async function dlvReminders(now: number) {
   const cfg = await dlvOfferCfg(); const p = dlvPaceCfg(cfg);
   if (cfg.on !== true || !p.remind) return;
   const off = cairoOffsetMs(now); let queued = 0, noReply = 0, gaveUp = 0;
-  const { data: cs, error } = await db.from('dlv_case').select('id,cycle,cycle_start,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at,items,member')
+  const { data: cs, error } = await db.from('dlv_case').select('id,cycle,cycle_start,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at,items,member,checks')
     .eq('stage', 'offered').is('answer_at', null).not('offer_sent_at', 'is', null).order('offer_sent_at').limit(3000);
   if (error) throw new Error('dlv_case: ' + error.message);
   // (30b) the offer's own row (ticks, 1 / 2 / 3) and "the member wrote on WhatsApp": who wrote after the offer gets no reminder any more – a person reads it
@@ -1580,14 +1586,14 @@ async function dlvReminders(now: number) {
     const { data: had } = await db.from('wa_outbox').select('ref,status').in('ref', want.filter((w) => w.ref).map((w) => w.ref));
     const H = new Map<string, string[]>(); for (const h of (had || []) as any[]) H.set(h.ref, [...(H.get(h.ref) || []), h.status]);
     for (const w of want) {
-      if (w.s === 'unclear') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'unclear OK, no choice after ' + DLV_FAST.every + ' h'); noReply++; continue; }
+      if (w.s === 'unclear') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'unclear OK, no choice after ' + (dlvEveryH(w.c) < 1 ? Math.round(dlvEveryH(w.c) * 60) + ' min' : +dlvEveryH(w.c).toFixed(1) + ' h')); noReply++; continue; }
       if (w.s === 'undelivered') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'not delivered in ' + DLV_FAST.undelivered + ' h – the phone is off or has no WhatsApp'); noReply++; continue; }
       if (w.s === 'no_reply') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'no answer after 2 reminders'); noReply++; continue; }
       const n = w.s === 'r1' ? 1 : 2, st = H.get(w.ref) || [];
       if (st.length) { if (st.every((s) => s === 'failed' || s === 'cancelled')) { await dlvOfferMark({ ref: w.ref }, 'remind', `reminder ${n} not sent`); gaveUp++; } continue; }
       const link = (String(w.o.text || '').match(/https:\/\/\S+?m\.html#[A-Za-z0-9_-]{32,64}/) || [])[0]; if (!link) continue;
       const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_remind', ref: w.ref, chat_id: w.o.chat_id, chat_name: w.o.chat_name,
-        text: w.w ? dlvAskAgainText(w.c, link, n, w.w.lang, cfg.free === true) : dlvRemindText(w.c, link, n, cfg.free === true), ...(w.w ? { doc: { flow: w.w.lang } } : {}), created_by_name: 'Reminders', auto: true });
+        text: w.w ? (dlvIsTrial(w.c) ? DLV_TRIAL_MARK : '') + dlvAskAgainText(w.c, link, n, w.w.lang, cfg.free === true) : dlvRemindText(w.c, link, n, cfg.free === true), ...(w.w ? { doc: { flow: w.w.lang, ...(dlvIsTrial(w.c) ? { trial: true } : {}) } } : {}), created_by_name: 'Reminders', auto: true });
       if (e2) { if (!/duplicate key|wa_outbox_dlv_open/.test(e2.message)) throw new Error('wa_outbox: ' + e2.message); continue; }
       await dlvOfferStatus({ ref: w.ref }, `reminder ${n} queued`); queued++;
     }
@@ -1625,7 +1631,7 @@ td.n,td.c{text-align:center} .ok{color:#2f8a4f;font-weight:600} .w{color:#b4690e
 .foot{margin-top:18px;border-top:1px solid #e3ebe8;padding-top:8px;color:#7a8b86;font-size:11px;display:flex;justify-content:space-between}
 </style></head><body>
 <div class="top"><img src="${DLV_LOGO}" alt="Sarwa Life"><div class="brand">${CO_AR_SRV}<small>فريق الأدوية المزمنة · Chronic Medication Team</small></div></div>
-<h1>علاجك الشهري – ${dlvEsc(d.monthAr)}</h1><p class="sub">ملخص الأصناف المعتمدة لك في الفترة دي – كل صنف بيتصرف مرة واحدة</p>
+${d.trial ? '<p class="w" style="margin:14px 0 0;font-size:15px">🧪 تجربة – مش عرض حقيقي، ومفيش دواء هيتصرف</p>' : ''}<h1>علاجك الشهري – ${dlvEsc(d.monthAr)}</h1><p class="sub">ملخص الأصناف المعتمدة لك في الفترة دي – كل صنف بيتصرف مرة واحدة</p>
 <div class="who"><div>الاسم<b>${dlvEsc(d.name || '')}</b></div><div>رقم الكارت<b dir="ltr">${dlvEsc(d.card || '')}</b></div><div>الفترة<b>${dlvEsc(d.monthAr)}</b></div></div>
 <table><thead><tr><th style="width:36px">#</th><th>الصنف</th><th>الكمية الشهرية</th><th>الموافقة حتى</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="how"><div><b>١</b>اختار الأصناف</div><div><b>٢</b>اختار اليوم والمعاد</div><div><b>٣</b>حدد المكان</div><div><b>٤</b>استلم علاجك وادّي المندوب الكود</div></div>
@@ -1678,6 +1684,7 @@ async function dlvOfferCheck(r: any): Promise<string> {
   if (rem && !dlvPaceCfg(cfg).remind) return 'reminders are switched off (Admin › Member offers)';
   const { data: c } = await db.from('dlv_case').select('stage,member,answer_at,items,offer_sent_at').eq('id', id).maybeSingle();
   if (!c || !['offered', 'no_reply', 'call_list'].includes((c as any).stage)) return 'the case moved on (' + ((c as any)?.stage || 'removed') + ')';
+  if (dlvIsTrial(c) && !((await waCfg()).testNumbers || []).includes(to)) return 'a trial goes only to a WhatsApp test number';   // (30c) also when real members get offers
   if (rem && ((c as any).stage !== 'offered' || (c as any).answer_at)) return 'the member answered / the case moved on';
   const flow = !!(r.doc && r.doc.flow), rOn = (flow || rem > 0) && dlvReplyOn(cfg, (c as any).member, (flow || cfg.reply === 'test') ? wiCfgOf(await getState('wa_in_config')).testCards : []);
   if (flow && !rOn) return rem ? DLV_REPLY_OFF : 'the answers on WhatsApp were switched off – send the offer again';   // "send 1, 2 or 3" and nobody takes the number
@@ -1743,6 +1750,7 @@ async function dlvOffer(who: any, body: any) {
     if (optOut.has(String(c.member || ''))) { skipped.push({ id: c.id, why: 'asked not to be contacted (opt-out list)' }); continue; }
     if (mode === 'whatsapp') {
       if (!/^01[0125]\d{8}$/.test(to)) { skipped.push({ id: c.id, why: 'no valid mobile' }); continue; }
+      if (dlvIsTrial(c) && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'a trial goes only to a WhatsApp test number' }); continue; }
       if (cfg.testOnly !== false && !(wcfg.testNumbers || []).includes(to)) { skipped.push({ id: c.id, why: 'not a WhatsApp test number – add it in Admin › WhatsApp & SMS › Test numbers (while “test numbers only” is on in Admin › Pharmacy portal › Member offers)' }); continue; }
       const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ref', 'dlv:' + c.id + ':offer').in('status', ['queued', 'sending']);
       if (count && sendNow) {   // the same queued offer, only sooner – never a second one
@@ -1771,17 +1779,23 @@ async function dlvOffer(who: any, body: any) {
     }
     const nw = sendNow ? dlvNowWhy((wcfg.testNumbers || []).includes(to), hourNow) : 'no'; if (sendNow && nw) wait = nw;
     c.next_day = fresh.day || '';
+    if (mode === 'whatsapp' && !dlvIsTrial(c) && (wcfg.testNumbers || []).includes(to)) {   // (30c) a real offer to this number: the open trial ends first, so “1” can only mean the real one
+      const { data: tr, error: eT } = await db.from('dlv_case').select('id,stage').eq('source', 'trial').eq('mobile', to).is('removed_at', null); let bad = eT;
+      for (const t of (tr || []) as any[]) if (t.stage !== 'cancelled' && !bad) bad = (await db.rpc('dlv_trial_close', { p_case: t.id, p_actor: who.name })).error;
+      if (bad) { skipped.push({ id: c.id, why: 'the open trial could not be ended: ' + str(bad.message, 100) }); continue; }
+    }
     const token = dlvToken(), link = DLV_PAGE + '#' + token;
     const until = dlvLinkUntil(String(c.cycle), c.cycle_start ? String(c.cycle_start) : '', cfg.linkDays);
     const { error: e1 } = await db.rpc('dlv_offer_open', { p_case: c.id, p_hash: await sha256(token), p_until: until.toISOString(), p_actor: who.name, p_status: mode === 'link' ? 'link only' : !nw ? 'queued (sending now)' : 'queued' });
     if (e1) { skipped.push({ id: c.id, why: str(e1.message, 120) }); continue; }
     if (mode === 'link') { url = link; sent.push(c.id); continue; }
     const lang = dlvReplyOn(cfg, c.member, cards) ? (body.lang === 'en' ? 'en' : 'ar') : '';   // (30b) with the three choices
-    const doc = { ...(lang ? { flow: lang } : {}), name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvPeriodAr(c).replace(/^لشهر |^للفترة /, ''), link,
+    const trial = dlvIsTrial(c); if (trial && !lang) { await dlvOfferStatus(c.id, 'failed: the answers on WhatsApp are off'); skipped.push({ id: c.id, why: 'the answers on WhatsApp are off for the test card' }); continue; }
+    const doc = { ...(lang ? { flow: lang } : {}), ...(trial ? { trial: true } : {}), name: c.member_name || '', card: String(c.member || '').length > 4 ? '•••' + String(c.member).slice(-4) : String(c.member || ''), monthAr: dlvPeriodAr(c).replace(/^لشهر |^للفترة /, ''), link,
       items: (c.items || []).map((i: any) => ({ medicine: str(i.medicine, 160), qty: i.qty ?? null, qty_type: str(i.qty_type, 30), cov_end: i.cov_end || null, ends_soon: !!i.ends_soon })) };
     const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && /^للاستفسار: واتساب فريق الأدوية المزمنة 01[0125]\d{8} /.test(cl) ? cl : '';   // (21h) the agent's number, no name
     const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_offer', ref: 'dlv:' + c.id + ':offer', chat_id: waChatOfPhone(to), chat_name: 'member …' + to.slice(-3),
-      text: lang ? dlvAskText(c, link, lang, cfg.free === true, contact) : dlvOfferText(c, link, cfg.free === true, contact), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false, send_now: !nw });
+      text: lang ? (trial ? DLV_TRIAL_MARK : '') + dlvAskText(c, link, lang, cfg.free === true, contact) : dlvOfferText(c, link, cfg.free === true, contact), doc, media_name: 'Sarwa-Life-' + String(c.cycle).slice(0, 7) + '.pdf', created_by: who.id, created_by_name: who.name, auto: false, send_now: !nw });
     if (!e2 && !nw) nowN++;
     if (e2) { await dlvOfferStatus(c.id, 'failed: not queued'); skipped.push({ id: c.id, why: 'not queued: ' + str(e2.message, 100) }); continue; }
     sent.push(c.id);
@@ -1789,6 +1803,35 @@ async function dlvOffer(who: any, body: any) {
   for (const id of ids) if (!sent.includes(id) && !skipped.some((s) => s.id === id)) skipped.push({ id, why: 'case not found' });
   await log({ direction: 'out', action: 'dlv_offer', ok: true, actor: who.name, detail: { mode, sent: sent.length, ...(sendNow ? { now: nowN } : {}), skipped: skipped.length, test: cfg.testOnly !== false, why: [...new Set(skipped.map((x) => x.why))].slice(0, 5) } });
   return { ok: true, mode, sent: sent.length, skipped, ...(sendNow ? { now: nowN, wait } : {}), ...(mode === 'link' ? { url } : {}) };
+}
+// (30 Dec 2026, 30c) the trial offer of the test card: status | open | close – an Admin only; the card comes from the server's settings, never from the request
+async function dlvTrial(who: any, body: any) {
+  if (!who || who.kind !== 'user' || !isAdmin(who)) return { error: 'Only an Admin runs a trial', status: 403 };
+  const cards = (wiCfgOf(await getState('wa_in_config')).testCards || []).map(String), card = cards.find((x: string) => /^\d{4,12}$/.test(x)) || '';
+  const newest = async () => { const { data, error } = await db.from('dlv_case').select('id,member,stage,destination,address,map_link,slot_date,slot_window,not_needed_reason,not_needed_note,answer_at,answer_via,decision,offer_status,offer_sent_at,reminders,reminded_at,created_at,checks').eq('source', 'trial').is('removed_at', null).order('id', { ascending: false }).limit(1); if (error) throw new Error('dlv_case: ' + error.message); return ((data || []) as any[])[0] || null; };
+  const status = async () => {
+    const c = await newest(); if (!c) return { ok: true, card: card ? '…' + card.slice(-4) : '', trial: null };
+    const { data: w } = await db.from('dlv_offer_wa').select('sent_at,delivered_at,read_at,replied_at,asked_at,step,ack,last_out').eq('case_id', c.id).maybeSingle();
+    const { data: o } = await db.from('wa_outbox').select('id,purpose,status,error,created_at,sent_at').like('ref', 'dlv:' + c.id + ':%').in('kind', ['member', 'ticket']).order('id').limit(60);
+    return { ok: true, card: card ? '…' + card.slice(-4) : '', trial: { ...Object.fromEntries(['id', 'stage', 'destination', 'address', 'map_link', 'slot_date', 'slot_window', 'not_needed_reason', 'not_needed_note', 'answer_at', 'answer_via', 'decision', 'offer_status', 'offer_sent_at', 'reminders', 'created_at'].map((k) => [k, c[k] ?? null])), every: Math.round(dlvEveryH(c) * 60), wa: w ? { ...(w as any), last_out: undefined, last: str((w as any).last_out?.kind, 20) } : null, messages: ((o || []) as any[]).map((m) => ({ purpose: m.purpose, status: m.status, error: str(m.error, 200), at: m.sent_at || m.created_at })) } };
+  };
+  if (body.do === 'close') {
+    const c = await newest(); if (!c) return { error: 'No trial is open', status: 400 };
+    const { error } = await db.rpc('dlv_trial_close', { p_case: c.id, p_actor: who.name }); if (error) return { error: str(error.message, 200), status: 400 };
+    await log({ direction: 'out', action: 'dlv_trial', ok: true, actor: who.name, detail: { do: 'close', case: c.id } }); return await status();
+  }
+  if (body.do !== 'open') return await status();
+  const cfg = await dlvOfferCfg(), wcfg = await waCfg();
+  if (!card) return { error: 'No test card is set (Admin › WhatsApp & SMS › Member messages)', status: 400 };
+  if (cfg.on !== true) return { error: 'Member offers are switched off', status: 400 };
+  if (wcfg.on !== true) return { error: 'WhatsApp sending is switched off (Admin › WhatsApp & SMS)', status: 400 };
+  if (!dlvReplyOn(cfg, card, cards)) return { error: '“Answer on WhatsApp” is off – set it to “Test cards only” first', status: 400 };
+  const { data: id, error } = await db.rpc('dlv_trial_open', { p_card: card, p_actor: who.name, p_every: Math.max(10, Math.min(480, Math.round(+body.every) || 480)) });
+  if (error || !id) return { error: str(error?.message, 250) || 'the trial was not made', status: 400 };
+  const r: any = await dlvOffer(who, { mode: 'whatsapp', ids: [+id], now: true, lang: body.lang === 'en' ? 'en' : 'ar' }).catch((e) => ({ error: errMsg(e) }));
+  if (!r.sent) { await db.rpc('dlv_trial_close', { p_case: +id, p_actor: who.name }); return { error: 'The trial was not sent: ' + str(r.error || (r.skipped || [])[0]?.why || 'unknown', 250), status: 400 }; }
+  await log({ direction: 'out', action: 'dlv_trial', ok: true, actor: who.name, detail: { do: 'open', case: +id } });
+  return await status();
 }
 // 15 Dec 2026 – member offers: on / off, test numbers only, offers in 24 h (sent / waiting / failed), links opened, answers
 // (delivery / self) and cases offered more than 2 days ago with no answer. Counts only.
@@ -2066,12 +2109,12 @@ async function dlvPullHealth(now: number) {   // (22a) the daily report's line
 }
 async function dlvOfferHealth(now: number) {
   const cfg = await dlvOfferCfg(); const since = new Date(now - DAY).toISOString();
-  const { data: j } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_offer').gte('created_at', since);
+  const { data: j } = await db.from('wa_outbox').select('status').eq('purpose', 'dlv_offer').is('doc->>trial', null).gte('created_at', since);
   const J = (j || []) as any[], cnt = (L: string[]) => J.filter((x) => L.includes(x.status)).length;
   const { count: opened } = await db.from('dlv_link').select('id', { count: 'exact', head: true }).gte('first_open_at', since);
-  const { data: ans } = await db.from('dlv_case').select('decision').eq('answer_via', 'page').gte('answer_at', since);
+  const { data: ans } = await db.from('dlv_case').select('decision').eq('answer_via', 'page').neq('source', 'trial').gte('answer_at', since);
   const A = (ans || []) as any[];
-  const { count: quiet } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'offered').lt('offer_at', new Date(now - 2 * DAY).toISOString());
+  const { count: quiet } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'offered').neq('source', 'trial').lt('offer_at', new Date(now - 2 * DAY).toISOString());
   return `<p>Member offers: <b>${cfg.on === true ? 'on' : 'off'}</b>${cfg.testOnly !== false ? ' (test numbers only)' : ' (<b>real members</b>)'} · member areas: ${Array.isArray((cfg as any).areas) && (cfg as any).areas.length ? (cfg as any).areas.length + ' (Admin list)' : 'the default list'} · in 24 h: ${cnt(['sent'])} sent · ${cnt(['queued', 'sending'])} waiting`
     + `${cnt(['failed', 'cancelled']) ? ` · <b>${cnt(['failed', 'cancelled'])} not sent</b>` : ''} · ${opened || 0} link(s) opened · ${A.filter((a) => a.decision === 'agreed').length} chose delivery · `
     + `${A.filter((a) => a.decision === 'not_needed').length} collect it themselves${quiet ? ` · <b>${quiet} offered more than 2 days ago with no answer</b>` : ''}</p>`
@@ -2098,14 +2141,14 @@ async function dlvOfferHealth(now: number) {
           + await (async () => { const L = await liveCfg(), st = await liveStats();   // (22t)
             return `<p>i-CARE live state: <b>${L.on ? 'on' : 'off'}</b> · open cases read every ${L.caseHours} h · in 24 h: ${st.cases24} case read(s), ${st.day24} dispense-day read(s), ${st.card24} from the member card · now: ${st.cancelled ? `<b>${st.cancelled} approval(s) cancelled in i-CARE</b>` : '0 cancelled'}, ${st.approved} new in i-CARE${st.told24 ? ` · ${st.told24} agent notice(s)` : ''}</p>`; })(); })()
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
-        const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).eq('status', 'queued');
-        const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').eq('status', 'sent').gte('sent_at', since);
-        const { count: nrN } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'no_reply').eq('offer_status', 'no answer after 2 reminders').gte('stage_at', since);
+        const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).is('doc->>trial', null).eq('status', 'queued');
+        const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').is('doc->>trial', null).eq('status', 'sent').gte('sent_at', since);
+        const { count: nrN } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'no_reply').neq('source', 'trial').eq('offer_status', 'no answer after 2 reminders').gte('stage_at', since);
         return `<p>Offer pace: ${today} of ${p.dailyCap} member message(s) today · ${p.sendFrom}:00–${p.sendTo}:00 Cairo${p.noFriday ? ', not on Fridays' : ''} · pause ${p.gapMin}–${p.gapMax} s · ${waitN || 0} waiting${waitN ? ` (about ${dlvPaceDays(waitN, today, p.dailyCap)} day(s))` : ''}`
           + ` · reminders ${p.remind ? 'on' : '<b>off</b>'}: ${remN || 0} sent in 24 h · ${nrN || 0} moved to No reply</p>`
           + await (async () => { const md = String(cfg.reply || 'off'); if (!['test', 'on'].includes(md)) return '<p>Answers on WhatsApp (1 / 2 / 3) and reminders every 8 hours: <b>off</b></p>';   // (30b)
-            const { data: wr, error: we } = await db.from('dlv_offer_wa').select('ack,delivered_at,read_at,replied_at').not('lang', 'is', null).gte('sent_at', new Date(now - 7 * DAY).toISOString()).limit(1000); if (we) return '<p>Answers on WhatsApp: <b>could not be counted</b></p>';
-            const { data: an } = await db.from('dlv_case').select('decision').eq('answer_via', 'whatsapp').gte('answer_at', since).limit(1000), R = (wr || []) as any[], N = (an || []) as any[], blind = R.length > 0 && R.every((x) => x.ack == null);
+            const { data: wr, error: we } = await db.from('dlv_offer_wa').select('ack,delivered_at,read_at,replied_at,dlv_case!inner(source)').neq('dlv_case.source', 'trial').not('lang', 'is', null).gte('sent_at', new Date(now - 7 * DAY).toISOString()).limit(1000); if (we) return '<p>Answers on WhatsApp: <b>could not be counted</b></p>';
+            const { data: an } = await db.from('dlv_case').select('decision').eq('answer_via', 'whatsapp').neq('source', 'trial').gte('answer_at', since).limit(1000), R = (wr || []) as any[], N = (an || []) as any[], blind = R.length > 0 && R.every((x) => x.ack == null);
             return `<p>Answers on WhatsApp (1 / 2 / 3) and reminders every ${DLV_FAST.every} hours: <b>${md === 'test' ? 'test cards only' : 'on'}</b> · offers of 7 days: ${R.length} sent, ${R.filter((x) => x.delivered_at).length} delivered, ${R.filter((x) => x.read_at).length} read, ${R.filter((x) => x.replied_at).length} answered${blind ? ' · <b>the Chronic PC reports no ticks – update the WhatsApp program</b>' : ''}`
               + ` · in 24 h: ${N.filter((a) => a.decision === 'agreed').length} yes, ${N.filter((a) => a.decision === 'not_needed').length} no</p>`; })(); })();
 }
@@ -2116,14 +2159,14 @@ async function dlvBatchHealth(now: number) {
   const { data: lg, error } = await db.from('dlv_batch_log').select('kind,cases,batch_id').gte('at', since); if (error) throw new Error(error.message);
   const L = (lg || []) as any[], sent = L.filter((x) => x.kind === 'send'), back = L.filter((x) => x.kind === 'back');
   const casesN = (A: any[]) => A.reduce((t, x) => t + ((x.cases || []) as any[]).length, 0);
-  const { data: w } = await db.from('dlv_case').select('slot_date').eq('stage', 'details_confirmed').limit(5000);
+  const { data: w } = await db.from('dlv_case').select('slot_date').eq('stage', 'details_confirmed').neq('source', 'trial').limit(5000);
   const W = (w || []) as any[], late = W.filter((c) => c.slot_date && String(c.slot_date) <= tomorrow).length, past = W.filter((c) => c.slot_date && String(c.slot_date) < today).length;
   return `<p>Pharmacy batches: in 24 h ${casesN(sent)} case(s) sent in ${new Set(sent.map((x) => x.batch_id)).size} batch(es)${back.length ? ` · ${casesN(back)} taken back` : ''}`
     + ` · ${W.length} confirmed, not sent yet${late ? ` · <b>${late} for today / tomorrow${past ? ` (${past} day already passed)` : ''} – send them or choose another day</b>` : ''}</p>`;
 }
 async function dlvHealthLine(now: number) {
   const month = cairo(new Date(now)).slice(0, 10).split('/').reverse().join('-').slice(0, 7) + '-01';
-  const { data: cs, error } = await db.from('dlv_case').select('stage,stage_at').eq('cycle', month); if (error) throw new Error(error.message);
+  const { data: cs, error } = await db.from('dlv_case').select('stage,stage_at').eq('cycle', month).neq('source', 'trial'); if (error) throw new Error(error.message);
   const C = (cs || []) as any[]; const n = (L: string[]) => C.filter((c) => L.includes(c.stage)).length;
   const stuck = C.filter((c) => ['at_provider', 'received', 'preparing'].includes(c.stage) && now - Date.parse(c.stage_at) > 48 * 36e5).length;
   const { data: setEv } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
@@ -2547,7 +2590,7 @@ const wiReplyOk = (c: any, member: unknown, phone: unknown = '', waTest: string[
 const wiSubject = (name: unknown, member: unknown, phoneMasked: string) => 'WhatsApp – ' + (String(name || '').trim() || (member ? 'member ' + member : 'unknown number ' + phoneMasked)) + (member ? ' (' + member + ')' : '');
 const wiMask = (p: string) => p && p.length >= 7 ? p.slice(0, 3) + '•••••' + p.slice(-3) : '';
 async function wiMember(phone: string) {   // the member of a mobile: the newest delivery case first, then the team's fix, then the GlobeMed file
-  const { data: cs } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle,mobile,alt_phone,receiver_phone').or(`mobile.eq.${phone},alt_phone.eq.${phone},receiver_phone.eq.${phone}`).is('removed_at', null).order('id', { ascending: false }).limit(200);
+  const { data: cs } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle,mobile,alt_phone,receiver_phone').or(`mobile.eq.${phone},alt_phone.eq.${phone},receiver_phone.eq.${phone}`).neq('source', 'trial').is('removed_at', null).order('id', { ascending: false }).limit(200);
   const { data: fx } = await db.from('member_mobile_fix').select('member').eq('mobile', phone).limit(200);
   const { data: k } = await db.from('member_contact').select('member').eq('mobile', phone).limit(200);
   const rows = (cs || []) as any[], where = new Map<string, string>();
@@ -2750,7 +2793,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const linkOf = async (id: number) => { const u = linkIn(id), h = u ? await sha256(u.split('#')[1]) : ''; return h && live.some((l) => +l.case_id === id && l.token_hash === h) ? u : ''; };
   // the same message again after a stop half-way (it is on the case, the answer to the member may be missing): only that answer is made up for, never a second step
   const dup = ((ws || []) as any[]).find((w) => w.last_msg && w.last_msg === x.mid && w.last_out && w.last_out.kind);
-  if (dup) { const k = String(dup.last_out.kind), say = dlvTalkText(k, dup.last_out, dup.lang, await linkOf(+dup.case_id), windows); if (say) await dlvSayReply(+dup.case_id, chat, x, say); return { done: k !== 'help' && !(k === 'reason' && !/^\d$/.test(dlvPlain(x.text))), case_id: +dup.case_id }; }
+  if (dup) { const k = String(dup.last_out.kind), say = dlvTalkText(k, dup.last_out, dup.lang, await linkOf(+dup.case_id), windows); if (say) await dlvSayReply(+dup.case_id, chat, x, (dlvIsTrial(C.get(+dup.case_id)) ? DLV_TRIAL_MARK : '') + say); return { done: k !== 'help' && !(k === 'reason' && !/^\d$/.test(dlvPlain(x.text))), case_id: +dup.case_id }; }
   let open = ((ws || []) as any[]).filter((w) => { const c = C.get(+w.case_id); if (!c || c.removed_at || !dlvReplyOn(cfg, c.member, x.wi.testCards)) return false;
     return w.step ? c.answer_via === 'whatsapp' && Date.now() - Date.parse(w.step_at || w.sent_at) < 2 * DAY && c.stage === (w.step === 'reason' ? 'not_needed' : 'agreed') : ['offered', 'no_reply', 'call_list'].includes(c.stage) && !c.answer_at && live.some((l) => +l.case_id === +w.case_id); });
   // written before the offer (or the question) went out: not its answer. A minute for the clocks; five for two messages in a row
@@ -2758,10 +2801,14 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   open = open.filter((w) => x.at >= when(w) - (w.step ? 5 : 1) * 60000);
   // one member, several months: only the newest offer (an unanswered one of last month is over)
   const mem = (w: any) => String(C.get(+w.case_id)?.member || ''); open = open.filter((w) => !open.some((v) => v !== w && mem(v) === mem(w) && (when(v) > when(w) || (when(v) === when(w) && +v.case_id > +w.case_id))));
-  if (!open.length) return null;
+  const isT = (w: any) => dlvIsTrial(C.get(+w.case_id)), refId = (o: any) => +(/^dlv:(\d+):/.exec(String(o?.ref || '')) || [])[1]!;
   const tail = (s: unknown) => (String(s || '').match(/_([0-9A-Za-z]{12,})(?:_|$)/) || [])[1] || '', q = tail(x.quoted), qo = q ? O.find((o) => tail(o.wa_msg_id) === q) : null;
-  if (qo) { const qc = +(/^dlv:(\d+):/.exec(String(qo.ref)) || [])[1]!; open = open.filter((w) => +w.case_id === qc); }   // an offer, a reminder, or a question of ours
-  if (!open.length) return null;
+  // (30c) what the member writes after a trial was answered or ended (its message is quoted, or is our newest one of the last day) belongs to the trial, not to the card's real case
+  const over = () => { const o = qo || (q ? null : O[0]); return o && dlvIsTrial(C.get(refId(o))) && (qo || Date.now() - Date.parse(o.sent_at) < DAY) ? { done: false, case_id: refId(o), why: 'the trial is over' } : null; };
+  if (!open.length) return over();
+  if (qo) { const qc = refId(qo); open = open.filter((w) => +w.case_id === qc); }   // an offer, a reminder, or a question of ours
+  else if (open.some(isT) && open.some((w) => !isT(w))) { const lt = O.find((o) => open.some((w) => +w.case_id === refId(o))), t = !!lt && dlvIsTrial(C.get(refId(lt))); open = open.filter((w) => isT(w) === t); }   // (30c) a trial and a real offer: the newest message decides
+  if (!open.length) return over();
   const foreign = !!q && !qo;   // the member answers another message (an agent's, a notice): not the offer
   // an agent is writing with this member since our last offer message: "1" answers the agent, not the offer
   const last = Math.max(...open.map((w) => Date.parse(w.step_at || O.find((o) => dlvCaseOfRef(o.ref) === +w.case_id)?.sent_at || w.sent_at)));
@@ -2791,7 +2838,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
     st = { kind: 'help', person: true }; r = await write(w, 'help', { problem, why: /medicines changed/.test(why) ? 'the medicines of the offer changed – check them, then answer' : 'the case moved on meanwhile' });
   }
   const say = dlvTalkText(st.kind, r || {}, w.lang, await linkOf(id), windows);
-  if (say) await dlvSayReply(id, chat, x, say);
+  if (say) await dlvSayReply(id, chat, x, (isT(w) ? DLV_TRIAL_MARK : '') + say);
   await log({ direction: 'in', action: 'dlv_wa_answer', ok: true, detail: { case: id, kind: st.kind, step: w.step || '', next: (r && r.next) || '', again: !!(r && r.again) } });
   return { done: !st.person, case_id: id };
 }
@@ -2993,18 +3040,22 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (/^01[0125]\d{8}$/.test(phone)) {
         try { talk = await dlvTalk({ wi, phone, text, media: !!body.media, mid, quoted: str(body.quoted, 200), late: body.late === true && Date.now() - Date.parse(at) > WA_LATE_MS, at: Date.parse(at) }); }
         catch (e) { await db.from('wa_inbox').delete().eq('msg_id', mid).is('ticket', null); await log({ direction: 'in', action: 'dlv_wa_answer', ok: false, error: str(errMsg(e), 300) }); throw e; }   // the PC passes it on again
-        if (talk && talk.done) { const { data: k } = await db.from('dlv_case').select('member').eq('id', talk.case_id).maybeSingle(); await db.from('wa_inbox').update({ member: (k as any)?.member || null, case_id: talk.case_id, problem: false }).eq('msg_id', mid); return { ok: true, offer: true }; }
+        if (talk && talk.done) { const { data: k } = await db.from('dlv_case').select('member').eq('id', talk.case_id).maybeSingle(); await db.from('wa_inbox').update({ member: dlvCardOf((k as any)?.member) || null, case_id: talk.case_id, problem: false }).eq('msg_id', mid); return { ok: true, offer: true }; }
       }
       // (22y.2) a thank-you to one of our automatic messages (last 24 h, no person sent it) stays out of the tickets
+      const tOver = !!talk && talk.why === 'the trial is over', talk0 = talk; if (tOver && wiIsAck(text)) talk = null;
       if (!talk && /^01[0125]\d{8}$/.test(phone) && !body.media && wiIsAck(text)) {
         const { count: auto } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('chat_id', waChatOfPhone(phone)).is('created_by', null).in('status', ['sent', 'sending', 'queued']).gte('created_at', new Date(Date.now() - DAY).toISOString());
         const { data: open } = await db.from('wa_thread').select('ticket,last_at').eq('phone', phone).maybeSingle();
         const live = open && Date.now() - Date.parse(open.last_at) < wi.reuseDays * DAY;   // inside a conversation with the team it still goes on that ticket
-        if ((auto || 0) > 0 && !live) { await db.from('wa_inbox').update({ ticket: null, problem: false }).eq('msg_id', mid); await log({ direction: 'in', action: 'wa_member_in', ok: true, detail: { ignored: 'thank-you to an automatic message', kind } }); return { ok: true, ignored: 'a thank-you to an automatic message' }; }
+        if (((auto || 0) > 0 || tOver) && !live) { await db.from('wa_inbox').update({ ticket: null, problem: false }).eq('msg_id', mid); await log({ direction: 'in', action: 'wa_member_in', ok: true, detail: { ignored: 'thank-you to an automatic message', kind } }); return { ok: true, ignored: 'a thank-you to an automatic message' }; }
       }
+      talk = talk0;
       try {
         const okPhone = /^01[0125]\d{8}$/.test(phone); let m: { member: string; name: string; c: any; keep?: boolean } = { member: '', name: '', c: null }, shared: { member: string; name: string; why: string }[] = [];
         if (okPhone) { const w = await wiMember(phone); m = w; shared = w.shared; }
+        // (30c) an answer to a trial that a person must read: the ticket is the card's, but the mark “wrote on WhatsApp” goes on the trial, never on the card's real case
+        let tr: any = null; if (talk && talk.case_id) { const { data: k } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').eq('id', talk.case_id).maybeSingle(); if (dlvIsTrial(k)) { tr = k; m = { ...m, c: tr }; } }
         const verified = !!m.member;   // (22y) found by the mobile itself – only then the bot may tell the order status
         const problem = wiProblem(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
         const name = m.name || from;
@@ -3021,7 +3072,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
           if (s) { m = await wiMemberByCard(card); if (!m.member) m = { member: s.member, name: s.name, c: null }; m.keep = !!(await ticketVal(no, 'agent')); }
         }
         if (!no) {
-          if (shared.length) m = { member: '', name: '', c: null };   // (23b) a new conversation from a shared number: the card is asked again, not taken from the last one
+          if (tr) m = { ...m, c: tr };
+          if (shared.length) m = { member: '', name: '', c: tr };   // (23b) a new conversation from a shared number: the card is asked again, not taken from the last one
           const { data: nt, error: e1 } = await db.rpc('portal_next_ticket'); if (e1 || !nt) throw new Error('ticket number: ' + (e1?.message || 'none'));
           no = (nt as any).no as string; created = true;
           await insertEv('Team WhatsApp', 'ticket.create', no, {
@@ -3030,6 +3082,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
             tags: ['whatsapp', 'wa_member', ...(m.member ? [] : ['wa_unknown']), ...(problem ? ['wa_problem'] : [])], ruleNames: [], createdAt: at, requestId: '', waThread: true, waPhone: masked, ...(m.c ? { dlvCase: m.c.id } : {}),
           });
         }
+        if (tr) m = { ...m, c: tr };   // whatever was read again above
         await db.from('wa_thread').upsert({ phone: key, ticket: no, member: m.member || null, last_at: at });
         if (!created && m.member && th && !th.member) await wiLink(no, m, name, masked);   // now known: the member's ticket
         else if (!created && m.member) { const { data: tv } = await db.from('events').select('d').eq('t', no).in('type', ['ticket.create', 'update']).not('d->tags', 'is', null).order('ts', { ascending: false }).limit(1);
@@ -4968,6 +5021,7 @@ Deno.serve(async (req) => {
     if (body.action === 'psp_icare_check' || body.action === 'psp_icare_status') { const r: any = body.action === 'psp_icare_check' ? await pspIcareCheck(who, body) : await pspIcareStatus(who); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'psp_import') { const r: any = await pspImport(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'dlv_offer') { const r: any = await dlvOffer(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
+    if (body.action === 'dlv_trial') { const r: any = await dlvTrial(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     if (body.action === 'cloud_fetch') { const r: any = await cloudFetch(who, body); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
     // (21l) dlv_purge lives in the same handler (it reached "Unknown action" before)
     if (typeof body.action === 'string' && (body.action.startsWith('wa_') || ['dlv_purge', 'dlv_notice', 'pc_health', 'pc_health_config'].includes(body.action))) { const r: any = await waAction(who, body, who.kind === 'token'); const st = r.status; delete r.status; return json(r, r.error ? st || 400 : 200); }
