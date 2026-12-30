@@ -1376,7 +1376,7 @@ function dlvPeriodAr(c: any) {
 }
 async function dlvOfferCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
-  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean; free?: boolean; linkDays?: number; dailyCap?: number; sendFrom?: number; sendTo?: number; gapMin?: number; gapMax?: number; noFriday?: boolean; remind?: boolean; reply?: string };
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean; free?: boolean; linkDays?: number; dailyCap?: number; sendFrom?: number; sendTo?: number; gapMin?: number; gapMax?: number; noFriday?: boolean; remind?: boolean; reply?: string; oneRemind?: boolean };
 }
 // ---- Chronic Delivery v3, A-3 (16 Dec 2026): member offers at a safe pace + two reminders ----
 // Until the official WhatsApp platform is live the team number sends through WhatsApp Web; thousands of identical messages in a
@@ -1456,6 +1456,9 @@ export const dlvCardOf = (member: unknown) => String(member ?? '').replace(/^TRI
 export const DLV_TRIAL_MARK = '🧪 تجربة – مش عرض حقيقي\n';
 // minutes between the steps of a trial's reminders (10 … 480); every other case: the 8 hours, whatever is written on it (pure; tested)
 export const dlvEveryH = (c: any) => { const m = dlvIsTrial(c) ? +(c.checks?.trial?.every) : 0; return m >= 10 && m <= 480 ? m / 60 : DLV_FAST.every; };
+// (31a, 30 Dec 2026) dlvOffer.oneRemind: the 8-hour reminders are the only ones. The 24 / 48 / 72 h above stay in the code but never run, and a member
+// for whom the answers are not on (reply 'test' / 'off') gets no reminder at all. Not set = as before.
+export const dlvOneRemind = (cfg: any) => cfg?.oneRemind === true;
 export const DLV_FAST = { every: 8, max: 2, from: 9, to: 22, undelivered: 24 };
 // may a message of these reminders go now? 09:00–22:00 Cairo, never on a Friday when the Admin keeps Fridays free ('' = yes) (pure; tested)
 export function dlvFastWhy(p: any, nowMs: number, off: number) { return p.noFriday && new Date(nowMs + off).getUTCDay() === 5 ? 'no member messages on Fridays' : dlvQuiet(nowMs, off) ? 'quiet hours (22:00–9:00 Cairo)' : ''; }
@@ -1619,7 +1622,9 @@ async function dlvSentToday(now: number, off: number) {
 async function dlvReminders(now: number) {
   const cfg = await dlvOfferCfg(); const p = dlvPaceCfg(cfg);
   if (cfg.on !== true || !p.remind) return;
-  const off = cairoOffsetMs(now); let queued = 0, noReply = 0, gaveUp = 0;
+  const off = cairoOffsetMs(now), one = dlvOneRemind(cfg); let queued = 0, noReply = 0, gaveUp = 0;
+  // offers sent before the switch get their own row first; not possible = nothing goes out this time
+  if (one && cfg.reply === 'on') { const { error: ea } = await db.rpc('dlv_offer_adopt'); if (ea) throw new Error('dlv_offer_adopt: ' + ea.message); }
   const { data: cs, error } = await db.from('dlv_case').select('id,cycle,cycle_start,member_name,stage,answer_at,offer_sent_at,reminders,reminded_at,items,member,checks')
     .eq('stage', 'offered').is('answer_at', null).not('offer_sent_at', 'is', null).order('offer_sent_at').limit(3000);
   if (error) throw new Error('dlv_case: ' + error.message);
@@ -1636,21 +1641,28 @@ async function dlvReminders(now: number) {
   { const mem = [...new Set(((cs || []) as any[]).filter((c) => fast(c)).map((c) => String(c.member || '')))];
     for (let i = 0; i < mem.length; i += 200) { const { data: oo, error: eo } = await db.from('dlv_optout').select('member').in('member', mem.slice(i, i + 200)).is('removed_at', null); if (eo) throw new Error('dlv_optout: ' + eo.message); for (const r of (oo || []) as any[]) stopped.add(String(r.member)); } }
   const due = ((cs || []) as any[]).filter((c) => !wrote(c)).map((c) => {
-    const w = fast(c); if (w) { const none = Array.isArray(c.items) && !c.items.length, s = stopped.has(String(c.member)) ? '' : dlvFastStep(none ? { ...c, reminders: DLV_FAST.max } : c, w, now, off, p); return { c, w, s: none && !['no_reply', 'unclear'].includes(s) ? '' : s }; }
+    const w = fast(c); if (w) { const none = Array.isArray(c.items) && !c.items.length;
+      // (31a) no messages wanted: none goes out, and the case does not stay open for ever – a person closes it
+      if (one && stopped.has(String(c.member))) return { c, w, s: dlvFastStep({ ...c, reminders: DLV_FAST.max }, w, now, off, p) === 'no_reply' ? 'stopped' : '' };
+      const s = stopped.has(String(c.member)) ? '' : dlvFastStep(none ? { ...c, reminders: DLV_FAST.max } : c, w, now, off, p); return { c, w, s: none && !['no_reply', 'unclear'].includes(s) ? '' : s }; }
+    if (one) return { c, w: null as any, s: '' };   // (31a) never the old ones
     // (28k) nothing valid left in the case: no reminder, only the step to “No reply”, where the team calls
     const none = Array.isArray(c.items) && !c.items.length, s = dlvRemindStep(none ? { ...c, reminders: 2 } : c, now, off); return { c, w: null as any, s: none && s !== 'no_reply' ? '' : s }; }).filter((x) => x.s);
   for (let i = 0; i < due.length; i += 100) {
     const part = due.slice(i, i + 100);
     const { data: offers } = await db.from('wa_outbox').select('id,ref,status,chat_id,chat_name,text').in('ref', part.map((x) => 'dlv:' + x.c.id + ':offer')).eq('status', 'sent').order('id', { ascending: false });
     const lastOffer = new Map<string, any>(); for (const o of (offers || []) as any[]) if (!lastOffer.has(o.ref)) lastOffer.set(o.ref, o);
-    const want = part.map((x) => { const o = lastOffer.get('dlv:' + x.c.id + ':offer'); return o ? { ...x, o, ref: ['no_reply', 'undelivered', 'unclear'].includes(x.s) ? '' : `dlv:${x.c.id}:remind${x.s === 'r1' ? 1 : 2}:${o.id}` } : null; }).filter(Boolean) as any[];
-    const { data: had } = await db.from('wa_outbox').select('ref,status').in('ref', want.filter((w) => w.ref).map((w) => w.ref));
+    const want = part.map((x) => { const o = lastOffer.get('dlv:' + x.c.id + ':offer'); return o ? { ...x, o, ref: ['no_reply', 'undelivered', 'unclear', 'stopped'].includes(x.s) ? '' : `dlv:${x.c.id}:remind${x.s === 'r1' ? 1 : 2}:${o.id}` } : null; }).filter(Boolean) as any[];
+    const { data: had } = await db.from('wa_outbox').select('ref,status,error').in('ref', want.filter((w) => w.ref).map((w) => w.ref));
     const H = new Map<string, string[]>(); for (const h of (had || []) as any[]) H.set(h.ref, [...(H.get(h.ref) || []), h.status]);
     for (const w of want) {
       if (w.s === 'unclear') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'unclear OK, no choice after ' + (dlvEveryH(w.c) < 1 ? Math.round(dlvEveryH(w.c) * 60) + ' min' : +dlvEveryH(w.c).toFixed(1) + ' h')); noReply++; continue; }
       if (w.s === 'undelivered') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'not delivered in ' + DLV_FAST.undelivered + ' h – the phone is off or has no WhatsApp'); noReply++; continue; }
+      if (w.s === 'stopped') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'do not contact – no reminder sent'); noReply++; continue; }
       if (w.s === 'no_reply') { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'no answer after 2 reminders'); noReply++; continue; }
       const n = w.s === 'r1' ? 1 : 2, st = H.get(w.ref) || [];
+      // (31a) not sent because the link or an approval ended: a second try says the same – a person sends the offer again, and nobody is told "2 reminders, no answer"
+      if (one && st.length && st.every((s) => s === 'cancelled') && ((had || []) as any[]).some((h) => h.ref === w.ref && /the link ended|ended meanwhile/.test(String(h.error || '')))) { await dlvOfferMark({ ref: 'dlv:' + w.c.id + ':offer' }, 'no_reply', 'out of date: the link or an approval ended – no reminder sent'); noReply++; continue; }
       if (st.length) { if (st.every((s) => s === 'failed' || s === 'cancelled')) { await dlvOfferMark({ ref: w.ref }, 'remind', `reminder ${n} not sent`); gaveUp++; } continue; }
       const link = (String(w.o.text || '').match(/https:\/\/\S+?m\.html#[A-Za-z0-9_-]{32,64}/) || [])[0]; if (!link) continue;
       const { error: e2 } = await db.from('wa_outbox').insert({ kind: 'member', purpose: 'dlv_remind', ref: w.ref, chat_id: w.o.chat_id, chat_name: w.o.chat_name,
@@ -1736,7 +1748,8 @@ ${(d.missing || []).length ? `<div class="late"><b>لسه موافقته ما ط
 function dlvToken() { const b = new Uint8Array(32); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 // when the Chronic PC takes an offer: still allowed? ('' = yes). The kill switch and "test numbers only" are checked again here,
 // the case must still wait for the member, and the link in the text must still be the case's live link (a newer one stops it).
-const DLV_NOT_NOW = 'could not be checked – again in a moment', DLV_REPLY_OFF = 'the answers on WhatsApp were switched off – the usual reminder comes instead';
+const DLV_NOT_NOW = 'could not be checked – again in a moment', DLV_REPLY_OFF = 'the answers on WhatsApp were switched off – the usual reminder comes instead', DLV_OLD_REMIND = 'a reminder of the old kind – only the 8-hour reminders go out';
+const DLV_REF_FREE = [DLV_REPLY_OFF, DLV_OLD_REMIND];   // not sent and not counted as given: its number is free again
 async function dlvOfferCheck(r: any): Promise<string> {
   const cfg = await dlvOfferCfg(); if (cfg.on !== true) return 'delivery offers are switched off (Admin › Member offers)';
   const to = waLocal(String(r.chat_id).replace(/@c\.us$/, ''));
@@ -1749,6 +1762,7 @@ async function dlvOfferCheck(r: any): Promise<string> {
   if (rem && ((c as any).stage !== 'offered' || (c as any).answer_at)) return 'the member answered / the case moved on';
   const flow = !!(r.doc && r.doc.flow), rOn = (flow || rem > 0) && dlvReplyOn(cfg, (c as any).member, (flow || cfg.reply === 'test') ? wiCfgOf(await getState('wa_in_config')).testCards : []);
   if (flow && !rOn) return rem ? DLV_REPLY_OFF : 'the answers on WhatsApp were switched off – send the offer again';   // "send 1, 2 or 3" and nobody takes the number
+  if (rem && !flow && dlvOneRemind(cfg)) return DLV_OLD_REMIND;   // (31a) one that waited in the queue at the switch
   if (rem && rOn) {   // (30b) the member wrote meanwhile: no reminder any more
     const [a, b] = [await db.from('dlv_offer_wa').select('sent_at,replied_at').eq('case_id', id).maybeSingle(), await db.from('dlv_case_wa').select('last_in_at').eq('case_id', id).maybeSingle()];
     if (a.error || b.error) return DLV_NOT_NOW;
@@ -2204,9 +2218,10 @@ async function dlvOfferHealth(now: number) {
     + await (async () => { const p = dlvPaceCfg(cfg), off = cairoOffsetMs(now), today = await dlvSentToday(now, off);
         const { count: waitN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('purpose', DLV_MEMBER_PURPOSES).is('doc->>trial', null).eq('status', 'queued');
         const { count: remN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').is('doc->>trial', null).eq('status', 'sent').gte('sent_at', since);
+        const { count: rfN } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('purpose', 'dlv_remind').is('doc->>trial', null).eq('status', 'failed').gte('created_at', since);
         const { count: nrN } = await db.from('dlv_case').select('id', { count: 'exact', head: true }).eq('stage', 'no_reply').neq('source', 'trial').eq('offer_status', 'no answer after 2 reminders').gte('stage_at', since);
         return `<p>Offer pace: ${today} of ${p.dailyCap} member message(s) today · ${p.sendFrom}:00–${p.sendTo}:00 Cairo${p.noFriday ? ', not on Fridays' : ''} · pause ${p.gapMin}–${p.gapMax} s · ${waitN || 0} waiting${waitN ? ` (about ${dlvPaceDays(waitN, today, p.dailyCap)} day(s))` : ''}`
-          + ` · reminders ${p.remind ? 'on' : '<b>off</b>'}: ${remN || 0} sent in 24 h · ${nrN || 0} moved to No reply</p>`
+          + ` · reminders ${p.remind ? dlvOneRemind(cfg) ? 'on (every 8 h only)' : 'on' : '<b>off</b>'}: ${remN || 0} sent in 24 h${rfN ? ` · <b>${rfN} failed</b>` : ''} · ${nrN || 0} moved to No reply</p>`
           + await (async () => { const md = String(cfg.reply || 'off'); if (!['test', 'on'].includes(md)) return '<p>Answers on WhatsApp (1 / 2 / 3) and reminders every 8 hours: <b>off</b></p>';   // (30b)
             const { data: wr, error: we } = await db.from('dlv_offer_wa').select('ack,delivered_at,read_at,replied_at,dlv_case!inner(source)').neq('dlv_case.source', 'trial').not('lang', 'is', null).gte('sent_at', new Date(now - 7 * DAY).toISOString()).limit(1000); if (we) return '<p>Answers on WhatsApp: <b>could not be counted</b></p>';
             const { data: an } = await db.from('dlv_case').select('decision').eq('answer_via', 'whatsapp').neq('source', 'trial').gte('answer_at', since).limit(1000), R = (wr || []) as any[], N = (an || []) as any[], blind = R.length > 0 && R.every((x) => x.ack == null);
@@ -3316,7 +3331,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
         if (r.kind === 'member' && DLV_MEMBER_PURPOSES.includes(r.purpose)) { const why = await dlvOfferCheck(r); if (why === DLV_NOT_NOW) continue;   // stays in the queue
-          if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why, ...(why === DLV_REPLY_OFF ? { ref: r.ref + ':x' + r.id } : {}) }).eq('id', r.id); if (why === DLV_REPLY_OFF) continue;   // its number is free again: not counted as given
+          if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why, ...(DLV_REF_FREE.includes(why) ? { ref: r.ref + ':x' + r.id } : {}) }).eq('id', r.id); if (DLV_REF_FREE.includes(why)) continue;   // its number is free again: not counted as given
           if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, 'failed: ' + why); else if (!/answered|moved on/.test(why)) await dlvOfferStatus(r, 'reminder ' + dlvRemindN(r.ref) + ' not sent: ' + why); continue; } }
         if (r.purpose === 'dlv_sent' || r.purpose === 'dlv_ready') { const why = await dlvStepCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why, ref: r.ref + ':x' + r.id }).eq('id', r.id); continue; } }   // the ref is freed: the same step later is told again
         if (r.doc && r.purpose === 'dlv_offer') media = { html: dlvPdfHtml(r.doc), name: r.media_name || 'Sarwa-Life.pdf', mime: 'application/pdf' };
