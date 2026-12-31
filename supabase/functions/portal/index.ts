@@ -1392,7 +1392,7 @@ const DLV_MEMBER_PURPOSES = ['dlv_offer', 'dlv_remind'];
 // (22o) the team's own notices: they wait when the hour is nearly full, so passwords and members' messages always get through
 const WA_LOW_PURPOSES = ['dlv_agent', 'dlv_digest', 'dlv_summary'];   // (28a) the summaries too; an urgent notice (dlv_agent_now) goes with the first ones
 export const waReserve = (perHour: number) => Math.max(3, Math.ceil((+perHour || 20) * 0.25));   // the part of the hour kept for urgent messages (pure; tested)
-export const waLowOk = (sentH: number, perHour: number) => (sentH || 0) < (+perHour || 20) - waReserve(perHour);
+export const waLowOk = (sentH: number, perHour: number) => (sentH || 0) < (+perHour || 20) - waReserve(perHour);   // (31d) offers and reminders too: 20 of them filled an hour, and the members' answers waited 13 minutes
 // (22a) a withdrawal ends at 00:05: the member hears it between 9:00 and 22:00 Cairo; the pharmacy and the agent at once (pure; tested)
 export const dlvQuiet = (now: number, off: number) => { const h = new Date(now + off).getUTCHours(); return h < 9 || h >= 22; };
 // (28a) with the agents' summary on, a member's step messages (sent, ready, dispensed, delivered, rating) also wait for the morning – in the order they were made
@@ -1542,7 +1542,32 @@ const DLV_UNIT = /^(?:(?:و|ب|في)?(?:ال)?(?:عماره|دور|طابق|شق
 // words that name a place: a known area, or a street / landmark word. Only such an earlier message is joined with the next one ("hello" + "building 10" is not an address)
 const DLV_AREA = /(^| )(?:في )?(?:المعادي|معادي|مدينه نصر|مصر الجديده|التجمع|القاهره الجديده|الرحاب|مدينتي|الشروق|العبور|مدينه بدر|المقطم|حلوان|الزمالك|وسط البلد|جاردن سيتي|المنيل|شبرا|عين شمس|حدايق|حدائق|القبه|الزيتون|المرج|الدقي|المهندسين|العجوزه|الهرم|فيصل|امبابه|اكتوبر|زايد|العباسيه|الضاهر|السيده زينب|المطريه|النزهه|الاسكندريه|اسكندريه|سموحه|سيدي بشر|سيدي جابر|ميامي|العجمي|طنطا|المنصوره|الزقازيق|بنها|الاسماعيليه|السويس|بورسعيد|دمياط|الفيوم|بني سويف|المنيا|اسيوط|سوهاج|قنا|الاقصر|اسوان|الغردقه|maadi|nasr city|heliopolis|new cairo|tagamoa|rehab|madinaty|shorouk|obour|mokattam|helwan|zamalek|downtown|dokki|mohandessin|agouza|haram|faisal|october|zayed|alexandria)( |$)/;
 const dlvPlace = (t: unknown) => { const k = dlvPlain(t); return DLV_AREA.test(k) || (DLV_ADDR.test(k.split(' ').filter((w) => !DLV_UNIT.test(w)).join(' ')) && k.split(' ').length >= 2); };
+// "this is my location" beside a map link says nothing more than the link
+const DLV_PIN_WORD = /^(?:ده|دا|دي|هذا|هو|هي|اهو|و|(?:و|في|ب)?(?:ال)?(?:لوكيشن|لوكشن|موقع|عنوان|مكان|خريطه|شغل|بيت)|موقعي|عنواني|مكاني|علي|بتاعي|location|my|this|is|the|here|map|address|home|work)$/;
 const dlvUnitsOnly = (t: unknown) => dlvPlain(t).split(' ').filter(Boolean).every((w) => DLV_UNIT.test(w));
+// (31d) "19شارع.عدلى.عمارة5": the same words with their spaces back (dots, slashes and numbers that touch a word). A number (10.30, 5/3), a link or an e-mail stays as it is (pure; tested)
+export const dlvSpaced = (t: unknown) => { const s = String(t ?? ''); if (/@|https?:|www\.|\.(?:com|net|org|eg)(?:[^a-z]|$)/i.test(s)) return s;
+  return s.replace(/(\p{L}\p{M}*)[._/\\|،,-]+(?=[\p{L}\p{Nd}])/gu, '$1 ').replace(/(\p{Nd})[._/\\|،,-]+(?=\p{L})/gu, '$1 ').replace(/(\p{Nd})(?=[\u0621-\u064A])/gu, '$1 ').replace(/([\u0621-\u064A]\p{M}*)(?=\p{Nd})/gu, '$1 ')
+    .replace(/([a-z]{4,})(?=\d)/gi, '$1 ').replace(/(\d)(?=(?:street|building|floor|flat|apartment|villa|tower|road)(?![a-z]))/gi, '$1 ').replace(/(^|\s)((?:ال)?شارع)(?=[\u0621-\u064A]{3})/g, '$1$2 '); };
+// what was put back together must be an address beyond doubt: EVERY word is a known part of one – a number, a building word, a known area, a street or landmark
+// word and the name after it. One word that is not ("sold", "how much", "enough for 3 months") and it is asked again, as before. No list of refusals can be complete
+const DLV_ST = /^(?:و|ب|في)?(?:ال)?(?:شارع|ش|ميدان|حاره|street|st|road|rd|square)$/, DLV_NEAR = /^(?:و)?(?:امام|قدام|جنب|خلف|بجوار|متفرع)$/, DLV_MARK = /^(?:ال)?(?:بنك|مسجد|جامع|كنيسه|مدرسه|مستشفي|صيدليه|محطه|كوبري|مول|سنتر|كافيه|نادي)$/;
+const DLV_PART = /^(?:و|ب|في)?(?:ال)?(?:حي|كمبوند|مجاوره|مجموعه|مرحله|بلوك|ابراج|برج|فيلا|عمارات|villa|tower|compound|district|block|group|bldg)$/;   // never with a free word after them ("villa sold")
+const DLV_SENTENCE = /(^| )(?:لا|لاء|مش|انا|احنا|كنت|لسه|ممكن|عشان|علشان|اللي|بس|كام|يوم|كفايه|غلط|(?:ال)?قديم\S*|شكرا|معرف\S*|مافيش|نسي\S*|(?:ال)?(?:تاني|تانيه|ثاني|ثانيه)|غير\S*|ايه|اسمه|مجهول|مقفول\S*|قافل\S*|مكسر|مقطوع|فاضي\S*|بعن\S*|سبن\S*|سبت\S*|ات(?:باع|هد|اجر)\S*|(?:ا?ت|ا?نت|ن|ي|ا)?نقل\S*|\S*(?:توصيل|وصلو)\S*|\S*عزل(?:نا|ت|وا)|no|not|old|new|wrong|sold|refuse\S*|skip|stop|moved?|left|leave|died|dead|closed?|empty|another|other|which|unknown|forgot|expensive|to|my|him|we|i)( |$)/;
+const dlvSureAddr = (t: unknown) => { let k = dlvPlain(t); if (/\d{7,}/.test(k.replace(/(\d)[\s./-]+(?=\d)/g, '$1'))) return false;   // a phone or a card number, also written in groups
+  k = k.replace(/^(?:العنوان|عنواني|address) /, '').replace(/مصر القديمه|الشيخ زايد|sheikh zayed/g, '#'); for (let i = 0; i < 6 && DLV_AREA.test(k); i++) k = k.replace(DLV_AREA, '$1#$2'); k = k.replace(/(^| )(?:القاهره|الجيزه|مصر|cairo|giza)(?= |$)/g, '$1#').replace(/# (?:الجديده|الجديد)(?= |$)/g, '#');
+  const w = k.split(' '), num = (x: string) => /^\d+[a-zا-ي]?$/.test(x), known = (i: number) => w[i] === '#' || num(w[i]) || [DLV_ST, DLV_NEAR, DLV_MARK, DLV_PART].some((r) => r.test(w[i])) || /^(?:و|في|ب)$/.test(w[i]) || (/^(?:no|رقم)$/.test(w[i]) ? num(w[i + 1] || '') : DLV_UNIT.test(w[i]));
+  for (let i = 0; i < w.length; i++) { if (!known(i)) return false; let from = i + 1; const near = DLV_NEAR.test(w[i]);
+    if (near) { if (w[from] === 'من' && /متفرع$/.test(w[i])) from++; if (DLV_MARK.test(w[from] || '')) from++; }   // "beside the X school": only a landmark with such a word before it has a name
+    else if (!DLV_ST.test(w[i])) continue;
+    else if (/^(?:تاني|ثاني)$/.test(w[from] || '')) return false;   // "another street", not "the second floor"
+    let j = from; while (j < w.length && !known(j)) j++;
+    // the name: one word, or two or three Arabic ones when something known comes after them ("طلعت حرب وسط البلد"); a name with ال is one word (النيل), but for titles (الملك فيصل)
+    if (j - from > (j < w.length && /^[ء-ي]/.test(w[from]) && !/^ال(?!ملك|شيخ|دكتور|شهيد|سيد|حاج|امام|مشير|لواء|عميد|نبي|اميره?$)/.test(w[from]) ? 3 : 1) || DLV_SENTENCE.test(w.slice(from, j).join(' '))) return false; i = j - 1; }
+  const st = w.some((x) => DLV_ST.test(x)), ar = w.includes('#'), n = w.some(num); return (st && (n || ar)) || (ar && n); };
+// the kinds of building words in a text: "عمارة 5" and "برج 12" are the same kind
+const DLV_KINDS: [string, RegExp][] = [['b', /^(?:و|ب|في)?(?:ال)?(?:عماره|عمارات|برج|مبني|فيلا|building|bldg|tower|villa)$/], ['f', /^(?:و|ب|في)?(?:ال)?(?:دور|طابق|floor)$/], ['a', /^(?:و|ب|في)?(?:ال)?(?:شقه|flat|apartment|apt)$/], ['o', /^(?:و|ب|في)?(?:ال)?(?:مكتب|office)$/]];
+const dlvKinds = (t: unknown) => { const w = dlvPlain(dlvSpaced(t)).split(' '); return DLV_KINDS.filter(([, r]) => w.some((x) => r.test(x))).map(([n]) => n); };
 // one step of the conversation (pure; tested). s: { step, text, media, windows, asked } → { kind: what dlv_wa_answer writes, p, person: true = the message also goes to the ticket }
 export function dlvTalkStep(s: any): { kind: string; p?: Record<string, string>; person?: boolean } {
   const help = { kind: 'help', person: true }; if (s.media) return help;
@@ -1554,13 +1579,19 @@ export function dlvTalkStep(s: any): { kind: string; p?: Record<string, string>;
   const again = (words: boolean) => s.asked && !s.early ? help : { kind: 'ask', p: { heard: s.early && before && !dlvAnswerOf(before) && !wiIsAck(before) ? (words ? before + ' ' + said.slice(0, 200) : before) : said.slice(0, 200), ...(words ? { person: '1' } : {}), ...(s.early ? { quiet: '1' } : {}) }, ...(words ? { person: true } : {}) };
   if (s.step === 'address') {
     const { addr, time } = dlvSplitTime(String(s.text ?? '').replace(map, ' ')), note: Record<string, string> = time ? { note: time.slice(0, 100) } : {}, bare = !addr || wiIsAck(addr) || !!dlvAnswerOf(addr);
-    if (addr && dlvForPerson(addr)) return help;
+    // (31d) not understood as it is written: once more with the spaces put back. Only a clear address counts; anything else is answered as before
+    const glued = () => { const wide = s.spaced || map ? '' : dlvSpaced(s.text); if (!wide || wide === String(s.text ?? '')) return null; const r = dlvTalkStep({ ...s, text: wide, spaced: true }); return r.kind === 'address' && dlvSureAddr(r.p!.address) ? { ...r, p: { ...r.p!, person: '1' }, person: true } : null; };   // the team sees the member's own words too
+    if (addr && dlvForPerson(addr)) return glued() || help;
     if (map) return { kind: 'address', p: { map_link: map, address: bare ? '' : addr, ...note } };
     // the address in two messages: the half that was not clear + this one
-    const half = dlvSplitTime(before).addr, has = new Set(dlvPlain(addr).split(' ')), whole = dlvPlain(half).split(' ').every((w) => has.has(w)), hu = dlvUnitsOnly(half);
-    if (!bare && half && !whole && !dlvAnswerOf(half) && !wiIsAck(half) && !dlvNotAddr(half) && dlvPlace(hu ? addr : half) && !(hu && dlvUnitsOnly(addr))) { const rest = half.split(' ').filter((w) => !has.has(dlvPlain(w))).join(' '), keep = DLV_AREA.test(dlvPlain(rest)) ? rest : half, both = hu ? addr + '، ' + half : keep + '، ' + addr; if (dlvAddressOk(both)) return { kind: 'address', p: { address: both, ...note } }; }
-    return dlvAddressOk(addr) && !dlvUnitsOnly(addr) ? { kind: 'address', p: { address: addr, ...note } } : again(!bare || other);
+    const half0 = dlvSplitTime(before).addr, h1 = dlvSplitTime(dlvSpaced(before)).addr, re = !dlvUnitsOnly(half0) && !dlvPlace(half0) && h1 !== half0 && dlvUnitsOnly(h1) && dlvSureAddr(dlvSpaced(addr) + ' ' + h1) && ((n) => n.length > 0 && !n.some((q) => dlvKinds(addr).includes(q)))(dlvKinds(h1)), half = re ? h1 : half0, has = new Set(dlvPlain(addr).split(' ')), whole = dlvPlain(half).split(' ').every((w) => has.has(w)), hu = dlvUnitsOnly(half);
+    if (!bare && half && !whole && !dlvAnswerOf(half) && !wiIsAck(half) && !dlvNotAddr(half) && dlvPlace(hu ? addr : half) && !(hu && dlvUnitsOnly(addr))) { const rest = half.split(' ').filter((w) => !has.has(dlvPlain(w))).join(' '), keep = DLV_AREA.test(dlvPlain(rest)) ? rest : half, both = hu ? addr + '، ' + half : keep + '، ' + addr; if (dlvAddressOk(both)) return { kind: 'address', p: { address: both, ...note, ...(re ? { person: '1' } : {}) }, ...(re ? { person: true } : {}) }; }
+    if (dlvAddressOk(addr) && !dlvUnitsOnly(addr)) return { kind: 'address', p: { address: addr, ...note } };
+    return glued() || again(!bare || other);
   }
+  // (31d) the place on the map after the address was written: kept beside it, the question about the time stays. Other words beside the link: a person reads them too
+  if (map && s.pin && !dlvForPerson(String(s.text).replace(map, ' '))) { const rest = dlvPlain(String(s.text).replace(map, ' ')), says = (r: RegExp) => rest.split(' ').some((q) => r.test(q)); if ((s.dest !== 'work' && says(/^(?:و|في|ب)?(?:ال)?شغل$|^work$/)) || (s.dest !== 'home' && says(/^(?:و|في|ب)?(?:ال)?بيت$|^home$/))) return help;   // the place of the other address
+    const words = !!rest && !rest.split(' ').every((q) => DLV_PIN_WORD.test(q)) && !wiIsAck(rest); return { kind: 'map', p: { map_link: map, ...(words ? { person: '1' } : {}) }, ...(words ? { person: true } : {}) }; }
   if (s.step === 'window') { const k = /^\d$/.test(x) ? +x : (s.windows || []).findIndex((w: string) => dlvPlain(w) === x) + 1; if (s.unread && k) return a === 3 ? help : again(false);   // (30e) a number written before the question about the time was on the phone is not a time
     return k >= 1 && k <= (s.windows || []).length ? { kind: 'window', p: { window: s.windows[k - 1] } } : ((r) => !!r && !/^[\d\s:]+$/.test(dlvPlain(r)) && !wiIsAck(r))(dlvSplitTime(s.text).addr) ? help : again(false); }   // only a time, a number or an "ok" is asked again; any other words (the rest of the address, a question) → a person
   if (s.step === 'reason' && !/^\d$/.test(x) && (a === 1 || a === 2)) return help;   // changed the mind: a person
@@ -1580,6 +1611,7 @@ export function dlvTalkText(kind: string, r: any, lang: string, link: string, wi
   const at = where ? (en ? '\nAddress: ' + where : '\nالعنوان: ' + where) : '';
   if (kind === 'ask' && r.next === 'address') return en ? 'We still need the full ' + (work ? 'work' : 'home') + ' address 🙏\nPlease send it in one message: area, street name, building number, floor.\nExample: Maadi, Street 9, building 12, floor 3' : 'محتاجين عنوان ' + (work ? 'الشغل' : 'البيت') + ' بالتفصيل 🙏\nمن فضلك ابعته كله في رسالة واحدة: المنطقة، اسم الشارع، رقم العمارة، الدور.\nمثال: المعادي، شارع 9، عمارة 12، الدور 3';
   if (kind === 'ask' && r.next === 'window') return (en ? 'Please choose the time by its number 🙏\n' : 'من فضلك اختار المعاد برقمه 🙏\n') + list;
+  if (kind === 'map') return (en ? '✅ Thank you, your location on the map is saved with the address.' : '✅ شكراً ليك، اتسجّل موقعك على الخريطة مع العنوان.') + (r.next === 'window' ? (en ? '\nWhich time suits you? Reply with the number:\n' : '\nفاضل المعاد المناسب، ابعت الرقم:\n') + list : '');   // (31d)
   if (r.next === 'address') return en ? '✅ Great, we will deliver it. Please send the full ' + (work ? 'work' : 'home') + ' address in one message (area, street, building, floor).' : '✅ تمام، هنوصّله. من فضلك ابعت عنوان ' + (work ? 'الشغل' : 'البيت') + ' بالتفصيل في رسالة واحدة (المنطقة، الشارع، رقم العمارة، الدور).';
   if (r.next === 'window') return (en ? '✅ Noted.' + at + '\nWhich time suits you? Reply with the number:\n' : '✅ تمام، اتسجّل.' + at + '\nإيه المعاد المناسب؟ ابعت الرقم:\n') + list;
   if (r.next === 'reason') return en ? 'Noted, we will not deliver it this month 🙏\nIf you like, tell us why:\n1️⃣ I bought it myself\n2️⃣ My medicine changed\n3️⃣ Other' : 'تمام، مش هنوصّله الشهر ده 🙏\nلو تحب تقولنا السبب، ابعت الرقم:\n1️⃣ اشتريته بنفسي\n2️⃣ العلاج اتغيّر\n3️⃣ سبب تاني';
@@ -2373,7 +2405,8 @@ function waMemberText(kind: string, i: any, p: any, footer: unknown = '') {
     : [...hi, 'تم توصيل دوائكم بنجاح ✅', `• ${med}`, `• من: ${prov}`, `• رقم الموافقة: ${i.approval_no}`, '', 'رأيكم يهمنا – برجاء تقييم الخدمة من الاستطلاع التالي 👇', ...end];
   return waWithFooter(L.filter((x) => x != null).join('\n'), footer);
 }
-async function waSentLastHours(h: number) { const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending', 'sent']).gte('created_at', new Date(Date.now() - h * 3600000).toISOString()); return count || 0; }
+// (31d) offers and reminders that still wait in the queue have taken nothing of the hour: they never refuse an agent's message
+async function waSentLastHours(h: number) { const { count } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).in('status', ['queued', 'sending', 'sent']).or('status.neq.queued,purpose.not.in.(' + DLV_MEMBER_PURPOSES.join(',') + ')').gte('created_at', new Date(Date.now() - h * 3600000).toISOString()); return count || 0; }
 async function waPut(row: Record<string, unknown>) {   // 0 = one is already waiting for this approval and purpose
   const { data, error } = await db.from('wa_outbox').insert(row).select('id').single();
   if (error) { if (/wa_outbox_issue_open|duplicate key/.test(error.message)) return 0; throw new Error(error.message); }
@@ -2888,7 +2921,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   if (((ob || []) as any[]).some((o) => o.status === 'sending' && o.purpose !== 'dlv_reply' && o.doc && o.doc.flow && Date.parse(o.taken_at) < x.at + 60000 && Date.now() - Date.parse(o.taken_at) < 30 * 60000)) throw new Error('an offer to this member is being sent – again in a moment');
   const O = ((ob || []) as any[]).filter((o) => o.status === 'sent'), ids = [...new Set(O.map((o) => dlvCaseOfRef(o.ref)).filter(Boolean))]; if (!ids.length) return null;
   const { data: ws, error: e1 } = await db.from('dlv_offer_wa').select('*').in('case_id', ids).not('lang', 'is', null); if (e1) throw new Error('dlv_offer_wa: ' + e1.message);
-  const { data: cs, error: e2 } = await db.from('dlv_case').select('id,member,stage,answer_at,answer_via,removed_at,slot_window').in('id', ids); if (e2) throw new Error('dlv_case: ' + e2.message);
+  const { data: cs, error: e2 } = await db.from('dlv_case').select('id,member,stage,answer_at,answer_via,removed_at,slot_window,address,area,map_link').in('id', ids); if (e2) throw new Error('dlv_case: ' + e2.message);
   const C = new Map(((cs || []) as any[]).map((c) => [+c.id, c])), windows = (Array.isArray((cfg as any).windows) && (cfg as any).windows.length ? (cfg as any).windows : ['09:00–13:00', '13:00–17:00', '17:00–21:00']).map((s: unknown) => str(s, 20).trim()).filter(Boolean).slice(0, 6) as string[];
   const linkIn = (id: number) => (O.filter((o) => dlvCaseOfRef(o.ref) === id).map((o) => (String(o.text || '').match(/https:\/\/\S+?m\.html#[A-Za-z0-9_-]{32,64}/) || [])[0]).filter(Boolean) as string[])[0] || '';
   const { data: ls, error: e4 } = await db.from('dlv_link').select('case_id,token_hash,expires_at').in('case_id', ids).is('revoked_at', null); if (e4) throw new Error('dlv_link: ' + e4.message);
@@ -2908,6 +2941,18 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const tail = (s: unknown) => (String(s || '').match(/_([0-9A-Za-z]{12,})(?:_|$)/) || [])[1] || '', q = tail(x.quoted), qo = q ? O.find((o) => tail(o.wa_msg_id) === q) : null;
   // (30c) what the member writes after a trial was answered or ended (its message is quoted, or is our newest one of the last day) belongs to the trial, not to the card's real case
   const over = () => { const o = qo || (q ? null : O[0]); return o && dlvIsTrial(C.get(refId(o))) && (qo || Date.now() - Date.parse(o.sent_at) < DAY) ? { done: false, case_id: refId(o), why: 'the trial is over' } : null; };
+  // (31d) the place on the map after the address: only beside an address the member wrote in this talk (`typed`; one copied from an earlier month may be the old home),
+  // in the last 2 days, on a case that is still being prepared and has no place yet. A number with another offer or answer on it (a family): only by quoting our message
+  const fresh = (t: unknown) => Date.now() - Date.parse(String(t || '')) < 2 * DAY, rival = (v: any) => { const c = C.get(+v.case_id); return !!c && !c.removed_at && (c.answer_at ? fresh(c.answer_at) || fresh(v.replied_at) : ['offered', 'no_reply', 'call_list'].includes(c.stage) && live.some((l) => +l.case_id === +v.case_id)); };
+  const pin = dlvMapIn(x.text); let others = false;
+  if (pin && !qo) {   // another person with a running case on this number, whoever answered it and however (by phone, on the page)
+    const mine = new Set(((ws || []) as any[]).filter((w) => w.last_out?.typed).map((w) => String(C.get(+w.case_id)?.member || '')));
+    if (mine.size) { const { data: ot, error: e6 } = await db.from('dlv_case').select('id,member,stage').or(`mobile.eq.${x.phone},alt_phone.eq.${x.phone},receiver_phone.eq.${x.phone}`).is('removed_at', null).gte('cycle', new Date(Date.now() - 45 * DAY).toISOString().slice(0, 10)).limit(200); if (e6) throw new Error('dlv_case: ' + e6.message); others = mine.size > 1 || ((ot || []) as any[]).some((k) => !mine.has(String(k.member)) && !dlvIsTrial(k) && !['delivered', 'rated', 'closed', 'not_needed', 'cancelled'].includes(k.stage)); }
+  }
+  const needsPin = (w: any) => { const c = C.get(+w.case_id), a = String(c?.address || '').trim(); return !!pin && !x.media && !!c && !c.removed_at && c.stage === 'agreed' && c.answer_via === 'whatsapp' && !!a && a !== String(c.area || '').trim() && !String(c.map_link || '').trim() && w.last_out?.typed === c.address && !others && (w.step === 'window' ? fresh(w.step_at) : !w.step && fresh(w.replied_at)) && x.at >= Date.parse(c.answer_at) - 5 * 60000 && (qo ? refId(qo) === +w.case_id : !((ws || []) as any[]).some((v) => v !== w && rival(v))) && dlvReplyOn(cfg, c.member, x.wi.testCards); };
+  let pinned = false; if (pin && !(q && !qo) && !open.some((w) => w.step)) {   // nothing is being asked any more. More than one such case: never guessed
+    const P = ((ws || []) as any[]).filter(needsPin); const ov = over(); if (P.length === 1 && (!ov || ov.case_id === +P[0].case_id)) { open = P; pinned = true; }   // after a trial it belongs to the trial, never to the card's real case
+  }
   if (!open.length) return over();
   if (qo) { const qc = refId(qo); open = open.filter((w) => +w.case_id === qc); }   // an offer, a reminder, or a question of ours
   else if (open.some(isT) && open.some((w) => !isT(w))) { const lt = O.find((o) => open.some((w) => +w.case_id === refId(o))), t = !!lt && dlvIsTrial(C.get(refId(lt))); open = open.filter((w) => isT(w) === t); }   // (30c) a trial and a real offer: the newest message decides
@@ -2928,6 +2973,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   if (!person && open.length > 1) {   // one of them waits for an address, and this is one
     const S = open.filter((w) => w.step === 'address'); if (S.length === 1 && dlvTalkStep({ step: 'address', text: x.text, media: x.media }).kind === 'address') open = S;
   }
+  if (person && pinned) return over();   // (31d) an agent is writing with the member: the talk was over, the agent reads it as before
   if (person || open.length > 1) {   // every open offer stops reminding; nothing is chosen for the member
     const known = open.length > 1 && !person && (dlvAnswerOf(x.text) || open.some((w) => w.step)); for (const w of open) await write(w, 'help', { problem: problem || person, why: foreign ? 'the member answered another message of ours' : open.length > 1 ? 'this number has ' + open.length + ' open offers – ask which one' : 'an agent is writing with the member' });
     if (known) await dlvSayReply(+open[0].case_id, chat, x, open[0].lang === 'en' ? 'This number has more than one open delivery offer. Please open the link inside the message of each person, or answer that message itself (swipe it, then send the number).' : 'الرقم ده عليه أكتر من عرض توصيل. من فضلك افتح الرابط اللي في رسالة كل شخص، أو رد على الرسالة نفسها (اسحبها وابعت الرقم).');
@@ -2945,7 +2991,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const unread = inStep && before(stepAt) !== false, early = askedHere && !promised && (before(askedAt) ?? asksFrom(askedAt).length > 0);
   if (unread && !askedHere && !x.media && ((lo.kind === 'yes' && ans === 1) || (lo.kind === 'work' && ans === 2))) return { done: true, case_id: id };
   // asked again at this very question (an "ok" to the offer itself, asked again before, does not count for the address)
-  let st = dlvTalkStep({ step: w.step || '', text: x.text, media: x.media, windows, asked: askedHere || promised, unread, early: inStep && early, heard: askedHere && lo.kind === 'ask' ? lo.heard : '', dest: lo.dest }), r: any;
+  let st = dlvTalkStep({ step: w.step || '', text: x.text, media: x.media, windows, asked: askedHere || promised, unread, early: inStep && early, heard: askedHere && lo.kind === 'ask' ? lo.heard : '', dest: lo.dest, pin: needsPin(w) }), r: any;
   const told = st.kind === 'help' && inStep && !promised;   // never silence in the middle of the questions; said once
   try { r = await write(w, st.kind, { ...(st.p || {}), ...(told ? { told: true } : {}), problem, why: st.person ? 'read it on the member’s ticket' : '' }); }
   catch (e) {   // the case moved on, a medicine ended …: a person reads it, nothing is promised to the member
@@ -3341,6 +3387,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (!(data || []).length) {
         const now = Date.now(), pace = await getState('dlv_pace'), hold = Date.parse(pace.holdUntil || '') || 0;
         if (hold > now) paced = pace.why || 'member offers paused';
+        else if ((sentH || 0) >= Math.max(1, cfg.perHour - waReserve(cfg.perHour))) paced = 'the rest of this hour is kept for replies';   // (31d) they go on by themselves as the hour moves; with a very low limit one an hour still goes
         else {
           const { data: m } = await db.from('wa_outbox').select(WCOLS).or(open).in('purpose', DLV_MEMBER_PURPOSES).neq('purpose', behind || dlvFastWhy(dlvPaceCfg(await dlvOfferCfg()), now, cairoOffsetMs(now)) ? 'dlv_remind' : '').order('purpose', { ascending: false }).order('id').limit(1);   // never a reminder at night, whatever the sending hours are
           if ((m || []).length) {
