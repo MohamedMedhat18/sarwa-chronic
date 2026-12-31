@@ -165,6 +165,7 @@ dialog.mnav .fpane a{padding-top:9px;padding-bottom:9px}
 .tr .meta .no{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.01em}
 .tr .meta>span{overflow:hidden;text-overflow:ellipsis;min-width:0} .tr .meta .no,.tr .meta .mcard{flex:none} .tr .meta .mob{flex-shrink:40} .tr .meta .mob .ico{width:12px;height:12px;vertical-align:-2px;margin-right:3px} .tr .meta .mob .ico svg{width:12px;height:12px}
 .tr .meta>span+span::before{content:"·";margin:0 7px;color:var(--border)}
+.tkind{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:600;line-height:16px;padding:0 6px;border-radius:4px;background:var(--surface-3);color:var(--muted);letter-spacing:0} .tkind.wa{background:color-mix(in srgb,#25d366 16%,transparent);color:var(--ok)} .tkind.portal{background:var(--accent-soft);color:var(--accent)} .tkind.desk{background:#f1ebfb;color:#6a3fb0}
 .tr .meta .mono{font-variant-numeric:tabular-nums}
 .csel{appearance:none;-webkit-appearance:none;border:1px solid transparent;background:transparent;font:inherit;font-size:12.5px;padding:3px 8px;border-radius:6px;width:100%;cursor:pointer;color:var(--text);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 .csel:hover,.csel:focus{border-color:var(--border);background:var(--surface);outline:none}
@@ -1528,7 +1529,7 @@ function applyEv(S, e) {
         historical: !!d.historical,   // handled in Outlook before it reached the helpdesk (Outlook "Done" folder): closed, no SLA
         // portal request (Chronic Attach): request no., channel, policy holder, Starting Day, items – replies go back through the portal
         portal: d.portal || null, mcc: d.mcc || null, mobile: d.mobile || '', portalSync: null, qAssign: d.qAssign || null,
-        ...(d.waThread ? { waThread: true, waPhone: d.waPhone || '', dlvCase: d.dlvCase || null } : {}),   // (22x) the member wrote to the team WhatsApp: replies go back there
+        ...(d.waThread ? { waThread: true, waPhone: d.waPhone || '', dlvCase: d.dlvCase || null } : {}), ...(d.waPrev ? { waPrev: d.waPrev } : {}),   // (22x) the member wrote to the team WhatsApp: replies go back there
         // member card no.: who set it, from where (history of every change; a manual change is never replaced automatically)
         memberAuto: true, memberWhy: d.memberWhy || '', memberConfirm: null, memberHist: d.member ? [{ ts: e.ts, by: e.by, from: '', to: d.member, auto: true, why: d.memberWhy || 'set when the ticket was created' }] : []
       });
@@ -1540,7 +1541,7 @@ function applyEv(S, e) {
       S.processed.add(d.key); S.ignored.delete(d.key); if (d.mid) S.mids.add(String(d.mid).toLowerCase());
       if (!t) return;
       threadKeys(S, t.no, d);
-      const at = d.date || e.ts; t.msgs.push({ kind: 'in', id: e.id, at, by: d.fromName || d.fromEmail, ...d });
+      const at = d.date || e.ts; t.msgs.push({ kind: 'in', id: e.id, at, by: d.fromName || d.fromEmail, ...d, ...(d.waProblem && Date.parse(e.ts) - Date.parse(at) > 5 * 60000 ? { seenAt: e.ts } : {}) });   // seenAt: (31c) the PC passed it on late – nobody saw it before
       if (!d.automated && (!t.lastIn || at > t.lastIn)) t.lastIn = at; t.updated = e.ts;   // 8 Dec 2026: automatic mail no longer pulls an answered ticket back into Unresolved
       // the request arrived with its FIRST email: an older email of the conversation that reaches the helpdesk late (recovered,
       // synced late by Outlook, imported in another order) moves "created" back to it, so SLA and age are counted from the real start
@@ -2779,16 +2780,43 @@ const needsReply = t => {
 // imports, automatic mail, our own mailbox, SMO. (23b) A forward or an email to somebody else is no reply (replyWay); the messages of
 // tickets merged into it count too. was = the rule before 23b (only for tickets finished before NR_FROM)
 const NR_FROM = Date.parse('2026-12-27T00:00:00+02:00');
+// (31c) where a ticket came from, said beside its number. Read from what the ticket already has, so every old ticket has it too; the number itself never changes
+const ticketKind = t => t.mcc || t.source === 'callcenter' ? ['Info Desk', 'desk'] : t.source === 'whatsapp' || t.waThread ? ['WhatsApp', 'wa'] : t.source === 'portal' ? ['Portal', 'portal'] : t.source === 'manual' ? ['Manual', ''] : ['email', 'outbound'].includes(t.source || 'email') ? ['Email', ''] : [String(t.source), ''];
+const kindTag = t => { const [l, c] = ticketKind(t); return el('span', { class: 'tkind ' + c, title: 'This request came by ' + l }, l); };
+// (31c) the newest WhatsApp message with a problem word that nobody answered or marked as handled ('' = none)
+const waAttnAt = t => { if (t.mergedInto || t.status === 'Closed' || t.status === 'Resolved') return '';
+  const L = []; for (const y of familyOf(t)) for (const m of y.msgs) if (m.kind === 'in' && m.waProblem) L.push([y, m.seenAt || m.at || '']); if (!L.length) return '';
+  // a merged ticket is judged by itself too: what was answered or handled there stays answered here
+  const done = new Map(), doneAt = y => { if (!done.has(y)) done.set(y, [y.waAttnOk, y.noReplyAt, lastReplyAt(y)].reduce((a, b) => (b || '') > a ? b : a, '')); return done.get(y); };
+  return L.reduce((x, [y, at]) => at > x && at > doneAt(t) && at > doneAt(y) ? at : x, ''); };
+// (31c) the search words: CHR-3851, "chr 003851" or 3851 is also the ticket number; a full mobile is asked from the server (the page has no full number)
+const findNo = q => { const m = /^(?:chr[\s-]*)?0*(\d{1,6})$/i.exec(q); return m ? 'CHR-' + m[1].padStart(6, '0') : ''; };
+const findPhone = q => { const m = /^(?:\+?2|002)?(01[0125]\d{8})$/.exec(q.replace(/[\s().\u200e\u200f\u202a-\u202e\u2066-\u2069-]/g, '')); return m ? m[1] : ''; };
+const PHONE_FIND = { q: '', nos: new Set(), busy: false, err: '', at: 0 };
+// (31c) the earlier and the next conversation of the same WhatsApp number (a new ticket after some days without a message); a merged one → where it went
+function waLinks(t) {
+  const fin = x => finalOf(DB.tickets, x) || x, was = t.waPrev && DB.tickets.get(t.waPrev), prev = was ? fin(was) : null, next = [...new Set([...DB.tickets.values()].filter(x => { const w = x.waPrev && DB.tickets.get(x.waPrev); return w && fin(w) === fin(t); }).map(fin))].filter(x => x !== t), a = x => el('a', { href: '#/t/' + x.no }, x.no);
+  const p = prev && prev !== t && !next.includes(prev) ? prev : null; if (!p && !next.length) return null;
+  return el('div', { class: 'small', style: 'margin:4px 0' }, p ? ['Earlier conversation with this WhatsApp number: ', a(p)] : null, p && next.length ? ' · ' : null, next.length ? ['The member wrote again later: ', next.map((x, i) => [i ? ', ' : '', a(x)]), next.some(x => !isDone(x.status)) ? ' – answer there' : ''] : null);
+}
+// age: ask again when the last answer is older than this (ms); without it the answer on hand is used, so a redraw never asks
+async function phoneFind(p, age = Infinity) {
+  if (PHONE_FIND.q === p) { if (PHONE_FIND.busy || Date.now() - PHONE_FIND.at < age) return; } else PHONE_FIND.nos = new Set();
+  Object.assign(PHONE_FIND, { q: p, busy: true, at: Date.now() });
+  try { const r = await portalCall({ action: 'wa_find', phone: p }); if (PHONE_FIND.q !== p) return; PHONE_FIND.err = ''; PHONE_FIND.nos = new Set(((r && r.tickets) || []).flatMap(no => { const t = DB.tickets.get(no), f = t && finalOf(DB.tickets, t); return f ? [no, f.no] : [no]; })); }
+  catch (e) { if (PHONE_FIND.q !== p) return; PHONE_FIND.err = e.message; }
+  PHONE_FIND.busy = false; scheduleRender();
+}
 function unanswered(t, was) {
   if (!t || t.historical || isPortal(t) || t.mcc || t.source === 'callcenter' || t.source === 'portal') return null;
   const own = String(((DB && DB.settings && DB.settings.general) || {}).mailbox || 'chronic@sarwa.life').toLowerCase();
   const said = x => { let r = ''; for (const m of x.msgs) if ((was ? m.kind === 'out' && !m.auto && m.state !== 'error' && m.state !== 'cancelled' : replyWay(m, true, x) && answersTicket(x, m)) && (m.at || '') > r) r = m.at; return r; };
   const mine = said(t); let last = null;
   for (const x of was ? [t] : familyOf(t)) { if (x !== t && (x.historical || isPortal(x) || x.mcc)) continue; let r = mine; if (x !== t) for (const y of [said(x), x.noReplyAt || '']) if (y > r) r = y;
-  for (const m of x.msgs) { if (m.kind !== 'in' || m.automated || m.historical || m.noReopen || isAutoSubject(m.subject)) continue; const fe = String(m.fromEmail || '').toLowerCase(); if (fe === own || isSmoAddr(fe)) continue; if (((m.at || '') > r || (!was && (m.senderNew || m.threadBy === 'Outlook conversation') && !(x.noReplyAt && x.noReplyAt >= m.at) && personWaits(t, m))) && (!last || m.at > last.at)) last = m; } }
+  for (const m of x.msgs) { if (m.kind !== 'in' || m.automated || m.historical || m.noReopen || isAutoSubject(m.subject)) continue; const fe = String(m.fromEmail || '').toLowerCase(); if (fe === own || isSmoAddr(fe)) continue; if ((((!was && m.seenAt) || m.at || '') > r || (!was && (m.senderNew || m.threadBy === 'Outlook conversation') && !(x.noReplyAt && x.noReplyAt >= m.at) && personWaits(t, m))) && (!last || m.at > last.at)) last = m; } }
   return last;
 }
-const noReplySaid = (t, u) => !!(t.noReplyAt && u && t.noReplyAt >= u.at);   // somebody already said why this email needs no reply
+const noReplySaid = (t, u) => !!(t.noReplyAt && u && t.noReplyAt >= (u.seenAt || u.at));   // somebody already said why this email needs no reply
 // finished (Answered / Closed) in the last 14 days with no reply after the last email, and nobody said why
 const noReplyOpen = t => { if (!t || t.mergedInto || !isDone(t.status) || !(Date.now() - Date.parse(t.closedAt || t.resolvedAt || t.updated) < 14 * 864e5)) return false; const u = unanswered(t);
   return !!u && !noReplySaid(t, u) && (Date.parse(t.resolvedAt || t.closedAt || t.updated) >= NR_FROM || !!unanswered(t, true)); };   // (23b) a ticket answered before the new rule never comes back into this list, also when it closes by itself later
@@ -2882,6 +2910,7 @@ const VIEW_DEFS = {
   portalwait: { label: 'Portal – waiting for confirmation', desc: 'A decision is on its way to the portal (not confirmed yet)', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && !!t.portalSync && ['queued', 'sending', 'retrying'].includes(t.portalSync.state) },
   portalfail: { label: 'Portal – sync failed', desc: 'The portal did not take the decision, or the files of a reply did not arrive there – open the ticket and press the button on the reply', f: t => (isPortal(t) || !!t.mcc) && !t.mergedInto && ((t.status !== 'Closed' && !!t.portalSync && ['conflict', 'error', 'dead'].includes(t.portalSync.state)) || (!t.mcc && portalFilesFail(t))) },
   portalundone: { label: 'Portal – decision not on the portal', desc: 'Answered here with a final decision, but the request is still open on the portal and nothing is on its way – open the ticket › Portal request › Post the decision', f: t => portalUnposted(t) },
+  waattn: { label: 'WhatsApp – needs attention', desc: 'A member wrote on WhatsApp about a missing medicine or a problem, and nobody answered yet – answer, or press “Handled” on the ticket', f: t => !!waAttnAt(t) },
   portaldirect: { label: 'Portal – changed on the portal', desc: 'Someone decided on the portal directly while the ticket was open here', f: t => isPortal(t) && !!t.portalDirect && openT(t) && !t.mergedInto },
   all: { label: 'All tickets', f: () => true }
 };
@@ -3061,7 +3090,7 @@ function menuSections() {
       v('today', 'Due today', 'clock', { tone: 'warn' }), v('overdue', 'Overdue', 'late', { tone: 'bad' }),
       v('custresp', 'Customer replied', 'mail', { tone: 'warn' }), v('responded', 'Provider replied', 'mailin', { title: 'The provider wrote after our last reply' }), v('awaiting', 'Replied – awaiting', 'reply'), some('docreq', 'Documents requested', 'doc')] },
     { id: 'attention', title: 'Needs attention', open: true, items: [
-      some('notsent', 'Replies not sent', 'notsent', { tone: 'bad' }), hasPortal ? some('portalfail', 'Portal sync failed', 'sync', { tone: 'bad' }) : null, hasPortal ? some('portalundone', 'Decision not on portal', 'sync', { tone: 'bad' }) : null,
+      some('waattn', 'WhatsApp problems', 'warn', { tone: 'bad' }), some('notsent', 'Replies not sent', 'notsent', { tone: 'bad' }), hasPortal ? some('portalfail', 'Portal sync failed', 'sync', { tone: 'bad' }) : null, hasPortal ? some('portalundone', 'Decision not on portal', 'sync', { tone: 'bad' }) : null,
       some('recipmiss', 'Reply All check failed', 'users', { tone: 'warn' }), some('attmiss', 'Attachments missing', 'clip', { tone: 'warn' }), some('noreply', 'No reply sent', 'warn', { tone: 'warn' }), hasPortal ? some('portaldirect', 'Changed on the portal', 'sync', { tone: 'warn' }) : null,
       some('needid', 'Needs member ID', 'card', { tone: 'warn' }), some('docsug', 'Documents – suggested', 'doc', { tone: 'warn' }), some('docdup', 'Documents – check', 'docs', { tone: 'warn' }), some('chrtask', 'Policy task?', 'task', { tone: 'warn' })] },
     { id: 'queues', title: 'Team queues', open: true, add: canClose(), items: queues, empty: 'No team queues yet.' },
@@ -3206,9 +3235,10 @@ function ticketList(r) {
   const saveF = () => lsSet('hd-filters', JSON.stringify(F));
   function setParam(k, v) { const p = new URLSearchParams(r.params); if (v) p.set(k, v); else p.delete(k); location.hash = '#/tickets?' + p.toString(); }
 
+  { const p = findPhone(normDigits(q.trim())); if (p) phoneFind(p, 30000); }   // the search is opened (again): not older than half a minute
   function compute() {
     const out = []; LIST.allN = 0;
-    const ql = normDigits(q.trim().toLowerCase());
+    const ql = normDigits(q.trim().toLowerCase()), qNo = findNo(ql), qPh = findPhone(ql); if (qPh) phoneFind(qPh);
     for (const t of DB.tickets.values()) {
       const s = slaOf(t);
       if (!viewMatch(view, VD, t, s)) continue;
@@ -3220,12 +3250,12 @@ function ticketList(r) {
       if (F.priority && F.priority.length && !F.priority.includes(t.priority)) continue;
       if (F.tag && !t.tags.some(x => x.toLowerCase().includes(F.tag.toLowerCase()))) continue;
       if (F.created) { const age = Date.now() - Date.parse(t.created); if (F.created === 'today' && Date.parse(t.created) < bizDay0(Date.now())) continue; if (F.created === '7' && age > 7 * DAY) continue; if (F.created === '30' && age > 30 * DAY) continue; }
-      if (ql) { const hay = [t.no, t.subject, t.requester.name, t.requester.email, t.member, t.memberName, t.mobile, t.tags.join(' '), t.agent, ...t.msgs.map(m => m.kind === 'in' ? (m.fromEmail + ' ' + (m.text || '').slice(0, 3000)) : '')].join(' ').toLowerCase(); if (!normDigits(hay).includes(ql)) continue; }
+      if (ql && t.no !== qNo && !(qPh && PHONE_FIND.q === qPh && PHONE_FIND.nos.has(t.no))) { const hay = [t.no, t.subject, t.requester.name, t.requester.email, t.requester.phone, t.waPhone, t.member, t.memberName, t.mobile, t.tags.join(' '), t.agent, ...t.msgs.map(m => m.kind === 'in' ? (m.fromEmail + ' ' + (m.text || '').slice(0, 3000)) : '')].join(' ').toLowerCase(), h = normDigits(hay); if (!h.includes(ql) && !(qPh && h.includes(qPh))) continue; }
       out.push({ t, s });
     }
     const pr = { Low: 1, Medium: 2, High: 3, Urgent: 4 }; const dir = F.dir === 'asc' ? 1 : -1;
     const key = { created: x => x.t.created, updated: x => x.t.updated, due: x => x.s.resDue, priority: x => pr[x.t.priority] || 0, status: x => x.t.status }[F.sort] || (x => x.t.created);
-    out.sort((a, b) => { const A = key(a), B = key(b); return (A < B ? -1 : A > B ? 1 : 0) * dir; });
+    out.sort((a, b) => { if (qNo && (a.t.no === qNo) !== (b.t.no === qNo)) return a.t.no === qNo ? -1 : 1; const A = key(a), B = key(b); return (A < B ? -1 : A > B ? 1 : 0) * dir; });
     return out;
   }
   // compact inline editor that looks like a chip until you point at it
@@ -3273,6 +3303,7 @@ function ticketList(r) {
     if (t.decision && DECISIONS[t.decision]) { const D = DECISIONS[t.decision]; chips.push(el('span', { class: 'chip', style: 'background:' + D.bg + ';color:' + D.bg.replace('-bg', ''), title: (t.decisionReason || '') + (t.decisionNote ? ' – ' + t.decisionNote : '') }, D.icon + ' ' + (t.decision === 'Partially approved' ? 'Partial' : t.decision))); }
     if (notEligible(t)) chips.push(el('span', { class: 'chip c-bad', title: 'i-CARE: ' + (t.icareNot.msg || 'Adherent not eligible') + ' – not a Sarwa Life member' }, '⛔ Not Sarwa'));
     else if (t.icare) { const bad = (t.icare.issues || []).some(x => /differs|EXPIRED|Blacklist|Risk carrier|almost used/i.test(x)); chips.push(el('span', { class: 'chip ' + (bad ? 'c-bad' : 'c-ok'), title: 'GlobeMed i-CARE: ' + (t.icare.verdict || '') + ' · ' + fmtDate(t.icare.at) }, (bad ? '⚠' : '✓') + ' i-CARE')); }
+    if (waAttnAt(t)) chips.unshift(el('span', { class: 'chip c-bad', title: VIEW_DEFS.waattn.desc }, '⚠ Needs attention'));
     if (t.mergedInto) chips.push(el('span', { class: 'chip' }, 'Merged → ' + t.mergedInto));
     if (t.msgs.some(m => m.kind === 'in' && m.atts && m.atts.some(a => a.cls === 'unreadable'))) chips.push(el('span', { class: 'chip c-bad', title: 'Has a Word / HEIC file – open it in Outlook' }, 'Word/HEIC'));
     t.tags.slice(0, 2).forEach(x => chips.push(el('span', { class: 'chip c-tag' }, '#' + x)));
@@ -3284,7 +3315,7 @@ function ticketList(r) {
       el('div', { class: 'avcell' }, avatar(t.requester.name || t.requester.email, true)),
       el('div', { class: 'tmain' },
         el('div', { class: 'l1' }, fresh ? el('span', { class: 'newdot', title: 'Waiting for our reply' }) : null, el('a', { class: 'subj', href: '#/t/' + t.no, dir: 'auto', title: t.subject }, t.subject)),
-        el('div', { class: 'l2' }, el('div', { class: 'meta' }, el('span', { class: 'no' }, t.no), el('span', { dir: 'auto' }, t.requester.name || t.requester.email || '—'), member, t.mobile ? el('span', { class: 'mob', title: 'Mobile ' + t.mobile }, ico('mobile'), t.mobile) : null), chips.length ? el('span', { class: 'chips' }, chips) : null)),
+        el('div', { class: 'l2' }, el('div', { class: 'meta' }, el('span', { class: 'no' }, t.no, kindTag(t)), el('span', { dir: 'auto' }, t.requester.name || t.requester.email || '—'), member, t.mobile ? el('span', { class: 'mob', title: 'Mobile ' + t.mobile }, ico('mobile'), t.mobile) : null), chips.length ? el('span', { class: 'chips' }, chips) : null)),
       el('div', { class: 'cols' },
         el('div', { class: 'c-st' }, chipSel(t, 'status', statusChoices(t.status), null, 'st st-' + String(t.status).split(' ')[0]), ball(t)),
         el('div', { class: 'c-pr' }, el('span', { class: 'pdot pd-' + t.priority, 'aria-hidden': 'true' }), chipSel(t, 'priority', DB.settings.priorities)),
@@ -3311,7 +3342,7 @@ function ticketList(r) {
       LIST.allN > LIST.last.length ? el('div', { class: 'small', style: 'color:var(--warn);font-weight:600' }, '⚠ ' + (LIST.allN - LIST.last.length) + ' more ticket(s) in this view are hidden by your ' + [nF ? 'filters' : '', q ? 'search' : ''].filter(Boolean).join(' and ') + ' ',
         el('button', { class: 'btn sm', type: 'button', onclick: () => { for (const k of ['agent', 'group', 'type', 'created', 'tag']) delete F[k]; F.status = []; F.priority = []; saveF(); if (q) { $('#q').value = ''; setParam('q', ''); } else draw(); } }, 'Show all')) : null,
       view === 'recipmiss' ? recipMissPanel() : null);
-    const tools = el('div', { class: 'tools' }, q ? el('span', { class: 'chip' }, 'Search: ' + q, el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', onclick: () => { $('#q').value = ''; setParam('q', ''); } }, '×')) : null, sortSel, dirB,
+    const tools = el('div', { class: 'tools' }, q ? el('span', { class: 'chip' }, 'Search: ' + q + (findPhone(normDigits(q.trim())) ? PHONE_FIND.busy ? ' – looking for the number…' : PHONE_FIND.err ? ' – WhatsApp numbers not searched: ' + PHONE_FIND.err : '' : ''), el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', onclick: () => { $('#q').value = ''; setParam('q', ''); } }, '×')) : null, sortSel, dirB,
       el('button', { class: 'btn sm' + (nF ? ' primary' : ''), type: 'button', onclick: () => filters.classList.toggle('show') }, 'Filters' + (nF ? ' · ' + nF : '')),
       isMgr() ? el('button', { class: 'btn sm', type: 'button', onclick: () => exportCsv(LIST.last.map(x => x.t)) }, 'Export') : null,
       canClose() ? el('button', { class: 'btn sm', type: 'button', title: 'New team queue (folder)', onclick: () => folderDialog() }, '+ Queue') : null, canClose() ? editF : null);
@@ -4943,7 +4974,7 @@ async function logView(no) {   // quietly, at most once per agent per ticket eve
 const stripHtml = h => { const d = document.createElement('div'); d.innerHTML = sanitize(String(h || '')); return (d.innerText || d.textContent || '').replace(/\n{3,}/g, '\n\n').trim(); };
 const clip = (s, n = 400) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
 // (24b) the fields of a change in words. Left out: helper fields that only repeat who did it and when (the line itself says that)
-const EV_FIELD = { ...SIDE_LABEL, tags: 'Tags', mobile: 'Mobile', subject: 'Subject', decision: 'Decision', pendingReason: 'Pending reason', waPhone: 'WhatsApp number', _noReplyWhy: 'No reply needed', _closeReason: 'Close reason', _autoClosed: 'Closed by itself', _reopenedBy: 'Reopened by',
+const EV_FIELD = { ...SIDE_LABEL, tags: 'Tags', mobile: 'Mobile', subject: 'Subject', decision: 'Decision', pendingReason: 'Pending reason', waPhone: 'WhatsApp number', waPrev: 'Earlier conversation', _waAttnOk: 'WhatsApp problem handled', _noReplyWhy: 'No reply needed', _closeReason: 'Close reason', _autoClosed: 'Closed by itself', _reopenedBy: 'Reopened by',
   _decisionReason: 'Decision reason', _decisionNote: 'Decision note', _pendingNote: 'Pending note', _memberConfirm: 'Member card confirmed', _memberWhy: 'Member card found in', _memberSrc: 'Member name taken from', _mobileSrc: 'Mobile taken from',
   _qAssign: 'Assigned by the queue', _crAck: 'Customer response seen', _custResp: 'Customer response', _portalAck: 'Portal difference accepted', _reviewedBy: 'Reviewed by', _taskDismissed: 'Not a policy task' };
 const EV_SKIP = new Set(['_claimOf', '_noReplyAt', '_noReplyBy', '_closedBy', '_decisionAt', '_decisionBy', '_reviewedAt', '_memberAuto', '_src']);
@@ -5285,7 +5316,10 @@ function ticketView(r) {
         h.bothPortal ? el('span', { class: 'small' }, ' Two portal requests: each needs its own answer on the portal (e.g. Rejected – "Duplicate request" on the newer one); not merged.')
           : el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', onclick: () => mergeDialog([t.no, h.o.no]) }, 'Merge…'))),
       attMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Attachment missing or failed to load'), ' – ' + attMissAt(t).flatMap(m => attProblems(m, t).filter(p => !p.big).map(p => p.name)).join(', ') + '. See the message below, nothing was deleted.') : null,
-      el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'muted' }, t.no), el('span', { class: stCls(t.status) }, stName(t.status)), el('span', { class: 'pri pri-' + t.priority }, t.priority), t.tags.map(x => el('span', { class: 'tag' }, '#' + x))),
+      waAttnAt(t) ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Needs attention'), ' – the member wrote on WhatsApp about a problem (' + fmtDate(waAttnAt(t)) + ') and nobody answered yet. ',
+        el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', title: 'You solved it another way, for example by phone – the mark goes until the member writes about a problem again', onclick: async e => { const at = waAttnAt(DB.tickets.get(no)); if (!at) return; e.target.disabled = true; try { await emit('update', no, { _waAttnOk: at }); toast('Marked as handled'); } catch (x) { e.target.disabled = false; toast(x.message); } } }, 'Handled')) : null,
+      waLinks(t),
+      el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'muted' }, t.no), kindTag(t), el('span', { class: stCls(t.status) }, stName(t.status)), el('span', { class: 'pri pri-' + t.priority }, t.priority), t.tags.map(x => el('span', { class: 'tag' }, '#' + x))),
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
   function drawThread() {
@@ -9220,7 +9254,7 @@ function waReplyPanel(no, done) {
       txt.disabled = false; send.disabled = false; send.textContent = 'Send on WhatsApp'; how.replaceChildren(el('span', { style: 'color:var(--bad)' }, x.message));
     }
   };
-  return el('div', { style: 'display:grid;gap:8px;padding:10px 12px' }, how, tpl, txt,
+  return el('div', { style: 'display:grid;gap:8px;padding:10px 12px' }, how, tpl, txt, (t.msgs || []).some(m => m.kind === 'sms' && m.waReply && !/fail|cancel/i.test(m.state || '')) ? null : el('div', { class: 'small muted' }, 'The first reply also tells the member the request number (' + no + ').'),
     el('div', { style: 'display:flex;gap:8px;justify-content:flex-end' }, done ? el('button', { class: 'btn', type: 'button', onclick: done }, 'Cancel') : null, send));
 }
 function msgDialog(no, channel, number) {
@@ -11116,10 +11150,11 @@ function dlvDashTab(all, month, st, draw, more) {
 }
 /* ---- (22a) 🔔 the notices of my cases (made by the database), also as a toast and a desktop notification ---- */
 const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null, show: 'new', db: false };   // db: (28a) the database knows the summary (20261231440000)
-const notiMine = n => !n.agent || n.agent === me();
+// (31c) a notice about a ticket without a case: whoever has the ticket now, or everybody while nobody has it
+const notiMine = n => { const t = n.ticket && !n.case_id && DB.tickets.get(n.ticket); if (t) { const f = finalOf(DB.tickets, t) || t; return !f.agent || f.agent === me(); } return !n.agent || n.agent === me(); };
 const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
 // (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
-const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', summary: 'morning summary', incident: 'system problems' };
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
 function notiSum(L) {
   const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
   return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
@@ -11140,7 +11175,7 @@ async function notiPoll() {
   const joined = NOTI.db && (DB.settings.dlvDigest || {}).mode === 'on';
   if (joined && !NOTI.pref) { NOTI.pref = { every: 'hour' }; SB.from('dlv_note_pref').select('every').eq('profile_id', ME.id).maybeSingle().then(({ data: p }) => { if (p) { NOTI.pref = p; NOTI.nextAt = 0; } }, () => { }); }
   const pop = (title, body, n) => { toast(title);
-    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(title, { body, tag: 'dlv' + (n ? n.id : 'sum') }); x.onclick = () => { window.focus(); if (n && n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; else if (n && n.kind === 'incident') location.hash = '#/delivery?tab=dash&dv=health'; else if ($('#dlg').open) toast('Open the bell to see the updates'); else notiDialog(); }; } } catch { } };
+    try { if ('Notification' in window && Notification.permission === 'granted') { const x = new Notification(title, { body, tag: 'dlv' + (n ? n.id : 'sum') }); x.onclick = () => { window.focus(); if (n && n.case_id) location.hash = '#/delivery?tab=board&case=' + n.case_id; else if (n && n.ticket) location.hash = '#/t/' + n.ticket; else if (n && n.kind === 'incident') location.hash = '#/delivery?tab=dash&dv=health'; else if ($('#dlg').open) toast('Open the bell to see the updates'); else notiDialog(); }; } } catch { } };
   for (const n of fresh) {
     if (NOTI.seen.has(n.id)) continue; NOTI.seen.add(n.id); if (n.id <= NOTI.top) continue;   // an old one that came into the list is not news
     if (joined && !notiUrgent(n)) { NOTI.hold.push(n.id); continue; }
@@ -11158,7 +11193,7 @@ function notiDialog() {
   const read = async ids => { if (!ids.length) return; const { error } = await SB.rpc('dlv_notice_seen', { p_ids: ids }); if (error) return toast(error.message); await notiPoll(); };
   const mineNew = G => G.filter(n => notiMine(n) && !n.seen_at).map(n => n.id);
   const card = n => el('div', { class: 'noti ' + n.level + (n.seen_at ? '' : ' new'), dir: 'auto' }, el('div', { class: 'row', style: 'gap:8px;align-items:baseline' }, el('b', { style: 'flex:1' }, n.title), el('span', { class: 'small muted' }, fmtDate(n.at))), n.body ? el('div', { class: 'small', style: 'white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext' }, n.body) : null,
-    el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(mineNew([n])); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, n.kind === 'incident' ? el('a', { href: '#/delivery?tab=dash&dv=health', onclick: () => { closeDialog(); read(mineNew([n])); } }, 'Open System health') : null, el('span', { class: 'muted' }, n.agent || 'the team'),
+    el('div', { class: 'row small', style: 'gap:8px' }, n.case_id ? el('a', { href: '#/delivery?tab=board&case=' + n.case_id, onclick: e => { closeDialog(); read(mineNew([n])); const c = (DLV.cases || []).find(x => x.id === n.case_id); if (c) { e.preventDefault(); dlvCaseDialog(c); } } }, 'Open case #' + n.case_id) : null, n.ticket ? el('a', { href: '#/t/' + n.ticket, onclick: () => { closeDialog(); read(mineNew([n])); } }, 'Open ' + n.ticket) : null, n.kind === 'incident' ? el('a', { href: '#/delivery?tab=dash&dv=health', onclick: () => { closeDialog(); read(mineNew([n])); } }, 'Open System health') : null, el('span', { class: 'muted' }, n.agent || 'the team'),
       mineNew([n]).length ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { await read([n.id]); again(); } }, 'Mark as read') : null));
   const groups = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || (notiUrgent(n) ? 'urgent – read' : 'other'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
   openDialogEn('🔔 Notices', [
@@ -15840,7 +15875,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-31b';
+const APP_VERSION = '2026-12-31c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
@@ -15856,7 +15891,7 @@ setInterval(checkVersion, 5 * 60000); window.addEventListener('focus', checkVers
 /* =====================================================================
    Start
    ===================================================================== */
-$('#searchForm').addEventListener('submit', e => { e.preventDefault(); const q = $('#q').value.trim(); location.hash = '#/tickets?view=all' + (q ? '&q=' + encodeURIComponent(q) : ''); });
+$('#searchForm').addEventListener('submit', e => { e.preventDefault(); const q = $('#q').value.trim(), p = findPhone(normDigits(q)); if (p) phoneFind(p, 0); location.hash = '#/tickets?view=all' + (q ? '&q=' + encodeURIComponent(q) : ''); });
 $('#newBtn').onclick = () => DB ? newTicketDialog() : toast('Sign in first');
 $('#newSmoBtn').onclick = () => DB ? smoNewDialog(null) : toast('Sign in first');
 $('#newMailBtn').onclick = () => DB ? newEmailDialog() : toast('Sign in first');

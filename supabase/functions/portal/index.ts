@@ -2658,6 +2658,33 @@ function wiCfgOf(v: any) {
 }
 const WI_PROBLEM = /مشكل|مشكلة|ناقص|نقص|غلط|خطأ|خطا|متأخر|متاخر|اتأخر|تأخير|تاخير|لم يصل|ما وصل|موصلش|ماوصلش|موصلتش|مجاش|ماجاش|لسه موصل|محدش|ما حدش|مش موجود|مش لاقي|ملغي|اتلغى|رفض|شكوى|شكوي|استرجاع|بايظ|تالف|منتهي|غالي|problem|issue|missing|wrong|late|delay|not (yet )?(arrived|received|delivered)|complain|cancel|refund|damaged|expired/i;
 const wiProblem = (text: unknown) => WI_PROBLEM.test(String(text ?? ''));
+// (31c) "Needs attention" on a member's message: WI_PROBLEM without its known false alarms, plus the ways people say a medicine was not
+// dispensed / not available / did not arrive. Only for the ticket mark and the team's notice – the thank-you rule and the offer answers keep WI_PROBLEM. Pure; tested
+// Both lists are read on a plain copy: أإآ → ا, ى → ي, ة → ه. A* = the rest of an Arabic word; every Arabic entry starts at a word (و / ف / ب may be in front) and ends at one.
+const WI_AR = '[\\u0621-\\u064A]*';
+const wiWords = (L: string[]) => '(?<![\\u0621-\\u064A])[وفب]?(?:' + L.join('|').replace(/A\*/g, WI_AR) + ')(?![\\u0621-\\u064A])';
+const WI_THERE = '(?!A|\\s+(?:عند|اسم|(?:ال)?(?:دوا|علاج|ادوي|صنف|اصناف)|في\\s+(?:ال)?(?:سيستم|كشف|صيدلي)))'.replace('A', '[\\u0621-\\u064A]');   // "I am not at home", not "the medicine / my name is not there"
+const WI_FINE = new RegExp(wiWords([
+  '(?:مفيش|مافيش|ما فيش|لا يوجد|لا توجد|ولا|بدون|من غير)\\s+(?:(?:اي|ادني|عندي|لدي|عندنا|فيه)\\s+){0,2}(?:مشكلA*|مشاكل)', 'لا[ \\t]+(?:اي[ \\t]+)?مشكله(?=\\s*(?:[.!،,]|شكرا|خالص|تمام|$))', 'مش\\s+(?:اي\\s+)?مشكله', '(?:ال)?مشكلA*\\s+اتحلت(?!\\s*[?؟]|\\s+(?:ولا|و?رجع|بس|نص))', '(?:مفيش|مافيش)\\s+(?:حاجه\\s+ناقصA*|نواقص)', '(?:من غير|بدون)\\s+تاخير',
+  '(?:بطرس|احمد|محمد|محمود|شارع|دكتور|يا|مش)\\s+غالي', 'خطابA*', 'مت?اخرش', 'نقصد', '(?:علاج|عندي|عنده|عندها|بسبب)\\s+نقص\\s+(?:ال)?(?:حديد|فيتامين|مناعه|غده|كالسيوم|بوتاسيوم)', 'منتهي\\s+(?:ال)?(?:ذوق|احترام|ادب)',
+  '(?:انا|هكون)\\s+مش\\s+(?:هكون\\s+)?(?:موجود|متواجد|متاح)A*' + WI_THERE, 'لو\\s+(?:انا\\s+)?مش\\s+(?:موجود|متواجد|متاح)A*' + WI_THERE, 'ما?حدش\\s+هيكون\\s+موجود',
+]) + "|\\b(?:no|not an?|without)[ \\t]+(?:any\\s+|big\\s+|real\\s+)?(?:problem|issue)s?\\b|\\b(?!late\\b)[a-z]*late[a-z]*\\b|\\b(?:tissues?|reissu\\w*)\\b|\\bi(?: am|['’]?m) not available\\b", 'gi');
+const WI_MISS = new RegExp(wiWords([
+  // not dispensed
+  'ما?\\s?(?:ب[يت])?(?:ات|ت|ا)?صرفA*ش', '(?:مش|غير)\\s+[\\u0621-\\u064A]{0,4}صرو?فA*', 'مش\\s+راضيA*\\s+[يت]صرفA*', 'لم\\s+(?:يتم\\s+)?(?:ال)?[اينت]?صرفA*', 'لا\\s+[يت]صرف', '(?:مش\\s+(?:عارف|قادر)A*|ما?\\s?(?:عرف|رضي)A*ش|رافضA*)\\s+[اينت]صرفA*', 'رافضA*', 'مرفوضA*', 'اتلغA*',
+  // not available
+  '(?:مش|غير)\\s+(?:متوفر|متوافر|متواجد|متاح|موجود)A*', 'مش\\s+(?:عندهم|لاقيA*)', '(?:مفيش|مافيش|ما فيش)\\s+عندهم', '(?:مفيش|مافيش|ما فيش|لا يوجد|لا توجد)\\s+(?:اي\\s+)?(?:ال)?(?:دوا|علاج|صنف|ادوي)A*', 'ما?\\s?(?:لقي?ت|عنده)A*ش', 'نواقص', 'خلصانA*', '(?:ال)?(?:علاج|دوا|موافقه|صنف)A*\\s+(?:لسه\\s+)?ما?\\s?نزلA*ش',
+  // did not arrive / late
+  'ما?\\s?(?:وصل|جا|جت|ا?ستلم|ا?تسلم)A*ش', 'مش\\s+وصلA*', 'لم\\s+(?:[اينت]?ستلم|[اينت]?تسلم|[يت]صل|يتم\\s+(?:ال)?(?:توصيل|تسليم|استلام))A*', 'ا?تاخرA*',
+  // nobody answers, a complaint, the card
+  'ماحدش', '(?:مفيش|مافيش)\\s+(?:حد\\s+)?(?:بيرد|رد)', 'مش\\s+ب[يت]ردA*', 'ما?\\s?ب[يت]ردA*ش', 'حد\\s+يرد', 'بقالي\\s+[\\u0621-\\u064A\\d]+(?:\\s+[\\u0621-\\u064A]+)?\\s+مستنيA*', 'مشاكل', '(?:عايز|عاوز)A*\\s+[اه]?شتكي', 'هشتكي', '(?:ال)?كارت\\s+(?:مش\\s+شغال|موقوف|واقف)',
+]) + "|\\b(?:(?:never|not|(?:did|does|has|have|had|was|is|are|were) ?n['’]?t)\\s+(?:yet\\s+)?(?:been\\s+)?(?:received?|arrived?|delivered|dispensed?|available|in stock|get|got)|unavailable|out of stock|no (?:response|reply|answer)|refused|rejected|declined|(?:can|could)(?:not| not|n?['’]?t) find)\\b", 'i');
+function wiAttn(text: unknown) {
+  const x = String(text ?? '').replace(/[\u200e\u200f\u0640\u064B-\u0652]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(WI_FINE, ' ');
+  return WI_PROBLEM.test(x) || WI_MISS.test(x);
+}
+// (31c) the first WhatsApp reply of a ticket tells the member the request number (once; in the language of the reply). Pure; tested
+const wiReqNo = (text: string, no: string, first: boolean) => !first || text.includes(no) ? text : text + '\n\n' + (/[\u0621-\u064A]/.test(text) ? 'رقم طلب حضرتك: ' : 'Your request no. ') + no;
 const WI_KIND: Record<string, string> = { chat: 'text', image: 'picture', ptt: 'voice note', audio: 'voice note', document: 'file', video: 'video', sticker: 'sticker', location: 'location', vcard: 'contact card', multi_vcard: 'contact card' };
 const wiKindOf = (t: unknown) => WI_KIND[String(t ?? '')] || 'message';
 // may a reply typed in this WhatsApp ticket go to the member now? – pure; tested
@@ -2892,7 +2919,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const { data: ag, error: e3 } = await db.from('wa_outbox').select('id,created_at').eq('chat_id', chat).in('purpose', ['wa_reply', 'ticket', 'wa_bot', 'wa_bot_menu']).in('status', ['queued', 'sending', 'sent']).gt('created_at', new Date(last - DAY).toISOString()).order('id', { ascending: false }).limit(1); if (e3) throw new Error('wa_outbox: ' + e3.message);
   const asked = ((ag || []) as any[])[0], askAt = asked ? Date.parse(asked.created_at) : 0; let busy = askAt > last;
   if (asked && !busy && !open.some((w) => w.step)) { const { data: inb, error: e5 } = await db.from('wa_inbox').select('msg_id').eq('phone', x.phone).gt('at', asked.created_at).neq('msg_id', x.mid).limit(1); if (e5) throw new Error('wa_inbox: ' + e5.message); busy = !(inb || []).length; }
-  const person = foreign || (!qo && busy), problem = wiProblem(x.text);
+  const person = foreign || (!qo && busy), problem = wiAttn(x.text);   // (31c) the same test as the inbox row: exactly one of the two notices is made
   const write = async (w: any, kind: string, p: Record<string, unknown>) => { const { data, error: e } = await db.rpc('dlv_wa_answer', { p_case: +w.case_id, p_kind: kind, p: { msg: x.mid, ...p } }); if (e) throw new Error(e.message); return data as any; };
   if (!person && open.length > 1 && !x.media && dlvAnswerOf(x.text) === 'stop') {   // "no more messages" is about this number: every offer on it
     for (const w of open) await write(w, 'stop', { why: 'this number has ' + open.length + ' open offers' });
@@ -3145,7 +3172,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
         // (30c) an answer to a trial that a person must read: the ticket is the card's, but the mark “wrote on WhatsApp” goes on the trial, never on the card's real case
         let tr: any = null; if (talk && talk.case_id) { const { data: k } = await db.from('dlv_case').select('id,member,member_name,agent,stage,cycle').eq('id', talk.case_id).maybeSingle(); if (dlvIsTrial(k)) { tr = k; m = { ...m, c: tr }; } }
         const verified = !!m.member;   // (22y) found by the mobile itself – only then the bot may tell the order status
-        const problem = wiProblem(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
+        const problem = wiAttn(text), masked = okPhone ? wiMask(phone) : 'hidden number', from = str(body.from, 80).trim();
         const name = m.name || from;
         // the member's thread: the same ticket while it is younger than reuseDays (a merged ticket → the one it went into)
         const key = okPhone ? phone : 'chat:' + str(body.chat_id, 80), lidKey = 'chat:' + str(body.chat_id, 80);
@@ -3164,10 +3191,11 @@ async function waAction(who: any, body: any, isTok: boolean) {
           if (shared.length) m = { member: '', name: '', c: tr };   // (23b) a new conversation from a shared number: the card is asked again, not taken from the last one
           const { data: nt, error: e1 } = await db.rpc('portal_next_ticket'); if (e1 || !nt) throw new Error('ticket number: ' + (e1?.message || 'none'));
           no = (nt as any).no as string; created = true;
+          const prev = th ? await finalTicket(th.ticket).catch(() => '') : '';   // (31c) the earlier conversation of the same number: shown on both tickets, nothing is written on the old one
           await insertEv('Team WhatsApp', 'ticket.create', no, {
             no, seq: (nt as any).seq, source: 'whatsapp', subject: wiSubject(name, m.member, masked), requester: { name, email: '', phone: masked }, member: m.member, memberName: m.name,
             lang: 'AR', status: 'Open', priority: problem ? 'Urgent' : 'Medium', type: 'WhatsApp message', group: m.member ? 'Chronic review' : 'Supervisors', agent: m.member && m.c && m.c.agent ? String(m.c.agent) : '',
-            tags: ['whatsapp', 'wa_member', ...(m.member ? [] : ['wa_unknown']), ...(problem ? ['wa_problem'] : [])], ruleNames: [], createdAt: at, requestId: '', waThread: true, waPhone: masked, ...(m.c ? { dlvCase: m.c.id } : {}),
+            tags: ['whatsapp', 'wa_member', ...(m.member ? [] : ['wa_unknown']), ...(problem ? ['wa_problem'] : [])], ruleNames: [], createdAt: at, requestId: '', waThread: true, waPhone: masked, ...(prev ? { waPrev: prev } : {}), ...(m.c ? { dlvCase: m.c.id } : {}),
           });
         }
         if (tr) m = { ...m, c: tr };   // whatever was read again above
@@ -3219,11 +3247,21 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if (body.check === true) return { ok: true, check: true, to: th ? wiMask(String(th.phone)) : '', ...(L.length > 1 ? { choices: L.map((x) => ({ key: x.key, masked: wiMask(String(x.phone)), ...(x.name ? { name: x.name } : {}) })) } : {}) };
       if (!th) return { error: 'This ticket has more than one WhatsApp number (' + L.map((x) => wiMask(String(x.phone))).join(', ') + ') – choose who gets this reply. Nothing was sent', status: 400 };
       if (await waSentLastHours(1) >= cfg.perHour) return { error: `Hourly limit reached (${cfg.perHour} messages) – try again later`, status: 429 };
-      const id = await waPut({ kind: 'ticket', purpose: 'wa_reply', ticket, ref, chat_id: waChatOfPhone(String(th.phone)), chat_name: 'member …' + String(th.phone).slice(-3), text: waWithFooter(text, cfg.footer ?? WA_FOOTER), created_by: who.id, created_by_name: who.name });
+      const { count: told } = await db.from('wa_outbox').select('id', { count: 'exact', head: true }).eq('ticket', ticket).eq('chat_id', waChatOfPhone(String(th.phone))).eq('purpose', 'wa_reply').in('status', ['queued', 'sending', 'sent']);
+      const id = await waPut({ kind: 'ticket', purpose: 'wa_reply', ticket, ref, chat_id: waChatOfPhone(String(th.phone)), chat_name: 'member …' + String(th.phone).slice(-3), text: waWithFooter(wiReqNo(text, ticket, told === 0), cfg.footer ?? WA_FOOTER), created_by: who.id, created_by_name: who.name });
       if (!id) return { ok: true, already: true };
       await log({ direction: 'out', action: 'wa_reply', ok: true, actor, ticket, detail: { id, member: th.member || null } });
       const link = await getState('wa_link'); const ready = link.state === 'ready' && link.at && Date.now() - Date.parse(link.at) < 3 * 60000;
       return { ok: true, id, to: wiMask(String(th.phone)), from: link.phone || '', ready, note: ready ? 'Sending on the team WhatsApp…' : 'Queued – the Chronic PC WhatsApp is ' + (link.state || 'not linked') + '; it goes out when it is back' };
+    }
+    case 'wa_find': {   // (31c) search by a full mobile: ticket numbers only – the page never gets a number it did not type
+      if (who.kind !== 'user') return { error: 'Sign in', status: 403 };
+      const phone = waLocal(body.phone); if (!/^01[0125]\d{8}$/.test(phone)) return { error: 'Write the full mobile number (01…)', status: 400 };
+      const { data: a, error: e1 } = await db.from('wa_thread').select('ticket').eq('phone', phone), { data: b, error: e2 } = await db.from('wa_inbox').select('ticket').eq('phone', phone).not('ticket', 'is', null).order('at', { ascending: false }).limit(500);
+      if (e1 || e2) throw new Error('WhatsApp search: ' + (e1 || e2)!.message);
+      const tickets = [...new Set([...(a || []), ...(b || [])].map((x: any) => String(x.ticket)))].slice(0, 100);
+      await log({ direction: 'system', action: 'wa_find', ok: true, actor, detail: { phone: wiMask(phone), found: tickets.length } });
+      return { ok: true, tickets };
     }
     case 'wa_in_config': {   // (22x) Admin › WhatsApp & SMS › Member messages
       if (!isAdmin(who)) return { error: 'Only an admin changes member messages', status: 403 };
@@ -4202,7 +4240,7 @@ const isAdmin = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true
 const isSupervisor = (w: Who | null) => !!w && (w.kind === 'token' ? w.admin === true : w.role === 'admin' || w.role === 'supervisor');
 // what the bridge programs on the PCs call with the token (bridge.mjs / portal-agent.js, icare-bridge.mjs, wa-bridge.mjs);
 // everything else (settings, reports, the app's sending, a new token) needs a signed-in person
-const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_test_add', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel', 'wa_thread_reply', 'wa_in_config']);
+const WA_APP_ONLY = new Set(['wa_status', 'wa_config', 'wa_test_add', 'wa_send', 'wa_track', 'wa_member', 'wa_groups_refresh', 'wa_join', 'wa_direct', 'wa_cancel', 'wa_thread_reply', 'wa_find', 'wa_in_config']);
 const tokenMay = (a: string) => a.startsWith('bridge_') || a.startsWith('icare_') || (a.startsWith('wa_') && !WA_APP_ONLY.has(a)) || a === 'pc_health';   // (22u) the PC health check
 
 async function statusOf(c: Cfg) {
