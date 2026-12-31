@@ -9910,6 +9910,9 @@ function pspWaDialog(i) {
         const r = await portalCall({ action: 'wa_send', kind: 'psp', issue_id: i.id, chat_id: sel.value, text: txt.value, again, pdf: pdf.checked, poll: poll.checked, member: mem.checked, queue: !info.ready }); WA.at = 0;
         const row = (icon, label, v) => el('div', {}, icon + ' ' + label + ': ', el('b', {}, v));
         const rMain = row('📤', 'Message' + (pdf.checked && i.eob_path ? ' + approval PDF' : ''), r.note || 'queued'), rPoll = r.poll_id ? row('📊', 'Status poll', 'queued') : null, rMem = row('👤', 'Member', r.member || '—');
+        // (32a) the PC never said whether the member's message went: a person looks at the chat, then it can go again
+        if (/^it may have been sent already/.test(r.member || '')) rMem.append(' ', el('button', { class: 'btn sm', type: 'button', onclick: async ev => { if (!confirm('Did you look at the member’s chat on the team phone, and the message is not there?')) return; ev.target.disabled = true;
+          try { await portalCall({ action: 'wa_member', issue_id: i.id, kind: 'approval', again: true }); rMem.children[0].textContent = 'queued'; ev.target.remove(); } catch (x) { toast(x.message); ev.target.disabled = false; } } }, 'It is not there – send it'));
         state.replaceChildren(...[rMain, rPoll, rMem].filter(Boolean));
         if (r.poll_id) waWaitSent(r.poll_id, x => { rPoll.lastChild.textContent = stTxt(x); });
         const d = await waWaitSent(r.id, x => { rMain.lastChild.textContent = stTxt(x); });
@@ -10333,6 +10336,7 @@ const dlvStageOf = c => dlvUnsent(c) ? 'offer' : DLV_STAGE_OF[c.stage] || 'close
 const dlvQueueOld = c => /^queued/.test(String(c.offer_status || '')) && !!c.offer_at && Date.now() - Date.parse(c.offer_at) > 48 * 3600e3;
 // the detail inside the stage → [key, label, pill class] (pure; tested)
 function dlvSub(c) {
+  if (/^failed: maybe sent/.test(c.offer_status || '') && ['offered', 'no_reply', 'call_list'].includes(c.stage) && !c.answer_at) return [c.stage === 'offered' ? 'failed' : c.stage, 'May have been sent', 'p-over'];   // (32a) the PC never said whether it went: a person looks at the chat
   const u = dlvUnsent(c); if (u) return u === 'queued' ? ['queued', 'Waiting to be sent', 'p-due'] : ['failed', 'Message failed', 'p-over'];
   if (c.stage === 'closed' && c.decision === 'not_needed') return ['not_needed', 'Not needed', 'p-muted'];
   if (c.stage === 'offered' && !c.offer_sent_at && !+c.reminders && !/^reminder/.test(c.offer_status || '')) return ['by_hand', c.offer_status === 'link only' ? 'Link made' : 'Offered by hand', 'p-due'];   // nothing went out from here, so no reminder either
@@ -10343,7 +10347,7 @@ function dlvSub(c) {
     dispensed: ['dispensed', 'Dispensed', 'p-ok'], out_for_delivery: ['out', 'On the way', 'p-ok'], delivery_failed: ['delivery_failed', 'Delivery failed', 'p-over'], delivered: ['delivered', 'Waiting for the rating', 'p-ok'],
     rated: ['rated', c.rating ? 'Rated ' + c.rating + ' / 5' : 'Rated', +c.rating && +c.rating <= 3 ? 'p-over' : 'p-ok'], closed: ['closed', 'After delivery', 'p-muted'], not_needed: ['not_needed', 'Not needed', 'p-muted'], cancelled: ['cancelled', 'Cancelled', 'p-muted'] }[c.stage] || [c.stage, c.stage, 'p-muted'];
 }
-const DLV_SUB_NAME = { sent: 'Offer sent', rated: 'Rated' };   // the name of a detail that carries a number on the case
+const DLV_SUB_NAME = { sent: 'Offer sent', rated: 'Rated', failed: 'Message failed', no_reply: 'No answer', call_list: 'Call list' };   // the name of a detail that carries a number on the case
 // why a case is in "Needs attention": the database's list (the same as the agent's summary), and a running case nobody works
 const DLV_NEED = { missing: 'Item missing', failed: 'Delivery failed', approval: 'Approval to check', late: 'Past its day', pharmacy48: 'Over 48 h at the pharmacy', message: 'Message failed', send: 'To send to the pharmacy', details: 'Details needed', replied: 'Member wrote', call: 'No answer', unassigned: 'No agent' };
 function dlvNeedOf(c) {
@@ -10439,7 +10443,7 @@ function dlvNext(c, need, o) {
   if (code === 'approval') return R('open', 'Check the approval');
   if ((u === 'failed' || (code === 'message' && DLV_STAGE_OF[st] === 'wait')) && dlvMobOk(c.mobile)) { const s = String(c.offer_status || '');   // the number was not the problem
     if (/^failed: the member asked not/.test(s)) return R('open', 'Do not contact – open');
-    if (/^failed: (not a WhatsApp test number|delivery offers are switched off|the answers on WhatsApp)/.test(s)) return o.mgr && o.offers ? R('offer', 'Send the offer again') : R('call', 'Record the call'); }
+    if (/^failed: (maybe sent|the member already got|not a WhatsApp test number|delivery offers are switched off|the answers on WhatsApp)/.test(s)) return o.mgr && o.offers ? R('offer', 'Send the offer again') : R('call', 'Record the call'); }
   if (u === 'failed' || (code === 'message' && DLV_STAGE_OF[st] === 'wait')) return R('mobile', 'Correct and send again');
   if (u === 'queued') return !dlvQueueOld(c) ? R('', '', 'Goes out by itself') : o.mgr && o.offers ? R('offer', 'Send the offer again') : R('call', 'Record the call');
   if (code === 'replied') return R('call', 'Record the call');   // (30b) nothing goes out by itself any more
@@ -11228,7 +11232,7 @@ const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null
 const notiMine = n => { const t = n.ticket && !n.case_id && DB.tickets.get(n.ticket); if (t) { const f = finalOf(DB.tickets, t) || t; return !f.agent || f.agent === me(); } return !n.agent || n.agent === me(); };
 const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
 // (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
-const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
 function notiSum(L) {
   const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
   return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
@@ -12689,8 +12693,10 @@ function dlvOfferPill(c) { const s = dlvOfferState(c); if (!s) return null; cons
   if (/sending now/.test(s.text)) return el('span', { class: 'pill ' + s.cls }, s.text);
   return el('span', { class: 'pill ' + s.cls, title: (c.offer_at ? 'since ' + fmtDate(c.offer_at) : '') + (q && !q.now ? ' · ' + q.why : '') }, s.text + (q && !q.now ? ' · goes ' + q.text.replace(/^at /, '') : '')); }
 // which cases a bulk send takes, and why the others are left (pure; tested)
-function dlvOfferSplit(cases, cfg, testNumbers) {
-  const go = [], left = {};
+// (32a) one offer per member and month: whoever got it, may have got it, or has it on another case of the month is left out – again only from the case itself
+function dlvOfferSplit(cases, cfg, testNumbers, all = cases) {
+  const go = [], left = {}, key = c => c.member ? c.member + '|' + String(c.cycle || '').slice(0, 7) : 'case' + c.id, given = c => !!c.offer_sent_at || /^(sent|reminder|failed: maybe sent)/.test(String(c.offer_status || '')), had = new Map(), take = new Set();
+  for (const c of all) if (c.member && (given(c) || (/^queued/.test(String(c.offer_status || '')) && !dlvQueueOld(c)))) had.set(key(c), [...(had.get(key(c)) || []), c.id]);
   const add = (k, c) => { (left[k] = left[k] || []).push(c); };
   for (const c of cases) {
     if (!DLV_OFFER_STAGES.includes(c.stage)) continue;
@@ -12699,8 +12705,10 @@ function dlvOfferSplit(cases, cfg, testNumbers) {
     else if (!/^01[0125]\d{8}$/.test(mob)) add('no valid mobile', c);
     else if (cfg.testOnly !== false && testNumbers && !testNumbers.includes(mob)) add('not a test number (test numbers only)', c);
     else if (/^queued/.test(String(c.offer_status || '')) && !dlvQueueOld(c)) add('an offer is already waiting', c);
-    else if (c.offer_status === 'sent' && c.stage === 'offered') add('already sent – use the case to send again', c);
-    else go.push(c);
+    else if (given(c)) add('already sent – use the case to send again', c);
+    else if (/^link only/.test(String(c.offer_status || ''))) add('a link was made by hand – use the case to send', c);
+    else if ((had.get(key(c)) || []).some(i => i !== c.id) || take.has(key(c))) add('the member gets the offer on another case of this month', c);
+    else { go.push(c); if ((c.items || []).length) take.add(key(c)); }   // one without a valid medicine never takes the place of the other case
   }
   return { go, left };
 }
@@ -12708,7 +12716,7 @@ async function dlvOfferDialog(month, done, list) {   // list: the cases of one r
   const cfg = dlvOfferCfg();
   // the test numbers are shown to Supervisors / Admins only; for a Senior the server checks them (null = not known here)
   let tn = null; if (ME && ['admin', 'supervisor'].includes(ME.role)) { try { const r = await portalCall({ action: 'wa_status' }); tn = ((r && r.config && r.config.testNumbers) || []).map(x => String(x)); } catch { } }
-  const { go, left } = dlvOfferSplit(list || DLV.cases, cfg, tn);
+  const { go, left } = dlvOfferSplit(list || DLV.cases, cfg, tn, [...new Set([...DLV.cases, ...(list || [])])]);
   const off = cfg.on !== true, nx = dlvNextSend(cfg), nowBox = !nx.now && go.length > 0 && go.length <= 5 ? el('input', { type: 'checkbox' }) : null;   // (21n) a few offers can go now, outside the offer hours
   const notTest = left['not a test number (test numbers only)'] || [], rm = dlvReplyMode(cfg);
   const lang = rm === 'off' ? null : el('select', {}, el('option', { value: 'ar' }, 'Arabic'), el('option', { value: 'en' }, 'English'));
@@ -12724,21 +12732,21 @@ async function dlvOfferDialog(month, done, list) {   // list: the cases of one r
         try { const r = await portalCall({ action: 'wa_test_add', case_ids: notTest.map(c => c.id) }); toast(r.added + ' test number(s) added – ' + r.total + ' of 5 set'); dlvOfferDialog(month, done, list); }
         catch (x) { e.target.disabled = false; toast(x.message); } } }, '➕ Add them as test numbers') : el('span', {}, 'Only 5 test numbers are allowed – change them in ', el('a', { href: '#/admin/messaging', onclick: closeDialog }, 'Admin › WhatsApp & SMS'), '.')) : null,
     go.length ? el('details', {}, el('summary', {}, 'The cases'), el('div', { class: 'small', style: 'max-height:200px;overflow:auto' }, go.slice(0, 300).map(c => el('div', {}, c.member + ' · ' + (c.member_name || '') + ' · ' + (c.items || []).length + ' item(s)')))) : null,
-    el('p', { class: 'small muted' }, 'One message per case; never twice while one waits. The team WhatsApp sends them at a safe pace – ' + dlvPaceText(cfg) + (go.length ? ' (about ' + dlvPaceDays(go.length, 0, cfg.dailyCap) + ' day(s) for these)' : '') + '; pharmacy passwords and PSP messages go first.'
+    el('p', { class: 'small muted' }, 'One offer per member and month: who got it already is left out. The team WhatsApp sends them at a safe pace – ' + dlvPaceText(cfg) + (go.length ? ' (about ' + dlvPaceDays(go.length, 0, cfg.dailyCap) + ' day(s) for these)' : '') + '; pharmacy passwords and PSP messages go first.'
       + (cfg.remind !== false ? rm === 'on' ? '' : cfg.oneRemind ? ' No reminder goes to these members for now.' : ' No answer: reminder after 24 h and 48 h, then “No reply → call” at 72 h (Fridays not counted).' : ' Reminders are off.') + ' Nothing is written to i-CARE.'),
     lang ? el('div', { class: 'pspx-pbox info' }, el('div', {}, rm === 'test' ? 'Test cards only: their message also takes the answer on WhatsApp (1 home, 2 work, 3 no), and the reminders come 8 hours after they read it.' : 'The member answers on WhatsApp with 1 (home), 2 (work) or 3 (no).'), rm === 'on' && cfg.remind !== false ? el('div', {}, 'No answer: a reminder 8 hours after the member read it, a second one 8 hours later, then “No reply → call”.') : null,
       el('label', { class: 'row', style: 'gap:6px;margin-top:6px' }, 'Language of this message: ', lang)) : null
   ], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'),
     el('button', { class: 'btn primary', type: 'button', disabled: off || !go.length, onclick: async e => {
       if (!confirm('Send the offer to ' + go.length + ' member(s) by WhatsApp from the team number?')) return;
-      e.target.disabled = true; let sent = 0, nowN = 0, wait = ''; const why = {}, now = !!(nowBox && nowBox.checked);
+      e.target.disabled = true; e.target.textContent = 'Sending…'; let sent = 0, nowN = 0, wait = ''; const why = {}, now = !!(nowBox && nowBox.checked);
       try {
         for (let i = 0; i < go.length; i += 100) {
           const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: go.slice(i, i + 100).map(c => c.id), ...(now ? { now: true } : {}), ...(lang && lang.value === 'en' ? { lang: 'en' } : {}) });
           sent += r.sent || 0; nowN += r.now || 0; wait = r.wait || wait; for (const s of r.skipped || []) why[s.why] = (why[s.why] || 0) + 1;
         }
         closeDialog(); toast(sent + ' offer(s) ' + (nowN ? 'being sent now' : 'queued' + (nx.now || !sent ? '' : ' – they go out ' + nx.text)) + (wait ? ' · ' + wait : '') + (Object.keys(why).length ? ' · not sent: ' + Object.entries(why).map(([k, n]) => k + ' (' + n + ')').join(', ') : ''), 8000); done && done();
-      } catch (x) { e.target.disabled = false; toast('Not sent: ' + x.message); }
+      } catch (x) { closeDialog(); toast('Stopped: ' + x.message + ' · ' + sent + ' offer(s) were queued. Open “Send offers” again: who has it already is left out.', 12000); done && done(); }   // (32a) never a second press on the same list
     } }, 'Send ' + go.length + ' offer(s)')], 'min(620px, calc(100vw - 24px))');
 }
 // (19 Dec 2026) one case was not sent: say why and stay on it (before, the case window opened again over the message, so nothing
@@ -12783,8 +12791,19 @@ async function dlvOfferSend(c, back, btn) {
   if (!confirm('Send the delivery offer to this member by WhatsApp from the team number?')) return; btn.disabled = true; const inDlg = !!btn.closest('#dlg');
   try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id] }); await dlvLoad(DLV.month, true); DLV_VIEW && DLV_VIEW();
     if (r.sent && !dlvNextSend(dlvOfferCfg()).now) dlvNotSent(DLV.cases.find(x => x.id === c.id) || c, 'already waiting', back);   // (21n) outside the offer hours: say when it goes, with “Send it now”
-    else if (r.sent) { toast(dlvQueuedToast(), 9000); if (inDlg && btn.isConnected) back(); else dlvAfter(back); } else dlvNotSent(c, ((r.skipped || [])[0] || {}).why, back); }
+    else if (r.sent) { toast(dlvQueuedToast(), 9000); if (inDlg && btn.isConnected) back(); else dlvAfter(back); } else if (((r.skipped || [])[0] || {}).prior && r.skipped[0].prior.state !== 'waiting') dlvOfferAgain(c, r.skipped[0].prior, back); else dlvNotSent(c, ((r.skipped || [])[0] || {}).why, back); }
   catch (x) { btn.disabled = false; toast('Not sent: ' + x.message); }
+}
+// (32a) the member got this month's offer already: when, on which case – and only a clear yes sends it once more
+function dlvOfferAgain(c, p, back) {
+  const maybe = p.state === 'maybe', other = p.on_case && p.on_case !== c.id ? ' on case #' + p.on_case : '';
+  openDialog(maybe ? 'It may have been sent already' : 'The offer was sent already', [el('div', { class: 'pspx-pbox warn' }, el('b', {}, (maybe ? 'It may have reached the member on ' : 'The member got it on ') + fmtDate(p.at) + other + '. '), maybe ? 'WhatsApp did not say whether it went. Look at the chat on the team phone first.' : 'Nothing was sent now.'),
+    el('p', { class: 'small' }, 'Sending again gives the member the same offer a second time, with a new link. The old link stops.')],
+    [el('button', { class: 'btn primary', type: 'button', onclick: () => back ? back() : closeDialog() }, 'Do not send'),
+      el('button', { class: 'btn', type: 'button', onclick: async e => { e.target.disabled = true;
+        try { const r = await portalCall({ action: 'dlv_offer', mode: 'whatsapp', ids: [c.id], again: p.id }); await dlvLoad(DLV.month, true); DLV_VIEW && DLV_VIEW();
+          if (r.sent) { toast(dlvQueuedToast(), 9000); back ? back() : closeDialog(); } else dlvNotSent(c, ((r.skipped || [])[0] || {}).why, back); }
+        catch (x) { closeDialog(); toast('Not sent: ' + x.message, 9000); } } }, 'Send it again')], 'min(520px, calc(100vw - 24px))');
 }
 // the member's answer on the case (the page / the agent)
 function dlvAnswerBox(c) {
@@ -14792,7 +14811,7 @@ function waLinkBox() {
         el('div', { class: 'small' }, 'On the team phone: WhatsApp › Settings › Linked devices › Link a device › “Link with phone number instead” › type this code. A new code comes every 3 minutes; code mode ends after 10 minutes and the QR comes back.'))
       : L.state !== 'ready' && isAdm ? el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, codeBtn, L.pairAsked ? el('span', { class: 'small muted' }, 'Asked ' + fmtDate(L.pairAsked) + ' – the code shows here in about a minute') : null) : null;
     const qrBox = el('div'); if (st.qr) loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js').then(() => { qrBox.replaceChildren(); new QRCode(qrBox, { text: st.qr, width: 260, height: 260, correctLevel: QRCode.CorrectLevel.L }); }).catch(x => qrBox.replaceChildren('QR could not be drawn: ' + x.message));
-    const on = el('input', { type: 'checkbox', checked: C.on === true, disabled: !isAdm }), ph = el('input', { type: 'number', min: 1, max: 60, value: C.perHour || 20, disabled: !isAdm, style: 'width:80px' }), pd = el('input', { type: 'number', min: 1, max: 500, value: C.perDay || 150, disabled: !isAdm, style: 'width:80px' });
+    const on = el('input', { type: 'checkbox', checked: C.on === true, disabled: !isAdm }), ph = el('input', { type: 'number', min: 1, max: 60, value: C.perHour || 20, disabled: !isAdm, style: 'width:80px' }), pd = el('input', { type: 'number', min: 1, max: 500, value: C.perDay || 150, disabled: !isAdm, style: 'width:80px' }), md = el('input', { type: 'number', min: 1, max: 20, value: C.memberDay || 5, disabled: !isAdm, style: 'width:60px' });
     const tests = el('input', { type: 'text', value: (C.testNumbers || []).join(', '), disabled: !isAdm, placeholder: '010xxxxxxxx, 011xxxxxxxx', style: 'width:100%' });
     const fOn = el('input', { type: 'checkbox', checked: C.followOn !== false, disabled: !isAdm }), fH = el('input', { type: 'number', min: 1, max: 168, value: C.followHours || 24, disabled: !isAdm, style: 'width:70px' }), fMax = el('input', { type: 'number', min: 0, max: 10, value: C.followMax ?? 3, disabled: !isAdm, style: 'width:60px' });
     const hFrom = el('input', { type: 'number', min: 0, max: 23, value: C.fromHour || 9, disabled: !isAdm, style: 'width:60px' }), hTo = el('input', { type: 'number', min: 1, max: 24, value: C.toHour || 21, disabled: !isAdm, style: 'width:60px' });
@@ -14806,7 +14825,7 @@ function waLinkBox() {
     const save = el('button', { class: 'btn primary sm', type: 'button', disabled: !isAdm, onclick: async e => { e.target.disabled = true;
       const map = {}; for (const [pv, s] of Object.entries(gsel)) if (s.value) map[pv] = { id: s.value, name: (groups.find(g => g.id === s.value) || Object.values(C.groupMap || {}).find(g => g.id === s.value) || {}).name || '' };
       if (mOn.checked && !mTest.checked && C.memberTestOnly !== false && !confirm('Member messages will go to EVERY member of a PSP approval (not only the test numbers). Continue?')) { e.target.disabled = false; return; }
-      try { await portalCall({ action: 'wa_config', on: on.checked, perHour: +ph.value, perDay: +pd.value, testNumbers: tests.value.split(/[,\s]+/).filter(Boolean), groupMap: map, followOn: fOn.checked, followHours: +fH.value, followMax: +fMax.value, fromHour: +hFrom.value, toHour: +hTo.value, memberOn: mOn.checked, memberTestOnly: mTest.checked, logoOn: lOn.checked, footer: foot.value }); toast('WhatsApp settings saved (kept in the audit log)'); draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
+      try { await portalCall({ action: 'wa_config', on: on.checked, perHour: +ph.value, perDay: +pd.value, memberDay: +md.value, testNumbers: tests.value.split(/[,\s]+/).filter(Boolean), groupMap: map, followOn: fOn.checked, followHours: +fH.value, followMax: +fMax.value, fromHour: +hFrom.value, toHour: +hTo.value, memberOn: mOn.checked, memberTestOnly: mTest.checked, logoOn: lOn.checked, footer: foot.value }); toast('WhatsApp settings saved (kept in the audit log)'); draw(); } catch (x) { toast(x.message); e.target.disabled = false; } } }, 'Save');
     const tTo = el('select', {}, (C.testNumbers || []).map(n => opt(n, n))), tTx = el('textarea', { rows: 2, dir: 'auto', style: 'width:100%' }, 'رسالة تجريبية من نظام Sarwa Chronic – ' + 'ثروة لايف للتأمين' + ' ✅');
     const tState = el('span', { class: 'small muted' });
     const tBtn = el('button', { class: 'btn sm', type: 'button', disabled: !sup || !(C.testNumbers || []).length, onclick: async e => { e.target.disabled = true; tState.textContent = 'Queuing…';
@@ -14820,7 +14839,7 @@ function waLinkBox() {
       powerRow, memRow, inRow,
       st.qr ? el('div', { style: 'background:#fff;padding:12px;justify-self:start;border-radius:8px' }, qrBox) : null,
       codeRow,
-      el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Sending on')), el('label', {}, 'Max per hour ', ph), el('label', {}, 'Max per day ', pd)),
+      el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, on, el('b', {}, 'Sending on')), el('label', {}, 'Max per hour ', ph), el('label', {}, 'Max per day ', pd), el('label', { title: 'Offers, reminders, delivery steps and PSP messages to one mobile in one day. The next one is stopped and the agent is told. Answers to the member and what an agent writes are not counted.' }, 'Automatic messages to one member a day ', md)),
       el('label', { class: 'small' }, 'Test numbers (admins / supervisors may send a test to these only; up to 5)', tests),
       el('div', { class: 'rule', style: 'display:grid;gap:8px' }, el('b', {}, 'PSP tracking'),
         el('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap;align-items:center' }, el('label', { class: 'row', style: 'gap:6px' }, fOn, 'Automatic follow-up to the provider\'s group'), el('label', {}, 'after ', fH, ' h without an answer'), el('label', {}, 'at most ', fMax, ' time(s)'), el('label', {}, 'only between ', hFrom, ':00 and ', hTo, ':00 Cairo')),
@@ -15949,7 +15968,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-31d';
+const APP_VERSION = '2026-12-31e';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

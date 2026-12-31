@@ -129,9 +129,9 @@ export function dispensedText(c: any, pharmacy: string, delivers: boolean, conta
   return [`أهلاً${first ? ' ' + first : ''} 🌿`, `علاجك الشهري (${n === 1 ? 'صنف واحد' : n === 2 ? 'صنفين' : n + ' أصناف'}) اتصرف من ${pharmacy || 'الصيدلية'} ✅`,
     delivers ? `وهو في الطريق ليك 🚚 – هيوصلك ${slotAr(c)}.` : 'وجاهز تستلمه من الصيدلية.', ...(c.approval_path ? ['مرفق صورة الموافقة.'] : []), '', contact || HELP_LINE, CO_AR].join('\n');
 }
-export function deliveredText(c: any, pharmacy: string, contact = HELP_LINE) {   // pure; tested; contact = the case's agent (21c)
+export function deliveredText(c: any, pharmacy: string, contact = HELP_LINE, approval = false) {   // pure; tested; contact = the case's agent (21c); approval = the picture comes with this one (32a)
   const first = String(c.member_name || '').trim().split(/\s+/)[0] || '';
-  return [`أهلاً${first ? ' ' + first : ''} 🌿`, 'تم توصيل علاجك الشهري بنجاح ✅', `• من: ${pharmacy || 'الصيدلية'}`, '', 'رأيك يهمنا – قيّم الخدمة من الاستطلاع اللي جاي 👇', '', contact || HELP_LINE, CO_AR].join('\n');
+  return [`أهلاً${first ? ' ' + first : ''} 🌿`, 'تم توصيل علاجك الشهري بنجاح ✅', `• من: ${pharmacy || 'الصيدلية'}`, ...(approval ? ['مرفق صورة الموافقة.'] : []), '', 'رأيك يهمنا – قيّم الخدمة من الاستطلاع اللي جاي 👇', '', contact || HELP_LINE, CO_AR].join('\n');
 }
 // may this member get a delivery message now? WhatsApp on, member messages on, a valid mobile; while member offers are
 // "test numbers only" (Admin › Pharmacy portal › Member offers) only the WhatsApp test numbers (pure; tested)
@@ -157,11 +157,15 @@ async function memberMsg(p: any, c: any, kind: 'dispensed' | 'delivered') {
     const ext = String(c.approval_path || '').split('.').pop();
     // (21c) the member's contact is the case's agent (name + WhatsApp); the team line when no agent is set
     const { data: cl } = await db.rpc('dlv_contact_line_for', { p_case: c.id }); const contact = typeof cl === 'string' && cl ? cl : HELP_LINE;
+    // (32a) delivered right after dispensed: the “dispensed” message that still waits does not go out any more, its approval comes with this one
+    let pic: any = null;
+    if (kind === 'delivered') { const { data: d } = await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: delivered right after it – the member gets one message' }).eq('ref', 'dlv:' + c.id + ':dispensed').eq('status', 'queued').select('id,media_path,media_name'); pic = ((d || []) as any[])[0] || null; }
     const row = kind === 'dispensed'
       ? { ...base, purpose: 'dlv_dispensed', ref: 'dlv:' + c.id + ':dispensed', text: dispensedText(c, p.name, !!p.delivers, contact), media_path: c.approval_path || null, media_name: c.approval_path ? 'Sarwa-Life-approval.' + ext : null }
-      : { ...base, purpose: 'dlv_delivered', ref: 'dlv:' + c.id + ':delivered', text: deliveredText(c, p.name, contact) };
+      : { ...base, purpose: 'dlv_delivered', ref: 'dlv:' + c.id + ':delivered', text: deliveredText(c, p.name, contact, !!(pic && pic.media_path)), ...(pic && pic.media_path ? { media_path: pic.media_path, media_name: pic.media_name } : {}) };
     const { error } = await db.from('wa_outbox').insert(row);
     result = !error ? 'queued' : /duplicate key/.test(error.message) ? 'already sent' : 'not queued: ' + error.message.slice(0, 120);
+    if (error && pic && !/duplicate key/.test(error.message)) await db.from('wa_outbox').update({ status: 'queued', error: null }).eq('id', pic.id).eq('status', 'cancelled');   // (32a) “delivered” could not be written: the one that waited goes after all
     if (!error && kind === 'delivered') await db.from('wa_outbox').insert({ ...base, purpose: 'dlv_rating', ref: 'dlv:' + c.id + ':rating', text: WA_RATING_Q, poll: { q: WA_RATING_Q, options: WA_RATING.map((x) => x[1]) } });
   }
   await adminLog('member WhatsApp: ' + kind, p.id, { case: c.id, result }, p.name);
