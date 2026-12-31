@@ -248,6 +248,26 @@ dialog.mnav .fpane a{padding-top:9px;padding-bottom:9px}
 .msg.sms .smh{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px 0;font-size:12px}
 .msg.sms .smh .pill{font-size:11px;padding:1px 7px}
 .msg.sms .smb{padding:3px 10px 7px 40px;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+/* (31e) WhatsApp as a chat: the member on one side, the team on the other. Own classes only – the email cards (.msg) stay as they are */
+.wabr{display:flex;flex-direction:column}
+.wab{max-width:min(560px,86%);min-width:96px;align-self:flex-start;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:6px 10px 5px;margin:2px 0;font-size:13.5px}
+.wab.w-us{align-self:flex-end;background:color-mix(in srgb,#25d366 13%,var(--surface));border-color:color-mix(in srgb,#25d366 30%,var(--border))}
+.wab.w-first{margin-top:10px}
+.wab.w-bad{border-color:var(--bad)}
+.wab .wn{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:12px;margin-bottom:3px}
+.wab .wn .pill{font-size:11px;padding:0 6px}
+.wab .wt{white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;line-height:1.45}
+.wab .wx{display:grid;gap:6px;margin-top:4px}
+.wab .wx>*{padding-inline:0!important;margin-inline:0!important}
+.wab .wf{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;font-size:11px;color:var(--muted);margin-top:2px}
+.wab .wf .rd{color:var(--info);font-weight:700}
+.wab .wf .er{color:var(--bad);font-weight:600}
+.wab .wf .wtg{color:var(--warn);font-weight:600}
+.wab .wmore summary{cursor:pointer;list-style:none;padding:2px 6px;border-radius:5px;font-weight:700}
+.wab .wmore summary::-webkit-details-marker{display:none}
+.wab .wf>button{border:0;background:none;color:var(--muted);font:inherit;padding:2px 4px;cursor:pointer;border-radius:5px}
+.wab .wf>button:hover,.wab .wmore summary:hover{background:var(--surface-2);color:var(--text)}
+.waday{align-self:center;font-size:11.5px;color:var(--muted);background:var(--surface-2);border-radius:10px;padding:2px 10px;margin:10px 0 4px}
 .p-bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
 .act-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
 .act-tbl td,.act-tbl th{padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top;text-align:left}
@@ -1681,6 +1701,7 @@ function applyEv(S, e) {
     }
     case 'msg.sms': if (!t) return; t.msgs.push({ kind: 'sms', id: e.id, at: e.ts, by: e.by, ...d }); t.timeline.push({ ts: e.ts, by: e.by, text: (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' (sent directly' + (d.from ? ' from ' + d.from : '') + ')' : d.via === 'team' ? ' (team WhatsApp' + (d.from ? ' ' + d.from : '') + ')' : d.via === 'manual' ? ' (opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'the SMS app') + ')' : ''), detail: d.text }); t.updated = e.ts; break;
     case 'msg.sms.state': { if (!t) return; const m = t.msgs.find(x => x.kind === 'sms' && x.id === d.ref); if (m) { m.state = d.state; m.error = d.error || ''; if (d.from) m.from = d.from; } const w = m && m.channel === 'whatsapp'; if (/fail/i.test(d.state)) t.timeline.push({ ts: e.ts, by: w ? 'Team WhatsApp' : 'SMS gateway', text: (w ? 'WhatsApp' : 'SMS') + ' to ' + (m ? m.to : '') + ' failed', detail: d.error || d.state }); break; }
+    case 'msg.sms.ack': { if (!t) return; const m = t.msgs.find(x => x.kind === 'sms' && x.id === d.ref); if (m && +d.ack > (m.ack || 0)) { m.ack = +d.ack; m.ackAt = d.at || e.ts; m.ackLate = !!d.late; } break; }   // (31e) on the member's phone (2) / read (3): only shown, never a state – "answered" is decided by the states
     case 'view': if (!t) return; (t.views = t.views || []).push({ ts: e.ts, by: e.by }); break;
     // requests without a card number / documents: what the check decided (merged / possible / suggest / sent / skipped / dismissed)
     case 'docreq': if (!t) return; t.docreq = { ...d, at: e.ts, by: e.by }; t.timeline.push({ ts: e.ts, by: e.by, text: (DOCREQ_STAGE[d.stage] || 'Documents check: ' + (d.stage || '')) + (d.why ? ' – ' + d.why : '') }); break;
@@ -2916,6 +2937,11 @@ const VIEW_DEFS = {
 };
 const LIST = { sel: new Set(), shown: 50, last: [], filters: JSON.parse(lsGet('hd-filters', '{}') || '{}') };
 const openT = t => t.status !== 'Resolved' && t.status !== 'Closed';
+// pure (tested): "2 email(s) · 5 WhatsApp/SMS · 1 note(s)" – a member's WhatsApp message is not an email
+function threadCount(L) {
+  const n = f => L.filter(f).length, wa = n(m => m.kind === 'sms' || (m.kind === 'in' && !!m.wa)), mail = n(m => m.kind === 'out' || (m.kind === 'in' && !m.wa)), note = n(m => m.kind === 'note');
+  return [mail || !(wa || note) ? mail + ' email(s)' : '', wa ? wa + ' WhatsApp/SMS' : '', note ? note + ' note(s)' : ''].filter(Boolean).join(' · ');
+}
 const newestFirst = () => lsGet('hd-newest', '1') === '1';
 /* ---- Folders (like Outlook): a ticket is in a folder when moved there, or automatically by group / sender domain / tag ---- */
 const FOLDER_COLORS = ['#0d6b6b', '#2f6fb0', '#8a4fb5', '#b0532f', '#2f8a4f', '#a0742a', '#b03a6b', '#55606b'];
@@ -3419,11 +3445,11 @@ function ticketList(r) {
 const blobUrls = new Map();
 async function fileUrl(path) { if (blobUrls.has(path)) return blobUrls.get(path); const f = await FS.file(path); const u = URL.createObjectURL(f); blobUrls.set(path, u); return u; }
 // a picture pasted in the email (or sent on the Portal): shown as a picture, readable size, click = full size; its buttons below
-function inPic(a) {
+function inPic(a, where) {
   const img = el('img', { alt: a.name, loading: 'lazy', style: 'max-width:min(520px,100%);max-height:420px;border:1px solid var(--line);border-radius:6px;cursor:zoom-in;display:block' });
   fileUrl(a.path).then(u => { img.src = u; }).catch(() => { img.alt = a.name + ' (not available yet)'; });
   img.onclick = async () => { try { window.open(await fileUrl(a.path), '_blank', 'noopener'); } catch { toast('File not available yet'); } };
-  return el('figure', { style: 'margin:0' }, img, el('figcaption', { class: 'small muted' }, a.name + ' · ' + fmtSize(+a.size || 0) + ' · picture in the email', ' ',
+  return el('figure', { style: 'margin:0' }, img, el('figcaption', { class: 'small muted' }, a.name + ' · ' + fmtSize(+a.size || 0) + ' · ' + (typeof where === 'string' ? where : 'picture in the email'), ' ',
     el('a', { href: '#', onclick: async e => { e.preventDefault(); try { const u = await fileUrl(a.path); const x = el('a', { href: u, download: a.name }); document.body.append(x); x.click(); x.remove(); } catch { toast('File not available yet'); } } }, 'Save'), ' · ',
     el('a', { href: '#', title: 'A signature / logo – hide it here and in every email', onclick: e => { e.preventDefault(); markPicture(a, 'signature'); } }, 'Signature')), picOcrLine(a));
 }
@@ -3551,10 +3577,54 @@ function htmlBox(m) {
   return box;
 }
 const visAtts = m => (m.atts || []).filter(a => !a.cid);
-function msgCard(m, t, fromNo) {
+/* (31e) WhatsApp messages as chat bubbles. Emails, notes, SMS and portal messages keep their cards; "Chat view" above the conversation switches it on this PC */
+const waMsg = m => m.kind === 'sms' ? m.channel === 'whatsapp' : m.kind === 'in' && !!m.wa;
+const chatOn = () => lsGet('hd-chatview', '1') === '1';
+// pure (tested): the conversation as it stands on the screen → for each WhatsApp message: does a new group start here (name shown), and the day above it
+function waRuns(list) {
+  const side = x => (x.m.kind === 'sms' ? 'us|' + (x.m.by || '') + '|' + (x.m.to || '') + '|' + (x.m.via || '') + '|' + (x.m.from || '') + (x.m.bot ? '|bot' : '') : 'member|' + (x.m.fromName || '') + '|' + (x.m.to || '')) + '|' + (x.from || ''), day = x => fmtDate(x.m.at).slice(0, 10);
+  let shown = '';   // the day stands once, also with a note or an email in between
+  return list.map((x, i) => { if (!waMsg(x.m)) return null; const p = list[i - 1], nd = day(x) !== shown; shown = day(x);
+    return { first: nd || !p || !waMsg(p.m) || side(p) !== side(x) || Math.abs(Date.parse(x.m.at) - Date.parse(p.m.at)) > 5 * 60000, day: nd ? day(x) : '' }; });
+}
+// pure (tested): the tick of our own message. Only a message WhatsApp took can be delivered or read; every other state keeps its own words
+const waTick = (m, st) => !st ? ['', ''] : st[0] === 'Sent' ? (+m.ack >= 3 ? ['✓✓ Read', 'rd'] : +m.ack === 2 ? ['✓✓ Delivered', ''] : ['✓ Sent', '']) : st[0] === 'Delivered' ? ['✓✓ Delivered', ''] : [st[0], st[1] === 'p-bad' ? 'er' : st[1] === 'p-due' ? 'wtg' : ''];
+const waTickNote = m => [+m.ack >= 2 && m.ackAt ? (m.ackLate ? 'some time before ' : '') + fmtDate(m.ackAt) : '', m.from ? 'from ' + m.from : ''].filter(Boolean).join(' · ');   // late: found when the Chronic PC looked again, the real time is not known
+// a new tick changes only its own words: the conversation is not drawn again (open emails, marked text and the place on the page stay)
+function waPaintTicks(box, msgs) {
+  for (const s of box.querySelectorAll('[data-tick]')) { const m = msgs.find(x => x.kind === 'sms' && x.id === s.dataset.tick); if (!m) continue; const [txt, cls] = waTick(m, ['Sent']); if (s.textContent !== txt) { s.textContent = txt; s.className = cls; s.title = waTickNote(m); } }
+}
+const waRow = (g, box) => el('div', { class: 'wabr' }, g.day ? el('div', { class: 'waday' }, g.day) : null, box);
+const waTime = m => el('span', { title: fmtDate(m.at) + ' (' + rel(m.at) + ')' }, fmtDate(m.at).slice(11));
+function waBubbleOut(m, st, fromNo, g) {
+  const [txt, cls] = waTick(m, st), bad = cls === 'er';
+  return waRow(g, el('div', { class: 'wab w-us' + (g.first ? ' w-first' : '') + (bad ? ' w-bad' : '') },
+    g.first ? el('div', { class: 'wn' }, avatar(m.by, true), el('b', { dir: 'auto' }, m.by), m.bot ? el('span', { class: 'pill p-muted', title: 'Sent by the WhatsApp bot by itself (22y) – Admin › WhatsApp & SMS turns it off' }, '🤖 Bot') : null,
+      el('span', { class: 'muted' }, 'to ', el('bdi', {}, m.to || ''), m.toName ? [' (', el('bdi', {}, m.toName), ')'] : null, m.from ? [' · from ', el('bdi', {}, m.from)] : null), fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null) : null,
+    el('div', { class: 'wt', dir: 'auto' }, m.text || '(no text)'),
+    m.error ? el('div', { class: 'small', style: 'color:var(--' + (bad ? 'bad' : 'muted') + ')' }, m.error) : null,
+    el('div', { class: 'wf' }, waTime(m), txt ? el('span', { class: cls, title: waTickNote(m), ...(st[0] === 'Sent' ? { 'data-tick': m.id } : {}) }, txt) : null)));
+}
+// the picture of a message (Snapshot, Copy as image, Attach to reply…), as on the email cards: made when it is opened, so always the present state
+function waMore(m, t) {
+  const box = el('span', {}); return el('details', { class: 'wmore', ontoggle: e => { if (e.target.open) box.replaceChildren(origButtons(m, t, true) || ''); } }, el('summary', { title: 'Snapshot of this message' }, '⋯'), box);
+}
+function waBubbleIn(m, t, fromNo, g) {
+  const vis = (m.atts || []).filter(a => a.path && !picHidden(a)), pics = vis.filter(isPic), files = vis.filter(a => !pics.includes(a)), hid = (m.atts || []).filter(a => a.path && picHidden(a));
+  return waRow(g, el('div', { class: 'wab' + (g.first ? ' w-first' : ''), title: m.subject || '' },
+    g.first ? el('div', { class: 'wn' }, avatar(m.fromName || 'WhatsApp', true), el('b', { dir: 'auto' }, m.fromName || 'WhatsApp'), m.internal ? el('span', { class: 'pill p-resp' }, 'Sarwa colleague') : null, offTicket(t, m) ? el('span', { class: 'pill p-over' }, m.senderOk === false ? 'not part of this request' : 'new person') : null,
+      m.threadBy ? el('span', { class: 'pill p-muted' }, 'linked by ' + m.threadBy) : null, fromNo ? el('span', { class: 'pill p-muted' }, 'from ' + fromNo) : null) : null,
+    m.text && !(pics.length && m.text.trim() === '[picture]') || !vis.length ? el('div', { class: 'wt', dir: 'auto' }, m.text || '(no text)') : null,
+    el('div', { class: 'wx' }, pics.map(a => inPic(a, 'picture on WhatsApp')), files.length ? el('div', { class: 'atts', style: 'display:flex;flex-wrap:wrap;gap:8px' }, files.map(attChip)) : null, cloudBox(m, t), attProblemBox(m, t),
+      hid.length ? el('details', {}, el('summary', { class: 'small muted', style: 'cursor:pointer' }, hid.length + ' small picture(s) / signature file(s) hidden – show'), el('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;padding-top:6px' }, hid.map(attChip))) : m.ignoredAtts ? el('span', { class: 'small muted' }, m.ignoredAtts + ' signature/calendar file(s) hidden.') : null),
+    el('div', { class: 'wf' }, m.waProblem ? el('span', { class: 'er' }, '⚠ problem word') : null, el('button', { type: 'button', title: 'Reply on WhatsApp', onclick: () => waThreadDialog(t.no) }, '↩ Reply'), waMore(m, t), waTime(m))));
+}
+function msgCard(m, t, fromNo, g) {
+  if (g && m.kind === 'in' && waMsg(m)) return waBubbleIn(m, t, fromNo, g);
   if (m.kind === 'sms') {   // WhatsApp / SMS to the member
     const wa = m.channel === 'whatsapp';
     const st = m.via === 'manual' ? ['Opened in ' + (wa ? 'WhatsApp' : 'SMS app'), 'p-muted'] : /fail|error/i.test(m.state || '') ? ['Failed', 'p-bad'] : /deliver|read/i.test(m.state || '') ? ['Delivered', 'p-ok'] : m.via === 'team' ? (/^sent/i.test(m.state || '') ? ['Sent', 'p-ok'] : /cancel/i.test(m.state || '') ? ['Cancelled – not sent', 'p-muted'] : /^not confirmed/i.test(m.state || '') ? ['Not confirmed – not on the server', 'p-due'] : waUnsure(m) ? ['Not confirmed yet – checking', 'p-due'] : ['Waiting for the Chronic PC', 'p-due']) : m.via === 'direct' ? ['Sent', 'p-ok'] : null;
+    if (g && wa) return waBubbleOut(m, st, fromNo, g);
     return el('div', { class: 'msg sms', style: 'border-left:3px solid ' + (wa ? '#25d366' : '#2f6fb0'), title: m.error || '' },
       el('div', { class: 'smh' }, avatar(m.by, true), el('b', {}, m.by), m.bot ? el('span', { class: 'pill', title: 'Sent by the WhatsApp bot by itself (22y) – Admin › WhatsApp & SMS turns it off', style: 'background:#efeafd;color:#5b3fb0' }, '🤖 Bot') : null, el('span', { class: 'pill', style: 'background:' + (wa ? '#e6f9ee;color:#128c4a' : '#e7effa;color:#2f6fb0') }, wa ? '💬 WhatsApp' : '✉ SMS'),
         el('span', {}, 'to ', el('b', {}, m.to), m.toName ? el('span', { class: 'muted' }, ' (' + m.toName + ')') : null),
@@ -3860,11 +3930,11 @@ function origFrame(m, t) {
   };
   draw(false); return box;
 }
-function origButtons(m, t) {
+function origButtons(m, t, snapOnly) {
   if (!origAvailable(m)) return null;
   const on = origOn(m), s = SNAP.get(m.id);
   return el('span', { class: 'row', style: 'gap:4px;display:inline-flex;flex-wrap:wrap' },
-    el('button', { class: 'btn sm ghost', type: 'button', title: 'Show this email as Outlook shows it (or the simplified text)', onclick: () => { ORIG_ON.set(m.id, !on); scheduleRender(); } }, on ? '≡ Simplified view' : '🖹 Original view'),
+    snapOnly ? null : el('button', { class: 'btn sm ghost', type: 'button', title: 'Show this email as Outlook shows it (or the simplified text)', onclick: () => { ORIG_ON.set(m.id, !on); scheduleRender(); } }, on ? '≡ Simplified view' : '🖹 Original view'),
     s && s.state === 'done' ? el('span', { class: 'row', style: 'gap:4px;display:inline-flex' },
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => snapOpen(s) }, '🖼 Snapshot'),
       el('button', { class: 'btn sm ghost', type: 'button', onclick: () => snapDownload(s, t, m) }, '⬇'),
@@ -4991,7 +5061,8 @@ function describeEv(e) {
   const d = e.d || {};
   switch (e.type) {
     case 'ticket.create': return ['change', 'Ticket created' + (d.source === 'email' ? ' from email' : d.source === 'manual' ? ' manually' : d.source === 'outbound' ? ' by a new email (✉ New email)' : ''), [d.subject, d.fromEmail || d.requester && d.requester.email].filter(Boolean).join('\n')];
-    case 'msg.in': return ['message', d.internal ? 'Email from a Sarwa colleague' : 'Email received', `From: ${d.fromName || ''} <${d.fromEmail || ''}>\nSubject: ${d.subject || ''}${(d.atts || []).length ? `\nAttachments: ${d.atts.length}` : ''}\n${clip(d.text || stripHtml(d.html))}`];
+    case 'msg.in': if (d.wa) return ['message', 'WhatsApp from the member', (d.fromName ? 'From: ' + d.fromName + '\n' : '') + clip(d.text || '') + ((d.atts || []).length ? '\nFiles: ' + d.atts.length : '')];
+      return ['message', d.internal ? 'Email from a Sarwa colleague' : 'Email received', `From: ${d.fromName || ''} <${d.fromEmail || ''}>\nSubject: ${d.subject || ''}${(d.atts || []).length ? `\nAttachments: ${d.atts.length}` : ''}\n${clip(d.text || stripHtml(d.html))}`];
     case 'sender.check': return ['change', d.ok ? 'New person confirmed' : 'Marked as not part of this request', d.email || ''];
     case 'docreq': return ['change', DOCREQ_STAGE[d.stage] || 'Documents check', [d.why || '', ...(d.with || []).map(x => x.no + ': ' + x.why), ...(d.checked || []).map(x => 'Checked: ' + x), d.hold ? 'Held: ' + d.hold : '', d.into ? 'Merged into ' + d.into : ''].filter(Boolean).join('\n')];
     case 'msg.out': return ['message', d.outlook ? 'Reply sent from Outlook' : d.docreq ? 'Documents request sent (card number + medical attachments)' : d.auto ? 'Auto-acknowledgement sent' : d.forward ? 'Forwarded' : 'Reply sent', `To: ${d.to || ''}${d.cc ? '  Cc: ' + d.cc : ''}\nSubject: ${d.subject || ''}\n${clip(d.text || stripHtml(d.html))}`];
@@ -5003,6 +5074,7 @@ function describeEv(e) {
     case 'note': return ['message', d.desc ? 'Description added' : 'Private note', clip(stripHtml(d.html))];
     case 'msg.sms': return ['message', (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS') + ' to ' + d.to + (d.via === 'direct' ? ' – sent directly' : d.via === 'team' ? ' – team WhatsApp' : d.via === 'manual' ? ' – opened in ' + (d.channel === 'whatsapp' ? 'WhatsApp' : 'SMS app') : ''), (d.toName ? d.toName + '\n' : '') + (d.from ? 'From: ' + d.from + '\n' : '') + clip(d.text)];
     case 'msg.sms.state': return ['message', (e.by === 'Team WhatsApp' ? 'WhatsApp: ' : 'SMS delivery: ') + d.state, d.error || ''];
+    case 'msg.sms.ack': return ['message', 'WhatsApp: ' + (+d.ack >= 3 ? 'read by the member' : 'delivered to the phone'), ''];
     case 'update': { const ks = Object.keys(d).filter(k => !EV_SKIP.has(k)); return ['change', 'status' in d ? 'Status → ' + stName(d.status) : 'Changed: ' + (ks.map(evField).join(', ') || 'ticket'), ks.map(k => evField(k) + ': ' + clip(evValue(k, d[k]), 160)).join('\n')]; }
     case 'validation': return ['change', 'Validation saved', typeof valSummary === 'function' ? valSummary(d) : ''];
     case 'ai.request': return ['ai', 'Asked the AI reader to read the attachments', ''];
@@ -5329,10 +5401,12 @@ function ticketView(r) {
     all.sort((a, b) => (a.m.at < b.m.at ? -1 : a.m.at > b.m.at ? 1 : 0) * dir);
     const created = el('div', { class: 'sys' }, `Created ${fmtDate(t.created)}${t.ruleNames && t.ruleNames.length ? ' · rules applied: ' + t.ruleNames.join(', ') : ''}`);
     const head = el('div', { class: 'row', style: 'justify-content:space-between;margin:2px 2px 8px' },
-      el('span', { class: 'small muted' }, `Conversation · ${all.filter(x => x.m.kind === 'in' || x.m.kind === 'out').length} email(s)` + (all.some(x => x.m.kind === 'sms') ? ` · ${all.filter(x => x.m.kind === 'sms').length} WhatsApp/SMS` : '') + (all.some(x => x.m.kind === 'note') ? ` · ${all.filter(x => x.m.kind === 'note').length} note(s)` : '')),
+      el('span', { class: 'small muted' }, 'Conversation · ' + threadCount(all.map(x => x.m))),
       el('button', { class: 'btn sm ghost', type: 'button', title: 'Change the order of the conversation', onclick: () => { lsSet('hd-newest', newest ? '0' : '1'); layout(); threadSig = ''; drawThreadIfChanged(); } }, newest ? '⇅ Newest first' : '⇅ Oldest first'),
+      all.some(x => waMsg(x.m)) ? el('button', { class: 'btn sm ghost', type: 'button', title: 'WhatsApp messages as a chat, or as cards like the emails (on this PC)', onclick: () => { lsSet('hd-chatview', chatOn() ? '0' : '1'); threadSig = ''; drawThreadIfChanged(); } }, chatOn() ? '💬 Chat view: on' : '💬 Chat view: off') : null,
       el('button', { class: 'btn sm ghost', type: 'button', title: 'Show every email as Outlook shows it (on this PC) – each email still has its own switch', onclick: () => { lsSet('hd-origview2', origDefault() ? '0' : '1'); ORIG_ON.clear(); threadSig = ''; drawThreadIfChanged(); } }, origDefault() ? '🖹 Original view: on' : '≡ Simplified view'));
-    const cards = all.length ? all.map(x => msgCard(x.m, t, x.from)) : [el('div', { class: 'sys' }, 'No messages yet.')];
+    const runs = chatOn() ? waRuns(all) : [];
+    const cards = all.length ? all.map((x, i) => msgCard(x.m, t, x.from, runs[i])) : [el('div', { class: 'sys' }, 'No messages yet.')];
     thread.replaceChildren(head, ...(newest ? [...cards, created] : [created, ...cards]));
   }
   function drawSide() {
@@ -5410,8 +5484,8 @@ function ticketView(r) {
   side.addEventListener('input', () => { sideDirty = true; }); side.addEventListener('change', e => { if (!e.target.closest('.tags')) sideDirty = true; });
   side.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { sideDirty = false; }, 0); });
   // 14 Dec 2026: also when files are added to an email (Google Drive links, Outlook PC recovery, Retry) – the open ticket showed them only after a reload
-  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => (m.state || '') + (m.senderNew || m.senderOk != null ? '?' + m.senderOk : '')).join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + familyOf(t).slice(1).map(x => x.no + ':' + x.msgs.length + x.msgs.map(m => m.senderNew || m.senderOk != null ? '?' + m.senderOk : '').join('')).join(',');
-  const drawThreadIfChanged = () => { const s = sigOf(DB.tickets.get(no)); if (s !== threadSig) { threadSig = s; drawThread(); } };
+  const sigOf = t => t.msgs.length + '|' + t.msgs.map(m => (m.state || '') + (m.senderNew || m.senderOk != null ? '?' + m.senderOk : '')).join('') + '|' + t.msgs.map(m => (m.atts ? m.atts.length : 0) + (m.cloud ? '~' + m.cloud.at : '')).join(',') + '|' + familyOf(t).slice(1).map(x => x.no + ':' + x.msgs.length + x.msgs.map(m => (m.kind === 'sms' ? '^' + (m.state || '') : '') + (m.senderNew || m.senderOk != null ? '?' + m.senderOk : '')).join('')).join(',');
+  const drawThreadIfChanged = () => { const s = sigOf(DB.tickets.get(no)); if (s !== threadSig) { threadSig = s; drawThread(); } else waPaintTicks(thread, familyOf(DB.tickets.get(no)).flatMap(x => x.msgs)); };
   drawTop(); drawThreadIfChanged(); drawEditor(); drawSide();
   const view = { el: root, insertReply(html) { mode = 'reply'; drawEditor(); ce.innerHTML = sanitize(html); drawFiles(); ce.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, update() { if (!DB.tickets.get(no)) return; drawTop(); drawThreadIfChanged(); fillRecipients(false); const a = document.activeElement; if (!sideDirty && (!side.contains(a) || a.hasAttribute('data-upd'))) { const f = side.contains(a); drawSide(); if (f) { const b = side.querySelector('[data-upd]'); if (b) b.focus({ preventScroll: true }); } } }, keys(k) { if (k === 'r') { mode = 'reply'; drawEditor(); ce.focus(); return true; } if (k === 'n') { mode = 'note'; drawEditor(); ce.focus(); return true; } if (k === 'f') { mode = 'forward'; drawEditor(); fwdTo.focus(); return true; } } };
   return view;
@@ -5520,7 +5594,7 @@ function dashboard() {
     const aiRead = withFiles.filter(t => t.aiRead && t.aiRead.data).length;
     const withMember = open.filter(t => /^\d{6,10}$/.test(memberNo(t))), icared = withMember.filter(t => t.icare).length;
     // live feed
-    const feed = [...STORE.events.values()].filter(e => e.t && !splitAway(e) && !['view', 'icare.raw', 'out.status', 'email.ignored'].includes(e.type)).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, 14);
+    const feed = [...STORE.events.values()].filter(e => e.t && !splitAway(e) && !['view', 'icare.raw', 'out.status', 'msg.sms.ack', 'email.ignored'].includes(e.type)).sort((a, b) => a.ts < b.ts ? 1 : -1).slice(0, 14);
     // per policy holder: starting day, members, requests and decisions in the period, top item codes
     const HB = new Map(); const hb = h => { if (!HB.has(h)) HB.set(h, { members: new Set(), req: 0, open: 0, dec: { Approved: 0, 'Partially approved': 0, Pending: 0, Rejected: 0 }, codes: {} }); return HB.get(h); };
     T0.forEach(t => {
@@ -15875,7 +15949,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-31c';
+const APP_VERSION = '2026-12-31d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

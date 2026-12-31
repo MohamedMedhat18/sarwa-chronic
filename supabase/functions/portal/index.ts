@@ -3469,11 +3469,17 @@ async function waAction(who: any, body: any, isTok: boolean) {
       }
       return { ok: true };
     }
-    case 'wa_ack': {   // (30b) the ticks of our own messages from the Chronic PC (delivered / read): kept only for offers and reminders
+    case 'wa_ack': {   // (30b) the ticks of our own messages from the Chronic PC (delivered / read): kept for offers and reminders, and (31e) for the replies of a ticket
       if (!isTok) return { error: 'Bridge token required', status: 403 };
       const list = (Array.isArray(body.list) ? body.list : []).slice(0, 200).map((x: any) => ({ id: str(x && x.id, 200), ack: Math.round(+(x && x.ack)) || 0, seen: !!(x && x.seen === true), at: x && x.at && !isNaN(Date.parse(x.at)) ? new Date(x.at).toISOString() : nowIso() })).filter((x: any) => x.id && x.ack >= 1 && x.ack <= 4);
       let unknown: unknown = []; if (list.length) { const { data, error } = await db.rpc('dlv_offer_receipt', { p_list: list }); if (error) throw new Error('dlv_offer_receipt: ' + error.message); unknown = data || []; }
-      let read: unknown = undefined; if (body.want === true) { const { data, error } = await db.rpc('dlv_offer_unread'); if (error) throw new Error('dlv_offer_unread: ' + error.message); read = data || []; }
+      // (31e) the ticks of a ticket's own WhatsApp lines (the database keeps the tick and writes the ticket's line together). Never in the way of the offers: any failure here leaves everything as it was
+      if (Array.isArray(unknown) && unknown.length) try {
+        const un = unknown as string[], { data, error } = await db.rpc('wa_ticket_receipt', { p_list: list.filter((x: any) => un.includes(x.id)) }); if (error) throw new Error(error.message);
+        const got = (data || {}) as any; if (Array.isArray(got.known)) unknown = un.filter((id) => !got.known.includes(id));
+      } catch (e) { await log({ direction: 'in', action: 'wa_ticket_ack', ok: false, error: str(errMsg(e), 200) }); }
+      let read: unknown = undefined; if (body.want === true) { const { data, error } = await db.rpc('dlv_offer_unread'); if (error) throw new Error('dlv_offer_unread: ' + error.message); read = data || [];
+        try { const t = await db.rpc('wa_ticket_unread'); if (!t.error && Array.isArray(t.data)) read = [...(read as unknown[]), ...t.data]; } catch { /* the offers alone, as before */ } }
       return { ok: true, unknown, ...(read ? { read } : {}) };
     }
     case 'wa_polls': {   // after a (re)start the PC reads the votes on our recent, still open polls again – answers given while it was down
