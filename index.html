@@ -10527,7 +10527,7 @@ function dlvFollowDialog(f, back, preset) {
     toast(what === 'no_answer' && data && data.next_call_at ? 'No answer – next call: ' + fmtDate(data.next_call_at) : p.offers === 'yes' && data && data.offers === false ? 'Saved – but the member stays on the do-not-contact list: another entry is there' : msg); let k = null; try { ({ data: k } = await SB.from('dlv_case').select('*').eq('id', f.case_id).maybeSingle()); if (k) { const own = (DLV.cases || []).find(x => x.id === k.id) || k; await dlvSaved(own, k); k = own; } } catch { }   // saved already: a list that could not be read is no "not saved"
     if (what === 'done' && p.result === 'agreed' && k && k.source !== 'trial' && k.stage === 'agreed') return dlvDetailsDialog(k, back); back(); };
   if (preset) res.value = preset;
-  const running = f.kind === 'stop' && !f.lifted_at && !['not_needed', 'closed', 'cancelled', 'delivered', 'rated'].includes(c.stage); show();
+  const running = !f.lifted_at && !['not_needed', 'closed', 'cancelled', 'delivered', 'rated'].includes(c.stage); show();
   openDialog('Follow-up call · ' + (c.member_name || c.member), [
     el('div', { style: 'font-size:18px;font-weight:700' }, c.mobile ? el('a', { href: 'tel:' + c.mobile, dir: 'ltr' }, c.mobile) : 'No mobile on the case'),
     el('div', { class: 'small muted' }, 'Card ' + c.member + ' · case #' + c.id), el('div', { class: 'pspx-pbox' }, el('b', {}, dlvFollowKind(f)), dlvFollowWords(f)),
@@ -16068,7 +16068,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-31f';
+const APP_VERSION = '2027-01-01a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
