@@ -5390,7 +5390,7 @@ function ticketView(r) {
       attMissAt(t).length ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Attachment missing or failed to load'), ' – ' + attMissAt(t).flatMap(m => attProblems(m, t).filter(p => !p.big).map(p => p.name)).join(', ') + '. See the message below, nothing was deleted.') : null,
       waAttnAt(t) ? el('div', { class: 'banner', role: 'alert', style: 'border-radius:8px' }, '⚠ ', el('b', {}, 'Needs attention'), ' – the member wrote on WhatsApp about a problem (' + fmtDate(waAttnAt(t)) + ') and nobody answered yet. ',
         el('button', { class: 'btn sm', style: 'margin-left:8px', type: 'button', title: 'You solved it another way, for example by phone – the mark goes until the member writes about a problem again', onclick: async e => { const at = waAttnAt(DB.tickets.get(no)); if (!at) return; e.target.disabled = true; try { await emit('update', no, { _waAttnOk: at }); toast('Marked as handled'); } catch (x) { e.target.disabled = false; toast(x.message); } } }, 'Handled')) : null,
-      waLinks(t),
+      waLinks(t), dlvFollowTicketOk(t) ? el('div', { style: 'margin:4px 0' }, el('button', { class: 'btn sm', type: 'button', title: 'The member only wrote “stop” or “no, thanks”: a call takes the place of this ticket', onclick: () => dlvFollowTicket(DB.tickets.get(t.no) || t) }, '☎ Follow-up call instead of this ticket')) : null,
       el('div', { class: 'row', style: 'gap:6px' }, el('span', { class: 'muted' }, t.no), kindTag(t), el('span', { class: stCls(t.status) }, stName(t.status)), el('span', { class: 'pri pri-' + t.priority }, t.priority), t.tags.map(x => el('span', { class: 'tag' }, '#' + x))),
       el('h2', { class: 'tsub', dir: 'auto' }, t.subject));
   }
@@ -10349,7 +10349,7 @@ function dlvSub(c) {
 }
 const DLV_SUB_NAME = { sent: 'Offer sent', rated: 'Rated', failed: 'Message failed', no_reply: 'No answer', call_list: 'Call list' };   // the name of a detail that carries a number on the case
 // why a case is in "Needs attention": the database's list (the same as the agent's summary), and a running case nobody works
-const DLV_NEED = { missing: 'Item missing', failed: 'Delivery failed', approval: 'Approval to check', late: 'Past its day', pharmacy48: 'Over 48 h at the pharmacy', message: 'Message failed', send: 'To send to the pharmacy', details: 'Details needed', replied: 'Member wrote', call: 'No answer', unassigned: 'No agent' };
+const DLV_NEED = { missing: 'Item missing', failed: 'Delivery failed', approval: 'Approval to check', late: 'Past its day', pharmacy48: 'Over 48 h at the pharmacy', message: 'Message failed', send: 'To send to the pharmacy', details: 'Details needed', replied: 'Member wrote', call: 'No answer', followcall: 'Follow-up call', unassigned: 'No agent' };
 function dlvNeedOf(c) {
   const n = DLV.need && DLV.need.get(c.id); if (n) return n;
   return !c.agent && !['offer', 'done', 'closed'].includes(dlvStageOf(c)) ? { case_id: c.id, rank: 10, code: 'unassigned', en: 'No agent – assign it or take it' } : null;
@@ -10436,6 +10436,7 @@ const dlvFailBox = (text, again) => el('div', { class: 'dlc-empty bad', role: 'a
 // the one next step of a case: k = what the button does ('' = nothing to do now), label = the button, note = who has the turn (pure; tested)
 function dlvNext(c, need, o) {
   const R = (k, label, note) => ({ k, label, note: note || '' }), st = c.stage, u = dlvUnsent(c), code = need ? need.code : '', portal = !!c.pharmacy_id, past = !!c.slot_date && String(c.slot_date).slice(0, 10) < o.today;
+  if (code === 'followcall') return R('follow', 'Follow-up call');   // (32b)
   if (DLV_STAGE_OF[st] === 'closed' || st === 'rated') return R('', '', 'Done');
   if (st === 'delivered') return R('', '', 'Done – waiting for the rating');
   if (st === 'item_missing') { const M = c.missing || [], told = M.length > 0 && M.every(m => m.choice && m.choice !== 'Not decided yet'); return told ? R('move:preparing', 'Back to preparing') : R('missing', 'Call the member'); }
@@ -10463,7 +10464,7 @@ const DLV_ASK = { 'move:preparing': 'The member’s choice is saved. Put the cas
 // runs the next step; back = where the window goes afterwards (the case window, or closed when it came from the list)
 function dlvNextRun(c, k, back, btn) {
   if (k === 'open') return dlvCaseDialog(c); if (k === 'missing') return dlvMissingDialog(c, back); if (k === 'details') return dlvDetailsDialog(c, back); if (k === 'send') return dlvSendFromCase(c, back);
-  if (k === 'call') return dlvCallDialog(c, back); if (k === 'mobile') return dlvMobileDialog(c, back); if (k === 'offer') return dlvOfferSend(c, back, btn);
+  if (k === 'follow') return dlvFollowDialog(dlvFollowOf(c), back); if (k === 'call') return dlvCallDialog(c, back); if (k === 'mobile') return dlvMobileDialog(c, back); if (k === 'offer') return dlvOfferSend(c, back, btn);
   if (!/^move:/.test(k) || !confirm(DLV_ASK[k])) return; btn.disabled = true;
   return dlvSave(c, { stage: k.slice(5) }).then(() => { toast('Saved: ' + dlvSub(c)[1]); dlvAfter(back); }, x => { btn.disabled = false; toast('Not saved: ' + x.message); });
 }
@@ -10492,6 +10493,97 @@ function dlvCallDialog(c, back) {
       c.stage === 'no_reply' && n >= 3 ? b('', '☎ To the call list', () => run(() => dlvSave(c, { stage: 'call_list' }), () => 'On the call list', back)) : null)],
     [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back')], 'min(520px, calc(100vw - 24px))');
 }
+// ---- (32b) "stop" / "no, thanks" = a follow-up call, not a ticket. It closes only with a reason and a note; the database makes, checks and logs it ----
+const DLV_CALL_WHY = { self: 'Bought it / collects it himself or herself', changed: 'The medicine changed', no_delivery: 'Does not want delivery', price: 'The price', bad_experience: 'Bad experience before', next_month: 'Wants it next month', no_messages: 'Does not want any messages', other: 'Other' };
+const dlvFollowOn = member => { const m = dlvOfferCfg().stopCall; return m === 'on' || (m !== 'off' && ['53911657', 'TRIAL-53911657'].includes(String(member || ''))); };
+const dlvFollowOf = c => (DLV.follow || []).find(f => f.case_id === c.id && f.state !== 'done') || (DLV.follow || []).find(f => f.case_id === c.id) || null;
+async function dlvLoadFollow() {
+  const q = () => SB.from('dlv_follow').select('*, c:dlv_case!inner(id,member,member_name,mobile,agent,cycle,stage,source,items,decision)').is('c.removed_at', null).order('id', { ascending: false }).limit(1000);
+  const mon = DLV.want || DLV.month, [a, b, m] = await Promise.all([q().neq('state', 'done'), q().eq('state', 'done').gte('done_at', new Date(Date.now() - 60 * 864e5).toISOString()), mon ? q().eq('state', 'done').eq('c.cycle', mon + '-01') : { data: [] }]), e = a.error || b.error || m.error;   // the month on the screen whole, for its dashboard
+  DLV.followErr = e ? e.message : ''; if (!e) DLV.follow = [...new Map([...(a.data || []), ...(b.data || []), ...(m.data || [])].map(f => [f.id, f])).values()].sort((x, y) => y.id - x.id);   // an error keeps the last list
+}
+// which list of the follow-up calls a row is in: to call now / no answer, waits for its time / done (pure; tested)
+const dlvFollowState = (f, now = Date.now()) => f.state === 'done' ? 'done' : f.state === 'no_answer' && Date.parse(f.next_call_at) > now ? 'later' : 'now';
+const dlvFollowSig = f => [f.id, f.state, f.kind, f.attempts, f.next_call_at, f.lifted_at, (f.replies || []).length].join('|');
+const dlvPanelAt = c => String(c.updated_at || '') + '·' + (f => f ? dlvFollowSig(f) : '')(dlvFollowOf(c));   // what the open case was drawn from
+const dlvFollowKind = f => f.kind === 'stop' ? '🔕 Asked for no more messages' : 'Said: not needed';
+const dlvFollowWords = f => (f.replies || []).length ? f.replies.map(r => el('div', {}, el('b', { dir: 'auto' }, '“' + r.text + '”'), el('span', { class: 'small muted' }, ' ' + fmtDate(r.at)))) : el('div', { class: 'small muted' }, f.via === 'page' ? 'Answered on the member’s page' : 'No message was kept');
+const dlvFollowCalls = f => (f.calls || []).map(k => el('div', { class: 'small' }, fmtDate(k.at) + ' · ' + k.by + ' · ', el('span', {}, k.what === 'no answer' ? 'No answer' : 'Answered'), k.note ? el('span', { dir: 'auto' }, ' – ' + k.note) : null));
+// what is still missing before the call can be closed ('' = nothing) (pure; tested)
+function dlvFollowMiss(f, v) {
+  if (!v.result) return 'What did the member say?'; if (v.result === 'not_needed' && !v.reason) return 'Choose the reason';
+  if (f.kind === 'stop' && !v.offers && !(v.result === 'not_needed' && v.reason === 'no_messages')) return 'May we send offers in the coming months? Choose yes or no';
+  return String(v.note || '').trim().length < 3 || !/[\p{L}\p{N}]/u.test(v.note) ? 'Write what happened with the member' : '';
+}
+function dlvFollowDialog(f, back, preset) {
+  if (!f) { toast('The follow-up call could not be read – load the page again'); return; } if (f.state === 'done') return back();
+  const c = f.c, note = el('textarea', { rows: 3, style: 'width:100%', dir: 'auto', maxlength: 1000, 'aria-label': 'What happened with the member' }), why = el('select', { onchange: () => show() }, opt('', 'Choose the reason…', ''), Object.entries(DLV_CALL_WHY).map(([k, v]) => opt(k, v, ''))),
+    offers = el('select', {}, opt('', 'Choose…', ''), opt('yes', 'Yes – offers may go on', ''), opt('no', 'No – never again', '')), res = el('select', { onchange: () => show() }, opt('', 'Choose…', ''), opt('agreed', '✅ Agrees now', ''), opt('not_needed', '✖ Still not needed', ''));
+  const whyL = el('label', {}, 'Reason', why), offL = el('label', {}, 'May we send offers in the coming months?', offers), show = () => { whyL.hidden = res.value !== 'not_needed'; offL.hidden = f.kind !== 'stop' || (res.value === 'not_needed' && why.value === 'no_messages'); };
+  const send = async (what, p, msg) => { const B = [...document.querySelectorAll('#dlg button')]; B.forEach(b => { b.disabled = true; });
+    const { data, error } = await SB.rpc('dlv_follow_call', { p_id: f.id, p_do: what, p: { ...p, note: note.value.trim(), attempts: String(f.attempts) } }).then(x => x, x => ({ error: x }));
+    if (error) { B.forEach(b => { b.disabled = false; }); toast('Not saved: ' + error.message);   // somebody else recorded it meanwhile: the window opens again with what is there now, my note kept
+      const was = dlvFollowSig(f); await dlvLoadFollow().catch(e => { DLV.followErr = e.message; }); const g = (DLV.follow || []).find(x => x.id === f.id); if (!g || dlvFollowSig(g) === was || !note.isConnected) return; if (g.state === 'done') return back(); const my = note.value; dlvFollowDialog(g, back, res.value); const n2 = $('#dlg textarea'); if (n2) n2.value = my; return; }
+    toast(what === 'no_answer' && data && data.next_call_at ? 'No answer – next call: ' + fmtDate(data.next_call_at) : p.offers === 'yes' && data && data.offers === false ? 'Saved – but the member stays on the do-not-contact list: another entry is there' : msg); let k = null; try { ({ data: k } = await SB.from('dlv_case').select('*').eq('id', f.case_id).maybeSingle()); if (k) { const own = (DLV.cases || []).find(x => x.id === k.id) || k; await dlvSaved(own, k); k = own; } } catch { }   // saved already: a list that could not be read is no "not saved"
+    if (what === 'done' && p.result === 'agreed' && k && k.source !== 'trial' && k.stage === 'agreed') return dlvDetailsDialog(k, back); back(); };
+  if (preset) res.value = preset;
+  const running = f.kind === 'stop' && !f.lifted_at && !['not_needed', 'closed', 'cancelled', 'delivered', 'rated'].includes(c.stage); show();
+  openDialog('Follow-up call · ' + (c.member_name || c.member), [
+    el('div', { style: 'font-size:18px;font-weight:700' }, c.mobile ? el('a', { href: 'tel:' + c.mobile, dir: 'ltr' }, c.mobile) : 'No mobile on the case'),
+    el('div', { class: 'small muted' }, 'Card ' + c.member + ' · case #' + c.id), el('div', { class: 'pspx-pbox' }, el('b', {}, dlvFollowKind(f)), dlvFollowWords(f)),
+    running ? el('div', { class: 'pspx-pbox bad' }, 'The delivery is still running: ' + (DLV_ST[c.stage] || [c.stage])[0] + '. Ask the member if it goes on; to stop it, use the steps of the case.') : null,
+    f.kind !== 'stop' ? null : f.lifted_at ? el('div', { class: 'pspx-pbox info' }, 'The member agreed after that. Ask about the coming months: the member is still on the do-not-contact list.') : el('div', { class: 'small muted' }, 'No automatic message goes to this member. This call is the only contact.'),
+    el('ul', { style: 'margin:8px 0;padding-inline-start:18px' }, (c.items || []).map(i => el('li', { dir: 'auto' }, i.medicine))), f.attempts ? el('div', {}, el('b', {}, f.attempts + ' call(s) without an answer'), dlvFollowCalls(f)) : null,
+    el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('label', {}, 'What did the member say?', res), whyL, offL), el('label', {}, 'What happened with the member (required)', note)],
+    [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn', type: 'button', onclick: () => send('no_answer', { next: 'later' }, 'No answer – call again later') }, '📵 No answer – later'), el('button', { class: 'btn', type: 'button', onclick: () => send('no_answer', { next: 'tomorrow' }, 'No answer – call again tomorrow') }, '📵 No answer – tomorrow'),
+      el('button', { class: 'btn primary', type: 'button', onclick: () => { const v = { result: res.value, reason: res.value === 'agreed' ? 'agreed' : why.value, offers: offL.hidden ? '' : offers.value }, m = dlvFollowMiss(f, { ...v, note: note.value }); if (m) return toast(m); return send('done', v, v.result === 'agreed' ? 'Agreed – now the address and the day' : 'The call is closed'); } }, 'Save and close the call')], 'min(640px, calc(100vw - 24px))');
+}
+function dlvFollowBox(c, back) {   // on the case
+  const f = dlvFollowOf(c), no = c.stage === 'not_needed' || (c.stage === 'closed' && c.decision === 'not_needed');
+  if (!f) return no && dlvFollowOn(c.member) ? el('div', { style: 'margin:6px 0' }, el('button', { class: 'btn sm', type: 'button', onclick: async e => { const b = e.currentTarget; b.disabled = true; const { error } = await SB.rpc('dlv_follow_add', { p_case: c.id, p_kind: 'no', p_text: null, p_ticket: null }); if (error) { b.disabled = false; return toast('Not saved: ' + error.message); } await dlvLoadNeed().catch(() => { }); toast('On the list of follow-up calls'); dlvRedraw(); back.soft ? back.soft() : back(); } }, '☎ Add a follow-up call')) : null;
+  const s = dlvFollowState(f);
+  return el('div', { class: 'pspx-pbox' + (s === 'done' ? '' : ' warn') }, el('div', {}, el('b', {}, 'Follow-up call'), ' · ', dlvFollowKind(f)), dlvFollowWords(f), dlvFollowCalls(f),
+    s === 'done' ? el('div', { class: 'small' }, el('span', {}, f.result === 'agreed' ? 'The member agreed' : 'Not needed'), f.result === 'agreed' ? null : [' · ', el('span', {}, DLV_CALL_WHY[f.reason] || DLV_REASONS[f.reason] || f.reason)], ' · ' + f.done_by + ' · ' + fmtDate(f.done_at), (f.calls || []).some(k => k.note === f.note) ? null : el('div', { dir: 'auto' }, f.note))
+      : el('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, el('button', { class: 'btn sm', type: 'button', onclick: () => dlvFollowDialog(f, back) }, 'Record the call'), s === 'later' ? el('span', { class: 'small' }, 'Next call: ' + fmtDate(f.next_call_at)) : null), f.ticket ? el('div', { class: 'small' }, 'Ticket ', el('a', { href: '#/t/' + f.ticket }, f.ticket)) : null);
+}
+const DLV_FU = { v: 'now', mine: false };
+const dlvFollowSeen = () => (DLV.follow || []).filter(f => f.c.source !== 'trial' || (ME && ME.role === 'admin'));   // a trial: Admins only
+// opened from the page: what is known at once, then the calls are read again (a colleague may have recorded one a minute ago)
+async function dlvFollowOpen(v) {
+  if (v) DLV_FU.v = v; dlvFollowList(); const sig = () => (DLV.follow || []).map(dlvFollowSig).join(), was = sig() + DLV.followErr;
+  await dlvLoadFollow().catch(e => { DLV.followErr = e.message; }); if (sig() + DLV.followErr !== was && $('#dlg').open && $('#dlg .dlv-fu')) dlvFollowList();
+}
+function dlvFollowList() {
+  const L = dlvFollowSeen().filter(f => !DLV_FU.mine || f.c.agent === me()), by = k => L.filter(f => dlvFollowState(f) === k), again = () => dlvFollowList(), R = by(DLV_FU.v).sort((a, b) => DLV_FU.v === 'done' ? String(b.done_at).localeCompare(String(a.done_at)) : (b.kind === 'stop') - (a.kind === 'stop') || a.id - b.id);
+  const row = f => el('tr', {}, el('td', {}, el('div', {}, f.c.source === 'trial' ? '🧪 ' : '', el('b', { dir: 'auto' }, f.c.member_name || f.c.member)), el('a', { class: 'small', href: '#/delivery?tab=board&month=' + String(f.c.cycle).slice(0, 7) + '&case=' + f.case_id, onclick: e => { const c = (DLV.cases || []).find(x => x.id === f.case_id); if (c) { e.preventDefault(); if (dlvPanelLeave()) { closeDialog(); dlvCaseDialog(c); } } else closeDialog(); } }, '#' + f.case_id)),
+    el('td', {}, el('div', { class: 'small' }, dlvFollowKind(f)), dlvFollowWords(f)), el('td', { dir: 'auto' }, f.c.agent || '—'),
+    el('td', { class: 'small' }, DLV_FU.v === 'done' ? [el('div', {}, f.result === 'agreed' ? 'The member agreed' : DLV_CALL_WHY[f.reason] || DLV_REASONS[f.reason] || f.reason), el('div', { dir: 'auto' }, f.note), el('div', { class: 'muted' }, f.done_by + ' · ' + fmtDate(f.done_at))] : [f.attempts ? el('div', {}, f.attempts + ' call(s) without an answer') : null, f.state === 'no_answer' ? el('div', {}, 'Next call: ' + fmtDate(f.next_call_at)) : null]),
+    el('td', {}, f.state === 'done' ? null : el('button', { class: 'btn sm primary', type: 'button', onclick: () => dlvFollowDialog(f, again) }, 'Record the call')));
+  openDialog('Follow-up calls – not needed', [el('p', { class: 'small muted dlv-fu', style: 'margin:0 0 8px' }, 'Members who wrote “stop” or “no, thanks”. No ticket is opened: call the member, then close the call with the reason and a note.'),
+    DLV.followErr ? el('div', { class: 'pspx-pbox warn', role: 'alert' }, 'Could not read the follow-up calls: ' + DLV.followErr) : null,
+    !DLV.follow || DLV.followErr ? el('button', { class: 'btn sm', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await dlvLoadFollow().catch(x => { DLV.followErr = x.message; }); again(); } }, 'Try again') : null,
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px' }, el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Follow-up calls' }, [['now', 'To call'], ['later', 'No answer – later'], ['done', 'Done']].map(([k, l]) => el('button', { type: 'button', 'aria-pressed': String(DLV_FU.v === k), class: DLV_FU.v === k ? 'on' : '', onclick: () => { DLV_FU.v = k; again(); } }, l, el('span', { class: 'pspx-n' }, by(k).length)))),
+      el('button', { class: 'btn sm' + (DLV_FU.mine ? ' primary' : ''), type: 'button', 'aria-pressed': String(DLV_FU.mine), onclick: () => { DLV_FU.mine = !DLV_FU.mine; again(); } }, 'Mine')),
+    pspT(['Member', 'What the member wrote', 'Agent', DLV_FU.v === 'done' ? 'Result' : 'Calls', ''], R.map(row), !DLV.follow || DLV.followErr ? 'Not read yet – press “Try again”.' : DLV_FU.v === 'now' ? 'Nobody to call. 👍' : 'Nothing here.')], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(980px, calc(100vw - 24px))');
+}
+// a WhatsApp ticket that was opened for such a reply: the call takes its place, the ticket is closed with a note and stays linked
+const dlvFollowTicketOk = t => !!t && t.waThread && !!t.member && !t.mergedInto && !isDone(t.status) && canClose() && dlvFollowOn(t.member);
+async function dlvFollowTicket(t) {
+  const { data, error } = await SB.from('dlv_case').select('id,cycle,stage,decision,agent').eq('member', t.member).neq('source', 'trial').is('removed_at', null).order('id', { ascending: false }).limit(6); if (error) return toast('Could not read the delivery cases: ' + error.message);
+  if (!(data || []).length) return toast('This member has no delivery case – the ticket stays');
+  // every message nobody answered, also on a ticket merged into this one: what counts as our answer is the app's own rule (not the bot, not a failed reply, not a forward)
+  const fam = familyOf(t), when = m => String(m.seenAt || m.at || ''), said = x => x.msgs.reduce((r, m) => m.kind !== 'in' && replyWay(m, true, x) && answersTicket(x, m) && (m.at || '') > r ? m.at : r, ''), IN = fam.flatMap(x => { const o = [said(t), said(x)].sort()[1]; return x.msgs.filter(m => m.kind === 'in').map(m => ({ ...m, open: when(m) > o })); }).sort((a, b) => String(b.at).localeCompare(String(a.at))), last = IN.find(m => m.wa), wait = IN.filter((m, i) => !i || m.open), seen = new Set(fam.flatMap(x => x.msgs.map(m => String(m.id)))), txt = last ? String(last.text || '').slice(0, 500) : '', stop = /(^|\s)([إاأ]يقاف|[أا]?وقفو?ا?|stop)(\s|$)/i.test(txt);
+  const cs = el('select', {}, data.map(c => opt(String(c.id), '#' + c.id + ' · ' + dmyMonth(String(c.cycle).slice(0, 7)) + ' · ' + (DLV_ST[c.stage] || [c.stage])[0] + (c.agent ? ' · ' + c.agent : ''), String(data.some(x => x.id === t.dlvCase) ? t.dlvCase : data[0].id)))), kind = el('select', {}, opt('no', 'Does not need the delivery', stop ? 'stop' : 'no'), opt('stop', 'Asked for no more messages (automatic messages stop)', stop ? 'stop' : 'no'));
+  openDialog('Follow-up call instead of ' + t.no, [el('div', { class: 'pspx-pbox' + (wait.length > 1 ? ' warn' : '') }, el('b', {}, wait.length > 1 ? wait.length + ' messages without an answer – read them all:' : 'The last message:'), wait.map(m => el('div', { dir: 'auto', style: 'white-space:pre-wrap' }, fmtDate(m.at) + ' · ' + (String(m.text || '').slice(0, 1500) || '(no text)') + ((m.atts || []).length ? ' 📎' : '')))), el('label', {}, 'The member', kind), el('label', {}, 'Delivery case', cs),
+    el('p', { class: 'small muted' }, 'The case goes on the list of follow-up calls and this ticket is closed with a note. Nothing is sent to the member. If the message has a complaint or a question, keep the ticket.')],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => { const b = e.currentTarget; b.disabled = true;
+      // a message that came while this window was open is never closed unseen
+      const { data: nw, error: ne } = await SB.from('events').select('id').in('t', fam.map(x => x.no)).eq('type', 'msg.in').order('seq', { ascending: false }).limit(1); if (ne) { b.disabled = false; return toast('Not saved: ' + ne.message); }
+      const cur = DB.tickets.get(t.no) || t; if (familyOf(cur).length !== fam.length || (nw || []).some(v => !seen.has(String(v.id))) || familyOf(cur).some(x => x.msgs.some(m => m.kind === 'in' && !seen.has(String(m.id))))) { closeDialog(); return toast('The member wrote again – read the new message first'); }
+      const { error: x } = await SB.rpc('dlv_follow_add', { p_case: +cs.value, p_kind: kind.value, p_text: txt || null, p_ticket: t.no }); if (x) { b.disabled = false; return toast('Not saved: ' + x.message); }
+      const why = 'Follow-up call instead of a ticket – delivery case #' + cs.value, now = DB.tickets.get(t.no) || t;
+      try { await emit('update', t.no, { status: 'Closed', _closeReason: why, _closedBy: me(), ...(unanswered(now) && !noReplySaid(now, unanswered(now)) ? noReplyFields({ why }) : {}) }); closeDialog(); toast('On the list of follow-up calls – the ticket is closed'); scheduleRender(); } catch (y) { closeDialog(); toast('The call is on the list, but the ticket is not closed: ' + (y.message || y)); } } }, 'Make the call, close the ticket')], 'min(560px, calc(100vw - 24px))');
+}
 // the offer did not reach the member: why, the right mobile, send again
 function dlvMobileDialog(c, back) {
   const box = el('div', { class: 'mc-box' }), can = x => isMgr() && dlvOfferable(x) && dlvMobOk(x.mobile), st = String(c.offer_status || '');
@@ -10503,7 +10595,8 @@ function dlvMobileDialog(c, back) {
   chrFixMobile(box, { member: c.member }, after);
 }
 const DLV_REASONS = { self: 'Picks it up himself / herself', other_pharmacy: 'Prefers another pharmacy', bad_experience: 'Bad experience before', travelling: 'Travelling', not_this_month: 'Not needed this month',
-  trust: 'Does not trust the service', stopped: 'Stopped the treatment', other: 'Other' };
+  trust: 'Does not trust the service', stopped: 'Stopped the treatment', other: 'Other',
+  changed: 'The medicine changed', no_delivery: 'Does not want delivery', price: 'The price', next_month: 'Wants it next month', no_messages: 'Does not want any messages' };   // (32b) the last five come from the follow-up call
 const DLV_WINDOWS = ['09:00–13:00', '13:00–17:00', '17:00–21:00'];
 const DLV_RENEW = { approval: 'approval period ends – new decision', rx: 'prescription ends – new Rx', labs: 'new labs', consult: 'new consultation' };
 const dlvMonthEnd = month => { const [y, m] = month.split('-').map(Number); return isoOf(y, m - 1, new Date(y, m, 0).getDate()); };
@@ -10615,8 +10708,8 @@ function dlvWaTag(c) {
 // (28a) what waits for a person now – the same list the agent's summary uses (the database decides)
 async function dlvLoadNeed() {
   const rows = [];
-  for (let k = 0; k < 10; k++) { const { data, error } = await SB.rpc('dlv_needs').range(k * 1000, k * 1000 + 999); if (error) { DLV.needErr = error.message; return; } rows.push(...(data || [])); if ((data || []).length < 1000) break; }   // an error keeps the last list
-  DLV.need = new Map(rows.map(x => [Number(x.case_id), x])); DLV.needErr = ''; NOTI.db = true;
+  for (let k = 0; k < 10; k++) { const { data, error } = await SB.rpc('dlv_needs').range(k * 1000, k * 1000 + 999); if (error) { DLV.needErr = error.message; return dlvLoadFollow().catch(e => { DLV.followErr = e.message; }); } rows.push(...(data || [])); if ((data || []).length < 1000) break; }   // an error keeps the last list
+  DLV.need = new Map(rows.map(x => [Number(x.case_id), x])); DLV.needErr = ''; NOTI.db = true; await dlvLoadFollow().catch(e => { DLV.followErr = e.message; });   // (32b)
 }
 async function dlvLoadEvents(ids) {
   for (let i = 0; i < ids.length; i += 100) {
@@ -10653,7 +10746,7 @@ async function dlvSave(c, patch) {
 async function dlvSaved(c, data) {
   Object.assign(c, data); const m = DLV.cases.find(x => x.id === c.id); if (m && m !== c) Object.assign(m, data);   // the list may have been loaded again meanwhile
   await dlvLoadEvents([c.id]).catch(() => { });   // the case is saved already: a history that could not be read is no "not saved"
-  if (DLV.need) { DLV.need.delete(c.id); await dlvLoadNeed().catch(e => { DLV.needErr = e.message; }); } dlvRedraw(); return c;   // the reason of the old step never stays beside the new one
+  if (DLV.need) { DLV.need.delete(c.id); await dlvLoadNeed().catch(e => { DLV.needErr = e.message; }); } else await dlvLoadFollow().catch(e => { DLV.followErr = e.message; }); dlvRedraw(); return c;   // the reason of the old step never stays beside the new one
 }
 const dlvPill = c => el('span', { class: 'pill ' + (DLV_ST[c.stage] || ['', 'p-muted'])[1] }, (DLV_ST[c.stage] || [c.stage])[0]);
 const dlvWhere = c => c.slot_date ? dmy(c.slot_date) + (c.slot_window ? ' · ' + c.slot_window : '') + (c.destination ? ' · ' + ({ home: 'home', work: 'work', other: 'other place' }[c.destination] || c.destination) : '') + (c.area ? ' · 📍 ' + dlvAreaEn(c.area) : '') : '—';
@@ -11183,18 +11276,19 @@ function dlvDashTab(all, month, st, draw, more) {
       el('h3', { style: 'margin:18px 0 8px' }, 'Workload by step'), ...[dlvAgentsTab(L, month, more.picked, draw, more.agSt)].flat(Infinity)];
   } else if (st.view === 'biz') {
     const ready = DLV_BIZ.month === month, B = DLV_BIZ, C = dlvCostOf(D.rows, B.price), old = ready ? B.old.filter(x => base(x.c, B.carr.get(x.c.id) || { id: '-' })) : [], T = dlvTrend(month, D.rows, old, B.price), was = old.filter(x => String(x.c.cycle).slice(0, 7) === dlvPrevMonth(month));
-    const KP = dlvKept(was, dlvDash(all, DLV_DASH.pulls, [], []).rows), some = T.some((t, k) => k < 5 && t.cases), wait = B.busy && !ready ? '…' : null, nn = D.rows.filter(x => x.c.decision === 'not_needed' || dlvFirst(x.c, 'not_needed')), back = nn.filter(x => x.c.decision === 'agreed').length;
+    const KP = dlvKept(was, dlvDash(all, DLV_DASH.pulls, [], []).rows), some = T.some((t, k) => k < 5 && t.cases), wait = B.busy && !ready ? '…' : null, nn = D.rows.filter(x => x.c.decision === 'not_needed' || dlvFirst(x.c, 'not_needed')), back = nn.filter(x => x.c.decision === 'agreed').length, inM = new Set(D.rows.map(x => x.c.id)), fuM = (DLV.follow || []).filter(f => inM.has(f.case_id)), fuD = fuM.filter(f => f.state === 'done');   // (32b)
     const why = new Map(); for (const x of nn) { const k = x.c.not_needed_reason || 'other'; if (!why.has(k)) why.set(k, []); why.get(k).push(x); }
     const due = D.rows.filter(x => (x.c.renewals || []).length && dlvCounts(x)), byCa = new Map(); for (const x of D.rows) { const a = carr(x.c.id); if (!byCa.has(a.id)) byCa.set(a.id, { name: a.name, rows: [] }); byCa.get(a.id).rows.push(x); }
     const segRow = (name, R) => { const k = dlvCostOf(R, B.price), n = f => R.filter(f).length, o = n(x => x.offered), a = n(x => x.agreed), d = n(x => x.deliv); return { name, rows: R, cases: R.length, offered: o, agreed: a, deliv: d, open: n(x => x.open), ap: dlvPct(a, o), dp: dlvPct(d, o), cost: dlvPriced(k.v, k.no), no: k.no }; };
     const CA = [...byCa.values()].map(g => segRow(g.name, g.rows)).sort((a, b) => b.cases - a.cases), SG = D.bySeg.map(g => segRow(g.name, g.rows)).filter(g => g.cases), cost = v => wait || (B.err || !ready || v == null ? '—' : egp(v)), noP = v => ready && !B.err ? v : null;
     const tbl = (h, G) => pspT([h, ['Cases', 'num'], ['Offered', 'num'], ['Agreed', 'num'], ['Agreed %', 'num'], ['Delivered', 'num'], ['Delivered %', 'num'], ['Open', 'num'], ['Cost', 'num'], ['No price', 'num']], G.map(g => row(() => list(g.name, g.rows), el('td', {}, el('b', {}, g.name)), num(g.cases), num(g.offered), num(g.agreed), num(p(g.ap)), num(g.deliv), num(p(g.dp)), num(g.open), num(cost(g.cost)), num(noP(g.no)))), 'No cases yet.');
     const xl = (h, G) => G.map(g => ({ [h]: g.name, 'Cases': g.cases, 'Offered': g.offered, 'Agreed': g.agreed, 'Agreed %': g.ap ?? '', 'Delivered': g.deliv, 'Delivered %': g.dp ?? '', 'Open': g.open, 'Cost (EGP)': noP(g.cost) ?? '', 'Items without a price': noP(g.no) ?? '' }));
-    sheets = [{ name: 'Main figures', rows: [['Agreed after the offer %', K.convA], ['Offered to delivered %', K.conv], ['Cost (EGP)', noP(dlvPriced(C.v, C.no))], ['Cost of the delivered (EGP)', noP(dlvPriced(C.done, C.doneNo))], ['Items without a price', noP(C.no)], ['Renewal rate %', KP.pct], ['Renewals to do', due.length], ['Not needed', nn.length]].map(([k, v]) => ({ 'Figure': k, 'Value': v ?? '' })) }, { name: 'Carriers', rows: noCa ? [] : xl('Carrier', CA) }, { name: 'Client segments', rows: xl('Segment', SG) }, { name: 'Months', rows: ready && !B.err ? T.map(t => ({ 'Month': t.m, 'Cases': t.cases, 'Offered': t.offered, 'Agreed': t.agreed, 'Delivered': t.deliv, 'Cost (EGP)': t.cost ?? '', 'Items without a price': t.no })) : [] }, { name: 'Not needed', rows: [...why].map(([k, v]) => ({ 'Reason': DLV_REASONS[k] || k, 'Members': v.length })) }];
+    sheets = [{ name: 'Main figures', rows: [['Agreed after the offer %', K.convA], ['Offered to delivered %', K.conv], ['Cost (EGP)', noP(dlvPriced(C.v, C.no))], ['Cost of the delivered (EGP)', noP(dlvPriced(C.done, C.doneNo))], ['Items without a price', noP(C.no)], ['Renewal rate %', KP.pct], ['Renewals to do', due.length], ['Not needed', nn.length], ['Follow-up calls waiting', DLV.follow && !DLV.followErr ? fuM.length - fuD.length : null], ['Follow-up calls closed', DLV.follow && !DLV.followErr ? fuD.length : null]].map(([k, v]) => ({ 'Figure': k, 'Value': v ?? '' })) }, { name: 'Carriers', rows: noCa ? [] : xl('Carrier', CA) }, { name: 'Client segments', rows: xl('Segment', SG) }, { name: 'Months', rows: ready && !B.err ? T.map(t => ({ 'Month': t.m, 'Cases': t.cases, 'Offered': t.offered, 'Agreed': t.agreed, 'Delivered': t.deliv, 'Cost (EGP)': t.cost ?? '', 'Items without a price': t.no })) : [] }, { name: 'Not needed', rows: [...why].map(([k, v]) => ({ 'Reason': DLV_REASONS[k] || k, 'Members': v.length })) }];
     out = [B.err ? el('div', { class: 'pspx-pbox bad' }, 'The cost and the months could not be read: ' + B.err) : null,
       strip(pspxKpi('Agreed after the offer', p(K.convA), D.steps[1].value + ' of ' + D.steps[0].value + ' offered', '', '✅', () => list('Agreed', D.rows.filter(x => x.agreed))), pspxKpi('Offered → delivered', p(K.conv), K.deliv + ' delivered', '', '📈', () => list('Delivered', D.rows.filter(x => x.deliv))),
         pspxKpi('Cost this month', cost(dlvPriced(C.v, C.no)), 'of it delivered: ' + cost(dlvPriced(C.done, C.doneNo)), '', '💊'), pspxKpi('Renewal rate', wait || p(KP.pct), !ready ? '' : B.err ? 'could not be read' : KP.was ? KP.kept + ' of ' + KP.was + ' delivered last month agreed again' : 'no delivery last month', '', '🔁'),
-        pspxKpi('Renewals to do', due.length, 'approval, prescription, labs or visit', due.length ? 'warn' : '', '🧾', () => list('Renewals to do', due)), pspxKpi('Not needed', nn.length, back ? back + ' changed their mind and agreed' : 'did not want it this month', '', '✖', () => list('Not needed', nn))),
+        pspxKpi('Renewals to do', due.length, 'approval, prescription, labs or visit', due.length ? 'warn' : '', '🧾', () => list('Renewals to do', due)), pspxKpi('Not needed', nn.length, back ? back + ' changed their mind and agreed' : 'did not want it this month', '', '✖', () => list('Not needed', nn)),
+        fuM.length ? pspxKpi('Follow-up calls', fuM.length - fuD.length, fuD.length + ' closed, ' + fuD.filter(f => f.result === 'agreed').length + ' agreed', fuM.length > fuD.length ? 'warn' : '', '☎', () => { DLV_FU.mine = false; dlvFollowOpen(fuM.some(f => dlvFollowState(f) === 'now') ? 'now' : fuM.length > fuD.length ? 'later' : 'done'); }) : null),
       el('p', { class: 'small muted', style: 'margin:0 0 10px' }, 'Cost = quantity × unit price in the GlobeMed files, for the items the member agreed to, before copayment. Older months use today’s prices.' + (ready && C.no ? ' ' + C.no + ' item(s) have no price and are not counted.' : '')),
       el('div', { class: 'pspx-grid dlv-dg' }, pspxCard('From the offer to the delivery', 'cases that reached the step', pspxBars(D.steps.filter(s => ['offered', 'agreed', 'deliv'].includes(s.key)).map((s, k) => ({ label: s.label, value: s.value, sub: k && D.steps[0].value ? Math.round(s.value / D.steps[0].value * 100) + '% of offered' : '', onClick: () => list(s.label, D.rows.filter(x => x[s.key])) })))),
         pspxCard('Why members said “not needed”', 'the reason decides what to offer next month', nn.length ? pspxBars([...why].sort((a, b) => b[1].length - a[1].length).map(([k, R]) => ({ label: DLV_REASONS[k] || k, value: R.length, onClick: () => list(DLV_REASONS[k] || k, R) }))) : el('p', { class: 'small muted' }, 'Nobody said not needed.')),
@@ -11232,7 +11326,7 @@ const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null
 const notiMine = n => { const t = n.ticket && !n.case_id && DB.tickets.get(n.ticket); if (t) { const f = finalOf(DB.tickets, t) || t; return !f.agent || f.agent === me(); } return !n.agent || n.agent === me(); };
 const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
 // (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
-const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', follow_call: 'follow-up call', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
 function notiSum(L) {
   const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
   return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
@@ -11455,7 +11549,7 @@ function dlvPanelStep(d) {
 function dlvPanelShow(c, title, body, actions, note) {
   let p = $('#dlvp'); const first = !p; if (!p) { p = el('aside', { id: 'dlvp', class: 'dlvp', tabindex: '-1', 'aria-label': 'Case' }); p.addEventListener('input', () => { DLV_PANEL.touched = true; }); document.body.append(p); }
   const same = DLV_PANEL.id === c.id, old = p.querySelector('.db'), top = same && old ? old.scrollTop : 0, i = dlvPanelIds().indexOf(c.id), had = !same || p.contains(document.activeElement);
-  Object.assign(DLV_PANEL, { id: c.id, at: String(c.updated_at || ''), idx: i >= 0 ? i : DLV_PANEL.idx, note, was: c.note || '', touched: false });
+  Object.assign(DLV_PANEL, { id: c.id, at: dlvPanelAt(c), idx: i >= 0 ? i : DLV_PANEL.idx, note, was: c.note || '', touched: false });
   p.style.top = Math.max(0, $('#view').getBoundingClientRect().top) + 'px'; if (first && DLV_AR.on) dlvArSync(); dlvPanelInset();
   p.replaceChildren(el('div', { class: 'dh' }, el('span', {}, title), el('span', { class: 'row', style: 'gap:4px' }, el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Previous case', title: 'Previous case (K)', onclick: () => dlvPanelStep(-1) }, '‹'), el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Next case', title: 'Next case (J)', onclick: () => dlvPanelStep(1) }, '›'),
     el('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => { if (dlvPanelLeave()) dlvPanelClose(); } }, '×'))), el('div', { class: 'db' }, body), el('div', { class: 'df' }, actions));
@@ -11464,7 +11558,7 @@ function dlvPanelShow(c, title, body, actions, note) {
 // after the list was drawn again: the open case follows, unless somebody is writing in it or a save is running
 function dlvPanelSync() {
   if (!DLV_PANEL.id || $('#dlg').open) return; const c = DLV.cases.find(x => x.id === DLV_PANEL.id), p = $('#dlvp'), a = document.activeElement; dlvPanelMark(); if (!c) return dlvPanelClose();   // another month, or the case was removed
-  if (String(c.updated_at || '') === DLV_PANEL.at || p.querySelector('.dh button:disabled, .dlc-next button:disabled')) return;
+  if (dlvPanelAt(c) === DLV_PANEL.at || p.querySelector('.dh button:disabled, .dlc-next button:disabled')) return;
   if (!DLV_PANEL.touched && !dlvPanelDirty() && !(p.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return dlvCaseDialog(c, true);
   if (!p.querySelector('.dlvp-new')) p.querySelector('.db').prepend(el('div', { class: 'pspx-pbox info dlvp-new', role: 'status' }, 'This case changed. ', el('button', { class: 'btn sm', type: 'button', onclick: () => dlvCaseDialog(DLV.cases.find(x => x.id === c.id) || c, true) }, 'Show the new state')));
 }
@@ -11567,7 +11661,8 @@ function dlvView(r) {
     const dueBox = due.soon + due.late + due.past ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, '📤 Pharmacy: '), [due.soon ? due.soon + ' confirmed case(s) must go to the pharmacy today' : '',
       due.late ? due.late + ' too close to their day – choose another day' : '', due.past ? due.past + ' with a day that has passed' : ''].filter(Boolean).join(' · ') + ' ',
       el('button', { class: 'btn sm', type: 'button', onclick: () => dlvSendDialog(all, load) }, '📤 Send to pharmacy')) : null;
-    body.replaceChildren(...[tabSeg(), paceBox, dueBox, bar, ...[content].flat()].filter(Boolean));
+    const fuL = dlvFollowSeen().filter(f => dlvFollowState(f) === 'now'), fuBox = DLV.followErr && !/does not exist|schema cache/i.test(DLV.followErr) ? el('div', { class: 'pspx-pbox warn', role: 'alert' }, 'Could not read the follow-up calls: ' + DLV.followErr) : fuL.length ? el('div', { class: 'pspx-pbox warn' }, el('b', {}, fuL.length + ' member(s) to call'), ' ', el('span', {}, '– they wrote “stop” or “no, thanks”'), ' ', el('button', { class: 'btn sm', type: 'button', onclick: () => dlvFollowOpen('now') }, 'Follow-up calls')) : null;   // (32b)
+    body.replaceChildren(...[tabSeg(), paceBox, dueBox, bar, fuBox, ...[content].flat()].filter(Boolean));
   }
   async function load() {
     loadErr = null; if (healthOn()) draw(); else body.replaceChildren(dlvSkeleton());
@@ -11601,6 +11696,7 @@ function dlvView(r) {
       mgr ? el('button', { class: 'btn', type: 'button', title: 'WhatsApp each member their offer and link (Admin › Pharmacy portal › Member offers)', onclick: () => dlvOfferDialog(month, load) }, 'Send offers') : null,
       el('button', { class: 'btn', type: 'button', title: 'Send the cases with confirmed details to the pharmacy in batches (one pharmacy + one day; the 40 / 48 h rule)', onclick: () => dlvSendDialog(DLV.cases, load) }, 'Send to pharmacy'),
       el('button', { class: 'btn', type: 'button', onclick: () => xlsxDownload('Delivery-' + month, [{ name: 'Cases', rows: dlvRows(DLV.cases) }]).catch(x => toast(x.message)) }, 'Download the cases (Excel)'),
+        el('button', { class: 'btn', type: 'button', onclick: () => dlvFollowOpen() }, 'Follow-up calls'),
         el('button', { class: 'btn', type: 'button', onclick: () => dlvFindDialog('') }, 'Search every month'))),
       mgr ? el('button', { class: 'btn primary', type: 'button', title: 'Select members from the GlobeMed files, check their limits, then create the cases', onclick: () => dlvCycleDialog(offerM, made) }, '＋ New cycle') : null)), reqBox, live, body);
   // (28 Dec 2026) the list follows the others' work by itself: once a minute it asks if a case of this month changed; never while a window is open or a choice is being made
@@ -11610,7 +11706,7 @@ function dlvView(r) {
     if (busy()) return; if (stale) return draw(); ticks++;
     try { const last = DLV.seen || '';   // the newest change of the last full read, never my own save: a change saved by others before it is not missed
       const { data, error } = last ? await SB.from('dlv_case').select('id').eq('cycle', month + '-01').gt('updated_at', last).limit(1) : await SB.from('dlv_case').select('id').eq('cycle', month + '-01').limit(1);
-      if (error || busy()) return; const now = () => JSON.stringify([[...(DLV.need || [])], [...(DLV.offerWa || [])]]), was = now();
+      if (error || busy()) return; const now = () => JSON.stringify([[...(DLV.need || [])], [...(DLV.offerWa || [])], (DLV.follow || []).map(dlvFollowSig)]), was = now();
       if (data.length) { stale = true; const had = new Set(DLV.cases.map(c => c.id)); await dlvLoad(month, true); DLV_DASH.at = 0; if (DLV.cases.some(c => !had.has(c.id))) DLV_BIZ.at = 0; } else if (ticks % 5 === 0) { await dlvLoadNeed(); await dlvLoadWa(DLV.cases.map(c => c.id)); if (now() === was) return; stale = true; } else return;
       if (root.isConnected && !busy()) draw(); } catch { }   // the next minute tries again
   }, 60000);
@@ -12837,6 +12933,7 @@ function dlvOfferAdmin(save) {
   const put = async ch => { await save('dlvOffer', { ...dlvOfferCfg(), ...ch }); const y = $('#view').scrollTop; if (route().name === 'admin') { render(true); $('#view').scrollTop = y; } };
   const flip = (k, ask) => async () => { if (!confirm(ask)) return; await put({ [k]: k === 'remind' ? S.remind === false : !S[k] }); };
   const rm = dlvReplyMode(S), setReply = (v, ask) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put({ reply: v }); } }, v === 'off' ? 'Switch off' : v === 'test' ? 'Test cards only' : 'Every member');   // (30b)
+  const sc = ['off', 'on'].includes(S.stopCall) ? S.stopCall : 'test';   // (32b)
   const num = (v, min, max, w) => el('input', { type: 'number', min, max, value: v, disabled: !isAdm, style: 'width:' + (w || 64) + 'px' });
   const cap = num(S.dailyCap, 1, 5000, 80), from = num(S.sendFrom, 0, 23), to = num(S.sendTo, 1, 24), gMin = num(S.gapMin, 5, 600), gMax = num(S.gapMax, 5, 900);
   const noFri = el('input', { type: 'checkbox', checked: S.noFriday !== false, disabled: !isAdm });
@@ -12864,6 +12961,8 @@ function dlvOfferAdmin(save) {
       isAdm && rm !== 'test' ? setReply('test', 'Test cards only? New offers to the test cards (Admin › WhatsApp & SMS › Member messages) then ask for 1, 2 or 3. ' + (S.oneRemind ? 'No other member gets a reminder, and their open offers do not go to “No reply → call” by themselves.' : 'Every other member keeps the message as it is today.')) : null,
       isAdm && rm !== 'on' ? setReply('on', 'For EVERY member? New offers then ask for 1, 2 or 3, and a member who read it and did not answer gets up to 2 reminders, 8 hours apart (09:00–22:00). ' + (S.oneRemind ? 'Offers already sent and still open join too. Check “Who gets a reminder in the next 24 hours?” first.' : 'Offers already sent keep the reminders they have today.')) : null,
       isAdm && rm !== 'off' ? setReply('off', 'Switch it off? New offers have the link only. ' + (S.oneRemind ? 'No member gets a reminder any more, open offers do not go to “No reply → call” by themselves, and answers go to a ticket.' : 'Members who already got the choices keep the slower reminders, and their answers go to a ticket.')) : null),
+    el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, '“Stop” / “No, thanks” = a follow-up call, not a ticket: ', el('b', {}, sc === 'on' ? 'on for every member' : sc === 'off' ? 'off – such a message opens a ticket' : 'test card only')),   // (32b)
+      isAdm ? [['test', 'Test card only', 'Only the test card? For every other member such a message opens a ticket again. Calls already on the list stay.'], ['on', 'Every member', 'For EVERY member? A message that says only “stop” or “no, thanks” opens no ticket: the case goes to “Not needed”, the automatic messages about it stop, and the agent gets a follow-up call that closes only with a reason and a note. A complaint or a question still opens a ticket.'], ['off', 'Switch off', 'Switch it off? Such a message opens a ticket again. Calls already on the list stay.']].filter(x => x[0] !== sc).map(([v, l, ask]) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put({ stopCall: v }); } }, l)) : null),
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, 'Only the 8-hour reminders: ', el('b', {}, S.oneRemind ? 'yes – the old 24 h / 48 h reminder never goes out' : 'no – members without the 1, 2, 3 answers still get the old 24 h / 48 h reminder')),
       isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('oneRemind', S.oneRemind ? 'Bring the old 24 h / 48 h reminder back for the members who do not have the 8-hour one?' : 'Only the 8-hour reminders from now on? While the answers are for “test cards only”, no other member gets a reminder. With “Every member”, open offers sent before join too.') }, S.oneRemind ? 'Bring the old one back' : 'Only the 8-hour ones') : null,
       el('button', { class: 'btn sm', type: 'button', title: 'Nothing is sent – only the list', onclick: e => dlvRemindPlanDialog(e.currentTarget) }, 'Who gets a reminder in the next 24 hours?')),
@@ -13609,6 +13708,7 @@ function dlvCaseDialog(c, soft) {
     if (s === 'delivery_failed' || s === 'cancelled') return dlvTextDialog(c, s, reopen);
     if (s === 'rated') return dlvRateDialog(c, reopen);
     if (s === 'at_provider') return dlvSendFromCase(c, reopen);
+    if (s === 'agreed' && c.stage === 'not_needed') { const f = dlvFollowOf(c); if (f && f.kind === 'stop' && f.state !== 'done') return dlvFollowDialog(f, reopen, 'agreed'); }   // (32b) after "stop": also the question about the coming months
     act({ stage: s }, (DLV_ST[s] || [s])[0]);
   } }, c.stage === 'not_needed' && s === 'agreed' ? '↩ Changed mind – agreed' : DLV_BTN[s] || s);
   const E = (DLV.events.get(c.id) || []).slice().reverse();
@@ -13620,7 +13720,7 @@ function dlvCaseDialog(c, soft) {
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'pill ' + dlvTone(c, need) }, DLV_STAGES[dlvStageOf(c)] + ' · ' + sub[1]), dlvAgeEl(c), dlvDayEl(c),
       dlvAgentCtl(c, act)),
     el('div', { class: 'dlc-next' + (need && need.rank <= 5 ? ' bad' : '') }, el('div', {}, el('b', {}, 'Next step'), el('div', { class: 'small' }, need ? need.en : main ? sub[1] : nx.note || nx.label)), main ? dlvNextBtn(c, nx, reopen) : null),
-    dlvPharmCtl(c, act, reopen), dlvDispenseCtl(c, act),
+    dlvFollowBox(c, reopen), dlvPharmCtl(c, act, reopen), dlvDispenseCtl(c, act),
     el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider), pspKv('Portal pharmacy', c.pharmacy_id ? (DLV_PH.get(c.pharmacy_id) || { name: '#' + c.pharmacy_id }).name : ''), pspKv('Came back from the pharmacy', c.back_reason),
       pspKv('Delivery', c.slot_date || c.address ? String(dlvWhere(c)).split(' · ').map(dlvTrX).join(' · ') : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
       // (19 Dec 2026) the i-CARE approval the pharmacy uploaded (= dispensed; the member got it on WhatsApp)
@@ -13643,13 +13743,13 @@ function dlvCaseDialog(c, soft) {
     el('h4', { style: 'margin:12px 0 4px' }, 'History'),
     el('div', { style: 'max-height:220px;overflow:auto' }, E.length ? E.map(e => el('div', { class: 'small', style: 'padding:3px 0;border-bottom:1px solid var(--line)' }, el('b', {}, fmtDate(e.at)), ' · ', e.actor_name || '—', ' · ',
       e.to_stage ? (e.from_stage ? (DLV_ST[e.from_stage] || [e.from_stage])[0] + ' → ' : 'created: ') + (DLV_ST[e.to_stage] || [e.to_stage])[0] : '',
-      !e.to_stage && e.changes ? Object.keys(e.changes).map(k => ({ icare_pull: 'i-CARE pull', whatsapp: 'WhatsApp answer', removed: '🗑 removed', restored: '↩ restored', stopped: 'stopped' }[k] || k)).join(' · ') : '',
+      !e.to_stage && e.changes ? Object.keys(e.changes).map(k => ({ icare_pull: 'i-CARE pull', whatsapp: 'WhatsApp answer', follow_call: 'Follow-up call', removed: '🗑 removed', restored: '↩ restored', stopped: 'stopped' }[k] || k)).join(' · ') : '',
       e.changes && (e.from_stage || !e.to_stage) ? el('div', { class: 'muted', dir: 'auto' }, Object.entries(e.changes).filter(([k, v]) => k !== 'stage' && !(Array.isArray(v) && v.every(x => x == null || x === ''))).map(([k, v]) => change(k, v)).join(' · ')) : null)) : el('p', { class: 'small muted' }, 'No history yet.'))
   ], [dlvRmOk() ? el('button', { class: 'btn danger', type: 'button', title: 'Admins: take the case out of every list (kept, can be restored; a test case can then be deleted forever)', onclick: () => dlvRemoveDialog(c, reopen) }, '🗑 Remove case') : null,
     el('button', { class: 'btn', type: 'button', onclick: () => { if (dlvPanelLeave()) dlvPanelClose(); } }, 'Close')], note);
 }
 function dlvReasonDialog(c, back) {
-  const why = el('select', {}, opt('', 'Choose the reason…', ''), Object.entries(DLV_REASONS).map(([k, v]) => opt(k, v, c.not_needed_reason || ''))); const more = el('input', { type: 'text', placeholder: 'More detail (optional)', value: c.not_needed_note || '' });
+  const why = el('select', {}, opt('', 'Choose the reason…', ''), Object.entries(DLV_REASONS).filter(([k]) => k === c.not_needed_reason || !['changed', 'no_delivery', 'price', 'next_month', 'no_messages'].includes(k)).map(([k, v]) => opt(k, v, c.not_needed_reason || ''))); const more = el('input', { type: 'text', placeholder: 'More detail (optional)', value: c.not_needed_note || '' });
   openDialog('Not needed', [el('label', {}, 'Reason', why), el('label', {}, 'Detail', more), el('p', { class: 'small muted' }, 'The reason decides what we offer next month (a bad experience also needs a ticket).')],
     [el('button', { class: 'btn', type: 'button', onclick: back }, 'Back'), el('button', { class: 'btn primary', type: 'button', onclick: async () => {
       if (!why.value) return toast('Choose the reason'); try { await dlvSave(c, { stage: 'not_needed', not_needed_reason: why.value, not_needed_note: more.value.trim() || null }); toast('Saved: not needed'); back(); } catch (x) { toast('Not saved: ' + x.message); } } }, 'Save')]);
@@ -15968,7 +16068,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2026-12-31e';
+const APP_VERSION = '2026-12-31f';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
