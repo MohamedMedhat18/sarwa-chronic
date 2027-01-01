@@ -24,6 +24,7 @@ const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SE
 const SESSION_DAYS = 30, MAX_FAILS = 5, LOCK_MIN = 15, PBKDF2_ITER = 100000;
 // what a pharmacy sees: from "sent to the provider" on (a case before that is not its business yet)
 const VISIBLE = ['at_provider', 'received', 'preparing', 'item_missing', 'ready', 'dispensed', 'out_for_delivery', 'delivery_failed', 'delivered', 'rated', 'closed', 'cancelled'];
+const PHONE_OVER = ['delivered', 'rated', 'closed', 'cancelled'];
 const ADDRESS_FROM = ['ready', 'dispensed', 'out_for_delivery', 'delivery_failed'];
 // (19 Dec 2026) "dispensed" is no longer a bulk step: each case needs its own uploaded i-CARE approval
 const BULK_TO = ['received', 'preparing', 'ready'];
@@ -200,7 +201,7 @@ async function session(token: unknown) {
   return { s, p, acc };
 }
 
-const CASE_COLS = 'id,member,chosen,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at,approval_by';
+const CASE_COLS = 'id,member,chosen,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at,approval_by,urgent';
 async function myCases(p: any, ids: number[] | null = null) {
   const keys = new Set<string>((p.match_keys || []).map(provKey));
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);
@@ -281,7 +282,9 @@ export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
     return m.length ? { approved: one ? (sum + ' ' + (m[0].unit || '')).trim() : m.map((g) => ((g.qty ?? '?') + ' ' + (g.unit || '')).trim()).join(' + '), other: !(one && sum === +i.qty && u(m[0].unit) === u(i.qty_type)) } : sure ? { no_approval: true } : {}; };
   const addr = p.delivers && ADDRESS_FROM.includes(c.stage);
   const v: Record<string, unknown> = {
-    id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: maskPhone(normPhone(c.mobile) || String(c.mobile || '')),
+    id: c.id, cycle: c.cycle, stage: c.stage, stage_at: c.stage_at, name: firstName(c.member_name), full_name: String(c.member_name || '').trim(), card: String(c.member || ''),
+    // (34a, 1 Jan 2027, asked by the owner) the member's mobile from the start, as in the group message; hidden again when the case is over
+    phone: PHONE_OVER.includes(c.stage) ? maskPhone(normPhone(c.mobile) || String(c.mobile || '')) : normPhone(c.mobile) || String(c.mobile || ''), urgent: c.urgent === true,
     items: chosenItems(c).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type, ...appOf(i) })), slot_date: c.slot_date, slot_window: c.slot_window,
     destination: c.destination, missing: c.missing || [], fail_reason: c.fail_reason || '', approvals: appr, rated: c.rating != null,
     // (19 Dec 2026) the area (district only, no address) from the start, so the pharmacy can plan its trips per area and day

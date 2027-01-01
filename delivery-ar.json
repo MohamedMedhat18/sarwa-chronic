@@ -2480,4 +2480,13 @@
 "🔕 The member asked for no more messages – the delivery is still running: call now":"🔕 طلب العضو إيقاف الرسائل والتوصيل ما زال جاريًا: اتصل به الآن",
 "No automatic message goes to this member":"لا تُرسل أي رسالة تلقائية لهذا العضو",
 "🔕 Not sent – the member asked for no messages: {}":"🔕 لم تُرسل – طلب العضو إيقاف الرسائل: {1}",
-"Tell the member by phone if it matters":"أبلغ العضو بالتليفون إذا كان الأمر مهمًا"}
+"Tell the member by phone if it matters":"أبلغ العضو بالتليفون إذا كان الأمر مهمًا",
+"✓ Portal":"✓ البوابة",
+"✓ Group":"✓ الجروب",
+"⏳ Group: waiting":"⏳ الجروب: في انتظار الإرسال",
+"⛔ Group: not sent":"⛔ الجروب: لم تُرسل",
+"⛔ Group: no message":"⛔ الجروب: لا توجد رسالة",
+"No group":"لا يوجد جروب",
+"Not sent yet":"لم يتم الإرسال بعد",
+"Sent to pharmacy":"الإرسال للصيدلية"
+}
