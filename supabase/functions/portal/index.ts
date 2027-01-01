@@ -2231,8 +2231,23 @@ async function dlvStepCheck(r: any): Promise<string> {
   if (!error && late && ['ready', 'dispensed', 'out_for_delivery', 'delivered', 'rated', 'closed'].includes((c as any)?.stage)) return 'the case is further already';   // (34b) held over Friday and overtaken
   return error || !on ? '' : dlvStepWhy(String(r.ref || ''), c);
 }
+const DLV_NOW_PURPOSES = ['dlv_group_early', 'dlv_group_update', 'dlv_group_halt'];
+// (35f) a list the PC took and never answered: only an early notice, a change or a stop after it counts – another list does not, as before (pure; tested)
+export function dlvGroupCount(r: any, rows: any[]): any[] { return r.resent || DLV_NOW_PURPOSES.includes(r.purpose) ? rows : rows.filter((n) => DLV_NOW_PURPOSES.includes(n.purpose)); }
+// (35f) did a newer message about one of these cases go to the group? An old text never comes after it (pure; tested). For a stop only "go on" (line 0), a list or a newer stop counts: a change of the time does not take the stop back
+export function dlvGroupLater(cases: number[], rows: any[], halt = false): boolean { return rows.some((n) => (!halt || n.purpose !== 'dlv_group_update' || ((n.doc || {}).lines || {})['0'] !== undefined) && ((n.doc || {}).cases || []).some((id: any) => cases.map(Number).includes(+id))); }
+// (35f) '' = the message may go. ids = the pharmacies of this group, early = the open early notices of its cases (pure; tested)
+export function dlvGroupNowWhy(r: any, ids: number[], cases: any[], early: any[]): string {
+  const L = ((r.doc || {}).cases || []).map(Number) as number[], go = r.purpose === 'dlv_group_update' && ((r.doc || {}).lines || {})['0'] !== undefined;   // "it is back" goes also when the medicines had left
+  const at = (c: any) => !c.removed_at && ids.includes(+c.pharmacy_id) && ['at_provider', 'received', 'preparing', 'item_missing', 'ready', ...(go ? ['dispensed', 'out_for_delivery', 'delivery_failed', 'details_confirmed'] : [])].includes(c.stage);
+  const has = L.filter((id) => cases.some((c) => +c.id === id && at(c)) || early.some((e) => +e.case_id === id && ids.includes(+e.pharmacy_id))).length;
+  // "stop" always goes; only a late second try is left out when the case is with this pharmacy again (not after the member's own "no": the case stays there)
+  if (r.purpose === 'dlv_group_halt') return r.resent && has && !/^dlvg:halt:f/.test(String(r.ref || '')) ? 'the case is with this pharmacy again' : '';
+  if (!has) return 'no case of it is with this pharmacy any more';
+  return r.purpose === 'dlv_group_early' && r.resent && has < L.length ? 'the list changed – the pharmacy has the present one on the portal' : '';
+}
 async function dlvGroupCheck(r: any): Promise<string> {
-  const { data: pv } = await db.from('dlv_provider').select('id').eq('wa_group', String(r.chat_id)).eq('active', true).limit(1);
+  const { data: pv } = await db.from('dlv_provider').select('id').eq('wa_group', String(r.chat_id)).eq('active', true);   // two branches may share one group
   if (!pv || !pv.length) return 'the group is no longer linked to an active pharmacy';
   const m = /^dlv:(\d+):group:/.exec(String(r.ref || ''));
   if (m) { const { data: c } = await db.from('dlv_case').select('pharmacy_id,removed_at,stage').eq('id', +m[1]).maybeSingle();
@@ -2240,6 +2255,14 @@ async function dlvGroupCheck(r: any): Promise<string> {
     if (!(pv as any[]).some((x) => x.id === (c as any).pharmacy_id)) return 'the case is no longer at this pharmacy'; }
   // (28a) a list that is sent again: every case must still be there
   const L = ((r.doc || {}).cases || []) as number[];
+  // (35f) the early notice, a change, a stop – and the first try of a list whose cases all left meanwhile
+  if (/^dlvg:/.test(String(r.ref || '')) && L.length && (!r.resent || DLV_NOW_PURPOSES.includes(r.purpose))) {
+    const ids = (pv as any[]).map((x) => +x.id), { data: cs, error: ce } = await db.from('dlv_case').select('id,pharmacy_id,removed_at,stage').in('id', L); if (ce) throw new Error('the cases could not be read: ' + ce.message);
+    const { data: ea, error: ee } = DLV_NOW_PURPOSES.includes(r.purpose) ? await db.from('dlv_early').select('case_id,pharmacy_id').eq('state', 'open').in('case_id', L) : { data: [], error: null }; if (ee) throw new Error('the early notices could not be read: ' + ee.message);
+    let later = false; if (r.resent || (r.tries || 0) > 0) { const { data: nx, error: ne } = await db.from('wa_outbox').select('purpose,doc').gt('id', r.id).eq('chat_id', String(r.chat_id)).like('ref', 'dlvg:%').in('status', ['sending', 'sent']).limit(500); if (ne) throw new Error('the later messages could not be read: ' + ne.message); later = dlvGroupLater(L, dlvGroupCount(r, (nx || []) as any[]), r.purpose === 'dlv_group_halt'); }
+    if (later) return r.purpose === 'dlv_group_halt' ? ids.length > 1 ? 'the list changed – two pharmacies share this group' : 'the case is with this pharmacy again' : 'the list changed – a newer message went to the group';
+    return dlvGroupNowWhy(r, ids, (cs || []) as any[], (ea || []) as any[]);
+  }
   if (r.resent && /^dlvg:/.test(String(r.ref || '')) && L.length) { const { data: cs, error: ce } = await db.from('dlv_case').select('id,pharmacy_id,removed_at,stage').in('id', L); if (ce) throw new Error('the cases could not be read: ' + ce.message);   // it stays queued for the next try
     if (((cs || []) as any[]).filter((c) => !c.removed_at && (pv as any[]).some((x) => x.id === c.pharmacy_id) && ['at_provider', 'received', 'preparing', 'item_missing', 'ready'].includes(c.stage)).length !== L.length) return 'the list changed – the pharmacy has the present one on the portal'; }
   return '';
@@ -2412,13 +2435,14 @@ async function dlvHealthLine(now: number) {
   const { data: pj } = await db.from('wa_outbox').select('status').eq('kind', 'pharmacy').gte('created_at', since);
   const PJ = (pj || []) as any[], pjSent = PJ.filter((j) => j.status === 'sent').length, pjBad = PJ.filter((j) => j.status === 'failed' || j.status === 'cancelled').length;
   const { data: gj } = await db.from('wa_outbox').select('status,purpose').eq('kind', 'pgroup').gte('created_at', since);
+  const { data: nowEv } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvSendNow').order('seq', { ascending: false }).limit(1);
   const { count: grp } = await db.from('dlv_provider').select('id', { count: 'exact', head: true }).eq('active', true).not('wa_group', 'is', null);
   return `<p>Chronic delivery (${month.slice(0, 7)}): ${C.length} case(s) · ${n(['prepared', 'offered', 'no_reply', 'call_list'])} to contact · ${n(['agreed'])} need details · `
     + `${n(['details_confirmed', 'at_provider', 'received', 'preparing', 'ready'])} on the way to / at the pharmacy · <b>${n(['item_missing'])} item missing</b> · <b>${n(['delivery_failed'])} delivery failed</b> · `
     + `${n(['delivered', 'rated', 'closed'])} delivered · ${n(['not_needed'])} not needed${stuck ? ` · <b>${stuck} waiting at the pharmacy for more than 48 h</b>` : ''}</p>`
     + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made || 0} password(s) set by the team · `
     + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} · WhatsApp passwords (${on && setEv && (setEv[0] as any)?.d?.value?.waSend ? 'automatic' : 'off'}): ${pjSent} sent${pjBad ? ` · <b>${pjBad} not sent</b>` : ''}</p>`
-    + `<p>${dlvGroupLine(grp || 0, (gj || []) as any[])}</p>`;
+    + `<p>${dlvGroupLine(grp || 0, (gj || []) as any[], { on: 'on', test: 'chosen pharmacies' }[String((nowEv && (nowEv[0] as any)?.d?.value?.mode) || '')] || 'off')}</p>`;
 }
 // 13 Dec 2026 – pharmacy portal passwords by WhatsApp (kind 'pharmacy', queued by the 'provider' function). The queued text holds
 // •••••••••• instead of the password; it is made here, only when the Chronic PC takes the job, kept as a hash (temp_*, 60 min)
@@ -2436,9 +2460,9 @@ function dlvTempPassword(): string {
   let p = ''; for (const x of r) p += A[x % A.length];
   return /\d/.test(p) && /[a-z]/i.test(p) ? p : dlvTempPassword();
 }
-export function dlvGroupLine(groups: number, rows: { status: string, purpose: string }[]) {
+export function dlvGroupLine(groups: number, rows: { status: string, purpose: string }[], now = '') {
   const s = (p: string) => rows.filter((r) => r.purpose === p && r.status === 'sent').length, bad = rows.filter((r) => r.status === 'failed' || r.status === 'cancelled').length;
-  return `Pharmacy WhatsApp groups: ${groups} pharmacy(ies) linked · in 24 h ${s('dlv_group_new')} new-cases message(s), ${s('dlv_group_approval')} approval(s) sent${bad ? ` · <b>${bad} not sent</b>` : ''}`;
+  return `Pharmacy WhatsApp groups: ${groups} pharmacy(ies) linked · in 24 h ${s('dlv_group_new')} new-cases message(s), ${s('dlv_group_approval')} approval(s) sent${now ? ` · send now (${now}): ${s('dlv_group_early')} early, ${s('dlv_group_update')} change(s), ${s('dlv_group_halt')} stop(s)` : ''}${bad ? ` · <b>${bad} not sent</b>` : ''}`;
 }
 async function dlvPwCheck(r: any): Promise<string> {   // '' = may be sent; otherwise why not
   const { data: ev } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);
@@ -3631,7 +3655,8 @@ async function waAction(who: any, body: any, isTok: boolean) {
           if (typeof over === 'string' && over) { await log({ direction: 'out', action: 'wa_limit', ok: true, detail: { id: r.id, purpose: r.purpose, issue: r.issue_id, why: over } }); if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, 'failed: ' + over); if (r.purpose === 'dlv_remind') await dlvOfferStatus(r, 'reminder ' + dlvRemindN(r.ref) + ' not sent: ' + over); continue; }
         }
         const q = db.from('wa_outbox').update({ status: 'sending', taken_at: nowIso(), taken_pc: str(body.pc, 60) || null, tries: (r.tries || 0) + 1 }).eq('id', r.id).eq('status', r.status);
-        const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id').maybeSingle();
+        const { data: u } = await (r.taken_at ? q.eq('taken_at', r.taken_at) : q).select('id,text').maybeSingle();
+        if (r.purpose === 'dlv_group_update' && u) r.text = (u as any).text;   // (35f) a change joined to it since it was read goes too
         let text = dlvTestCopy(r, r.text);
         if (u && r.kind === 'pharmacy') { try { text = await dlvPwForJob(r); } catch (e) { await fail('the password could not be made: ' + str(errMsg(e), 150)); continue; } }
         if (u) out.push({ id: r.id, chat_id: r.chat_id, text, media, card: waCardOf(cfg, r), poll: r.poll && Array.isArray(r.poll.options) ? { q: str(r.poll.q, 250), options: r.poll.options.slice(0, 12).map((x: unknown) => str(x, 100)) } : null });

@@ -103,6 +103,7 @@ const L = {
     pwShort: 'كلمة السر ٨ أحرف على الأقل', pwDiff: 'كلمتا السر غير متطابقتين', pwSaved: 'تم حفظ كلمة السر الجديدة', changePw: 'تغيير كلمة السر', choosePw: 'اختر كلمة سر جديدة',
     choosePwHint: 'كلمة السر التي وصلتك من فريق ثروة لايف مؤقتة. اختر كلمة سر خاصة بك لا يعرفها غيرك.',
     t_new: 'جديد', t_prep: 'تحضير', t_missing: 'ناقص', t_ready: 'جاهز', t_way: 'توصيل', t_done: 'تم', t_areas: 'المناطق', t_stats: 'أدائي',
+    t_soon: 'جايّة – لسه هتتأكد', soonT: 'ابدأوا التحضير', soonNote: 'العنوان ويوم التوصيل لسه هيتأكدوا. ما تبعتوش الطلب للعميل قبل رسالة التأكيد. بعد التأكيد الطلب هينتقل لـ «طلبات جديدة» وتقدروا تسجلوا استلامه.', soonPill: 'لسه هيتأكد', dayLater: 'اليوم لسه هيتأكد',
     k_new: 'طلبات جديدة', k_prep: 'قيد التحضير', k_ready: 'جاهز للصرف', k_way: 'في التوصيل', k_late: 'متأخر', k_today: 'توصيل اليوم',
     b_received: 'استلمنا المحدد', b_ready: 'جاهز للمحدد', b_dispensed: 'تم صرف المحدد', selected: 'محدد', cancel: 'إلغاء', selectAll: 'تحديد الكل',
     search: 'بحث بالاسم أو الصنف…', allAreas: 'كل المناطق', noArea: 'بدون منطقة', none: 'لا توجد حالات هنا الآن.', noMatch: 'لا توجد حالات تطابق البحث.',
@@ -133,6 +134,7 @@ const L = {
     pwShort: 'At least 8 characters', pwDiff: 'The two passwords are not the same', pwSaved: 'The new password is saved', changePw: 'Change the password', choosePw: 'Choose a new password',
     choosePwHint: 'The password from the Sarwa Life team is temporary. Choose your own password that nobody else knows.',
     t_new: 'New', t_prep: 'Preparing', t_missing: 'Missing', t_ready: 'Ready', t_way: 'Delivery', t_done: 'Done', t_areas: 'Areas', t_stats: 'My performance',
+    t_soon: 'Coming – to be confirmed', soonT: 'Start preparing', soonNote: 'The address and the delivery day are not confirmed yet. Do not send the order to the member before the confirmation message. After that it moves to “New” and you can mark it received.', soonPill: 'To be confirmed', dayLater: 'Day to be confirmed',
     k_new: 'New orders', k_prep: 'Preparing', k_ready: 'Ready to dispense', k_way: 'Out for delivery', k_late: 'Late', k_today: 'Deliver today',
     b_received: 'Mark selected received', b_ready: 'Mark selected ready', b_dispensed: 'Mark selected dispensed', selected: 'Selected', cancel: 'Cancel', selectAll: 'Select all',
     search: 'Search a name or a medicine…', allAreas: 'All areas', noArea: 'No area', none: 'No cases here now.', noMatch: 'No case matches the search.',
@@ -182,14 +184,14 @@ const NEXT = {
   delivery_failed: [['out_for_delivery', 'خرج للتوصيل مرة أخرى', 'Out for delivery again', 'pri']] };
 const DELIVERY = ['out_for_delivery', 'delivered', 'delivery_failed'];
 const CLOSED = ['delivered', 'rated', 'closed', 'cancelled'];
-const TABS = [['new', 't_new', c => c.stage === 'at_provider', 'received', 'b_received'],
+const TABS = [['new', 't_new', c => c.stage === 'at_provider', 'received', 'b_received'], ['soon', 't_soon', null],
   ['prep', 't_prep', c => c.stage === 'received' || c.stage === 'preparing', 'ready', 'b_ready'],
   ['missing', 't_missing', c => c.stage === 'item_missing'],
   ['ready', 't_ready', c => c.stage === 'ready'],   // dispensed: one case at a time, with its approval
   ['way', 't_way', c => ['dispensed', 'out_for_delivery', 'delivery_failed'].includes(c.stage), null, null, true],
   ['done', 't_done', c => CLOSED.includes(c.stage) || (c.stage === 'dispensed' && !S.delivers)],
   ['areas', 't_areas', null], ['stats', 't_stats', null]];
-const S = { token: '', name: '', delivers: true, lang: 'ar', cases: [], notices: [], tab: 'new', sel: new Set(), busy: false, timer: null, q: '', area: '' };
+const S = { token: '', name: '', delivers: true, lang: 'ar', cases: [], coming: [], notices: [], tab: 'new', sel: new Set(), busy: false, timer: null, q: '', area: '' };
 try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); S.token = o.token || ''; S.name = o.name || ''; S.delivers = o.delivers !== false; S.lang = o.lang === 'en' ? 'en' : 'ar'; } catch { }
 const t = k => (L[S.lang] && L[S.lang][k]) || L.ar[k] || k;
 const en = () => S.lang === 'en';
@@ -260,7 +262,7 @@ function pwRow(inp) {   // the password field with a show / hide button
   inp.style.flex = '1'; return el('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, b);
 }
 function login() {
-  clearInterval(S.timer); S.cases = []; S.notices = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
+  clearInterval(S.timer); S.cases = []; S.coming = []; S.notices = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
   const phone = el('input', { type: 'tel', inputmode: 'tel', ...NOFILL, placeholder: '01xxxxxxxxx', class: 'ltr', name: 'pharmacy-mobile' });
   const pw = pwInput(t('pw'), 'pharmacy-code');
   const msg = el('p', { class: 'muted', role: 'alert' });
@@ -311,7 +313,7 @@ function changePw(forced, current) {
 }
 
 async function load(quiet) {
-  try { const r = await call('cases'); S.cases = r.cases || []; S.notices = r.notices || []; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); draw(); }
+  try { const r = await call('cases'); S.cases = r.cases || []; S.coming = r.coming || []; S.notices = r.notices || []; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); draw(); }
   catch (e) { if (!quiet) toast(e.message); }
 }
 function home() {
@@ -322,7 +324,7 @@ const match = c => (!S.area || (S.area === '-' ? !c.area : c.area === S.area))
   && (!S.q.trim() || [c.name, c.full_name, c.card, c.phone, '#' + c.id, c.area, ...(c.items || []).map(i => i.medicine)].join(' ').toLowerCase().includes(S.q.trim().toLowerCase()));
 function draw() {
   applyLang();
-  const tabs = TABS.filter(x => x[0] !== 'way' || S.delivers);
+  const tabs = TABS.filter(x => (x[0] !== 'way' || S.delivers) && (x[0] !== 'soon' || S.coming.length));
   if (!tabs.some(x => x[0] === S.tab)) S.tab = 'new';
   const T = tabs.find(x => x[0] === S.tab);
   const list = T[2] ? S.cases.filter(T[2]).filter(match) : [];
@@ -334,12 +336,13 @@ function draw() {
     S.delivers ? kpi('k_way', S.cases.filter(c => ['dispensed', 'out_for_delivery'].includes(c.stage)).length, 'warn', 'way') : null,
     kpi('k_today', open.filter(c => c.slot_date === today()).length, ''), kpi('k_late', open.filter(isLate).length, open.some(isLate) ? 'bad' : ''));
   const tabRow = el('div', { class: 'tabs', role: 'tablist' }, tabs.map(x => {
-    const n = x[2] ? S.cases.filter(x[2]).length : null;
+    const n = x[0] === 'soon' ? S.coming.length : x[2] ? S.cases.filter(x[2]).length : null;
     return el('button', { type: 'button', role: 'tab', class: x[0] === S.tab ? 'on' : '', 'aria-selected': x[0] === S.tab ? 'true' : 'false', onclick: () => { S.tab = x[0]; S.sel.clear(); draw(); } }, t(x[1]), n != null ? el('span', { class: 'n' }, n) : null);
   }));
   const body = el('div');
   if (S.tab === 'stats') drawStats(body);
   else if (S.tab === 'areas') drawAreas(body);
+  else if (S.tab === 'soon') body.append(el('div', { class: 'box warn' }, el('b', {}, '⏳ ' + t('soonT')), el('div', {}, t('soonNote'))), el('div', { class: 'grid', style: 'margin-top:10px' }, S.coming.map(soonCard)));
   else {
     const areas = [...new Set(S.cases.filter(T[2]).map(c => c.area || ''))].sort((a, b) => areaName(a).localeCompare(areaName(b)));
     const q = el('input', { type: 'search', value: S.q, placeholder: t('search'), 'aria-label': t('search'), oninput: e => { S.q = e.target.value; drawList(); } });
@@ -364,6 +367,11 @@ function draw() {
   $('#app').replaceChildren(el('div', { class: 'row', style: 'margin:2px 0 12px' }, el('h1', { class: 'sp' }, S.name || t('portal'))), kpis, tabRow, body, ...(bar ? [bar] : []));
   window.scrollTo(0, sc); if (focus) { const s = $('input[type=search]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
 }
+// (35f) told early: to read only – the buttons come with the confirmation
+const soonCard = c => el('div', { class: 'case', style: 'cursor:default' },
+  el('div', { class: 'row' }, el('span', { class: 'nm' }, c.full_name || '—'), c.urgent ? el('span', { class: 'pill bad' }, '🔴 ' + t('urgent')) : null, c.card ? el('span', { class: 'muted ltr' }, '🪪 ' + c.card) : null, el('span', { class: 'muted ltr' }, c.phone), el('span', { class: 'muted ltr' }, '#' + c.id), el('span', { class: 'sp' }), el('span', { class: 'pill warn' }, t('soonPill'))),
+  el('ul', {}, c.items.map(i => el('li', { dir: 'auto' }, itemTxt(i)))),
+  el('div', { class: 'row' }, c.area ? el('span', { class: 'chip' }, '📍 ' + areaName(c.area)) : null, el('span', { class: 'chip' }, '🕒 ' + (c.slot_date ? dm(c.slot_date) : t('dayLater')) + (c.slot_window ? ' · ' + c.slot_window : ''))));
 const stLabel = c => { const s = ST[c.stage] || [c.stage, c.stage, '']; return [en() ? s[1] : s[0], s[2]]; };
 // (22a) the approval that Sarwa Life withdraws: planned → the pharmacy just goes on; late / stop → the team is on it
 const pullNo = c => c.pull.no ? ' · ' + c.pull.no : '';

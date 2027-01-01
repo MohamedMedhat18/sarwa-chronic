@@ -271,6 +271,16 @@ async function pullsFor(ids: number[]) {
   for (const [id, rows] of by) out.set(id, pullSum(rows));
   return out;
 }
+// (35f) "prepare, to be confirmed": the cases our team told this pharmacy about before the send. Only to read – no step, no address
+async function comingFor(p: any) {
+  const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);   // as myCases: a forgotten case does not stay here for ever
+  const { data, error } = await db.from('dlv_early').select('at,case_id').eq('pharmacy_id', p.id).eq('state', 'open').order('at').limit(500); if (error) { console.error('coming: ' + error.message); return []; }
+  const at = new Map(((data || []) as any[]).map((e) => [e.case_id, e.at])); if (!at.size) return [];
+  const { data: cs, error: ce } = await db.from('dlv_case').select(CASE_COLS).in('id', [...at.keys()]).in('stage', ['agreed', 'details_confirmed']).is('removed_at', null).gte('cycle', since.toISOString().slice(0, 10)); if (ce) { console.error('coming: ' + ce.message); return []; }
+  return ((cs || []) as any[]).map((c) => comingView(c, at.get(c.id))).sort((a: any, b: any) => +b.urgent - +a.urgent || a.id - b.id);
+}
+export const comingView = (c: any, at: string) => ({ id: c.id, at, full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: normPhone(c.mobile) || String(c.mobile || ''), urgent: c.urgent === true,
+  items: chosenItems(c).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date || null, slot_window: c.slot_window || '', area: c.area || '' });
 export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
   // what was approved for each item, when Sarwa Life withdrew the approval: the pharmacy dispenses that, not what was agreed. "No approval" is said
   // only when it is sure: not with a row a person ticked by hand (its item is not known), nor when the pharmacy uploaded an approval itself
@@ -473,10 +483,11 @@ Deno.serve(async (req) => {
 
     if (a === 'me') return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, phone: maskPhone(s.phone) });
     if (a === 'cases') {
-      const rows = await myCases(p); const appr = await approvalsFor(rows);
+      const rows = await myCases(p), soon = await comingFor(p); const appr = await approvalsFor(rows);
       const pulls = await pullsFor(rows.filter((c) => !['closed', 'cancelled'].includes(c.stage)).map((c) => c.id)), mine = new Set(rows.map((c) => c.id));
-      const { data: nt } = await db.from('dlv_notice').select('id,at,case_id,level,title,body,seen_at').eq('audience', 'pharmacy').eq('pharmacy_id', p.id).gte('at', new Date(Date.now() - 14 * 864e5).toISOString()).order('id', { ascending: false }).limit(40);
-      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)), notices: ((nt || []) as any[]).filter((n) => mine.has(n.case_id)) });
+      const { data: nt } = await db.from('dlv_notice').select('id,at,case_id,kind,level,title,body,seen_at').eq('audience', 'pharmacy').eq('pharmacy_id', p.id).gte('at', new Date(Date.now() - 14 * 864e5).toISOString()).order('id', { ascending: false }).limit(40);
+      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)), coming: soon,
+        notices: ((nt || []) as any[]).filter((n) => mine.has(n.case_id) || n.kind === 'now_halt' || soon.some((c: any) => c.id === n.case_id)) });   // (35f) “stop” is shown although the case left this pharmacy
     }
     if (a === 'notices_seen') {
       const ids = (Array.isArray(b.ids) ? b.ids : []).map((x: unknown) => +x).filter(Boolean).slice(0, 100);
