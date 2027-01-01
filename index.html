@@ -9713,7 +9713,7 @@ const pspClick = (attrs, fn) => !fn ? attrs : { ...attrs, class: ((attrs.class |
   onclick: e => { if (e.target.closest && e.target.closest('button,a,summary,details,input,select,textarea,label')) return; fn(e); }, onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); fn(e); } } };
 const WA_PURPOSE = { approval: '📄 Approval to the provider group', poll: '🗳 Status poll (group)', followup: '🔔 Follow-up (group)', member_approval: '👤 Member: approval issued', member_contacted: '👤 Member: provider contacted',
   member_delivered: '👤 Member: delivered', member_rating: '👤 Member: rating poll', test: 'Test', ticket: '💬 Ticket message',
-  dlv_offer: '🚚 Member: delivery offer', dlv_remind: '🚚 Member: offer reminder', dlv_dispensed: '🚚 Member: dispensed + approval', dlv_delivered: '🚚 Member: delivered', dlv_rating: '🚚 Member: delivery rating poll', dlv_agent: '👤 Agent: case update', dlv_agent_now: '🔴 Agent: urgent', dlv_digest: '👤 Agent: summary', dlv_summary: '📋 Supervisor: morning summary' };
+  dlv_offer: '🚚 Member: delivery offer', dlv_remind: '🚚 Member: offer reminder', dlv_talk: '🚚 Member: asked for the missing details', dlv_dispensed: '🚚 Member: dispensed + approval', dlv_delivered: '🚚 Member: delivered', dlv_rating: '🚚 Member: delivery rating poll', dlv_agent: '👤 Agent: case update', dlv_agent_now: '🔴 Agent: urgent', dlv_digest: '👤 Agent: summary', dlv_summary: '📋 Supervisor: morning summary' };
 const pspKv = (k, v) => v == null || v === '' ? null : el('div', { class: 'pspx-kv2' }, el('span', {}, k), el('b', { dir: 'auto' }, v));
 // the approvals behind a number / bar / row
 function pspDrill(title, list, sub) {
@@ -10651,6 +10651,7 @@ async function dlvLoadWa(ids) {
   const W = new Map(), R = new Map(), stop = new Set(), open = [...new Set(DLV.cases.filter(c => c.stage === 'offered').map(c => String(c.member)))];
   for (const part of dlvChunks(open, 200)) { const { data } = await SB.from('dlv_optout').select('member').in('member', part).is('removed_at', null); for (const r of data || []) stop.add(String(r.member)); }   // (31a) no reminder for them
   await Promise.all([['dlv_case_wa', W, '*'], ['dlv_offer_wa', R, 'case_id,lang,sent_at,ack,delivered_at,read_at,replied_at,asked_at,step']].map(async ([t, M, cols]) => { for (let i = 0; i < ids.length; i += 200) { const { data } = await SB.from(t).select(cols).in('case_id', ids.slice(i, i + 200)); for (const r of data || []) M.set(r.case_id, r); } }));
+  const ask = new Map(); await Promise.all(dlvChunks(ids, 200).map(async part => { const { data } = await SB.from('dlv_ask').select('case_id,state,asked_at,reminded_at,why').in('case_id', part); for (const r of data || []) ask.set(r.case_id, r); })).catch(() => {}); DLV.ask = ask;   // (34b) the system asked this member for the missing details
   DLV.wa = W; DLV.offerWa = R; DLV.stop = stop; await dlvLoadGroup(ids);
 }
 // (34a, 1 Jan 2027) the group message of each case: what became of “📤 Send to pharmacy” in the pharmacy's WhatsApp group. Could not be read = nothing is claimed
@@ -10673,6 +10674,14 @@ function dlvSentEl(c) {
   const s = dlvSentTo(c, dlvLastSend(c), DLV.groupMsg && (DLV.groupMsg.get(c.id) || []), DLV_PH.get(c.pharmacy_id)); if (!s) return null; const g = DLV_GROUP_TX[s.group];
   return el('div', { class: 'dlc-sent' }, el('span', { class: 'dlc-tag done', title: fmtDate(s.portal) }, '✓ Portal'), g ? [' ', el('span', { class: 'dlc-tag ' + g[1], title: [s.at ? fmtDate(s.at) : '', s.why].filter(Boolean).join(' · ') }, g[0])] : null, el('div', { class: 'dlc-sub' }, fmtDate(s.portal)));
 }
+// (34b, 1 Jan 2027) what the system does about the missing address / day / time of an agreed case: [text, class, title] or null (pure; tested)
+function dlvAskTag(c, a) {
+  if (!a || c.stage !== 'agreed') return null;
+  if (a.state === 'call') return ['📞 Call for the details', 'urg', a.why || ''];
+  if (a.state === 'queued') return ['🤖 Will ask the member', 'warn', ''];
+  return ['asked', 'reminded', 'answered'].includes(a.state) ? [a.state === 'reminded' ? '🤖 Asked the member twice' : a.state === 'answered' ? '🤖 The member is answering' : '🤖 Asked the member', 'warn', fmtDate(a.reminded_at || a.asked_at)] : null;
+}
+function dlvAskEl(c) { const t = dlvAskTag(c, DLV.ask && DLV.ask.get(c.id)); return t ? el('div', {}, el('span', { class: 'dlc-tag ' + t[1], title: t[2] }, t[0])) : null; }
 // (30b) the ticks of the last offer (from WhatsApp itself): read / delivered / not on the phone yet; nothing when the PC never told (pure; tested)
 function dlvTicks(c, w) {
   if (!w || !w.lang || w.ack == null || /^(queued|failed|link)/.test(String(c.offer_status || '')) || !['offered', 'no_reply', 'call_list'].includes(c.stage)) return null;
@@ -11346,7 +11355,7 @@ const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null
 const notiMine = n => { const t = n.ticket && !n.case_id && DB.tickets.get(n.ticket); if (t) { const f = finalOf(DB.tickets, t) || t; return !f.agent || f.agent === me(); } return !n.agent || n.agent === me(); };
 const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
 // (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
-const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', follow_call: 'follow-up call', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', ask_call: 'call for the address / day', details_ok: 'details confirmed', auto_held: 'not sent by itself', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', follow_call: 'follow-up call', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
 function notiSum(L) {
   const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
   return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
@@ -12325,7 +12334,7 @@ function dlvTable(list, empty, sel) {
       el('td', { class: 'c-sta' }, el('span', { class: 'pill ' + dlvTone(c, need) }, DLV_STAGES[dlvStageOf(c)]), el('div', { class: 'dlc-subst' + (sub[2] === 'p-over' ? ' bad' : '') }, sub[1]),
         k != null ? el('div', { class: 'dlc-track', role: 'img', 'aria-label': 'Step ' + (k + 1) + ' of ' + DLV_TRACK.length + ': ' + DLV_TRACK[k], title: DLV_TRACK.map((t, i) => (i <= k ? '● ' : '○ ') + t).join('   ') },
           DLV_TRACK.map((t, i) => el('i', { class: i < k ? 'd' : i === k ? (st[2] === 'problem' ? 'x' : 'c') : '' }))) : null,
-        dlvAgeEl(c), c.offer_status ? el('div', {}, dlvOfferPill(c), dlvTicksEl(c)) : null,
+        dlvAgeEl(c), dlvAskEl(c), c.offer_status ? el('div', {}, dlvOfferPill(c), dlvTicksEl(c)) : null,
         c.attempts ? el('div', { class: 'dlc-sub' }, c.attempts + ' attempt(s) without answer') : null, c.reminders ? el('div', { class: 'dlc-sub' }, '🔔 ' + c.reminders + ' reminder(s)') : null, dlvRemindEl(c),
         c.answer_via === 'page' ? el('div', { class: 'dlc-sub' }, '✓ answered on the page') : c.answer_via === 'whatsapp' ? el('div', { class: 'dlc-sub' }, '✓ answered on WhatsApp') : null, c.approval_path ? el('div', { class: 'dlc-sub' }, '📎 approval uploaded') : null),
       el('td', { class: 'c-nex' }, dlvNextBtn(c, dlvNext(c, need, ctx), closeDialog), need ? el('div', {}, el('span', { class: 'dlc-tag ' + (need.rank <= 5 ? 'urg' : 'warn') }, need.en)) : null),
@@ -12766,7 +12775,7 @@ function dlvCheckRows(R) {
    Member offers is on; while "test numbers only" is on (the default), only to the WhatsApp test numbers. "🔗 Link only" makes a new
    link for one case and shows it (nothing is sent; the old link stops). The member's answer comes back on the case ("Member (page)"). */
 const DLV_OFFER_STAGES = ['prepared', 'offered', 'no_reply', 'call_list'];
-const DLV_OFFER_DEFAULT = { on: false, testOnly: true, free: false, leadDays: 2, closedDays: [5], linkDays: 3, dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true, reply: 'off', oneRemind: false };
+const DLV_OFFER_DEFAULT = { on: false, testOnly: true, free: false, leadDays: 2, closedDays: [5], linkDays: 3, dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true, reply: 'off', oneRemind: false, talk: 'off', ask: 'off', autoSend: 'off', autoPharm: [] };
 // (30b, 29 Dec 2026) the member answers the offer on WhatsApp with 1 / 2 / 3; reminders 8 h after the member read it. 'off' | 'test' (test cards) | 'on'
 const dlvReplyMode = cfg => ['test', 'on'].includes(cfg.reply) ? cfg.reply : 'off';
 // A-3: about how many days the waiting offers need at this pace (pure; tested – the server has the same)
@@ -12952,7 +12961,7 @@ function dlvOfferAdmin(save) {
   // (31a) only what was pressed changes, on top of the settings of this moment: this page stays as it was drawn, so its other values may be old. Then it is drawn again.
   const put = async ch => { await save('dlvOffer', { ...dlvOfferCfg(), ...ch }); const y = $('#view').scrollTop; if (route().name === 'admin') { render(true); $('#view').scrollTop = y; } };
   const flip = (k, ask) => async () => { if (!confirm(ask)) return; await put({ [k]: k === 'remind' ? S.remind === false : !S[k] }); };
-  const rm = dlvReplyMode(S), setReply = (v, ask) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put({ reply: v }); } }, v === 'off' ? 'Switch off' : v === 'test' ? 'Test cards only' : 'Every member');   // (30b)
+  const rm = dlvReplyMode(S), setReply = (v, ask) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put(dlvReplySet(dlvOfferCfg(), v)); } }, v === 'off' ? 'Switch off' : v === 'test' ? 'Test cards only' : 'Every member');   // (30b)
   const sc = ['off', 'on'].includes(S.stopCall) ? S.stopCall : 'test';   // (32b)
   const num = (v, min, max, w) => el('input', { type: 'number', min, max, value: v, disabled: !isAdm, style: 'width:' + (w || 64) + 'px' });
   const cap = num(S.dailyCap, 1, 5000, 80), from = num(S.sendFrom, 0, 23), to = num(S.sendTo, 1, 24), gMin = num(S.gapMin, 5, 600), gMax = num(S.gapMax, 5, 900);
@@ -12983,6 +12992,7 @@ function dlvOfferAdmin(save) {
       isAdm && rm !== 'off' ? setReply('off', 'Switch it off? New offers have the link only. ' + (S.oneRemind ? 'No member gets a reminder any more, open offers do not go to “No reply → call” by themselves, and answers go to a ticket.' : 'Members who already got the choices keep the slower reminders, and their answers go to a ticket.')) : null),
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, '“Stop” / “No, thanks” = a follow-up call, not a ticket: ', el('b', {}, sc === 'on' ? 'on for every member' : sc === 'off' ? 'off – such a message opens a ticket' : 'test card only')),   // (32b)
       isAdm ? [['test', 'Test card only', 'Only the test card? For every other member such a message opens a ticket again. Calls already on the list stay.'], ['on', 'Every member', 'For EVERY member? A message that says only “stop” or “no, thanks” opens no ticket: the case goes to “Not needed”, the automatic messages about it stop, and the agent gets a follow-up call that closes only with a reason and a note. A complaint or a question still opens a ticket.'], ['off', 'Switch off', 'Switch it off? Such a message opens a ticket again. Calls already on the list stay.']].filter(x => x[0] !== sc).map(([v, l, ask]) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put({ stopCall: v }); } }, l)) : null),
+    dlvAutoAdmin(S, isAdm, put),
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, 'Only the 8-hour reminders: ', el('b', {}, S.oneRemind ? 'yes – the old 24 h / 48 h reminder never goes out' : 'no – members without the 1, 2, 3 answers still get the old 24 h / 48 h reminder')),
       isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('oneRemind', S.oneRemind ? 'Bring the old 24 h / 48 h reminder back for the members who do not have the 8-hour one?' : 'Only the 8-hour reminders from now on? While the answers are for “test cards only”, no other member gets a reminder. With “Every member”, open offers sent before join too.') }, S.oneRemind ? 'Bring the old one back' : 'Only the 8-hour ones') : null,
       el('button', { class: 'btn sm', type: 'button', title: 'Nothing is sent – only the list', onclick: e => dlvRemindPlanDialog(e.currentTarget) }, 'Who gets a reminder in the next 24 hours?')),
@@ -12996,6 +13006,41 @@ function dlvOfferAdmin(save) {
     el('h4', { style: 'margin:14px 0 4px' }, 'Areas on the member’s page'),
     el('p', { class: 'small', style: 'margin:0 0 6px' }, 'The member picks the area from this list (or writes another one); the board and the pharmacy portal count the orders per area. One area per line, “Arabic | English”. Empty = the default list (' + DLV_AREAS_DEFAULT.length + ' areas of Cairo, Giza and Alexandria). Saved with “Save” above.'),
     areas];
+}
+// (34b, 1 Jan 2027) three switches, all off at first: the bot asks for everything | the system asks after an “agreed” by hand | the automatic send. Anything but 'test' / 'on' = off, as on the server
+const dlvAutoMode = v => ['test', 'on'].includes(v) ? v : 'off';
+// what a press changes (pure; tested): the start date moves with every switch-on, so nothing older starts by itself
+function dlvAutoSet(S, k, v, now = new Date().toISOString()) {
+  const ch = { [k]: v }; if (k === 'ask' && v !== 'off') ch.askSince = now; if (k === 'autoSend' && v !== 'off') ch.autoSince = now;
+  if (k === 'talk' && v === 'off') { ch.ask = 'off'; } if (k === 'talk' && v === 'test' && dlvAutoMode(S.ask) === 'on') { ch.ask = 'test'; ch.askSince = now; } return ch;
+}
+// “Answer on WhatsApp” goes down: the bot's and the system's questions go down with it (pure; tested)
+const dlvReplySet = (S, v) => ({ reply: v, ...(v === 'off' ? { ...(dlvAutoMode(S.talk) !== 'off' ? { talk: 'off' } : {}), ...(dlvAutoMode(S.ask) !== 'off' ? { ask: 'off' } : {}) } : v === 'test' ? { ...(S.talk === 'on' ? { talk: 'test' } : {}), ...(S.ask === 'on' ? { ask: 'test' } : {}) } : {}) });
+function dlvAutoWhyNot(S, k, v) {   // what must be on first ('' = nothing) (pure; tested)
+  const r = dlvReplyMode(S), t = dlvAutoMode(S.talk); if (k === 'talk' && v === 'on' && r !== 'on') return 'First “Answer on WhatsApp” must be on for every member'; if (k === 'talk' && v === 'test' && r === 'off') return 'First “Answer on WhatsApp” must be on for the test cards';
+  if (k === 'ask' && v === 'on' && t !== 'on') return 'First “The bot asks for the address, the day and the time” must be on for every member'; if (k === 'ask' && v === 'test' && t === 'off') return 'First “The bot asks for the address, the day and the time” must be on for the test card';
+  return k === 'autoSend' && v === 'on' && !(S.autoPharm || []).length ? 'Tick at least one pharmacy first' : '';
+}
+function dlvAutoAdmin(S, isAdm, put) {
+  const row = (k, label, names, asks) => { const m = dlvAutoMode(S[k]); return el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, label + ': ', el('b', {}, names[m])),
+    isAdm ? ['test', 'on', 'off'].filter(v => v !== m).map(v => el('button', { class: 'btn sm', type: 'button', onclick: async () => { const no = dlvAutoWhyNot(dlvOfferCfg(), k, v); if (no) return toast(no); if (confirm(asks[v])) await put(dlvAutoSet(dlvOfferCfg(), k, v)); } }, v === 'off' ? 'Switch off' : v === 'test' ? k === 'autoSend' ? 'On paper only' : 'Test card only' : k === 'autoSend' ? 'Send for real' : 'Every member')) : null); };
+  const ph = el('span', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('span', { class: 'small muted' }, 'Loading the pharmacies…')), on = new Set((S.autoPharm || []).map(Number));
+  SB.from('dlv_provider').select('id,name,active').order('name').then(({ data, error }) => ph.replaceChildren(...(error ? [el('span', { class: 'small' }, 'The pharmacies could not be read: ' + error.message)] : (data || []).filter(p => p.active || on.has(p.id)).map(p => el('label', { class: 'row', style: 'gap:4px' }, el('input', { type: 'checkbox', checked: on.has(p.id), disabled: !isAdm, onchange: async e => {
+    const add = e.target.checked; if (!confirm(add ? 'Add ' + p.name + '? When “Send for real” is on, its confirmed cases go to its portal and its WhatsApp group by themselves.' : 'Take ' + p.name + ' off the list? Its cases then wait for a person again.')) { e.target.checked = !add; return; }
+    const now = new Set((dlvOfferCfg().autoPharm || []).map(Number)); add ? now.add(p.id) : now.delete(p.id); await put({ autoPharm: [...now] }); } }), p.name)))), () => {});
+  return el('div', { class: 'card', style: 'padding:10px 12px;margin:8px 0' }, el('b', {}, 'From “agreed” to the pharmacy'),
+    row('talk', '1. The bot asks for the address, the day and the time', { off: 'off – the bot asks for the address only, the day is chosen on the page', test: 'test card only', on: 'on for every member' }, { test: 'Test card only? After “yes” the bot then asks the test card for the address, the day (a list) and the time.', on: 'For EVERY member? After “yes” the bot asks for the address, the day (a numbered list) and the time. When all three are there, the case is “confirmed”.', off: 'Switch it off? The bot asks for the address only again. The system’s own questions stop too.' }),
+    row('ask', '2. The system asks when a case was agreed by hand and something is missing', { off: 'off', test: 'test card only', on: 'on for every member' }, { test: 'Test card only? Cases agreed from now on.', on: 'For EVERY member? A case set to “Agreed” by hand from now on, with no address, day or time: the member gets one message that asks for it (after half an hour), one reminder 8 hours later, then the agent gets a call task. Older cases are not asked.', off: 'Switch it off? Questions still waiting to be sent are cancelled; a question that was sent can still be answered, without a reminder.' }),
+    row('autoSend', '3. Confirmed cases go to the pharmacy by themselves', { off: 'off – a person presses Send', test: 'on paper only – nothing is sent', on: 'on, for the ticked pharmacies' }, { test: 'On paper only? The system writes down what it would send and what it would hold. Nothing goes to a pharmacy.', on: 'Send for REAL? Cases confirmed from now on go to the ticked pharmacies (portal and WhatsApp group) at 11:05, 15:05 and 19:05; one that would be too late then goes at the next full hour. What cannot go is shown to the agent.', off: 'Switch it off? A person presses Send again.' }),
+    el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, 'Pharmacies for the real send:'), ph, el('button', { class: 'btn sm', type: 'button', onclick: e => dlvAutoLogDialog(e.currentTarget) }, 'What did it send or hold?')));
+}
+async function dlvAutoLogDialog(btn) {
+  btn.disabled = true;
+  try {
+    const { data, error } = await SB.from('dlv_auto_log').select('*').order('id', { ascending: false }).limit(60); if (error) throw new Error(error.message); const { data: P } = await SB.from('dlv_provider').select('id,name'), N = new Map((P || []).map(p => [p.id, p.name]));
+    openDialog('Automatic send – the last runs', [el('p', { class: 'small', style: 'margin-top:0' }, '“Paper” = nothing was sent, only written down.'), pspT(['When', '', 'Pharmacy', 'Delivery day', 'Cases', 'Held, and why'], (data || []).map(r => el('tr', {}, el('td', {}, fmtDate(r.at)), el('td', {}, r.mode === 'on' ? 'Sent' : 'Paper'), el('td', { dir: 'auto' }, r.pharmacy_id ? N.get(r.pharmacy_id) || '#' + r.pharmacy_id : 'Not chosen'), el('td', {}, r.day ? dmy(r.day) : ''), el('td', {}, (r.cases || []).map(i => '#' + i).join(', ') || '—'),
+      el('td', {}, r.error ? el('div', {}, '⛔ ' + r.error) : null, (r.held || []).map(h => el('div', {}, '#' + h.case + ' – ' + h.why))))), 'Nothing yet.')], [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(860px, calc(100vw - 24px))');
+  } catch (x) { toast('The list could not be read: ' + x.message); } finally { btn.disabled = false; }
 }
 // (31a) the dry run: every open offer, as if the reminders were on for every member – who gets one in the next 24 hours, when, and who gets none and why. Reads only
 function dlvRemindPlan(cases, wa, owa, stop, cfg, now = Date.now(), facts = new Map()) {   // pure; tested. steps: [{ n: 1 | 2 | 3 (No reply → call), at }] one after the other
@@ -13027,11 +13072,11 @@ async function dlvRemindPlanDialog(btn) {
 }
 // (30 Dec 2026, 30c) a trial of the offer on the test card – the same messages, marked 🧪; no pharmacy, no i-CARE, not on the board
 const DLV_TRIAL_STAGE = { prepared: 'Being sent', offered: 'Sent – waiting for the answer', no_reply: 'No reply → an agent would call now', call_list: 'No reply → an agent would call now', agreed: 'Agreed', details_confirmed: 'Agreed – day and time chosen', not_needed: 'Not needed this month', cancelled: 'Ended' };
-const DLV_TRIAL_MSG = { dlv_offer: 'Offer', dlv_remind: 'Reminder', dlv_reply: 'Our answer', dlv_reply_am: 'Our answer (waits for 09:00)' };
+const DLV_TRIAL_MSG = { dlv_offer: 'Offer', dlv_remind: 'Reminder', dlv_talk: 'The system’s question', dlv_reply: 'Our answer', dlv_reply_am: 'Our answer (waits for 09:00)' };
 // what the box shows (pure; tested): [label, value] lines
 function dlvTrialLines(t) {
   const w = t.wa || {}, d = x => x ? fmtDate(x) : '', om = (t.messages || []).filter(m => m.purpose === 'dlv_offer').pop() || {}, yes = { agreed: 'Yes', not_needed: 'No' }[t.decision] || '';
-  const next = w.step === 'address' && t.stage === 'agreed' && !t.address && !t.map_link ? 'the address' : w.step === 'window' && t.stage === 'agreed' && !t.slot_window ? 'the time' : w.step === 'reason' && t.stage === 'not_needed' ? 'the reason (optional)' : '';
+  const next = w.step === 'address' && t.stage === 'agreed' && !t.address && !t.map_link ? 'the address' : w.step === 'day' && t.stage === 'agreed' && !t.slot_date ? 'the day' : w.step === 'window' && t.stage === 'agreed' && !t.slot_window ? 'the time' : w.step === 'reason' && t.stage === 'not_needed' ? 'the reason (optional)' : '';
   const unsent = t.stage === 'offered' && !w.sent_at && !t.offer_sent_at, bad = /^failed/.test(t.offer_status || '') || ['failed', 'cancelled'].includes(om.status);
   return [['State', unsent ? (bad ? 'Not sent – ' + (om.error || t.offer_status) : 'Waiting to be sent') : DLV_TRIAL_STAGE[t.stage] || t.stage], ['Sent', d(w.sent_at || t.offer_sent_at)], ['Reached the phone', d(w.delivered_at)], ['Read', d(w.read_at)],
     ['Reminders', (+t.reminders || 0) + ' of 2 (every ' + (t.every >= 60 && t.every % 60 === 0 ? t.every / 60 + ' h' : t.every + ' min') + ')'],
@@ -13054,6 +13099,7 @@ function dlvTrialBox() {
     el('p', { class: 'small muted', style: 'margin:4px 0 8px' }, 'Sends the offer to the test card’s own WhatsApp, marked as a trial. Answer 1, 2 or 3 and follow it here. It never reaches a pharmacy or i-CARE, and it is not on the board or in the numbers. The offer goes at once, at any hour; the reminders keep the quiet hours, the Fridays and the sending pace.'),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, lang, el('label', { class: 'row', style: 'gap:6px' }, 'Reminder ', every),
       btn('Send a trial offer', () => ({ do: 'open', lang: lang.value, every: +every.value }), () => 'Send a trial offer to the test card’s WhatsApp now? A trial that is still open ends first.', 'The trial offer is on its way', 'primary'),
+      btn('Agreed by hand', () => ({ do: 'agree' }), () => 'Set the open trial to “agreed by hand”, as after a call? The system then asks the test card for what is missing (within about 10 minutes, in the sending hours).', 'The trial is agreed by hand'),
       btn('Refresh', () => ({ do: 'status' })), end), out);
 }
 // the area list typed in Admin → clean lines (pure; tested): at most 80, 80 characters each, no duplicates
@@ -13740,7 +13786,7 @@ function dlvCaseDialog(c, soft) {
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'pill ' + dlvTone(c, need) }, DLV_STAGES[dlvStageOf(c)] + ' · ' + sub[1]), dlvAgeEl(c), dlvDayEl(c),
       dlvAgentCtl(c, act)),
     el('div', { class: 'dlc-next' + (need && need.rank <= 5 ? ' bad' : '') }, el('div', {}, el('b', {}, 'Next step'), el('div', { class: 'small' }, need ? need.en : main ? sub[1] : nx.note || nx.label)), main ? dlvNextBtn(c, nx, reopen) : null),
-    dlvFollowBox(c, reopen), sentEl ? el('div', { class: 'dlc-pick' }, el('b', { class: 'small' }, 'Sent to pharmacy'), sentEl) : null, dlvPharmCtl(c, act, reopen), dlvDispenseCtl(c, act),
+    dlvAskEl(c), dlvFollowBox(c, reopen), sentEl ? el('div', { class: 'dlc-pick' }, el('b', { class: 'small' }, 'Sent to pharmacy'), sentEl) : null, dlvPharmCtl(c, act, reopen), dlvDispenseCtl(c, act),
     el('div', { class: 'pspx-kvs', style: 'margin:8px 0' }, pspKv('Card', c.member), pspKv('Member', c.member_name), pspKv('Mobile', c.mobile), pspKv('Holder', c.holder), pspKv('Provider', pspProv(c.provider) || c.provider), pspKv('Portal pharmacy', c.pharmacy_id ? (DLV_PH.get(c.pharmacy_id) || { name: '#' + c.pharmacy_id }).name : ''), pspKv('Came back from the pharmacy', c.back_reason),
       pspKv('Delivery', c.slot_date || c.address ? String(dlvWhere(c)).split(' · ').map(dlvTrX).join(' · ') : ''), pspKv('Address', [c.address, c.area].filter(Boolean).join(' · ')),
       // (19 Dec 2026) the i-CARE approval the pharmacy uploaded (= dispensed; the member got it on WhatsApp)
@@ -14975,7 +15021,7 @@ function waLinkBox() {
       el('div', { class: 'row', style: 'gap:8px' }, save, isAdm ? null : el('span', { class: 'small muted' }, 'Only an admin can change these.'), C.setBy ? el('span', { class: 'small muted' }, 'last change ' + C.setBy + ' · ' + fmtDate(C.setAt)) : null),
       sup ? el('div', { class: 'rule' }, el('b', {}, 'Test message'), el('div', { class: 'g2' }, el('label', {}, 'To (test number)', tTo), el('label', {}, 'Text', tTx)), el('div', { class: 'row', style: 'gap:8px' }, tBtn, tState)) : null,
       el('details', {}, el('summary', {}, 'Last messages (' + (st.recent || []).length + ')'), el('table', { class: 'tbl small' }, el('tbody', {}, (st.recent || []).map(r => el('tr', {}, el('td', {}, fmtDate(r.created_at)), el('td', {}, r.kind === 'test' ? 'test' : r.issue_id ? 'PSP #' + r.issue_id : r.kind), el('td', { dir: 'auto' }, r.chat_name || ''), el('td', {}, r.created_by_name || ''),
-        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test', ticket: '💬 ticket ' + (r.ticket || ''), dlv_offer: '🚚 offer', dlv_remind: '🚚 reminder', dlv_dispensed: '🚚 dispensed + approval', dlv_delivered: '🚚 delivered', dlv_rating: '🚚 rating poll', dlv_agent: '👤 agent update' })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
+        el('td', { class: 'small' }, ({ approval: 'approval', poll: 'status poll', followup: '🔔 follow-up', member_approval: '👤 approval', member_contacted: '👤 contacted', member_delivered: '👤 delivered', member_rating: '👤 rating poll', test: 'test', ticket: '💬 ticket ' + (r.ticket || ''), dlv_offer: '🚚 offer', dlv_remind: '🚚 reminder', dlv_talk: '🚚 asked for details', dlv_dispensed: '🚚 dispensed + approval', dlv_delivered: '🚚 delivered', dlv_rating: '🚚 rating poll', dlv_agent: '👤 agent update' })[r.purpose] || r.purpose || '', r.auto ? ' (auto)' : ''),
         el('td', {}, el('b', { style: 'color:' + (r.status === 'sent' ? '#2f8a4f' : r.status === 'failed' ? 'var(--bad)' : '#8a5200') }, r.status), r.error ? el('div', { class: 'small muted' }, r.error) : null), el('td', {}, r.status === 'queued' ? el('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await portalCall({ action: 'wa_cancel', id: r.id }); draw(); } catch (x) { toast(x.message); } } }, 'Cancel') : null)))))));
     clearTimeout(timer); if (L.state !== 'ready' && box.isConnected !== false) timer = setTimeout(() => { if (box.isConnected) draw(); }, 6000);
   };
@@ -16088,7 +16134,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-01b';
+const APP_VERSION = '2027-01-01c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

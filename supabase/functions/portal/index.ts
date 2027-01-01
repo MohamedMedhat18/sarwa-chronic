@@ -1376,8 +1376,10 @@ function dlvPeriodAr(c: any) {
 }
 async function dlvOfferCfg() {
   const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
-  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean; free?: boolean; linkDays?: number; dailyCap?: number; sendFrom?: number; sendTo?: number; gapMin?: number; gapMax?: number; noFriday?: boolean; remind?: boolean; reply?: string; oneRemind?: boolean };
+  return ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as { on?: boolean; testOnly?: boolean; free?: boolean; linkDays?: number; dailyCap?: number; sendFrom?: number; sendTo?: number; gapMin?: number; gapMax?: number; noFriday?: boolean; remind?: boolean; reply?: string; oneRemind?: boolean; talk?: string; ask?: string; autoSend?: string; autoPharm?: number[] };
 }
+// (34b, 1 Jan 2027) the same rule as the database's dlv_auto_on: 'on' | 'test' (test cards) | anything else = off (pure; tested)
+export const dlvAutoOn = (v: unknown, member: unknown) => v === 'on' || (v === 'test' && ['53911657', 'TRIAL-53911657'].includes(String(member || '')));
 // ---- Chronic Delivery v3, A-3 (16 Dec 2026): member offers at a safe pace + two reminders ----
 // Until the official WhatsApp platform is live the team number sends through WhatsApp Web; thousands of identical messages in a
 // day can get the number blocked (that would stop pharmacy passwords, PSP approvals and every other WhatsApp flow). So offers and
@@ -1388,7 +1390,7 @@ async function dlvOfferCfg() {
 // (ref dlv:<case>:remind<n>:<offer job>) and checked again when the PC takes it (switches, test numbers, opt-out list, still no
 // answer, the link still works). A reminder that could not be sent counts as given, so the case still reaches "No reply".
 const DLV_PACE_DEF = { dailyCap: 300, sendFrom: 10, sendTo: 20, gapMin: 30, gapMax: 90, noFriday: true, remind: true };
-const DLV_MEMBER_PURPOSES = ['dlv_offer', 'dlv_remind'];
+const DLV_MEMBER_PURPOSES = ['dlv_offer', 'dlv_remind', 'dlv_talk'];   // (34b) dlv_talk = the system asks for a missing address / day / time; by its name it goes before reminders and offers (order purpose desc)
 // (22o) the team's own notices: they wait when the hour is nearly full, so passwords and members' messages always get through
 const WA_LOW_PURPOSES = ['dlv_agent', 'dlv_digest', 'dlv_summary'];   // (28a) the summaries too; an urgent notice (dlv_agent_now) goes with the first ones
 export const waReserve = (perHour: number) => Math.max(3, Math.ceil((+perHour || 20) * 0.25));   // the part of the hour kept for urgent messages (pure; tested)
@@ -1396,6 +1398,8 @@ export const waLowOk = (sentH: number, perHour: number) => (sentH || 0) < (+perH
 // (22a) a withdrawal ends at 00:05: the member hears it between 9:00 and 22:00 Cairo; the pharmacy and the agent at once (pure; tested)
 export const dlvQuiet = (now: number, off: number) => { const h = new Date(now + off).getUTCHours(); return h < 9 || h >= 22; };
 // (28a) with the agents' summary on, a member's step messages (sent, ready, dispensed, delivered, rating) also wait for the morning – in the order they were made
+// (34b) the automatic send works on a Friday too (a delivery on Saturday), but the member's “sent to the pharmacy” waits for Saturday
+const dlvFridaySent = async (): Promise<string[]> => { const now = Date.now(); if (new Date(now + cairoOffsetMs(now)).getUTCDay() !== 5) return []; const o: any = await dlvOfferCfg(); return o.autoSend === 'on' && o.noFriday !== false ? ['dlv_sent'] : []; };
 export const dlvHeld = (quiet: boolean, cfg: any) => !quiet ? [] : ['dlv_pulled', ...(cfg?.mode === 'on' && cfg?.memberQuiet !== false ? ['dlv_sent', 'dlv_ready', 'dlv_dispensed', 'dlv_delivered', 'dlv_rating'] : [])];
 let digestCfgAt = 0, digestCfgV: any = {};
 async function dlvDigestCfg() {   // the PC asks every 5 s: read once a minute
@@ -1533,8 +1537,8 @@ export function dlvChoice(t: unknown, step = ''): string {
   let k = x.replace(/ و ?(?=شكرا|متشكر)/g, ' '); for (let i = 0; i < 3; i++) k = k.replace(DLV_POLITE_1, '').replace(DLV_POLITE_2, '');
   const m = new RegExp('^(?:' + DLV_YES + ' )?(?:' + DLV_PICK + ' ?){0,3}([1-6])(?: ' + DLV_YES + ')?(?: (.+))?$').exec(k);
   if (m && m[1] === '3' && /^(?:ايوه|ايوا|نعم|موافقه?|yes) | (?:ايوه|ايوا|نعم|موافقه?|yes)$/.test(k)) return '';   // "yes 3" says two things
-  if (m) { if (!m[2]) return step === 'window' || +m[1] <= 3 ? m[1] : ''; return step === '' && (DLV_WHERE.some(([d, r]) => d === m[1] && r.test(m[2])) || (m[1] === '3' && /^(?:لا|لاء|no)$/.test(m[2]))) ? m[1] : ''; }
-  if (step === 'window') return ''; const o = DLV_ORD.find(([, r]) => r.test(k)); if (o) return o[0]; if (step) return '';
+  if (m) { if (!m[2]) return step === 'window' || step === 'day' || +m[1] <= 3 ? m[1] : ''; return step === '' && (DLV_WHERE.some(([d, r]) => d === m[1] && r.test(m[2])) || (m[1] === '3' && /^(?:لا|لاء|no)$/.test(m[2]))) ? m[1] : ''; }
+  if (step === 'window' || step === 'day') return ''; const o = DLV_ORD.find(([, r]) => r.test(k)); if (o) return o[0]; if (step) return '';
   if (/^في /.test(k)) return '';   // "at work" may be where the member is now
   const w = DLV_WHERE.find(([, r]) => r.test(k)); if (w) return w[0]; const y = k !== x ? DLV_WORDS.find(([v, r]) => (v === 1 || v === 2) && r.test(k)) : null; return y ? String(y[0]) : '';
 }
@@ -1608,6 +1612,18 @@ const dlvSureAddr = (t: unknown) => { let k = dlvPlain(t); if (/\d{7,}/.test(k.r
 // the kinds of building words in a text: "عمارة 5" and "برج 12" are the same kind
 const DLV_KINDS: [string, RegExp][] = [['b', /^(?:و|ب|في)?(?:ال)?(?:عماره|عمارات|برج|مبني|فيلا|building|bldg|tower|villa)$/], ['f', /^(?:و|ب|في)?(?:ال)?(?:دور|طابق|floor)$/], ['a', /^(?:و|ب|في)?(?:ال)?(?:شقه|flat|apartment|apt)$/], ['o', /^(?:و|ب|في)?(?:ال)?(?:مكتب|office)$/]];
 const dlvKinds = (t: unknown) => { const w = dlvPlain(dlvSpaced(t)).split(' '); return DLV_KINDS.filter(([, r]) => w.some((x) => r.test(x))).map(([n]) => n); };
+// (34b) the day the member means, out of the list that was sent ('2027-01-05', …): its number, or a date / weekday that fits exactly ONE of them; 0 = not clear, never guessed (pure; tested)
+const DLV_WD: RegExp[] = [/^(?:يوم (?:ال)?|ال)(?:حد|احد)$|^sunday$/, /^(?:يوم (?:ال)?|ال)(?:اتنين|اثنين)$|^monday$/, /^(?:يوم (?:ال)?|ال)(?:تلات|ثلاثاء|ثلاثا|تلاتاء)$|^tuesday$/, /^(?:يوم (?:ال)?|ال)(?:اربع|اربعاء|اربعا)$|^wednesday$/, /^(?:يوم (?:ال)?|ال)خميس$|^thursday$/, /^(?:يوم (?:ال)?|ال)جمعه$|^friday$/, /^(?:يوم (?:ال)?|ال)سبت$|^saturday$/];
+export function dlvDayPick(t: unknown, days: string[]): number {
+  const wdOk = (w: string) => DLV_WD.some((r) => r.test(w));
+  const L = Array.isArray(days) ? days : [], x = dlvPlain(t); if (/^\d$/.test(x)) return +x >= 1 && +x <= L.length ? +x : 0;
+  const m = /(?:^| )(\d{1,2}) ?[/ ] ?(\d{1,2})(?: ?[/ ] ?(?:20)?(\d\d))?$/.exec(x), w = (m ? x.slice(0, m.index) : x).trim(); if (!m && !w) return 0;
+  if (m && !wdOk(w) && !/\d\s*[/\-–.]\s*\d/.test(WI_DIG(t))) return 0;   // "2 1" = two answers, not the 2nd of January
+  const wd = w && w !== 'يوم' ? DLV_WD.findIndex((r) => r.test(w)) : -1; if ((w && w !== 'يوم' && wd < 0) || (!m && wd < 0)) return 0;
+  const hit = L.map((d, i) => ({ d, i })).filter(({ d }) => (!m || (+d.slice(8, 10) === +m[1] && +d.slice(5, 7) === +m[2] && (!m[3] || d.slice(2, 4) === m[3]))) && (wd < 0 || new Date(d + 'T00:00:00Z').getUTCDay() === wd)); return hit.length === 1 ? hit[0].i + 1 : 0;
+}
+const DLV_EN_DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const dlvDayName = (d: string, en: boolean, year = false) => (en ? DLV_EN_DAY : WI_DAY)[new Date(d + 'T00:00:00Z').getUTCDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) + (year ? '/' + d.slice(0, 4) : '');
 // one step of the conversation (pure; tested). s: { step, text, media, windows, asked } → { kind: what dlv_wa_answer writes, p, person: true = the message also goes to the ticket }
 export function dlvTalkStep(s: any): { kind: string; p?: Record<string, string>; person?: boolean } {
   const help = { kind: 'help', person: true }; if (s.media) return help; const pick = s.raw ? '' : dlvChoice(s.text, s.step || ''); if (pick) return dlvTalkStep({ ...s, text: pick, raw: true });   // (33a)
@@ -1632,6 +1648,8 @@ export function dlvTalkStep(s: any): { kind: string; p?: Record<string, string>;
   // (31d) the place on the map after the address was written: kept beside it, the question about the time stays. Other words beside the link: a person reads them too
   if (map && s.pin && !dlvForPerson(String(s.text).replace(map, ' '))) { const rest = dlvPlain(String(s.text).replace(map, ' ')), says = (r: RegExp) => rest.split(' ').some((q) => r.test(q)); if ((s.dest !== 'work' && says(/^(?:و|في|ب)?(?:ال)?شغل$|^work$/)) || (s.dest !== 'home' && says(/^(?:و|في|ب)?(?:ال)?بيت$|^home$/))) return help;   // the place of the other address
     const words = !!rest && !rest.split(' ').every((q) => DLV_PIN_WORD.test(q)) && !wiIsAck(rest); return { kind: 'map', p: { map_link: map, ...(words ? { person: '1' } : {}) }, ...(words ? { person: true } : {}) }; }
+  if (s.step === 'day') { const k = dlvDayPick(s.text, s.days); if (s.unread && k) return a === 3 && !/^\d$/.test(x) ? help : again(false);   // (34b) a number written before the list was on the phone is not a day of it
+    return k ? { kind: 'day', p: { day: s.days[k - 1] } } : ((r) => !!r && !/^[\d\s:/]+$/.test(dlvPlain(r)) && !wiIsAck(r) && !/^(?:يوم|(?:يوم )?(?:ال)?(?:حد|احد|اتنين|اثنين|تلات|ثلاثاء|اربع|اربعاء|خميس|جمعه|سبت))$/.test(dlvPlain(r)))(dlvSplitTime(s.text).addr) ? help : again(false); }
   if (s.step === 'window') { const k = /^\d$/.test(x) ? +x : (s.windows || []).findIndex((w: string) => dlvPlain(w) === x) + 1; if (s.unread && k) return a === 3 ? help : again(false);   // (30e) a number written before the question about the time was on the phone is not a time
     return k >= 1 && k <= (s.windows || []).length ? { kind: 'window', p: { window: s.windows[k - 1] } } : ((r) => !!r && !/^[\d\s:]+$/.test(dlvPlain(r)) && !wiIsAck(r))(dlvSplitTime(s.text).addr) ? help : again(false); }   // only a time, a number or an "ok" is asked again; any other words (the rest of the address, a question) → a person
   if (s.step === 'reason' && !/^\d$/.test(x) && (a === 1 || a === 2)) return help;   // changed the mind: a person
@@ -1653,6 +1671,15 @@ export function dlvTalkText(kind: string, r: any, lang: string, link: string, wi
     : r.window ? (en ? '\nTime: ' + r.window : '\nالمعاد: ' + r.window) + (link ? (en ? '\nChoose the day and confirm here:\n' : '\nاختار اليوم وأكّد الطلب من هنا:\n') + link : (en ? '\nWe will confirm the day with you.' : '\nوهنأكد معاك اليوم.'))
     : link ? (en ? '\nChoose the day and the time here:\n' + link : '\nاختار اليوم والمعاد من هنا:\n' + link) : (en ? '\nWe will confirm the day with you.' : '\nوهنأكد معاك اليوم والمعاد.');
   const at = where ? (en ? '\nAddress: ' + where : '\nالعنوان: ' + where) : '';
+  if (r.au && !(kind === 'ask' && r.next !== 'day')) {   // (34b) the bot asks for everything: the day from a list, then the time, then the whole order once more
+    const days = (Array.isArray(r.days) ? r.days : []).map((d: string, i: number) => (i + 1) + '️⃣ ' + dlvDayName(d, en)).join('\n'), on = r.date ? (en ? '\nDay: ' : '\nاليوم: ') + dlvDayName(r.date, en, true) : '', tm = r.slot ? (en ? '\nTime: ' : '\nالمعاد: ') + r.slot : '';
+    const moved = r.known && where ? (en ? '\nIf the address is different now, write it here and our team will change it.' : '\nلو العنوان اتغيّر، اكتبهولنا هنا والفريق هيعدّله.') : '', pinned = kind === 'map' ? (en ? '✅ Thank you, your location on the map is saved with the address.' : '✅ شكراً ليك، اتسجّل موقعك على الخريطة مع العنوان.') : '';
+    if (kind === 'ask' && r.next === 'day') return (en ? 'Please choose the day by its number 🙏\n' : 'من فضلك اختار اليوم برقمه 🙏\n') + days;
+    if (r.next === 'day') return (r.gone ? (en ? 'That day is not available any more 🙏' : 'اليوم ده مبقاش متاح 🙏') : pinned || (en ? '✅ Noted.' + at : '✅ تمام، اتسجّل.' + at) + moved) + (en ? '\nWhich day suits you? Reply with the number:\n' : '\nإيه اليوم المناسب للتوصيل؟ ابعت الرقم:\n') + days;
+    if (r.next === 'window' && kind !== 'map') return (en ? '✅ Noted.' : '✅ تمام، اتسجّل.') + at + on + moved + (en ? '\nWhich time suits you? Reply with the number:\n' : '\nإيه المعاد المناسب؟ ابعت الرقم:\n') + list;
+    if (r.full) return pinned || (en ? '✅ Your delivery is confirmed.' : '✅ تمام، طلب التوصيل اتأكّد.') + at + on + tm + (en ? '\nIf you want to change anything, write to us here.' : '\nلو حابب تغيّر أي حاجة، اكتبلنا هنا.');
+    if (r.noday) return pinned || (en ? '✅ Your delivery is noted.' + at + '\nOur team will call you to agree the day.' : '✅ تمام، اتسجّل طلب التوصيل.' + at + '\nوحد من فريقنا هيكلّمك يتفق معاك على اليوم.');
+  }
   if (kind === 'ask' && r.next === 'address') return en ? 'We still need the full ' + (work ? 'work' : 'home') + ' address 🙏\nPlease send it in one message: area, street name, building number, floor.\nExample: Maadi, Street 9, building 12, floor 3' : 'محتاجين عنوان ' + (work ? 'الشغل' : 'البيت') + ' بالتفصيل 🙏\nمن فضلك ابعته كله في رسالة واحدة: المنطقة، اسم الشارع، رقم العمارة، الدور.\nمثال: المعادي، شارع 9، عمارة 12، الدور 3';
   if (kind === 'ask' && r.next === 'window') return (en ? 'Please choose the time by its number 🙏\n' : 'من فضلك اختار المعاد برقمه 🙏\n') + list;
   if (kind === 'map') return (en ? '✅ Thank you, your location on the map is saved with the address.' : '✅ شكراً ليك، اتسجّل موقعك على الخريطة مع العنوان.') + (r.next === 'window' ? (en ? '\nWhich time suits you? Reply with the number:\n' : '\nفاضل المعاد المناسب، ابعت الرقم:\n') + list : '');   // (31d)
@@ -1680,7 +1707,7 @@ export function dlvPaceDays(waiting: number, sentToday: number, cap: number) {
   if (!(waiting > 0)) return 0; const c = Math.max(1, cap || 1), today = Math.max(0, c - Math.max(0, sentToday || 0));
   return waiting <= today ? 1 : 1 + Math.ceil((waiting - today) / c);
 }
-const dlvCaseOfRef = (ref: unknown) => +((String(ref || '').match(/^dlv:(\d+):(?:offer|remind|dispensed|delivered|rating)/) || [])[1]) || 0;
+const dlvCaseOfRef = (ref: unknown) => +((String(ref || '').match(/^dlv:(\d+):(?:offer|remind|talk|dispensed|delivered|rating)/) || [])[1]) || 0;
 const dlvReplyCase = (ref: unknown) => +((String(ref || '').match(/^dlv:(\d+):reply:/) || [])[1]) || 0;   // our answer to a member's message
 const dlvRemindN = (ref: unknown) => +((String(ref || '').match(/^dlv:\d+:remind([12]):\d+$/) || [])[1]) || 0;
 async function dlvOfferMark(r: any, kind: string, status: string) {
@@ -1999,6 +2026,12 @@ async function dlvTrial(who: any, body: any) {
     const { error } = await db.rpc('dlv_trial_close', { p_case: c.id, p_actor: who.name }); if (error) return { error: str(error.message, 200), status: 400 };
     await log({ direction: 'out', action: 'dlv_trial', ok: true, actor: who.name, detail: { do: 'close', case: c.id } }); return await status();
   }
+  if (body.do === 'agree') {   // (34b) as an agent does after a call: the system then asks for what is missing (needs “The system asks …” for the test card)
+    const c = await newest(); if (!c) return { error: 'No trial is open', status: 400 }; const oc = await dlvOfferCfg();
+    if (!dlvAutoOn(oc.talk, c.member) || !dlvAutoOn(oc.ask, c.member) || !['test', 'on'].includes(String(oc.reply))) return { error: 'Switch on “The bot asks for everything” and “The system asks” for the test card first', status: 400 };
+    const { error } = await db.rpc('dlv_trial_agree', { p_case: c.id, p_actor: who.name }); if (error) return { error: str(error.message, 200), status: 400 };
+    await log({ direction: 'out', action: 'dlv_trial', ok: true, actor: who.name, detail: { do: 'agree', case: c.id } }); return await status();
+  }
   if (body.do !== 'open') return await status();
   const cfg = await dlvOfferCfg(), wcfg = await waCfg();
   if (!card) return { error: 'No test card is set (Admin › WhatsApp & SMS › Member messages)', status: 400 };
@@ -2193,9 +2226,10 @@ export function dlvStepWhy(ref: string, c: any): string {
   return m[1] === 'sent' && m[2] && String(c.batch_id || 0) !== m[2] ? 'the case went to another pharmacy meanwhile' : '';
 }
 async function dlvStepCheck(r: any): Promise<string> {
-  if ((await dlvDigestCfg()).mode !== 'on') return '';   // off: as before
+  const on = (await dlvDigestCfg()).mode === 'on', late = r.purpose === 'dlv_sent' && ((await dlvOfferCfg()) as any).autoSend === 'on'; if (!on && !late) return '';   // off: as before
   const { data: c, error } = await db.from('dlv_case').select('stage,removed_at,batch_id').eq('id', +(/^dlv:(\d+):/.exec(String(r.ref || '')) || [])[1] || 0).maybeSingle();
-  return error ? '' : dlvStepWhy(String(r.ref || ''), c);
+  if (!error && late && ['ready', 'dispensed', 'out_for_delivery', 'delivered', 'rated', 'closed'].includes((c as any)?.stage)) return 'the case is further already';   // (34b) held over Friday and overtaken
+  return error || !on ? '' : dlvStepWhy(String(r.ref || ''), c);
 }
 async function dlvGroupCheck(r: any): Promise<string> {
   const { data: pv } = await db.from('dlv_provider').select('id').eq('wa_group', String(r.chat_id)).eq('active', true).limit(1);
@@ -2337,9 +2371,19 @@ async function dlvOfferHealth(now: number) {
           + await (async () => { const md = ['off', 'on'].includes(String((cfg as any).stopCall)) ? String((cfg as any).stopCall) : 'test';   // (32b)
             const { data: fu, error: fe } = await db.from('dlv_follow').select('kind,state,created_at,done_at,result,dlv_case!inner(source)').neq('dlv_case.source', 'trial').or(`state.neq.done,done_at.gte.${since}`).limit(2000); if (fe) return '<p>Follow-up calls: <b>could not be counted</b></p>';
             const F = (fu || []) as any[], op = F.filter((f) => f.state !== 'done'), old = op.filter((f) => now - Date.parse(f.created_at) > DAY).length, dn = F.filter((f) => f.state === 'done');
-            return `<p>Follow-up calls instead of tickets (“stop” / “no, thanks”): <b>${md === 'test' ? 'test card only' : md}</b> · ${op.length} to call${op.length ? ` (${op.filter((f) => f.kind === 'stop').length} asked for no messages)` : ''}${old ? ` · <b>${old} waiting for more than a day</b>` : ''} · ${dn.length} closed in 24 h, ${dn.filter((f) => f.result === 'agreed').length} agreed</p>`; })(); })();
+            return `<p>Follow-up calls instead of tickets (“stop” / “no, thanks”): <b>${md === 'test' ? 'test card only' : md}</b> · ${op.length} to call${op.length ? ` (${op.filter((f) => f.kind === 'stop').length} asked for no messages)` : ''}${old ? ` · <b>${old} waiting for more than a day</b>` : ''} · ${dn.length} closed in 24 h, ${dn.filter((f) => f.result === 'agreed').length} agreed</p>`; })()
+          + await dlvAutoHealth(cfg, since); })();
 }
 // ---- Chronic Delivery v3, A-4 (17 Dec 2026): pharmacy batches (📤 Send to pharmacy, the 40 / 48 h rule) ----
+// (34b) the three switches, and what they did in 24 hours
+async function dlvAutoHealth(cfg: any, since: string) {
+  const nm = (v: unknown, t: string) => v === 'on' ? 'on' : v === 'test' ? t : 'off';
+  const head = `<p>The bot asks for the address, the day and the time: <b>${nm(cfg.talk, 'test card only')}</b> · the system asks when a case was agreed by hand: <b>${nm(cfg.ask, 'test card only')}</b> · automatic send to the pharmacy: <b>${nm(cfg.autoSend, 'on paper only')}</b>`;
+  if (![cfg.talk, cfg.ask, cfg.autoSend].some((v) => v === 'on' || v === 'test')) return head + '</p>';
+  const [a, l] = [await db.from('dlv_ask').select('state,created_at,dlv_case!inner(source)').neq('dlv_case.source', 'trial').or(`state.in.(queued,asked,reminded,answered,call),updated_at.gte.${since}`).limit(2000), await db.from('dlv_auto_log').select('mode,cases,held,error').gte('at', since).limit(500)];
+  if (a.error || l.error) return head + ' · <b>could not be counted</b></p>'; const A = (a.data || []) as any[], L = (l.data || []) as any[], n = (st: string[]) => A.filter((x) => st.includes(x.state)).length, u = (f: (x: any) => any[]) => new Set(L.flatMap(f)).size, bad = L.filter((x) => x.error).length;
+  return head + ` · waiting for the member: ${n(['queued', 'asked', 'reminded', 'answered'])}, to call: ${n(['call'])} · in 24 h: ${u((x) => x.cases || [])} case(s) ${cfg.autoSend === 'on' ? 'sent' : 'would go'}, ${u((x) => (x.held || []).map((h: any) => h.case))} held${bad ? ` · <b>${bad} group(s) failed</b>` : ''}</p>`;
+}
 async function dlvBatchHealth(now: number) {
   const since = new Date(now - DAY).toISOString(), off = cairoOffsetMs(now);
   const today = new Date(now + off).toISOString().slice(0, 10), tomorrow = new Date(now + off + DAY).toISOString().slice(0, 10);
@@ -3008,6 +3052,9 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const O = ((ob || []) as any[]).filter((o) => o.status === 'sent'), ids = [...new Set(O.map((o) => dlvCaseOfRef(o.ref)).filter(Boolean))]; if (!ids.length) return null;
   const { data: ws, error: e1 } = await db.from('dlv_offer_wa').select('*').in('case_id', ids).not('lang', 'is', null); if (e1) throw new Error('dlv_offer_wa: ' + e1.message);
   const { data: cs, error: e2 } = await db.from('dlv_case').select('id,member,stage,answer_at,answer_via,removed_at,destination,slot_window,address,area,map_link').in('id', ids); if (e2) throw new Error('dlv_case: ' + e2.message);
+  // (34b) the system asked this member for what was missing: the question is open although nobody answered an offer. Off = not even read
+  const autoOn = (c: any) => !!c && dlvAutoOn(cfg.talk, c.member) && dlvReplyOn(cfg, c.member, x.wi.testCards); let asking = new Set<number>();
+  if (((cs || []) as any[]).some(autoOn)) { const { data: ak, error: e7 } = await db.from('dlv_ask').select('case_id,state,asked_at').in('case_id', ids); if (e7) throw new Error('dlv_ask: ' + e7.message); asking = new Set(((ak || []) as any[]).filter((a) => a.state !== 'done' && a.asked_at && autoOn((cs as any[]).find((c) => +c.id === +a.case_id))).map((a) => +a.case_id)); }
   const C = new Map(((cs || []) as any[]).map((c) => [+c.id, c])), windows = (Array.isArray((cfg as any).windows) && (cfg as any).windows.length ? (cfg as any).windows : ['09:00–13:00', '13:00–17:00', '17:00–21:00']).map((s: unknown) => str(s, 20).trim()).filter(Boolean).slice(0, 6) as string[];
   const linkIn = (id: number) => (O.filter((o) => dlvCaseOfRef(o.ref) === id).map((o) => (String(o.text || '').match(/https:\/\/\S+?m\.html#[A-Za-z0-9_-]{32,64}/) || [])[0]).filter(Boolean) as string[])[0] || '';
   const { data: ls, error: e4 } = await db.from('dlv_link').select('case_id,token_hash,expires_at').in('case_id', ids).is('revoked_at', null); if (e4) throw new Error('dlv_link: ' + e4.message);
@@ -3017,11 +3064,11 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const dup = ((ws || []) as any[]).find((w) => w.last_msg && w.last_msg === x.mid && w.last_out && w.last_out.kind);
   const isT = (w: any) => dlvIsTrial(C.get(+w.case_id)), refId = (o: any) => +(/^dlv:(\d+):/.exec(String(o?.ref || '')) || [])[1]!;
   const tail = (s: unknown) => (String(s || '').match(/_([0-9A-Za-z]{12,})(?:_|$)/) || [])[1] || '', q = tail(x.quoted), qo = q ? O.find((o) => tail(o.wa_msg_id) === q) : null;
-  const isOpen = (w: any) => { const c = C.get(+w.case_id); if (!c || c.removed_at || !dlvReplyOn(cfg, c.member, x.wi.testCards)) return false;
-    return w.step ? c.answer_via === 'whatsapp' && Date.now() - Date.parse(w.step_at || w.sent_at) < 2 * DAY && c.stage === (w.step === 'reason' ? 'not_needed' : 'agreed') : ['offered', 'no_reply', 'call_list'].includes(c.stage) && !c.answer_at && live.some((l) => +l.case_id === +w.case_id); };
+  const isOpen = (w: any) => { const c = C.get(+w.case_id); if (!c || c.removed_at || !dlvReplyOn(cfg, c.member, x.wi.testCards) || ((w.step === 'day' || (w.step === 'window' && Array.isArray(w.days))) && !autoOn(c))) return false;   // (34b) the list of days is read only while the bot asks for the day
+    return w.step ? (c.answer_via === 'whatsapp' || (asking.has(+w.case_id) && !c.answer_via && w.step !== 'reason')) && Date.now() - Date.parse(w.step_at || w.sent_at) < 2 * DAY && c.stage === (w.step === 'reason' ? 'not_needed' : 'agreed') : ['offered', 'no_reply', 'call_list'].includes(c.stage) && !c.answer_at && live.some((l) => +l.case_id === +w.case_id); };
   // (33a) an agent wrote "agreed" by hand and the member's own answer comes now (case 200: "1" got no answer). Only a clear 1 / 2 / 3 – or "ok" while the place is still missing; anything else goes the way it went before
   const pick = x.media ? '' : dlvChoice(x.text), clear = x.media ? 0 : pick ? +pick : dlvAnswerOf(x.text, true);
-  const byHand = (w: any) => { const c = C.get(+w.case_id); return !!c && !c.removed_at && !w.step && ['agreed', 'details_confirmed'].includes(c.stage) && !c.answer_at && !c.answer_via && dlvReplyOn(cfg, c.member, x.wi.testCards) && live.some((l) => +l.case_id === +w.case_id)
+  const byHand = (w: any) => { const c = C.get(+w.case_id); return !!c && !c.removed_at && !w.step && ['agreed', 'details_confirmed'].includes(c.stage) && !c.answer_at && !c.answer_via && dlvReplyOn(cfg, c.member, x.wi.testCards) && (live.some((l) => +l.case_id === +w.case_id) || asking.has(+w.case_id))
     && ([1, 2, 3, 'self'].includes(clear) || (clear === 'ok' && !c.destination && w.last_out?.kind !== 'no' && !(w.last_out?.kind === 'help' && w.last_out?.stage === 'agreed') && (!w.asked_at || w.last_out?.stage === 'agreed'))) && x.at >= Date.parse(w.sent_at) - 60000; };
   if (dup) { const k = String(dup.last_out.kind), fo = ['stop', 'reason'].includes(k) && await dlvFollowOn(C.get(+dup.case_id)?.member);
     // (32b) "stop" was written on this case, then the database stopped answering: the other offers of the number get it now, before the member is told
@@ -3049,7 +3096,7 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
     const mine = new Set(((ws || []) as any[]).filter((w) => w.last_out?.typed).map((w) => String(C.get(+w.case_id)?.member || '')));
     if (mine.size) { const { data: ot, error: e6 } = await db.from('dlv_case').select('id,member,stage').or(`mobile.eq.${x.phone},alt_phone.eq.${x.phone},receiver_phone.eq.${x.phone}`).is('removed_at', null).gte('cycle', new Date(Date.now() - 45 * DAY).toISOString().slice(0, 10)).limit(200); if (e6) throw new Error('dlv_case: ' + e6.message); others = mine.size > 1 || ((ot || []) as any[]).some((k) => !mine.has(String(k.member)) && !dlvIsTrial(k) && !['delivered', 'rated', 'closed', 'not_needed', 'cancelled'].includes(k.stage)); }
   }
-  const needsPin = (w: any) => { const c = C.get(+w.case_id), a = String(c?.address || '').trim(); return !!pin && !x.media && !!c && !c.removed_at && c.stage === 'agreed' && c.answer_via === 'whatsapp' && !!a && a !== String(c.area || '').trim() && !String(c.map_link || '').trim() && w.last_out?.typed === c.address && !others && (w.step === 'window' ? fresh(w.step_at) : !w.step && fresh(w.replied_at)) && x.at >= Date.parse(c.answer_at) - 5 * 60000 && (qo ? refId(qo) === +w.case_id : !((ws || []) as any[]).some((v) => v !== w && rival(v))) && dlvReplyOn(cfg, c.member, x.wi.testCards); };
+  const needsPin = (w: any) => { const c = C.get(+w.case_id), a = String(c?.address || '').trim(); return !!pin && !x.media && !!c && !c.removed_at && (c.stage === 'agreed' || (c.stage === 'details_confirmed' && autoOn(c))) && c.answer_via === 'whatsapp' && !!a && a !== String(c.area || '').trim() && !String(c.map_link || '').trim() && w.last_out?.typed === c.address && !others && (w.step === 'window' || w.step === 'day' ? fresh(w.step_at) : !w.step && fresh(w.replied_at)) && x.at >= Date.parse(c.answer_at) - 5 * 60000 && (qo ? refId(qo) === +w.case_id : !((ws || []) as any[]).some((v) => v !== w && rival(v))) && dlvReplyOn(cfg, c.member, x.wi.testCards); };
   let pinned = false; if (pin && !(q && !qo) && !open.some((w) => w.step)) {   // nothing is being asked any more. More than one such case: never guessed
     const P = ((ws || []) as any[]).filter(needsPin); const ov = over(); if (P.length === 1 && (!ov || ov.case_id === +P[0].case_id)) { open = P; pinned = true; }   // after a trial it belongs to the trial, never to the card's real case
   }
@@ -3089,21 +3136,24 @@ async function dlvTalk(x: { wi: any; phone: string; text: string; media: boolean
   const w = open[0], id = +w.case_id;
   // (30e) the same "1" / "2" twice before our question went out: once is enough
   const lo = w.last_out || {}, stepAt = Date.parse(w.step_at || ''), askedAt = Date.parse(w.asked_at || ''), ans = pick ? +pick : dlvAnswerOf(x.text);
-  const inStep = ['address', 'window'].includes(w.step), askedHere = w.step ? askedAt >= stepAt : !!w.asked_at, promised = inStep && 'told' in lo;
+  const inStep = ['address', 'day', 'window'].includes(w.step), askedHere = w.step ? askedAt >= stepAt : !!w.asked_at, promised = inStep && 'told' in lo;
   // our question of this step: written before it was on the phone = no answer to it (3 s: WhatsApp's times are whole seconds). A question asked twice shows the
   // same choices: a number answers the first one too. One that is just being sent: its "sent" is not reported yet – the PC passes this message on again.
-  const Q = inStep ? ((ob || []) as any[]).filter((o) => /^dlv_reply/.test(o.purpose) && dlvReplyCase(o.ref) === id && Date.parse(o.created_at) >= stepAt) : [], asksFrom = (from: number) => Q.filter((o) => Date.parse(o.created_at) >= from);
+  const askT = (o: any) => Date.parse(o.purpose === 'dlv_talk' ? o.sent_at || o.created_at : o.created_at);   // (34b) the step of a question of the system starts when it was sent
+  const Q = inStep ? ((ob || []) as any[]).filter((o) => (o.purpose === 'dlv_talk' ? dlvCaseOfRef(o.ref) : /^dlv_reply/.test(o.purpose) ? dlvReplyCase(o.ref) : 0) === id && askT(o) >= stepAt) : [], asksFrom = (from: number) => Q.filter((o) => askT(o) >= from);
   if (Q.some((o) => o.status === 'sending' && Date.parse(o.taken_at) < x.at + 1000 && Date.now() - Date.parse(o.taken_at) < 30 * 60000)) throw new Error('a question to this member is being sent – again in a moment');
   const before = (from: number) => { const q = asksFrom(from).filter((o) => o.status === 'sent').pop(); return q ? x.at < Date.parse(q.sent_at) - 3000 : null; };   // null = not sent (waiting, or it failed)
   const unread = inStep && before(stepAt) !== false, early = askedHere && !promised && (before(askedAt) ?? asksFrom(askedAt).length > 0);
   if (unread && !askedHere && !x.media && ((lo.kind === 'yes' && ans === 1) || (lo.kind === 'work' && ans === 2))) return { done: true, case_id: id };
   // asked again at this very question (an "ok" to the offer itself, asked again before, does not count for the address)
-  let st = dlvTalkStep({ calls, step: w.step || '', text: x.text, media: x.media, windows, asked: askedHere || promised, unread, early: inStep && early, heard: askedHere && lo.kind === 'ask' ? lo.heard : '', dest: lo.dest, pin: needsPin(w) }), r: any;
+  // (34b) the member answers an OLDER list of days (quoted): the number means the day of that list, and only if it is still free; else the list once more
+  let said = x.text; if (w.step === 'day' && qo && /^\d$/.test(dlvPlain(x.text))) { const was = qo.doc?.days, now2 = (w.days || []) as string[]; if (Array.isArray(was)) said = String(now2.indexOf(was[+dlvPlain(x.text) - 1]) + 1 || 9); else if (/^dlv_reply/.test(qo.purpose) && Date.parse(qo.created_at) < Date.parse(w.step_at || w.sent_at) - 5000) said = '9'; }
+  let st = dlvTalkStep({ calls, step: w.step || '', text: said, media: x.media, windows, days: w.days || [], asked: askedHere || promised, unread, early: inStep && early, heard: askedHere && lo.kind === 'ask' ? lo.heard : '', dest: lo.dest, pin: needsPin(w) }), r: any;
   if (st.kind === 'no' && hand && !calls) st.person = true;   // (33a) no follow-up calls for this member: a person reads it on the ticket
   const told = st.kind === 'help' && ((inStep && !promised) || hand);   // never silence in the middle of the questions; said once
   try { r = await write(w, st.kind, { ...(st.p || {}), ...(told ? { told: true } : {}), problem, why: st.person ? 'read it on the member’s ticket' : '' }); }
   catch (e) {   // the case moved on, a medicine ended …: a person reads it, nothing is promised to the member
-    const why = str(errMsg(e), 150); if (st.kind === 'help' || !/locked|medicines changed|no address|no window/.test(why)) throw e;
+    const why = str(errMsg(e), 150); if (st.kind === 'help' || !/locked|medicines changed|no address|no window|no day/.test(why)) throw e;
     st = { kind: 'help', person: true }; r = await write(w, 'help', { problem, ...(hand ? { told: true } : {}), why: /medicines changed/.test(why) ? 'the medicines of the offer changed – check them, then answer' : 'the case moved on meanwhile' });
   }
   if (hand && st.kind === 'help') r = { ...(r || {}), told: true };   // (33a) never silence on a clear answer
@@ -3517,7 +3567,7 @@ async function waAction(who: any, body: any, isTok: boolean) {
       if ((sentH || 0) >= cfg.perHour) return { ok: true, jobs: [], joins: jOut, refreshGroups, wait: 'hourly limit' };
       const WCOLS = 'id,kind,purpose,issue_id,chat_id,chat_name,text,tries,status,taken_at,taken_pc,auto,media_path,media_name,poll,created_by_name,ref,doc,resent', open = `status.eq.queued,and(status.eq.sending,taken_at.lt.${stale})`;
       // A-3: every other message first; member offers / reminders only at the safe pace (reminders before new offers)
-      const quiet = dlvQuiet(Date.now(), cairoOffsetMs(Date.now())), held = [...dlvHeld(quiet, quiet ? await dlvDigestCfg() : null), ...(quiet ? ['dlv_reply_am'] : [])];
+      const quiet = dlvQuiet(Date.now(), cairoOffsetMs(Date.now())), held = [...dlvHeld(quiet, quiet ? await dlvDigestCfg() : null), ...(quiet ? ['dlv_reply_am'] : []), ...(await dlvFridaySent())];
       let { data } = await db.from('wa_outbox').select(WCOLS).or(open)
         .or('purpose.neq.dlv_dispensed,created_at.lt.' + new Date(Date.now() - DLV_JOIN_MS).toISOString())   // (32a) “dispensed” waits 2 minutes: when “delivered” comes right after it, one message goes
         .or('purpose.not.in.(' + [...DLV_MEMBER_PURPOSES, ...WA_LOW_PURPOSES, ...held].join(',') + '),send_now.is.true').order('id').limit(1); let paced = '';
@@ -3560,7 +3610,13 @@ async function waAction(who: any, body: any, isTok: boolean) {
         if (r.kind === 'pharmacy') { const why = await dlvPwCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; } }
         if (r.issue_id) { const { data: i } = await db.from('psp_issue').select('status').eq('id', r.issue_id).maybeSingle(); if (!i || i.status !== 'issued') { await db.from('wa_outbox').update({ status: 'cancelled', error: 'the approval was cancelled / removed in the register' }).eq('id', r.id); continue; } }
         let media = null;
-        if (r.kind === 'member' && DLV_MEMBER_PURPOSES.includes(r.purpose)) { const why = await dlvOfferCheck(r); if (why === DLV_NOT_NOW) continue;   // stays in the queue
+        if (r.purpose === 'dlv_talk' && behind) continue;   // the PC still reads what the members wrote meanwhile
+        if (r.purpose === 'dlv_talk') {   // (34b) checked and written once more by the database: the case, the lists, who wrote meanwhile. Its trigger follows what becomes of it
+          const oc = await dlvOfferCfg(), to = waLocal(String(r.chat_id).replace(/@c\.us$/, '')), tn = ((cfg.testNumbers || []) as string[]).includes(to);
+          let why = oc.on !== true ? 'delivery offers are switched off' : !tn && (oc.testOnly !== false || (r.doc && r.doc.trial)) ? 'not a WhatsApp test number' : '';
+          if (!why) { const { data: ck, error: ec } = await db.rpc('dlv_ask_check', { p_id: r.id }); if (ec || !ck) { await log({ direction: 'out', action: 'dlv_ask_check', ok: false, error: str(ec?.message, 200) || 'no answer', detail: { id: r.id } }); continue; } why = str((ck as any).why, 250); if (!why) r.text = String((ck as any).text || r.text); }
+          if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why }).eq('id', r.id); continue; }
+        } else if (r.kind === 'member' && DLV_MEMBER_PURPOSES.includes(r.purpose)) { const why = await dlvOfferCheck(r); if (why === DLV_NOT_NOW) continue;   // stays in the queue
           if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why, ...(DLV_REF_FREE.includes(why) ? { ref: r.ref + ':x' + r.id } : {}) }).eq('id', r.id); if (DLV_REF_FREE.includes(why)) continue;   // its number is free again: not counted as given
           if (r.purpose === 'dlv_offer') await dlvOfferStatus(r, 'failed: ' + why); else if (!/answered|moved on/.test(why)) await dlvOfferStatus(r, 'reminder ' + dlvRemindN(r.ref) + ' not sent: ' + why); continue; } }
         if (r.purpose === 'dlv_sent' || r.purpose === 'dlv_ready') { const why = await dlvStepCheck(r); if (why) { await db.from('wa_outbox').update({ status: 'cancelled', error: 'not sent: ' + why, ref: r.ref + ':x' + r.id }).eq('id', r.id); continue; } }   // the ref is freed: the same step later is told again

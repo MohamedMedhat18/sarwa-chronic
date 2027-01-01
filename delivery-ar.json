@@ -2488,5 +2488,11 @@
 "⛔ Group: no message":"⛔ الجروب: لا توجد رسالة",
 "No group":"لا يوجد جروب",
 "Not sent yet":"لم يتم الإرسال بعد",
-"Sent to pharmacy":"الإرسال للصيدلية"
+"Sent to pharmacy":"الإرسال للصيدلية",
+"📞 Call for the details":"📞 اتصل لاستكمال البيانات",
+"🤖 Will ask the member":"🤖 النظام هيسأل العميل",
+"🤖 Asked the member":"🤖 النظام سأل العميل",
+"🤖 Asked the member twice":"🤖 النظام سأل العميل مرتين",
+"🤖 The member is answering":"🤖 العميل بيرد",
+"Address / day not completed – call the member":"العنوان أو اليوم ناقص، اتصل بالعميل"
 }
