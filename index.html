@@ -12992,7 +12992,7 @@ function dlvOfferAdmin(save) {
       isAdm && rm !== 'off' ? setReply('off', 'Switch it off? New offers have the link only. ' + (S.oneRemind ? 'No member gets a reminder any more, open offers do not go to “No reply → call” by themselves, and answers go to a ticket.' : 'Members who already got the choices keep the slower reminders, and their answers go to a ticket.')) : null),
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, '“Stop” / “No, thanks” = a follow-up call, not a ticket: ', el('b', {}, sc === 'on' ? 'on for every member' : sc === 'off' ? 'off – such a message opens a ticket' : 'test card only')),   // (32b)
       isAdm ? [['test', 'Test card only', 'Only the test card? For every other member such a message opens a ticket again. Calls already on the list stay.'], ['on', 'Every member', 'For EVERY member? A message that says only “stop” or “no, thanks” opens no ticket: the case goes to “Not needed”, the automatic messages about it stop, and the agent gets a follow-up call that closes only with a reason and a note. A complaint or a question still opens a ticket.'], ['off', 'Switch off', 'Switch it off? Such a message opens a ticket again. Calls already on the list stay.']].filter(x => x[0] !== sc).map(([v, l, ask]) => el('button', { class: 'btn sm', type: 'button', onclick: async () => { if (confirm(ask)) await put({ stopCall: v }); } }, l)) : null),
-    dlvAutoAdmin(S, isAdm, put),
+    dlvToPharmAdmin(S, isAdm, put),
     el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, 'Only the 8-hour reminders: ', el('b', {}, S.oneRemind ? 'yes – the old 24 h / 48 h reminder never goes out' : 'no – members without the 1, 2, 3 answers still get the old 24 h / 48 h reminder')),
       isAdm ? el('button', { class: 'btn sm', type: 'button', onclick: flip('oneRemind', S.oneRemind ? 'Bring the old 24 h / 48 h reminder back for the members who do not have the 8-hour one?' : 'Only the 8-hour reminders from now on? While the answers are for “test cards only”, no other member gets a reminder. With “Every member”, open offers sent before join too.') }, S.oneRemind ? 'Bring the old one back' : 'Only the 8-hour ones') : null,
       el('button', { class: 'btn sm', type: 'button', title: 'Nothing is sent – only the list', onclick: e => dlvRemindPlanDialog(e.currentTarget) }, 'Who gets a reminder in the next 24 hours?')),
@@ -13021,7 +13021,7 @@ function dlvAutoWhyNot(S, k, v) {   // what must be on first ('' = nothing) (pur
   if (k === 'ask' && v === 'on' && t !== 'on') return 'First “The bot asks for the address, the day and the time” must be on for every member'; if (k === 'ask' && v === 'test' && t === 'off') return 'First “The bot asks for the address, the day and the time” must be on for the test card';
   return k === 'autoSend' && v === 'on' && !(S.autoPharm || []).length ? 'Tick at least one pharmacy first' : '';
 }
-function dlvAutoAdmin(S, isAdm, put) {
+function dlvToPharmAdmin(S, isAdm, put) {
   const row = (k, label, names, asks) => { const m = dlvAutoMode(S[k]); return el('div', { class: 'row', style: 'gap:10px;margin:6px 0;flex-wrap:wrap' }, el('span', {}, label + ': ', el('b', {}, names[m])),
     isAdm ? ['test', 'on', 'off'].filter(v => v !== m).map(v => el('button', { class: 'btn sm', type: 'button', onclick: async () => { const no = dlvAutoWhyNot(dlvOfferCfg(), k, v); if (no) return toast(no); if (confirm(asks[v])) await put(dlvAutoSet(dlvOfferCfg(), k, v)); } }, v === 'off' ? 'Switch off' : v === 'test' ? k === 'autoSend' ? 'On paper only' : 'Test card only' : k === 'autoSend' ? 'Send for real' : 'Every member')) : null); };
   const ph = el('span', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, el('span', { class: 'small muted' }, 'Loading the pharmacies…')), on = new Set((S.autoPharm || []).map(Number));
@@ -16134,7 +16134,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-01c';
+const APP_VERSION = '2027-01-01d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
