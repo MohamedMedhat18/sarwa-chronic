@@ -5060,9 +5060,16 @@ function fixRecipsDialog(t, m) {
   const draw = () => { const bad = recipBad(t, [to.value, m.bcc].filter(Boolean).join(';'), cc.value, any), n = recipTokens([to.value, cc.value].join(';')).length, rem = left();
     line.replaceChildren(rem.length ? el('div', { style: 'color:var(--bad)' }, '⚠ On the email answered, but will NOT get this reply: ' + rem.map(recipText).join('; ')) : null, bad.length ? el('span', { style: 'color:var(--bad);font-weight:600' }, '⛔ ' + recipProblemText(bad).replace('. Nothing was sent', '')) : el('span', { class: 'muted' }, '✔ ' + n + ' recipient' + (n === 1 ? '' : 's') + ' – every one has an address')); };
   to.addEventListener('input', draw); cc.addEventListener('input', draw); draw();
+  // (02c) suggestions and Check names here too
+  let fb = null; const fBook = () => fb || (fb = recipBook(t, nmKnown(), ownMailbox()));
+  const check = () => { if (to.readOnly) return toast('The second try is already queued – its people cannot be changed any more');
+    const fixed = [], open = [], own = !any && recipHasMailToAnswer(t) ? recipOwnNames(t) : null;
+    for (const b of [to, cc]) { const r = recipCheckNames(b.value, fBook(), own ? n => own.has(n) : null); if (r.fixed.length) b.value = r.text; fixed.push(...r.fixed); open.push(...r.open); } draw();
+    toast(recipCheckText(fixed, open) + (open.some(o => o.options.length) ? ' (type a few letters in the box to get the list)' : ''), 8000); };
+  setTimeout(() => { recipAssist(to, fBook, draw); recipAssist(cc, fBook, draw); }, 0);   // after the dialog holds the boxes
   openDialog('✎ Fix recipients & resend – ' + t.no, [
     el('div', { class: 'small' }, 'The email of ' + fmtDate(m.at) + (m.by ? ' by ' + m.by : '') + ' was ', el('b', {}, 'not sent'), ': ' + mailErrText(m.error) + '. Its text and files are kept as they were written. Correct the people below; it is sent once.'),
-    el('label', {}, 'To', to), el('label', {}, 'Cc', cc), line,
+    el('label', {}, 'To', to), el('label', {}, 'Cc', cc), el('div', {}, el('button', { class: 'btn sm', type: 'button', title: 'Gives every typed name its address when exactly one person has that name', onclick: check }, '✔ Check names')), line,
     el('div', { class: 'small muted' }, 'Subject: ' + (m.subject || replySubject(t)))],
     [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
       if (!/@/.test(to.value)) return toast('Enter at least one email address in To');
@@ -5184,17 +5191,35 @@ function ticketView(r) {
     if (!force && recipFor === key) return;
     // (26 Dec 2026) somebody wrote while the agent types: To / Cc stay as they are, and the box says so
     if (!force && recipFor && writing()) { recipLate = key; drawRecips(); return; }
-    recipFor = key; recipLate = ''; const R = replyAllOf(t); toIn.value = R.to || t.requester.email || ''; ccIn.value = R.cc; recipSet = toIn.value + '|' + ccIn.value; drawRecips(); };
+    recipFor = key; recipLate = ''; rbC = null; namesOpen = []; const R = replyAllOf(t); toIn.value = R.to || t.requester.email || ''; ccIn.value = R.cc; recipSet = toIn.value + '|' + ccIn.value; drawRecips(); };
   // the full recipient list, visible BEFORE sending, and a warning for anyone removed from the Reply All list
   const recipLine = el('div', { class: 'small', style: 'padding:4px 12px 0;overflow-wrap:anywhere', 'aria-live': 'polite' });
+  // (02c) the address book of this reply (built when first needed, fresh every minute), Check names, and the names still waiting for a pick
+  let rbC = null, rbSet = new Set(), rbAt = 0, namesOpen = [];
+  const rBook = () => { if (!rbC || Date.now() - rbAt > 60000) { rbC = recipBook(DB.tickets.get(no), nmKnown(), ownMailbox()); rbSet = new Set(rbC.map(r => r.email)); rbAt = Date.now(); } return rbC; };
+  const checkNames = () => { const t = DB.tickets.get(no); if (!t) return; const B = rBook(), fixed = [], open = [];
+    const own = recipHasMailToAnswer(t) ? recipOwnNames(t) : null;   // a name of the email answered needs no address and is never replaced
+    for (const inp of [toIn, ccIn]) { const r = recipCheckNames(inp.value, B, own ? n => own.has(n) : null); if (r.fixed.length) inp.value = r.text; fixed.push(...r.fixed); open.push(...r.open.map(o => ({ ...o, inp }))); }
+    namesOpen = open; drawRecips(); toast(recipCheckText(fixed, open), 8000); };
   const drawRecips = () => { const t = DB.tickets.get(no); if (!t) return;
     const to = recipTokens(toIn.value), cc = recipTokens(ccIn.value), rem = removedFrom(replyAllOf(t), toIn.value, ccIn.value), n = to.length + cc.length;
     const bad = mode !== 'reply' ? [] : recipBad(t, toIn.value, ccIn.value, false), badN = new Set(bad.map(p => p.name.toLowerCase()));
-    const show = l => l.map(x => x.email ? recipText(x) : x.name + (badN.has(x.name.toLowerCase()) ? ' (NO ADDRESS)' : ' (address from the original email)')).join('; ') || '—';
+    if (rbC) rBook();   // kept fresh for the “new address” line
+    const nk = s => String(s).replace(/["<>]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); namesOpen = namesOpen.filter(o => String(o.inp.value).split(';').some(p => !/@/.test(p) && nk(p) === o.name.toLowerCase()));   // a name that is gone is no longer asked about
+    const dup = recipDupes(toIn.value, ccIn.value), fresh = rbC ? [...new Set([...to, ...cc].filter(x => x.email && !rbSet.has(x.email) && x.email !== ownMailbox()).map(x => x.email))] : [];
     recipLine.replaceChildren(bad.length ? el('div', { role: 'alert', style: 'color:var(--bad);font-weight:600' }, '⛔ ' + recipProblemText(bad).replace('. Nothing was sent', '. Send is blocked until then')) : null,
-      el('div', { class: 'muted' }, el('b', {}, 'Reply All – ' + n + ' recipient' + (n === 1 ? '' : 's') + ': '), 'To: ' + show(to) + ' · Cc: ' + show(cc)),
+      el('div', { class: 'muted', style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' }, el('b', {}, 'Reply All – ' + n + ' recipient' + (n === 1 ? '' : 's')),
+        el('button', { class: 'btn sm', type: 'button', title: 'Gives every typed name its address when exactly one person has that name; asks when there are several', onclick: checkNames }, '✔ Check names'),
+        el('button', { class: 'btn sm', type: 'button', title: 'Search everyone this helpdesk knows and add them to To or Cc', onclick: () => recipBookDialog(rBook(), [{ label: 'To', inp: toIn }, { label: 'Cc', inp: ccIn }], drawRecips) }, '📖 Address book')),
+      recipChips('To', toIn, badN, drawRecips), recipChips('Cc', ccIn, badN, drawRecips),
+      namesOpen.map(o => el('div', { style: 'margin-top:3px' }, el('b', {}, '“' + o.name + '”'), o.options.length ? ' – which one? ' : ' – nobody with this name in our contacts. Type the full address.',
+        o.options.map(r => el('button', { class: 'btn sm', type: 'button', style: 'margin:2px 4px 2px 0', onclick: () => { o.inp.value = recipSwap(o.inp.value, o.name, r); namesOpen = namesOpen.filter(x => x !== o); drawRecips(); } }, recipText(r))))),
+      dup.length ? el('div', { style: 'color:#8a5200' }, '● Written more than once (To / Cc): ' + dup.join('; ') + ' – the mail server sends it once') : null,
+      fresh.length ? el('div', { style: 'color:#8a5200' }, '● New address – not on this ticket and never emailed before. Check the spelling: ' + fresh.join('; ')) : null,
       rem.length ? el('div', { style: 'color:var(--bad)' }, '⚠ Removed from Reply All – will NOT get this reply: ' + rem.map(recipText).join('; ')) : null,
       recipLate && recipLate !== recipFor ? el('div', { style: 'color:var(--bad)' }, '⚠ While you were writing a new email arrived or a person was confirmed. To and Cc were not changed. ', el('button', { class: 'btn sm', type: 'button', onclick: () => fillRecipients(true) }, 'Use the new list')) : null); };
+  toIn.addEventListener('input', () => { namesOpen = []; }); ccIn.addEventListener('input', () => { namesOpen = []; });
+  recipAssist(toIn, rBook, drawRecips); recipAssist(ccIn, rBook, drawRecips);
   toIn.addEventListener('input', drawRecips); ccIn.addEventListener('input', drawRecips);
   // attachments of any type; screenshots pasted (Ctrl+V) or dropped into the text go INSIDE the email (inline, like Outlook)
   const MAX_TOTAL = 20 * 1048576;   // Exchange / most mail servers accept about 20–25 MB per email
@@ -5263,7 +5288,7 @@ function ticketView(r) {
   const tabs = el('div', { class: 'tabs' });
   // Forward (like Outlook): which email to forward – default the newest one from the provider / member
   const fwdSel = el('select', { 'aria-label': 'Email to forward', style: 'flex:1;min-width:0' });
-  const fwdTo = el('input', { type: 'text', 'aria-label': 'Forward to', placeholder: 'name@company.com; …' });
+  const fwdTo = el('input', { type: 'text', 'aria-label': 'Forward to', placeholder: 'name@company.com; …' }); recipAssist(fwdTo, rBook, () => { });   // (02c) suggestions in Forward too
   const fwdMsgs = () => { const t = DB.tickets.get(no); return t.msgs.filter(m => m.kind === 'in' || (m.kind === 'out' && m.outlook)).sort((a, b) => a.at < b.at ? 1 : -1); };
   const fwdSubject = m => 'FW: ' + String((m && m.subject) || DB.tickets.get(no).subject).replace(/^\s*((RE|FW|FWD|TR)\s*:\s*)+/i, '');
   function drawEditor() {
@@ -8610,6 +8635,9 @@ const recipProblemText = ps => ps.map(p => '“' + p.name + '” ' + p.why).join
 const recipBad = (t, to, cc, anyName) => { const P = replyAllOf(t), names = new Set(), addrs = new Set();
   for (const x of [...P.toList, ...P.ccList]) { if (x.email) addrs.add(x.email); if (x.name) names.add(String(x.name).toLowerCase()); for (const y of recipTokens(recipText(x))) if (!y.email) names.add(y.name.toLowerCase()); }   // also as the box shows them
   return recipProblems([to, cc], n => names.has(n), e => addrs.has(e), !!anyName || !(clientMails(t).pop() || {}).mid); };   // no email to answer: the mail PC sends to exactly the people typed, as before
+// (02c) the names the email answered carries (02a accepts them without an address): Check names never touches these
+const recipOwnNames = t => { const P = replyAllOf(t), names = new Set(); for (const x of [...P.toList, ...P.ccList]) { if (x.name) names.add(String(x.name).toLowerCase()); for (const y of recipTokens(recipText(x))) if (!y.email) names.add(y.name.toLowerCase()); } return names; };
+const recipHasMailToAnswer = t => !!(clientMails(t).pop() || {}).mid;
 // an email that failed because of a recipient: said in plain words, and the agent corrects the people ("Fix recipients & resend")
 const recipErr = e => /ErrorInvalidRecipients|ErrorInvalidSmtpAddress/.test(String(e || ''));
 const mailErrText = e => { e = String(e || ''); const r = /Recipient "([^"]*)" isn't resolved/.exec(e); return recipErr(e) ? 'a recipient has no valid email address' + (r ? ' (“' + r[1] + '”)' : '') + ' – fix the recipients and send again' : e; };
@@ -15979,6 +16007,140 @@ const NM_ATTACH_WORDS = /\b(attach(ed|ment|ments|ing)?|enclosed|please find)\b|�
 const nmKey = () => 'newmail-draft:' + ((ME && ME.id) || me());   // one draft per agent on this PC
 const nmLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);   // for <input type=datetime-local>
 // every address the team has written to or received from (suggestions; "never emailed before" warning) – built once per dialog
+/* ---- (02c, 2 Jan 2027) help with recipients, like Outlook: suggestions while typing, Check names, Address book, chips ----
+   Additive: the To / Cc boxes stay plain text, and what is sent is read from them exactly as before. This only helps to fill them. */
+// the address book of the app: the people of this ticket first, then everyone we ever emailed or who wrote to us. Pure (tested).
+function recipBook(t, known, own) {
+  const m = new Map(), put = (email, name) => { email = String(email || '').trim().toLowerCase(); if (!NM_EMAIL.test(email) || email === own) return; name = String(name || '').trim(); if (/@/.test(name)) name = '';   // a name that holds an address would become a second recipient
+    const r = m.get(email); if (r) { if (!r.name && name) r.name = name; } else m.set(email, { email, name, src: 'ticket', n: 0, sent: 0 }); };
+  if (t) { if (t.requester) put(t.requester.email, t.requester.name);
+    for (const x of t.msgs || []) { if (x.kind === 'in') put(x.fromEmail, x.fromName); for (const r of recipTokens([x.to, x.cc, x.bcc].filter(Boolean).join(';'))) put(r.email, r.name); for (const r of x.recips || []) if (r) put(r.email, r.name); } }
+  for (const k of (known || new Map()).values()) { if (!NM_EMAIL.test(k.email) || k.email === own) continue; const r = m.get(k.email); const kn = k.name && !/@/.test(k.name) ? String(k.name) : ''; if (r) { r.n = k.n; r.sent = k.sent; if (!r.name && kn) r.name = kn; } else m.set(k.email, { email: k.email, name: kn, src: 'contact', n: k.n, sent: k.sent }); }
+  return [...m.values()];
+}
+const recipSrcText = r => r.src === 'ticket' ? 'this ticket' : r.sent ? 'emailed ' + r.sent + '×' : 'wrote to us';
+// what to offer for the letters typed: this ticket's people from the first letter, everyone else from the second; never one already in the box. Pure (tested).
+function recipSuggest(q, book, have, max) {
+  q = String(q || '').trim().toLowerCase(); if (!q) return [];
+  const hit = r => r.email.includes(q) || r.name.toLowerCase().includes(q), starts = r => +(r.email.startsWith(q) || r.name.toLowerCase().startsWith(q));
+  return book.filter(r => !have.has(r.email) && (q.length >= 2 || r.src === 'ticket') && hit(r))
+    .sort((a, b) => (a.src === 'ticket' ? 0 : 1) - (b.src === 'ticket' ? 0 : 1) || starts(b) - starts(a) || b.sent - a.sent || b.n - a.n || (a.email < b.email ? -1 : 1)).slice(0, max || 8);
+}
+// "Check names": a name typed without an address gets its address only when EXACTLY ONE person in the book has that full name. Several people,
+// half a name, or the text before an "@" ("approval") are never filled in by themselves: the name is left as typed and given back with the choices.
+// Pieces with an "@" are not touched, nor a name for which skip(name) is true (the people of the email answered). Pure (tested).
+function recipCheckNames(text, book, skip) {
+  const fixed = [], open = [], norm = s => String(s || '').replace(/["<>]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const parts = String(text || '').split(';').map(p => {
+    if (!p.trim() || /@/.test(p)) return p; const k = norm(p), name = p.replace(/["<>]/g, '').replace(/\s+/g, ' ').trim(); if (!k || (skip && skip(k))) return p;
+    const ex = book.filter(r => r.name && norm(r.name) === k);
+    if (ex.length === 1) { fixed.push({ name, email: ex[0].email }); return ' ' + recipText(ex[0]); }
+    open.push({ name, several: ex.length > 1, options: (ex.length ? ex : book.filter(r => r.email.split('@')[0] === k || norm(r.name).includes(k) || r.email.includes(k))).slice(0, 6) }); return p; });
+  return { text: parts.join(';').replace(/^\s+/, ''), fixed, open };
+}
+// what Check names says afterwards: always who got an address, then who is still open and why. Pure (tested).
+function recipCheckText(fixed, open) {
+  const a = fixed.length ? '✔ ' + fixed.map(f => f.name + ' → ' + f.email).join(', ') : '', sev = open.filter(o => o.options.length), none = open.filter(o => !o.options.length);
+  const b = [sev.length ? sev.map(o => '“' + o.name + '”').join(', ') + ': pick the right person' : '', none.length ? none.map(o => '“' + o.name + '”').join(', ') + ': not in our contacts – type the full address' : ''].filter(Boolean).join(' · ');
+  return [a, b].filter(Boolean).join(' · ') || '✔ Nothing to look up – every recipient has an address';
+}
+// the agent picked the address for a name: the first piece that is this name (and has no "@") becomes "Name <address>". Pure (tested).
+function recipSwap(text, name, r) {
+  let done = false; const k = String(name).toLowerCase();
+  return String(text || '').split(';').map(p => { if (done || /@/.test(p) || p.replace(/["<>]/g, '').replace(/\s+/g, ' ').trim().toLowerCase() !== k) return p; done = true; return ' ' + recipText(r); }).join(';').replace(/^\s+/, '');
+}
+// one recipient taken out (the × of its chip): piece pi of the box. Only a piece that is exactly ONE person can be taken out this way; a piece
+// that holds more (two people, or a name / half an address typed after a comma) is left for the agent to edit in the box, so no typed text
+// and no warning can vanish with it. Everybody else stays as typed. Pure (tested).
+function recipCanCut(piece) { const tk = recipTokens(piece); return tk.length === 1 && (!tk[0].email || recipProblems([piece], null, null, false).length === 0); }
+function recipCut(text, pi) {
+  const ps = String(text || '').split(';').map(x => x.trim()).filter(Boolean); if (!ps[pi] || !recipCanCut(ps[pi])) return String(text || '');
+  ps.splice(pi, 1); return ps.length ? ps.join('; ') + '; ' : '';
+}
+// the same address more than once in To + Cc. Pure (tested).
+function recipDupes(to, cc) { const n = new Map(); for (const x of [...recipTokens(to), ...recipTokens(cc)]) if (x.email) n.set(x.email, (n.get(x.email) || 0) + 1); return [...n].filter(([, c]) => c > 1).map(([e]) => e); }
+// a list pasted from Outlook, Excel or a text becomes "…; …; ": one person per line, an Excel row "Name<TAB>address" becomes "Name <address>",
+// "a@b.c, d@e.f" is split. If anything in it is not a full address (a signature, a sentence), nothing is changed and it is pasted as usual. Pure (tested).
+function recipPasted(s) { s = String(s || ''); if (!/[\r\n\t]/.test(s) && (s.match(/@/g) || []).length < 2) return null;
+  const out = [], A = /^<?([\w.+'%-]+@[\w-]+(?:\.[\w-]+)+)>?$/;
+  for (const line of s.split(/[\r\n]+/).map(x => x.trim()).filter(Boolean)) {
+    if (/\t/.test(line)) { const cells = line.split('\t').map(x => x.trim()).filter(Boolean), ad = cells.filter(c => A.test(c));
+      if (ad.length === 1 && !cells.some(c => !A.test(c) && /@/.test(c))) { const nm = cells.filter(c => !A.test(c) && !/@/.test(c) && /\p{L}/u.test(c)).join(' ').replace(/[<>";,]/g, ' ').replace(/\s+/g, ' ').trim(), e = A.exec(ad[0])[1]; out.push(nm ? nm + ' <' + e + '>' : e); continue; }
+      out.push(...cells); continue; }
+    out.push(...line.replace(/(@[\w-]+(?:\.[\w-]+)+>?)\s*,\s*/g, '$1;').split(';').map(x => x.trim()).filter(Boolean)); }
+  const shape = p => A.test(p) || /<[\w.+'%-]+@[\w-]+(?:\.[\w-]+)+>$/.test(p);   // a bare address, or “Name <address>” – not a sentence that happens to hold one
+  if (!out.length || out.some(p => { const tk = recipTokens(p); return !shape(p) || tk.length !== 1 || !tk[0].email || recipProblems([p], null, null, false).length > 0; })) return null;
+  return out.join('; ') + '; '; }
+// the chips of one box: name + address, red when it cannot be sent, × takes that one person out
+function recipChips(label, inp, badNames, onChange) {
+  const ps = String(inp.value || '').split(';').map(x => x.trim()).filter(Boolean), kids = [];
+  ps.forEach((p, pi) => recipTokens(p).forEach((x) => { const can = recipCanCut(p), bad = !x.email && (x.odd || badNames.has(String(x.name).toLowerCase()));
+    kids.push(el('span', { class: 'rchip', title: x.email ? x.email : bad ? 'No address – not sent like this' : 'Its address is taken from the original email',
+      style: 'display:inline-flex;align-items:center;gap:4px;margin:2px 4px 2px 0;padding:1px 4px 1px 8px;border-radius:12px;border:1px solid ' + (bad ? 'var(--bad)' : 'var(--border)') + ';background:' + (bad ? 'rgba(200,0,0,.08)' : 'var(--surface-2,#eef2f7)') + (bad ? ';color:var(--bad);font-weight:600' : '') },
+      el('span', { dir: 'auto' }, x.email ? (x.name && x.name.toLowerCase() !== x.email ? x.name : x.email) : x.name), x.email && x.name && x.name.toLowerCase() !== x.email ? el('span', { class: 'muted', dir: 'ltr' }, '<' + x.email + '>') : !x.email ? el('span', {}, bad ? '(NO ADDRESS)' : '(address from the original email)') : null,
+      can ? el('button', { type: 'button', 'aria-label': 'Remove ' + (x.email || x.name), title: 'Remove', style: 'border:0;background:none;cursor:pointer;padding:0 4px;font-size:14px;line-height:1;color:inherit', onclick: () => { if (inp.readOnly || inp.disabled) return; inp.value = recipCut(inp.value, pi); onChange(); } }, '×') : el('span', { style: 'padding:0 4px' }, ''))); }));
+  return el('div', { style: 'margin-top:2px' }, el('b', { class: 'muted' }, label + ': '), kids.length ? kids : el('span', { class: 'muted' }, '—'));
+}
+// suggestions under a To / Cc box (input or textarea) while typing; a pasted list is put in order. The box itself stays what it was.
+let RB_HIDE = null, RB_INP = null;   // the one suggestion list that is open: closed when its box moves (the page or a panel around it scrolls), on resize, and when the app goes to another screen
+// the box scrolling its own text while typing, the list itself, or an unrelated panel do not close it. Pure (tested).
+const recipScrollCloses = (target, inp, doc) => !!inp && (target === doc || (!!target && target !== inp && typeof target.contains === 'function' && target.contains(inp)));
+for (const ev of ['scroll', 'resize', 'hashchange']) window.addEventListener(ev, e => { if (RB_HIDE && (ev !== 'scroll' || recipScrollCloses(e.target, RB_INP, document))) RB_HIDE(); }, true);
+// a suggestion may only replace the piece its list was made for: same start, same letters, caret still at its end. Pure (tested).
+const recipSamePiece = (drawn, now) => !!drawn && !!now && drawn.a === now.a && drawn.q === now.q && now.atEnd === true;
+// the piece of a To / Cc text the caret stands in: [start, end) between the ";" around it, and the letters typed before the caret. Pure (tested).
+function recipCaretPiece(v, s) { v = String(v || ''); s = s == null ? v.length : s; const a = v.lastIndexOf(';', s - 1) + 1, z = v.indexOf(';', s), b = z < 0 ? v.length : z; return { a, b, q: v.slice(a, s).trim(), atEnd: v.slice(s, b).trim() === '' }; }
+function recipAssist(inp, getBook, onChange) {
+  const box = el('div', { role: 'listbox', hidden: true, style: 'position:fixed;z-index:1000;background:var(--surface,#fff);border:1px solid var(--border);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.16);max-height:240px;overflow:auto' });
+  let items = [], sel = -1, drawn = null;
+  const hide = () => { box.hidden = true; box.remove(); drawn = null; if (RB_HIDE === hide) { RB_HIDE = null; RB_INP = null; } }, here = () => recipCaretPiece(inp.value, inp.selectionStart);
+  const mark = () => [...box.children].forEach((c, i) => { c.style.background = i === sel ? 'var(--surface-2,#eef2f7)' : ''; c.setAttribute('aria-selected', i === sel ? 'true' : 'false'); });
+  // only the piece being typed is replaced; everything before and after it stays as it is
+  const pick = r => { if (inp.readOnly || inp.disabled) return hide(); const v = inp.value, c = here(); if (!recipSamePiece(drawn, c)) return hide();   // the caret moved to another person: nothing is replaced
+    const pre = v.slice(0, c.a), post = v.slice(c.b).replace(/^\s*;?\s*/, ''), ins = (pre && !/\s$/.test(pre) ? ' ' : '') + recipText(r) + '; ';
+    inp.value = pre + ins + post; try { inp.setSelectionRange((pre + ins).length, (pre + ins).length); } catch { } hide(); inp.focus(); onChange(); };
+  const draw = () => {
+    if (!inp.isConnected || inp.readOnly || inp.disabled) return hide();
+    const c = here(); if (!c.q || !c.atEnd) return hide();
+    let book; try { book = getBook(); } catch { return hide(); }
+    items = recipSuggest(c.q, book, new Set(recipTokens(inp.value.slice(0, c.a) + ';' + inp.value.slice(c.b)).map(x => x.email).filter(Boolean)), 8); sel = -1;
+    if (!items.length) return hide();
+    box.replaceChildren(...items.map(r => el('div', { role: 'option', style: 'padding:6px 9px;cursor:pointer;overflow-wrap:anywhere', onmousedown: e => { e.preventDefault(); pick(r); } },
+      el('b', { dir: 'auto' }, r.name || r.email), r.name ? el('span', { class: 'muted', dir: 'ltr' }, ' <' + r.email + '>') : null, el('span', { class: 'small muted' }, ' · ' + recipSrcText(r)))));
+    const host = inp.closest('dialog') || document.body; if (box.parentNode !== host) host.append(box);
+    const b = inp.getBoundingClientRect(); box.style.left = Math.round(b.left) + 'px'; box.style.top = Math.round(b.bottom + 2) + 'px'; box.style.width = Math.round(Math.max(260, b.width)) + 'px'; box.hidden = false;
+    if (RB_HIDE && RB_HIDE !== hide) RB_HIDE(); RB_HIDE = hide; RB_INP = inp; drawn = { a: c.a, q: c.q };
+  };
+  inp.setAttribute('autocomplete', 'off');
+  inp.addEventListener('input', draw);
+  inp.addEventListener('keydown', e => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; mark(); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && sel >= 0 && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopPropagation(); pick(items[sel]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hide(); }
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) hide(); }, 150));
+  // the caret was moved (mouse, arrows, Home / End): the list follows it or closes
+  inp.addEventListener('click', () => { if (!box.hidden && !recipSamePiece(drawn, here())) draw(); });
+  inp.addEventListener('keyup', e => { if (!box.hidden && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && !recipSamePiece(drawn, here())) draw(); });
+  inp.addEventListener('paste', e => { if (inp.readOnly || inp.disabled) return; const s = recipPasted((e.clipboardData || { getData: () => '' }).getData('text')); if (!s) return; e.preventDefault();
+    const a = inp.selectionStart == null ? inp.value.length : inp.selectionStart, z = inp.selectionEnd == null ? a : inp.selectionEnd, pre = inp.value.slice(0, a).replace(/\s+$/, '');
+    inp.value = (pre && !/;$/.test(pre) ? pre + '; ' : pre ? pre + ' ' : '') + s + inp.value.slice(z).replace(/^[\s;]+/, ''); hide(); onChange(); });
+  return { hide };
+}
+// "Address book": search everyone the app knows and put a person into To or Cc with one click
+function recipBookDialog(book, boxes, onChange) {
+  const q = el('input', { type: 'search', placeholder: 'Search a name, an address or a company (for example: wasfy, @client.com)…', 'aria-label': 'Search the address book', style: 'width:100%' }), list = el('div', { style: 'max-height:52vh;overflow:auto;margin-top:8px' }), info = el('div', { class: 'small muted', style: 'margin-top:6px' });
+  const inBox = (b, r) => recipTokens(b.inp.value).some(x => x.email === r.email);
+  const add = (b, r) => { const v = b.inp.value.trim().replace(/[;\s]+$/, ''); b.inp.value = (v ? v + '; ' : '') + recipText(r) + '; '; onChange(); draw(); };
+  const draw = () => { const k = q.value.trim().toLowerCase(), hits = book.filter(r => !k || r.email.includes(k) || r.name.toLowerCase().includes(k)).sort((a, b) => (a.src === 'ticket' ? 0 : 1) - (b.src === 'ticket' ? 0 : 1) || b.sent - a.sent || b.n - a.n || (a.email < b.email ? -1 : 1)), show = hits.slice(0, 100);
+    list.replaceChildren(...show.map(r => el('div', { style: 'display:flex;align-items:center;gap:8px;padding:5px 2px;border-bottom:1px solid var(--border)' },
+      el('div', { style: 'flex:1;min-width:0;overflow-wrap:anywhere' }, el('b', { dir: 'auto' }, r.name || r.email), r.name ? el('span', { class: 'muted', dir: 'ltr' }, ' <' + r.email + '>') : null, el('div', { class: 'small muted' }, recipSrcText(r))),
+      boxes.map(b => inBox(b, r) ? el('span', { class: 'small muted', style: 'white-space:nowrap' }, '✓ in ' + b.label) : el('button', { class: 'btn sm', type: 'button', onclick: () => add(b, r) }, b.label + ' →')))));
+    info.textContent = hits.length ? (hits.length > show.length ? 'Showing the first ' + show.length + ' of ' + hits.length + ' – type more letters. ' : hits.length + ' found. ') + 'People of this ticket come first.' : 'Nobody found – type the full address in the box. A name from the company directory is looked up by the mail PC when the email is sent.'; };
+  q.addEventListener('input', draw); draw();
+  openDialog('📖 Address book', [q, list, info], [el('button', { class: 'btn primary', type: 'button', onclick: closeDialog }, 'Done')], 'min(680px, calc(100vw - 24px))'); q.focus();
+}
 function nmKnown() {
   const m = new Map();
   const add = (email, name, sent) => { email = String(email || '').trim().toLowerCase(); if (!NM_EMAIL.test(email)) return; const r = m.get(email) || { email, name: '', n: 0, sent: 0 }; if (name && !r.name && String(name).toLowerCase() !== email) r.name = String(name); r.n++; if (sent) r.sent++; m.set(email, r); };
@@ -16468,7 +16630,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-02b';
+const APP_VERSION = '2027-01-02c';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
