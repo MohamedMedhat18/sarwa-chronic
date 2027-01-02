@@ -14484,16 +14484,32 @@ function dlvpEditDialog(p, after) {
       closeDialog(); toast('Saved'); if (after) after();
     } }, 'Save'), el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel')], 'min(560px, calc(100vw - 24px))');
 }
+// (02b, 2 Jan 2027) an Admin sees the pharmacy's page as the pharmacy does: the server gives a 20-minute key that can only read (logged);
+// the key goes to the new tab in the part of the address that is never sent to a server, and the page takes it out at once
+const DLVP_VIEWING = new Set();
+async function dlvpViewAs(p) {
+  if (DLVP_VIEWING.has(p.id)) return;   // one click = one view, one log line
+  const w = window.open('', '_blank');   // opened at the click, so the browser does not stop it
+  if (!w) return toast('The browser stopped the new tab – allow pop-ups for this site, then press View again');   // nothing was opened or logged
+  DLVP_VIEWING.add(p.id);
+  try { const r = await dlvpCall({ action: 'team_view', provider_id: p.id });
+    const key = r.token;
+    if (w.closed) { dlvpCall({ action: 'logout', token: key }).catch(() => { }); return toast('The new tab was closed – the view was ended, nothing is shown'); }
+    try { w.opener = null; } catch { } w.location.replace(DLVP_URL() + '#view=' + key);
+    toast('View only – ' + p.name + ' – for ' + r.minutes + ' minutes'); }
+  catch (x) { try { w.close(); } catch { } toast('Not opened: ' + x.message); }
+  finally { DLVP_VIEWING.delete(p.id); }
+}
 function dlvpDevicesDialog(p) {
   const body = el('div', {}, el('p', { class: 'muted' }, 'Loading…'));
   const load = () => dlvpCall({ action: 'team_sessions', provider_id: p.id }).then(r => {
-    const open = r.rows.filter(s => !s.revoked_at && new Date(s.expires_at) > new Date());
+    const isView = s => s.phone === 'view only', live = r.rows.filter(s => !s.revoked_at && new Date(s.expires_at) > new Date()), open = live.filter(s => !isView(s)), views = live.length - open.length;   // (02b) an Admin's view is not a device of the pharmacy
     body.replaceChildren(r.rows.length ? dlvpT(['Number', 'Signed in', 'Last used', 'Browser', ''], r.rows.map(s => [s.phone, fmtDate(s.created_at), fmtDate(s.last_at), String(s.agent || '').slice(0, 40),
-      s.revoked_at ? 'signed out ' + fmtDate(s.revoked_at) + (s.revoked_by ? ' by ' + s.revoked_by : '') : new Date(s.expires_at) <= new Date() ? 'expired'
-        : el('button', { class: 'btn sm', type: 'button', onclick: () => out(s.id) }, 'Sign out')]), '') : el('p', { class: 'muted' }, 'No device has signed in yet.'),
-      open.length ? el('button', { class: 'btn', type: 'button', style: 'margin-top:8px', onclick: () => out(null) }, 'Sign out all ' + open.length + ' device(s)') : null);
+      s.revoked_at ? (isView(s) ? 'closed ' + fmtDate(s.revoked_at) : 'signed out ' + fmtDate(s.revoked_at) + (s.revoked_by ? ' by ' + s.revoked_by : '')) : new Date(s.expires_at) <= new Date() ? (isView(s) ? 'ended' : 'expired')
+        : el('button', { class: 'btn sm', type: 'button', onclick: () => out(s.id, isView(s)) }, isView(s) ? 'Close view' : 'Sign out')]), '') : el('p', { class: 'muted' }, 'No device has signed in yet.'),
+      live.length ? el('button', { class: 'btn', type: 'button', style: 'margin-top:8px', onclick: () => out(null, false, open.length, views) }, open.length ? 'Sign out all ' + open.length + ' device(s)' + (views ? ' + close ' + views + ' view(s)' : '') : 'Close ' + views + ' view(s)') : null);
   }, x => body.replaceChildren(el('p', { style: 'color:var(--bad)' }, x.message)));
-  const out = id => { if (!confirm(id ? 'Sign this device out?' : 'Sign out every device of ' + p.name + '?')) return; dlvpCall({ action: 'team_signout', provider_id: p.id, session_id: id || undefined }).then(() => { toast('Signed out'); load(); }, x => toast(x.message)); };
+  const out = (id, vw, n, m) => { if (!confirm(id ? (vw ? 'Close this view?' : 'Sign this device out?') : !n && m ? 'Close ' + m + ' view(s) of ' + p.name + '?' : 'Sign out every device of ' + p.name + (m ? ' and close ' + m + ' view(s)' : '') + '?')) return; dlvpCall({ action: 'team_signout', provider_id: p.id, session_id: id || undefined }).then(() => { toast(vw || (!id && !n && m) ? 'View closed' : 'Signed out'); load(); }, x => toast(x.message)); };
   openDialog('Devices – ' + p.name, body, [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close')], 'min(720px, calc(100vw - 24px))');
   load();
 }
@@ -14533,7 +14549,8 @@ function dlvPortalAdmin(save) {
             return el('div', { class: 'row', style: 'gap:6px;margin:2px 0' }, n, el('span', { class: 'pill ' + st[1] }, st[0]), waPill(n), passBtn(p, n)); })),
           p.delivers ? 'yes' : 'no', el('div', {}, el('span', { class: 'pill ' + (p.active ? 'p-ok' : 'p-muted') }, p.active ? 'active' : 'off'), p.active ? null : el('div', { class: 'small muted' }, 'cannot sign in'), !p.active && mgr ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-top:4px', onclick: async () => { const { error } = await SB.from('dlv_provider').update({ active: true }).eq('id', p.id); if (error) return toast('Not switched on: ' + error.message); toast(p.name + ' is on'); load(); } }, 'Switch on') : null), p.last_login_at ? fmtDate(p.last_login_at) : '—',
           el('div', { class: 'row', style: 'gap:6px' }, mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpEditDialog(p, load) }, 'Edit') : null,
-            mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpDevicesDialog(p) }, 'Devices') : null)]), '')
+            mgr ? el('button', { class: 'btn sm', type: 'button', onclick: () => dlvpDevicesDialog(p) }, 'Devices') : null,
+            isAdm ? el('button', { class: 'btn sm', type: 'button', title: 'Open this pharmacy’s page exactly as the pharmacy sees it – view only, 20 minutes, nothing can be changed', onclick: () => dlvpViewAs(p) }, '👁 View') : null)]), '')
           : el('p', { class: 'small muted' }, 'No pharmacy yet. Add the pilot pharmacy, tick its name(s) in the PSP register and its mobile number(s), switch it on, then set a password for each number.'),
         el('details', { style: 'margin-top:12px' }, el('summary', {}, 'Portal log (pharmacies, passwords, devices, sign-ins)'),
           (logs || []).length ? dlvpT(['When', 'Who', 'What', 'Details'], (logs || []).map(l => [fmtDate(l.at), l.actor_name || '', l.what + (l.ref && byId.get(l.ref) ? ' – ' + byId.get(l.ref).name : ''),
@@ -16451,7 +16468,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-02a';
+const APP_VERSION = '2027-01-02b';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

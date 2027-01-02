@@ -95,7 +95,8 @@ const API = window.PROVIDER_API || (SUPA.url + '/functions/v1/provider');
 const KEY = 'sarwa-pharmacy-portal';
 // ---- the two languages (19 Dec 2026) ----
 const L = {
-  ar: { portal: 'بوابة الصيدليات', company: 'ثروة لايف للتأمين', sub: 'صرف وتوصيل الأدوية المزمنة', loading: 'جار التحميل…', refresh: 'تحديث', password: 'كلمة السر', logout: 'خروج',
+  ar: { viewBar: '👁 عرض فقط – ده اللي الصيدلية شايفاه. مفيش حاجة بتتغير من هنا.', viewOnly: 'عرض فقط – مفيش حاجة بتتغير من هنا', viewClose: 'إغلاق العرض', viewEnded: 'انتهى العرض. افتحه تاني من صفحة Admin › Pharmacy portal.', viewToLogin: 'دخول الصيدلية', viewUntil: 'لحد',
+    portal: 'بوابة الصيدليات', company: 'ثروة لايف للتأمين', sub: 'صرف وتوصيل الأدوية المزمنة', loading: 'جار التحميل…', refresh: 'تحديث', password: 'كلمة السر', logout: 'خروج',
     user: 'اسم المستخدم (رقم موبايل الصيدلية)', pw: 'كلمة السر', signin: 'دخول', forgot: 'أول دخول أو نسيت كلمة السر', show: 'إظهار', hide: 'إخفاء',
     needPhone: 'اكتب رقم الموبايل أولاً، ثم اضغط "أول دخول أو نسيت كلمة السر".', needBoth: 'اكتب رقم الموبايل وكلمة السر', badPhone: 'اسم المستخدم هنا هو رقم موبايل الصيدلية فقط (01xxxxxxxxx).',
     loginHelp: 'اسم المستخدم هو رقم موبايل الصيدلية المسجل لدى ثروة لايف. أول مرة أو إذا نسيت كلمة السر: اكتب رقمك واضغط "أول دخول أو نسيت كلمة السر" لتصلك كلمة سر مؤقتة على واتساب، ثم تختار كلمة سر خاصة بك.',
@@ -129,7 +130,8 @@ const L = {
     agreedQ: 'المتفق عليه', noQty: 'الكمية غير محددة، اسأل فريق ثروة لايف', noAppr: 'لسه من غير موافقة، ما تتصرفش دلوقتي', pullPart: 'اصرف بس الأصناف اللي عليها موافقة.',
     pullDone: 'الموافقة اتسحبت', pullDoneD: 'ثروة لايف سحبت الموافقة على صيدليتك في i-CARE. اصرف الطلب عادي، ومش لازم ترفع ملف.',
     pullLate: 'الموافقة لسه ما اتسحبتش', pullLateD: 'فريق ثروة لايف بيتابعها. كمّل التجهيز، ولو سحبت الموافقة بنفسك ارفعها هنا.', pullStop: 'وقّف الطلب', pullStopD: 'العميل صرف نفس الأصناف من مكان تاني. ما تصرفش الطلب لحد ما فريق ثروة لايف يكلمك.', pullCheck: 'فريق ثروة لايف بيراجع الموافقة', pullCheckD: 'كمّل التجهيز، بس ما تصرفش وما تسحبش موافقة تانية لحد ما المراجعة تخلص. هتظهر هنا لوحدها.' },
-  en: { portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
+  en: { viewBar: '👁 View only – this is what the pharmacy sees. Nothing can be changed from here.', viewOnly: 'View only – nothing can be changed from here', viewClose: 'Close the view', viewEnded: 'The view has ended. Open it again from Admin › Pharmacy portal.', viewToLogin: 'Pharmacy sign-in', viewUntil: 'until',
+    portal: 'Pharmacy portal', company: 'Sarwa Life Insurance', sub: 'Chronic medication dispensing & delivery', loading: 'Loading…', refresh: 'Refresh', password: 'Password', logout: 'Sign out',
     badPhone: 'The username here is the pharmacy mobile number only (01xxxxxxxxx).', user: 'Username (the pharmacy mobile number)', pw: 'Password', signin: 'Sign in', forgot: 'First sign-in or forgot password', show: 'Show', hide: 'Hide',
     needPhone: 'Type the mobile number first, then press "First sign-in or forgot password".', needBoth: 'Type the mobile number and the password',
     loginHelp: 'The username is the pharmacy mobile number registered with Sarwa Life. First time, or forgot the password: type the number and press "First sign-in or forgot password" – a temporary password arrives on WhatsApp, then you choose your own.',
@@ -164,7 +166,7 @@ const L = {
     pullDone: 'The approval is withdrawn', pullDoneD: 'Sarwa Life withdrew it on your pharmacy in i-CARE. Dispense as usual; no file is needed.',
     pullLate: 'The approval is not withdrawn yet', pullLateD: 'The Sarwa Life team is on it. Go on preparing; if you withdrew it yourself, upload it here.', pullStop: 'Stop this order', pullStopD: 'The member already dispensed the same items elsewhere. Do not dispense until the Sarwa Life team contacts you.', pullCheck: 'The Sarwa Life team is checking the approval', pullCheckD: 'Go on preparing, but do not dispense and do not make another approval until the check is done. It shows here by itself.' } };
 // the server answers in Arabic; the same messages in English
-const SRV_EN = { 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
+const SRV_EN = { 'عرض فقط – لا يمكن تغيير أي شيء من هنا': 'View only – nothing can be changed from here', 'البوابة متوقفة مؤقتاً – تواصل مع فريق ثروة لايف': 'The portal is paused – contact the Sarwa Life team', 'اكتب رقم موبايل صحيح (01xxxxxxxxx)': 'Type a valid mobile number (01xxxxxxxxx)',
   'طلبات كثيرة – حاول بعد قليل': 'Too many requests – try again shortly', 'رقم الموبايل أو كلمة السر غير صحيح': 'The mobile number or the password is wrong', 'محاولات كثيرة – حاول بعد قليل': 'Too many attempts – try again shortly',
   'هذا الرقم لم يعد مسجلاً للصيدلية – تواصل مع فريق ثروة لايف': 'This number is no longer registered for the pharmacy – contact the Sarwa Life team', 'حساب الصيدلية متوقف حالياً – تواصل مع فريق ثروة لايف': 'The pharmacy account is paused – contact the Sarwa Life team',
   'كلمة السر الحالية غير صحيحة': 'The current password is wrong', 'اختر كلمة سر جديدة أولاً': 'Choose a new password first', 'غير متاح للتحديد المتعدد': 'Not available for several cases at once',
@@ -203,6 +205,16 @@ const TABS = [['new', 't_new', c => c.stage === 'at_provider', 'received', 'b_re
   ['areas', 't_areas', null], ['stats', 't_stats', null]];
 const S = { token: '', name: '', delivers: true, lang: 'ar', cases: [], coming: [], book: false, notices: [], tab: 'new', sel: new Set(), busy: false, timer: null, q: '', area: '' };
 try { const o = JSON.parse(localStorage.getItem(KEY) || '{}'); S.token = o.token || ''; S.name = o.name || ''; S.delivers = o.delivers !== false; S.lang = o.lang === 'en' ? 'en' : 'ar'; } catch { }
+// (02b, 2 Jan 2027) "View as pharmacy": an Admin opens this page with #view=<token>. The token is kept in memory only (never saved on this
+// computer, taken out of the address at once), nothing a pharmacy saved here is touched, and the page only reads. The server refuses the rest.
+const VIEW_OK = ['me', 'cases', 'stats', 'logout'];
+const viewToken = h => { const m = /^#view=(pv_[0-9a-f]{64})$/.exec(String(h || '')); return m ? m[1] : ''; };   // pure; tested
+// This tab stays a view for good (a mark without the key): reloaded, it shows "the view has ended" and never the pharmacy session saved on this browser
+{ const loc = window.location, ss = window.sessionStorage, v = loc ? viewToken(loc.hash) : '', was = (() => { try { return !!ss && ss.getItem('sarwa-view-tab') === '1'; } catch { return false; } })();
+  if (v) { try { window.history.replaceState(null, '', loc.pathname + loc.search); } catch { } try { ss.setItem('sarwa-view-tab', '1'); } catch { } S.token = v; S.view = true; S.until = ''; S.name = ''; }
+  else if (was) { S.token = ''; S.view = true; S.until = ''; S.name = ''; }
+  // the tab is closed or reloaded: the view ends at once on the server too
+  if (S.view && window.addEventListener) window.addEventListener('pagehide', () => { if (!S.token) return; try { fetch(API, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', apikey: SUPA.anon, Authorization: 'Bearer ' + SUPA.anon }, body: JSON.stringify({ action: 'logout', token: S.token }) }).catch(() => { }); } catch { } }); }
 const t = k => (L[S.lang] && L[S.lang][k]) || L.ar[k] || k;
 const en = () => S.lang === 'en';
 const srv = m => en() ? (SRV_EN[m] || m) : m;
@@ -223,7 +235,8 @@ const addDay = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDat
 const dayName = iso => { if (!iso) return t('noDate'); if (iso === today()) return t('today') + ' · ' + dm(iso); if (iso === addDay(today(), 1)) return t('tomorrow') + ' · ' + dm(iso);
   return new Date(iso + 'T00:00:00Z').toLocaleDateString(en() ? 'en-GB' : 'ar-EG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); };
 const isLate = c => c.slot_date && c.slot_date < today() && !CLOSED.includes(c.stage);
-function save() { localStorage.setItem(KEY, JSON.stringify({ token: S.token, name: S.name, delivers: S.delivers, lang: S.lang })); }
+function save() { if (S.view) return;   // a view never writes on this computer
+  localStorage.setItem(KEY, JSON.stringify({ token: S.token, name: S.name, delivers: S.delivers, lang: S.lang })); }
 function setLang(l) { S.lang = l; save(); applyLang(); if (S.token && !$('#app').dataset.form) draw(); else if (!S.token) login(); }
 function applyLang() {
   document.documentElement.lang = S.lang; document.documentElement.dir = en() ? 'ltr' : 'rtl';
@@ -234,8 +247,11 @@ function applyLang() {
   $('#tActs').replaceChildren(langSw, ...(S.token && !$('#app').dataset.form ? [
     el('button', { type: 'button', class: 'sm', title: t('notices'), 'aria-label': t('notices') + (newN ? ' – ' + newN + ' ' + t('newN') : ''), onclick: noticesDlg }, '🔔', newN ? el('span', { class: 'pill bad', style: 'margin-inline-start:4px' }, newN) : null),
     el('button', { type: 'button', class: 'sm', title: t('refresh'), 'aria-label': t('refresh'), onclick: () => load() }, '↻'),
-    el('button', { type: 'button', class: 'sm', onclick: () => changePw(false, '') }, t('password')),
-    el('button', { type: 'button', class: 'sm', onclick: signOut }, t('logout'))] : []));
+    ...(S.view ? [] : [el('button', { type: 'button', class: 'sm', onclick: () => changePw(false, '') }, t('password'))]),
+    el('button', { type: 'button', class: 'sm', onclick: signOut }, S.view ? t('viewClose') : t('logout'))] : []));
+  if (S.view) { let b = $('#viewBar'); if (!b) { b = el('div', { id: 'viewBar', role: 'status', style: 'position:fixed;bottom:0;left:0;right:0;z-index:50;background:#7a4b00;color:#fff;padding:8px 12px;font-weight:600;text-align:center' }); document.body.append(b); document.body.append(el('style', { id: 'viewCss' })); }
+    b.textContent = t('viewBar') + (S.name ? ' · ' + S.name : '') + (S.until ? ' · ' + t('viewUntil') + ' ' + new Date(S.until).toLocaleTimeString(en() ? 'en-GB' : 'ar-EG', { hour: '2-digit', minute: '2-digit' }) : '');
+    const h = b.offsetHeight || 40; document.body.style.paddingBottom = (h + 8) + 'px'; $('#viewCss').textContent = '.bar{bottom:' + h + 'px}'; }   // the page's own bottom bar stands above it
 }
 // (22a) what happened to the approvals of this pharmacy's orders (written by the database; the text is Arabic)
 function noticesDlg() {
@@ -243,16 +259,22 @@ function noticesDlg() {
   dialog('🔔 ' + t('notices'), N.length ? N.map(n => { const c = S.cases.find(x => x.id === n.case_id);
     return el('div', { class: 'box ' + (n.level === 'bad' ? 'bad' : n.level === 'warn' ? 'warn' : ''), dir: 'rtl' }, el('div', { class: 'row' }, el('b', { class: 'sp' }, n.title), n.seen_at ? null : el('span', { class: 'pill info' }, t('newN'))), n.body ? el('div', { dir: 'auto' }, n.body) : null,
       el('div', { class: 'row' }, el('span', { class: 'muted sp' }, new Date(n.at).toLocaleString(en() ? 'en-GB' : 'ar-EG', { dateStyle: 'short', timeStyle: 'short' })), c ? el('button', { type: 'button', class: 'sm', onclick: () => details(c) }, t('openCase')) : null)); }) : el('p', { class: 'muted' }, t('noNotices')));
-  if (fresh.length) call('notices_seen', { ids: fresh }).then(() => { for (const n of S.notices) if (fresh.includes(n.id)) n.seen_at = new Date().toISOString(); applyLang(); }, () => { });
+  if (fresh.length && !S.view) call('notices_seen', { ids: fresh }).then(() => { for (const n of S.notices) if (fresh.includes(n.id)) n.seen_at = new Date().toISOString(); applyLang(); }, () => { });
 }
-async function signOut() { try { await call('logout'); } catch { } S.token = ''; save(); login(); }
+async function signOut() { try { await call('logout'); } catch { } if (S.view) return viewEnded(); S.token = ''; save(); login(); }
+// the view is over (closed, 20 minutes passed, or signed out by the team): no sign-in form, nothing saved
+function viewEnded() { clearInterval(S.timer); S.token = ''; S.cases = []; S.coming = []; S.notices = []; closeDlg(); $('#app').dataset.form = '1'; applyLang(); $('#app').replaceChildren(el('div', { class: 'card' }, el('p', {}, t('viewEnded')),
+  // a way out for this tab, by a click only: the mark is taken off and the page opens as the pharmacy's own page
+  el('button', { type: 'button', class: 'sm', onclick: () => { try { window.sessionStorage.removeItem('sarwa-view-tab'); } catch { } window.location.replace(window.location.pathname); } }, t('viewToLogin')))); }
 
 async function call(action, body = {}) {
+  if (S.view && !VIEW_OK.includes(action)) throw new Error(t('viewOnly'));   // said here; the server refuses it too
+  if (S.view && !S.token) throw new Error(t('viewEnded'));
   let r;
   try { r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA.anon, Authorization: 'Bearer ' + SUPA.anon }, body: JSON.stringify({ action, token: S.token || undefined, ...body }) }); }
   catch { throw new Error(t('noConn')); }
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) { S.token = ''; save(); login(); throw new Error(srv(j.error) || t('signAgain')); }
+  if (r.status === 401) { if (S.view) { viewEnded(); throw new Error(t('viewEnded')); } S.token = ''; save(); login(); throw new Error(srv(j.error) || t('signAgain')); }
   if (r.status === 403 && j.must_change) { changePw(true, ''); throw new Error(srv(j.error)); }
   if (!r.ok || j.error) throw new Error(srv(j.error) || t('err'));
   return j;
@@ -272,6 +294,7 @@ function pwRow(inp) {   // the password field with a show / hide button
   inp.style.flex = '1'; return el('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, b);
 }
 function login() {
+  if (S.view) return viewEnded();   // a view never shows the sign-in form
   clearInterval(S.timer); S.cases = []; S.coming = []; S.notices = []; closeDlg(); $('#app').dataset.form = '1'; applyLang();
   const phone = el('input', { type: 'tel', inputmode: 'tel', ...NOFILL, placeholder: '01xxxxxxxxx', class: 'ltr', name: 'pharmacy-mobile' });
   const pw = pwInput(t('pw'), 'pharmacy-code');
@@ -323,7 +346,8 @@ function changePw(forced, current) {
 }
 
 async function load(quiet) {
-  try { const r = await call('cases'); S.cases = r.cases || []; S.coming = r.coming || []; S.book = r.book === true; S.notices = r.notices || []; S.name = r.provider.name; S.delivers = r.provider.delivers; save(); draw(); }
+  try { const tk = S.token, r = await call('cases'); if (S.token !== tk) return;   // answered after this session ended (signed out / view closed): dropped
+    S.cases = r.cases || []; S.coming = r.coming || []; S.book = r.book === true; S.notices = r.notices || []; S.name = r.provider.name; S.delivers = r.provider.delivers; if (S.view) { S.until = r.until || S.until; applyLang(); } save(); draw(); }
   catch (e) { if (!quiet) toast(e.message); }
 }
 function home() {

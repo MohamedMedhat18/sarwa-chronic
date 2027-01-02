@@ -186,19 +186,28 @@ async function adminLog(what: string, ref: number | null, changes: unknown, acto
   await db.from('dlv_admin_log').insert({ what, ref, changes, actor_name: actorName, actor });
 }
 
+// ---- (02b, 2 Jan 2027) "View as pharmacy": an Admin sees the pharmacy's page exactly as the pharmacy does, and can change nothing ----
+// A view session is a row of dlv_portal_session whose phone is the word "view" (a pharmacy number is digits only). It lasts 20 minutes,
+// is never renewed, needs no pharmacy password, and may only READ: every other action is refused here, whatever the page sends.
+export const VIEW_PHONE = 'view', VIEW_MIN = 20, VIEW_OK = ['me', 'cases', 'stats', 'logout'];
+export const viewRefused = (view: boolean, action: string) => view && !VIEW_OK.includes(action);   // pure; tested
+// member mobiles stay restricted (decided 14 Dec 2026): a view shows them masked – everything else is as the pharmacy sees it (pure; tested)
+export const viewHide = (row: any) => { const o = { ...row }; for (const k of ['phone', 'full_phone', 'receiver_phone']) if (o[k]) o[k] = maskPhone(normPhone(o[k]) || String(o[k])); return o; };
+
 // ---- the pharmacy session ----
 async function session(token: unknown) {
   if (typeof token !== 'string' || !/^pv_[0-9a-f]{64}$/.test(token)) fail('سجل الدخول مرة أخرى', 401);
   const { data: s } = await db.from('dlv_portal_session').select('*').eq('token_hash', await sha256(token as string)).maybeSingle();
   if (!s || s.revoked_at || new Date(s.expires_at).getTime() < Date.now()) fail('سجل الدخول مرة أخرى', 401);
   const { data: p } = await db.from('dlv_provider').select('*').eq('id', s.provider_id).maybeSingle();
+  if (s.phone === VIEW_PHONE) { if (!p) fail('سجل الدخول مرة أخرى', 401); return { s, p, acc: { must_change: false } as any, view: true }; }   // (02b) view only: no account, never renewed
   if (!p || !p.active || !(p.phones || []).includes(s.phone)) fail('سجل الدخول مرة أخرى', 401);
   const { data: acc } = await db.from('dlv_portal_login').select('*').eq('phone', s.phone).maybeSingle();
   if (!acc || acc.provider_id !== p.id) fail('سجل الدخول مرة أخرى', 401);
   if (Date.now() - new Date(s.last_at).getTime() > 5 * 60e3) {
     await db.from('dlv_portal_session').update({ last_at: nowIso(), expires_at: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString() }).eq('id', s.id);
   }
-  return { s, p, acc };
+  return { s, p, acc, view: false };
 }
 
 const CASE_COLS = 'id,member,chosen,cycle,provider,pharmacy_id,stage,stage_at,member_name,mobile,plan_ids,items,destination,address,map_link,area,slot_date,slot_window,receiver,receiver_phone,missing,fail_reason,rating,approval_path,approval_at,approval_by,urgent';
@@ -418,7 +427,22 @@ Deno.serve(async (req) => {
       }
       if (a === 'team_sessions') {
         const { data } = await db.from('dlv_portal_session').select('id,provider_id,phone,created_at,last_at,expires_at,revoked_at,revoked_by,agent').eq('provider_id', +b.provider_id).order('created_at', { ascending: false }).limit(50);
-        return json({ ok: true, rows: ((data || []) as any[]).map((r) => ({ ...r, phone: maskPhone(r.phone) })) });
+        return json({ ok: true, rows: ((data || []) as any[]).map((r) => ({ ...r, phone: r.phone === VIEW_PHONE ? 'view only' : maskPhone(r.phone) })) });
+      }
+      if (a === 'team_view') {   // (02b) Admin only: a 20-minute read-only session of this pharmacy's page; logged
+        if (me.role !== 'admin') return json({ error: 'Only an Admin can open a pharmacy’s page.' }, 403);
+        const pid = +b.provider_id; const { data: p } = await db.from('dlv_provider').select('id,name').eq('id', pid).maybeSingle();
+        if (!p) return json({ error: 'Pharmacy not found.' }, 400);
+        if (!(await portalOn())) return json({ error: 'The pharmacy portal is switched off – switch it on to see a pharmacy’s page.' }, 400);   // the page would show nothing
+        const who = 'VIEW ONLY · ' + String(me.name || '').slice(0, 60);
+        // the log line first: no view without it
+        const { error: le } = await db.from('dlv_admin_log').insert({ what: 'viewed as pharmacy', ref: pid, changes: { minutes: VIEW_MIN }, actor_name: me.name, actor: me.id });
+        if (le) return json({ error: 'The audit line could not be written – nothing was opened. Try again.' }, 500);
+        const token = 'pv_' + randHex(32), until = new Date(Date.now() + VIEW_MIN * 60e3).toISOString();
+        const { data: row, error } = await db.from('dlv_portal_session').insert({ token_hash: await sha256(token), provider_id: pid, phone: VIEW_PHONE, expires_at: until, agent: who }).select('id').single();
+        if (error || !row) { await adminLog('view not opened', pid, { error: String((error && error.message) || 'no row').slice(0, 200) }, me.name, me.id); return json({ error: (error && error.message) || 'The view could not be opened.' }, 500); }   // the log stays truthful
+        await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: me.name + ' (new view)' }).eq('provider_id', pid).eq('phone', VIEW_PHONE).eq('agent', who).is('revoked_at', null).neq('id', (row as any).id);   // one open view per Admin and pharmacy
+        return json({ ok: true, token, until, minutes: VIEW_MIN, name: (p as any).name });
       }
       if (a === 'team_signout') {
         let q = db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: me.name }).eq('provider_id', +b.provider_id).is('revoked_at', null);
@@ -492,7 +516,8 @@ Deno.serve(async (req) => {
       return json({ ok: true, token, provider: { name: p.name, delivers: p.delivers }, must_change: !!acc.must_change });
     }
 
-    const { s, p, acc } = await session(b.token);
+    const { s, p, acc, view: viewing } = await session(b.token);
+    if (viewRefused(viewing, a)) return json({ error: 'عرض فقط – لا يمكن تغيير أي شيء من هنا', view_only: true }, 403);   // (02b) before anything else
     if (a === 'change_password') {
       const old = String(b.old_password || ''), nw = String(b.new_password || '');
       if (!sameHex(await passHash(old, acc.salt, acc.iter), acc.pass_hash)) return json({ error: 'كلمة السر الحالية غير صحيحة' }, 400);
@@ -504,16 +529,16 @@ Deno.serve(async (req) => {
       await adminLog('password changed by the pharmacy', p.id, { phone: maskPhone(s.phone) }, p.name);
       return json({ ok: true });
     }
-    if (a === 'logout') { await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: 'pharmacy' }).eq('id', s.id); return json({ ok: true }); }
+    if (a === 'logout') { await db.from('dlv_portal_session').update({ revoked_at: nowIso(), revoked_by: viewing ? 'view closed' : 'pharmacy' }).eq('id', s.id); return json({ ok: true }); }
     if (acc.must_change) return json({ error: 'اختر كلمة سر جديدة أولاً', must_change: true }, 403);
 
-    if (a === 'me') return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, phone: maskPhone(s.phone) });
+    if (a === 'me') return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, phone: viewing ? '' : maskPhone(s.phone), ...(viewing ? { view: true, until: s.expires_at } : {}) });
     if (a === 'cases') {
       const rows = await myCases(p), soon = await comingFor(p); const appr = await approvalsFor(rows);
       const pulls = await pullsFor(rows.filter((c) => !['closed', 'cancelled'].includes(c.stage)).map((c) => c.id)), mine = new Set(rows.map((c) => c.id));
       const { data: bk } = soon.length ? await db.rpc('dlv_book_on', { p_provider: p.id }) : { data: false };   // no answer = off
       const { data: nt } = await db.from('dlv_notice').select('id,at,case_id,kind,level,title,body,seen_at').eq('audience', 'pharmacy').eq('pharmacy_id', p.id).gte('at', new Date(Date.now() - 14 * 864e5).toISOString()).order('id', { ascending: false }).limit(40);
-      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)), coming: soon, book: bk === true,
+      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)).map((c) => viewing ? viewHide(c) : c), coming: viewing ? soon.map(viewHide) : soon, book: bk === true, ...(viewing ? { view: true, until: s.expires_at } : {}),
         notices: ((nt || []) as any[]).filter((n) => mine.has(n.case_id) || n.kind === 'now_halt' || soon.some((c: any) => c.id === n.case_id)) });   // (35f) “stop” is shown although the case left this pharmacy
     }
     if (a === 'notices_seen') {
