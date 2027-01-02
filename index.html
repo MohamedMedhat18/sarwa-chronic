@@ -3677,7 +3677,7 @@ function msgCard(m, t, fromNo, g) {
   }
   if (m.kind === 'out') {
     const covered = m.state === 'error' ? replyCovered(t, m) : '';
-    const state = m.state === 'sent' ? el('span', { class: 'pill p-ok' }, 'Sent ' + (m.sentAt ? fmtDate(m.sentAt) : '')) : covered ? el('span', { class: 'pill', title: 'Outlook: ' + (m.error || '') }, 'Not emailed – ' + covered) : m.state === 'error' ? el('span', { class: 'pill p-over', title: m.error }, 'Not sent: ' + (m.error || 'error')) : m.state === 'draft' ? el('span', { class: 'pill p-due' }, 'Saved as draft in Outlook') : m.state === 'cancelled' ? el('span', { class: 'pill', title: 'Cancelled before it was sent – nothing went out' }, 'Cancelled – not sent')
+    const state = m.state === 'sent' ? el('span', { class: 'pill p-ok' }, 'Sent ' + (m.sentAt ? fmtDate(m.sentAt) : '')) : covered ? el('span', { class: 'pill', title: 'Outlook: ' + (m.error || '') }, 'Not emailed – ' + covered) : m.state === 'error' ? el('span', { class: 'pill p-over', title: m.error }, 'Not sent: ' + (mailErrText(m.error) || 'error')) : m.state === 'draft' ? el('span', { class: 'pill p-due' }, 'Saved as draft in Outlook') : m.state === 'cancelled' ? el('span', { class: 'pill', title: 'Cancelled before it was sent – nothing went out' }, 'Cancelled – not sent')
       : m.sendAt && Date.parse(m.sendAt) > Date.now() ? el('span', { class: 'row', style: 'gap:6px;display:inline-flex' }, el('span', { class: 'pill p-due' }, '🕒 Scheduled for ' + fmtDate(m.sendAt)), el('button', { class: 'btn sm', type: 'button', onclick: e => cancelScheduled(e.target, m) }, 'Cancel sending'))
       : el('span', { class: 'pill p-due' }, 'Waiting for the Outlook PC to send');
     return el('div', { class: 'msg out' },
@@ -3693,7 +3693,7 @@ function msgCard(m, t, fromNo, g) {
         return miss.length ? el('div', { class: 'banner', role: 'alert', style: 'margin:0 14px 12px 54px' },
         el('b', {}, '⚠ Reply All check: NOT received by ' + miss.map(recipText).join('; ')), ' – they were on the email but are not on the reply Outlook sent.',
         el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap' }, el('button', { class: 'btn sm', type: 'button', onclick: () => sendMissingDialog(t, m, miss) }, 'Send this reply to them only…'), el('button', { class: 'btn sm ghost', type: 'button', onclick: () => recipReviewDialog(t, m, miss) }, '☑ Mark as reviewed…'))) : null; })(),
-      m.state === 'error' && !t.mergedInto && !replyCovered(t, m) && !retryLive(t, m) ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await retryOut(t, m); toast('Queued again'); } catch (x) { toast(x.message); b.disabled = false; } } }, 'Try again')) : null);
+      m.state === 'error' && !t.mergedInto && !replyCovered(t, m) && !retryLive(t, m) ? el('div', { style: 'padding:0 14px 12px 54px' }, el('button', { class: 'btn sm', type: 'button', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await retryOut(t, m); toast('Queued again'); } catch (x) { toast(x.message); b.disabled = false; } } }, 'Try again'), recipErr(m.error) && !m.auto ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-inline-start:6px', onclick: () => fixRecipsDialog(t, m) }, '✎ Fix recipients & resend') : null) : null);
   }
   const [main, quoted] = splitQuoted(m.text || '');
   const qBox = quoted ? el('details', { class: 'quoted' }, el('summary', { class: 'small' }, 'Show quoted text'), el('div', { dir: 'auto' }, quoted)) : null;
@@ -5003,13 +5003,20 @@ async function queueReply(t, { to, cc, bcc, subject, html, files, inline, reuseA
     const { data: q, error: qe } = await SB.from('outbox').select('job').eq('id', outId).maybeSingle(); if (qe) throw new Error('could not check the first try (' + qe.message + ') – send again in a moment');
     const j = q && q.job, sg = x => [x.to, x.cc, x.bcc, x.subject, htmlToPlain(x.html), x.sendAt, ...(x.attachmentNames || [])].map(pendText).join('|');
     if (j && sg(j) !== sg(job)) {
-      if (!t.msgs.some(m => m.kind === 'out' && m.outId === outId)) await emit('msg.out', t.no, { outId, to: j.to, cc: j.cc || '', subject: j.subject, html: j.html, atts: (j.attachments || []).map((p, i) => ({ name: (j.attachmentNames || [])[i] || '', path: p, cls: 'readable', ...((j.attachmentCids || [])[i] ? { inline: true, cid: j.attachmentCids[i] } : {}) })), auto: false, exact: true, ...(j.bcc ? { bcc: j.bcc } : {}), ...(j.sendAt ? { sendAt: j.sendAt } : {}), newEmail: true, from: DB.settings.general.mailbox });
+      if (!t.msgs.some(m => m.kind === 'out' && m.outId === outId)) await emit('msg.out', t.no, { outId, to: j.to, cc: j.cc || '', subject: j.subject, html: j.html, atts: (j.attachments || []).map((p, i) => ({ name: (j.attachmentNames || [])[i] || '', path: p, cls: 'readable', ...((j.attachmentCids || [])[i] ? { inline: true, cid: j.attachmentCids[i] } : {}) })), auto: false, exact: true, ...(retryOf ? { retryOf } : {}), ...(j.bcc ? { bcc: j.bcc } : {}), ...(j.sendAt ? { sendAt: j.sendAt } : {}), newEmail: true, from: DB.settings.general.mailbox });
+      if (retryOf) throw Object.assign(new Error('an earlier second try is already queued for ' + j.to + ' – it goes out once, and its people cannot be changed any more'), { queued: true });
       throw Object.assign(new Error('the version before your change was already queued (it is on ticket ' + t.no + '). Send again only if the changed one must go too'), { earlier: true });
     }
   }
-  if (already && t.msgs.some(m => m.kind === 'out' && m.outId === outId)) { if (pk) pendSet(pk, ''); return outId; }
+  if (already && t.msgs.some(m => m.kind === 'out' && m.outId === outId)) { if (pk) pendSet(pk, '');
+    const ex = retryOf ? t.msgs.find(m => m.kind === 'out' && m.outId === outId) : null;   // (2 Jan 2027) somebody else's second try, with other people, is the one in the queue: said, not called "queued again"
+    if (ex && (pendText(ex.to) !== pendText(to) || pendText(ex.cc || '') !== pendText(cc || ''))) throw Object.assign(new Error('an earlier second try is already queued for ' + ex.to + (ex.cc ? ' · Cc: ' + ex.cc : '') + ' – it goes out once, and its people cannot be changed any more'), { queued: true });
+    return outId; }
+  // (2 Jan 2027) a second try queued before with other people ("Fix recipients & resend" pressed twice, or on two PCs): the ticket shows who is really in the queue
+  let other = false; if (already && fixedId && retryOf && !newEmail) try { const { data: q } = await SB.from('outbox').select('job').eq('id', outId).maybeSingle(); if (q && q.job && q.job.to) { other = pendText(q.job.to) !== pendText(to) || pendText(q.job.cc || '') !== pendText(cc || ''); to = q.job.to; cc = q.job.cc || ''; if (Array.isArray(q.job.removed)) removed = q.job.removed; } } catch { }
   try { await emit('msg.out', t.no, { outId, to, cc, subject, html, atts, auto: !!auto, ...(replyMid ? { replyMid } : {}), ...(docreq ? { docreq: true } : {}), ...(retryOf ? { retryOf } : {}), ...(writer ? { writer } : {}), ...(replyId ? { replyId } : {}), ...(removed.length ? { removed } : {}), ...(exact ? { exact: true } : {}), ...(reminder ? { reminder: true } : {}), ...(forward ? { forward: true, fwdOf: forward.msg.id } : {}), ...(bcc ? { bcc } : {}), ...(sendAt ? { sendAt } : {}), ...(newEmail ? { newEmail: true, from: DB.settings.general.mailbox } : {}) }); } catch (x) { throw notSavedYet(x); }
   if (pk) pendSet(pk, '');
+  if (other) throw Object.assign(new Error('an earlier second try is already queued for ' + to + (cc ? ' · Cc: ' + cc : '') + ' – it goes out once, and its people cannot be changed any more'), { queued: true });
   if (statusAfter) await emit('update', t.no, { status: statusAfter });
   return outId;
 }
@@ -5020,14 +5027,14 @@ const quoteOf = m => { const head = `<hr><p style="font-size:10pt;color:#555"><b
 const retriesOf = (t, m) => { const root = m.retryOf || m.outId; return root ? familyOf(t).flatMap(x => x.msgs).filter(x => x.kind === 'out' && x !== m && x.retryOf === root) : []; };
 const retryLive = (t, m) => retriesOf(t, m).find(x => !['error', 'cancelled', 'dead'].includes(x.state)) || null;
 const RETRYING = new Set();
-async function retryOut(t, m) {
+async function retryOut(t, m, ov) {
   if (t.mergedInto) throw new Error('This ticket was merged into ' + t.mergedInto + ' – use Try again there (nothing was sent)');
   const root = m.retryOf || m.outId || '', live = retryLive(t, m);
   if (live) throw new Error(live.state === 'sent' ? 'This email already went out on a second try – not sent twice' : 'The second try is already on its way – not sent twice');
   if (root && RETRYING.has(root)) throw new Error('The second try is already on its way – not sent twice');
-  RETRYING.add(root); try { await retryOutNow(t, m, root); } finally { RETRYING.delete(root); }
+  RETRYING.add(root); try { await retryOutNow(t, m, root, ov); } finally { RETRYING.delete(root); }
 }
-async function retryOutNow(t, m, root) {
+async function retryOutNow(t, m, root, ov) {
   const n = new Set([...retriesOf(t, m), ...(m.retryOf ? [m] : [])].map(x => x.outId)).size;
   const o = { ...(root ? { retryOf: root, fixedId: root + '_t' + (n + 1) } : {}), ...((m.writer || m.by) && !m.auto ? { writer: m.writer || m.by } : {}), 
     to: m.to, cc: m.cc, subject: m.subject, html: m.html, files: [], reuseAtts: m.atts || [], removed: m.removed || [], exact: !!m.exact, auto: !!m.auto, ...(m.docreq ? { docreq: true } : {}), ...(m.bcc ? { bcc: m.bcc } : {}), ...(m.newEmail ? { newEmail: true } : {}), ...(m.replyMid ? { replyMid: m.replyMid } : {}), ...(m.replyId ? { replyId: m.replyId } : {}), ...(m.reminder ? { reminder: true } : {}) };   // (23b) a reminder stays a reminder
@@ -5036,7 +5043,33 @@ async function retryOutNow(t, m, root) {
     if (!src) throw new Error('The email this forward carried is not on the ticket any more – nothing was sent. Use Forward again');
     const own = new Set((src.atts || []).map(a => a.path)); o.reuseAtts = o.reuseAtts.filter(a => !own.has(a.path)); o.forward = { msg: src, html: quoteOf(src) };
   }
+  if (ov) {   // (2 Jan 2027) "Fix recipients & resend": the same email, the people corrected by the agent – checked like a new reply
+    const any = !!(m.forward || m.exact || m.newEmail), bad = recipBad(t, [ov.to, m.bcc].filter(Boolean).join(';'), ov.cc, any); if (bad.length) throw new Error(recipProblemText(bad));
+    const typed = recipTokens([ov.to, ov.cc].join(';')), tk = new Set(typed.map(recipKey)), tn = new Set(typed.map(x => String(x.name || '').toLowerCase()).filter(Boolean));
+    const keep = (m.removed || []).filter(r => { r = String(r).toLowerCase(); return !tk.has(r) && !tk.has('name:' + r) && !tn.has(r); });   // a person typed back in is not "removed" any more
+    o.to = ov.to; o.cc = ov.cc; if (!any) o.removed = [...new Set([...keep, ...removedFrom(replyAllOf(t), ov.to, ov.cc).map(x => x.email || x.name)])];
+  }
   await queueReply(t, o);
+}
+// the failed email stays as the agent wrote it (text and files); only To / Cc are corrected. One second try at a time, never twice.
+function fixRecipsDialog(t, m) {
+  const clean = s => recipTokens(s).map(recipText).join('; ');
+  const to = el('textarea', { rows: 2, style: 'width:100%', dir: 'ltr', 'aria-label': 'To' }, clean(m.to)), cc = el('textarea', { rows: 2, style: 'width:100%', dir: 'ltr', 'aria-label': 'Cc' }, clean(m.cc));
+  const any = !!(m.forward || m.exact || m.newEmail), line = el('div', { class: 'small', 'aria-live': 'polite', style: 'overflow-wrap:anywhere' });
+  const left = () => any ? [] : removedFrom(replyAllOf(t), to.value, cc.value).filter(x => !(m.removed || []).some(r => String(r).toLowerCase() === String(x.email || x.name).toLowerCase()));   // on the email answered, not on this list
+  const draw = () => { const bad = recipBad(t, [to.value, m.bcc].filter(Boolean).join(';'), cc.value, any), n = recipTokens([to.value, cc.value].join(';')).length, rem = left();
+    line.replaceChildren(rem.length ? el('div', { style: 'color:var(--bad)' }, '⚠ On the email answered, but will NOT get this reply: ' + rem.map(recipText).join('; ')) : null, bad.length ? el('span', { style: 'color:var(--bad);font-weight:600' }, '⛔ ' + recipProblemText(bad).replace('. Nothing was sent', '')) : el('span', { class: 'muted' }, '✔ ' + n + ' recipient' + (n === 1 ? '' : 's') + ' – every one has an address')); };
+  to.addEventListener('input', draw); cc.addEventListener('input', draw); draw();
+  openDialog('✎ Fix recipients & resend – ' + t.no, [
+    el('div', { class: 'small' }, 'The email of ' + fmtDate(m.at) + (m.by ? ' by ' + m.by : '') + ' was ', el('b', {}, 'not sent'), ': ' + mailErrText(m.error) + '. Its text and files are kept as they were written. Correct the people below; it is sent once.'),
+    el('label', {}, 'To', to), el('label', {}, 'Cc', cc), line,
+    el('div', { class: 'small muted' }, 'Subject: ' + (m.subject || replySubject(t)))],
+    [el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Cancel'), el('button', { class: 'btn primary', type: 'button', onclick: async e => {
+      if (!/@/.test(to.value)) return toast('Enter at least one email address in To');
+      const rem = left(); if (rem.length && !confirm('These people were on the email and will NOT get this reply:\n\n' + rem.map(recipText).join('\n') + '\n\nSend without them?')) return;
+      e.target.disabled = true;
+      try { await retryOut(t, m, { to: to.value.trim(), cc: cc.value.trim() }); closeDialog(); toast('Queued again with the corrected recipients'); } catch (x) { e.target.disabled = false; if (x.queued) to.readOnly = cc.readOnly = true; toast(x.message, 9000); }   // queued already: the people cannot be changed any more
+    } }, 'Resend')]);
 }
 /* ---- Activity: every action on a ticket with its details (also who opened it) ---- */
 const VIEWED = new Map();
@@ -5156,8 +5189,10 @@ function ticketView(r) {
   const recipLine = el('div', { class: 'small', style: 'padding:4px 12px 0;overflow-wrap:anywhere', 'aria-live': 'polite' });
   const drawRecips = () => { const t = DB.tickets.get(no); if (!t) return;
     const to = recipTokens(toIn.value), cc = recipTokens(ccIn.value), rem = removedFrom(replyAllOf(t), toIn.value, ccIn.value), n = to.length + cc.length;
-    const show = l => l.map(x => x.email ? recipText(x) : x.name + ' (address from Outlook)').join('; ') || '—';
-    recipLine.replaceChildren(el('div', { class: 'muted' }, el('b', {}, 'Reply All – ' + n + ' recipient' + (n === 1 ? '' : 's') + ': '), 'To: ' + show(to) + ' · Cc: ' + show(cc)),
+    const bad = mode !== 'reply' ? [] : recipBad(t, toIn.value, ccIn.value, false), badN = new Set(bad.map(p => p.name.toLowerCase()));
+    const show = l => l.map(x => x.email ? recipText(x) : x.name + (badN.has(x.name.toLowerCase()) ? ' (NO ADDRESS)' : ' (address from the original email)')).join('; ') || '—';
+    recipLine.replaceChildren(bad.length ? el('div', { role: 'alert', style: 'color:var(--bad);font-weight:600' }, '⛔ ' + recipProblemText(bad).replace('. Nothing was sent', '. Send is blocked until then')) : null,
+      el('div', { class: 'muted' }, el('b', {}, 'Reply All – ' + n + ' recipient' + (n === 1 ? '' : 's') + ': '), 'To: ' + show(to) + ' · Cc: ' + show(cc)),
       rem.length ? el('div', { style: 'color:var(--bad)' }, '⚠ Removed from Reply All – will NOT get this reply: ' + rem.map(recipText).join('; ')) : null,
       recipLate && recipLate !== recipFor ? el('div', { style: 'color:var(--bad)' }, '⚠ While you were writing a new email arrived or a person was confirmed. To and Cc were not changed. ', el('button', { class: 'btn sm', type: 'button', onclick: () => fillRecipients(true) }, 'Use the new list')) : null); };
   toIn.addEventListener('input', drawRecips); ccIn.addEventListener('input', drawRecips);
@@ -5301,6 +5336,7 @@ function ticketView(r) {
         toast('Note added');
       } else if (mode === 'forward') {
         const to = fwdTo.value.trim(); if (!/@/.test(to)) { toast('Enter who to forward to in "To".'); fwdTo.focus(); sendBtn.disabled = false; return; }
+        { const bad = recipBad(t, to, ccIn.value, true); if (bad.length) { toast(recipProblemText(bad), 9000); fwdTo.focus(); sendBtn.disabled = false; return; } }
         const m = fwdMsgs().find(x => x.id === fwdSel.value); if (!m) { toast('Choose the email to forward.'); sendBtn.disabled = false; return; }
         const plain = htmlToPlain(body); const lang = !plain ? 'EN' : isAr(plain) ? 'AR' : 'EN';
         const sig = fillPlaceholders(DB.settings.signature[lang] || '', t);
@@ -5319,6 +5355,7 @@ function ticketView(r) {
         if (!chMail && !chPortal) { toast('Tick at least one channel (Email / Portal).'); sendBtn.disabled = false; return; }
         if (chPortal && after && isDone(after.status)) { toast('Close a portal request with the Decision buttons (Approved / Partial / Rejected) – so it closes on the portal too.'); sendBtn.disabled = false; return; }
         const to = toIn.value.trim(); if (chMail && !/@/.test(to)) { toast('Enter the email address in "To" (or untick Email).'); toIn.focus(); sendBtn.disabled = false; return; }
+        if (chMail) { const bad = recipBad(t, to, ccIn.value, false); if (bad.length) { toast(recipProblemText(bad), 9000); toIn.focus(); drawRecips(); sendBtn.disabled = false; return; } }   // (2 Jan 2027) before ANY channel goes
         if (smoPortalBlocked(chMail, chPortal, to, ccIn.value)) { toast('This email goes to SMO (HealPath) – untick Portal. The member is answered in a separate reply without SMO.', 9000); sendBtn.disabled = false; return; }   // CHR-002215
         if (chMail && chPortal && portalMailOverlap(t, to, ccIn.value) && !confirm(portalMailOverlap(t, to, ccIn.value) + ' will receive this twice (from the portal and from our email). Send to both anyway?')) { sendBtn.disabled = false; return; }
         const mPlain = htmlToPlain(body); const mLang = isAr(mPlain) ? 'AR' : /[A-Za-z]{3}/.test(mPlain) ? 'EN' : t.lang;
@@ -5350,6 +5387,7 @@ function ticketView(r) {
         toast('Message sent to the portal – it goes out to ' + portalRecipient(t) + ' when the portal confirms');
       } else {
         const to = toIn.value.trim(); if (!/@/.test(to)) { toast('Enter the provider email in "To".'); toIn.focus(); sendBtn.disabled = false; return; }
+        { const bad = recipBad(t, to, ccIn.value, false); if (bad.length) { toast(recipProblemText(bad), 9000); toIn.focus(); drawRecips(); sendBtn.disabled = false; return; } }
         const plain = htmlToPlain(body); const lang = isAr(plain) ? 'AR' : /[A-Za-z]{3}/.test(plain) ? 'EN' : t.lang;
         const sig = fillPlaceholders(DB.settings.signature[lang] || '', t);
         const html = `<div dir="${lang === 'AR' ? 'rtl' : 'ltr'}" style="font-family:Arial,sans-serif;font-size:11pt">${body}<br><br>${sig}</div>`;
@@ -8536,19 +8574,47 @@ function pendingStage(t) {   // '' | 'remind1' | 'remind2' | 'close'
 // one person per ';' of a To / Cc text: "Name <a@b.c>", "a@b.c", or a display name only. Outlook's To / Cc text holds display
 // names only ("Portfolio Management; Local Med Life") – that is how CHR-000432's reply lost everyone in copy (23/11). The bridge now
 // also stores the real addresses, and a name is never dropped: the Outlook PC keeps Outlook's own Reply All list.
+// (2 Jan 2027, CHR-004411) read like an address line, not by cutting at every ";": a name may hold < > " , ; ( ) – the name is what
+// stands before the address, with those signs taken out; ";" inside "quotes" does not cut; "A <a@b.c>, B <d@e.f>" is two people with
+// their names. A text with "@" that is no full address is marked odd (never sent). Pure (tested).
 function recipTokens(s) {
-  const out = [];
+  const out = [], nm = x => String(x || '').replace(/[<>";]/g, ' ').replace(/\(\s*\)|\[\s*\]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '');
   for (let p of String(s || '').split(';')) {
     p = p.trim(); if (!p) continue;
     const ms = p.match(/[\w.+'%-]+@[\w-]+(\.[\w-]+)+/g);
-    if (ms && ms.length === 1) out.push({ email: ms[0].toLowerCase(), name: p.replace(ms[0], '').replace(/<\s*>|\(\s*\)|\[\s*\]|"/g, ' ').replace(/\s+/g, ' ').trim() });
-    else if (ms) ms.forEach(x => out.push({ email: x.toLowerCase(), name: '' }));
-    else { const n = p.replace(/["<>]/g, '').replace(/\s+/g, ' ').trim(); if (n) out.push({ email: '', name: n }); }
+    if (ms && new Set(ms.map(x => x.toLowerCase())).size === 1) { const pre = p.slice(0, p.indexOf(ms[0])), lt = pre.indexOf('<'); out.push({ email: ms[0].toLowerCase(), name: (lt > 0 && nm(pre.slice(0, lt))) || nm(p.split(ms[0]).join(' ')) }); }   // "Name <address>": the name is what stands before "<"; else all but the address, as before
+    else if (ms) { let rest = p, first = true; for (const m of ms) { const i = rest.indexOf(m), pre = rest.slice(0, i); out.push({ email: m.toLowerCase(), name: /<\s*$/.test(pre) && (first || /^\s*,/.test(pre)) ? nm(pre.replace(/^[\s,]+/, '').split('<')[0]) : '' }); rest = rest.slice(i + m.length).replace(/^[\s">]+/, ''); first = false; } }   // "A <a@b.c>, B <d@e.f>" keep their names; anything else stays nameless, as before
+    else { const n = p.replace(/["<>]/g, '').replace(/\s+/g, ' ').trim(); if (n) out.push({ email: '', name: n, ...(/@/.test(p) ? { odd: true } : {}) }); }   // a name is kept as the mail PC stored it
   }
   return out;
 }
+// every recipient is checked before an email is queued: a text that is no full address never goes; a name without an address goes
+// only where the mail PC can find its address (okName: the people of the email answered / the company address book). Pure (tested).
+function recipProblems(texts, okName, okAddr, any) {   // any: Forward / only these people / no email to answer – the mail PC looks a name up in the company address book
+  const out = [], seen = new Set(), text = texts.filter(Boolean).join(';'), add = (name, why) => { const k = name.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push({ name, why }); } };
+  const HALF = 'is not a complete email address', NONE = 'has no email address', known = n => !!okName && okName(n.toLowerCase());   // a person of the email answered is the mail PC's to send (it has the real address)
+  for (const x of recipTokens(text)) {
+    if (x.email) { if (!/^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(x.email) && !(okAddr && okAddr(x.email))) add(x.email, HALF); continue; }   // what the mail PC would not read as an address
+    if (known(x.name)) continue;
+    if (x.odd) add(x.name, HALF); else if (!any) add(x.name, NONE);
+  }
+  // "a@b.c, Some Name" / a second line: a name that stands AFTER an address, cut off by a comma or a line break, would be lost without
+  // a word ("Last, First <a@b.c>" stands before its address and is a name; a comma inside "quotes", ( ) or [ ] does not cut)
+  for (const p of text.split(';')) { let seg = '', q = false, d = 0, got = false; const segs = []; for (const ch of p) { if (ch === '"') q = !q; else if (ch === '(' || ch === '[') d++; else if ((ch === ')' || ch === ']') && d) d--; if ((ch === ',' && !q && !d) || ch === '\n') { segs.push(seg); seg = ''; } else seg += ch; } segs.push(seg);
+    for (const g of segs) { if (/[\w.+'%-]+@[\w-]+(\.[\w-]+)+/.test(g)) { got = true; continue; } const n = g.replace(/[<>"()\[\]]/g, ' ').replace(/\s+/g, ' ').trim(); if (!got || !/[\p{L}\p{N}]/u.test(n) || known(n)) continue;
+      if (/@/.test(n)) add(n, HALF); else if (!any) add(n, NONE); } }
+  return out;
+}
+const recipProblemText = ps => ps.map(p => '“' + p.name + '” ' + p.why).join('; ') + ' – type the full address (name@company.com) or remove ' + (ps.length > 1 ? 'them' : 'it') + '. Nothing was sent';
+// Reply All: a name alone is fine when that person is on the email answered (the mail PC takes the address from it)
+const recipBad = (t, to, cc, anyName) => { const P = replyAllOf(t), names = new Set(), addrs = new Set();
+  for (const x of [...P.toList, ...P.ccList]) { if (x.email) addrs.add(x.email); if (x.name) names.add(String(x.name).toLowerCase()); for (const y of recipTokens(recipText(x))) if (!y.email) names.add(y.name.toLowerCase()); }   // also as the box shows them
+  return recipProblems([to, cc], n => names.has(n), e => addrs.has(e), !!anyName || !(clientMails(t).pop() || {}).mid); };   // no email to answer: the mail PC sends to exactly the people typed, as before
+// an email that failed because of a recipient: said in plain words, and the agent corrects the people ("Fix recipients & resend")
+const recipErr = e => /ErrorInvalidRecipients|ErrorInvalidSmtpAddress/.test(String(e || ''));
+const mailErrText = e => { e = String(e || ''); const r = /Recipient "([^"]*)" isn't resolved/.exec(e); return recipErr(e) ? 'a recipient has no valid email address' + (r ? ' (“' + r[1] + '”)' : '') + ' – fix the recipients and send again' : e; };
 const recipKey = x => x.email || 'name:' + String(x.name || '').toLowerCase();
-const recipText = x => x.email ? (x.name && x.name.toLowerCase() !== x.email ? x.name + ' <' + x.email + '>' : x.email) : x.name;
+const recipText = x => { if (!x.email) return x.name; const n = String(x.name || '').replace(/[<>";]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, ''); return n && n.toLowerCase() !== x.email ? n + ' <' + x.email + '>' : x.email; };
 const ownMailbox = () => String(DB.settings.general.mailbox || '').toLowerCase();
 const isOwnRecip = x => { const mb = ownMailbox(); return x.email ? x.email === mb : /^chronic$/i.test(x.name) || (!!mb && String(x.name).toLowerCase() === mb); };
 // REAL Reply All (like Outlook): To = the sender of the newest incoming email + everyone else in its To; Cc = everyone in its Cc +
@@ -16385,7 +16451,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-01g';
+const APP_VERSION = '2027-01-02a';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

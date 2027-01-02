@@ -32,6 +32,8 @@ import tls from 'node:tls';
 // which of the files are not on the sent copy (names compared without case and spaces; two files of one name are counted) – pure; tested
 export const filesLeftOut = (want, on) => { const key = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ''), left = (on || []).map(key); return (want || []).filter((n) => { const i = left.indexOf(key(n)); if (i < 0) return true; left.splice(i, 1); return false; }); };
 export const xesc = (s) => String(s ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+// errors that another try cannot cure (pure; tested)
+export const PERMANENT = /no recipient|Attachment missing|ErrorInvalidRecipients|ErrorInvalidSmtpAddress/;
 export const cleanName = (n) => String(n ?? '').replace(/[<>;"]/g, ' ').replace(/\s+/g, ' ').trim();
 const lc = (s) => String(s ?? '').toLowerCase();
 
@@ -72,7 +74,16 @@ export function tokens(s) {
   return out;
 }
 // one person of an email as the mail server gives it (a <Mailbox> node) -> { email ('' without a real address), name, raw, rt }
-export function person(m) { if (!m) return null; const raw = tx(m, 'EmailAddress'), rt = tx(m, 'RoutingType') || 'SMTP'; return { email: /@/.test(raw) && rt === 'SMTP' ? raw.toLowerCase() : '', name: tx(m, 'Name'), raw, rt }; }
+// (2 Jan 2027, CHR-004411) an email can carry a broken recipient: the "address" of one person was the text "approval <a@b.c>" in quotes.
+// Copied back as it was, the server refused the whole reply. The one real address inside such a text is used; a text with "@" that
+// holds no single address is marked bad and never sent (the helpdesk shows who did not get the reply). Pure; tested.
+const ADDR_OK = /^[^\s<>"(),;:@\\]+@[^\s<>"(),;:@\\]+$/;
+export const addrFix = (raw) => { raw = String(raw ?? '').trim(); if (ADDR_OK.test(raw) || /^"[^"<>]+"@[^\s<>"(),;:@\\]+$/.test(raw)) return raw;   // ("quoted name"@domain is a full address, kept as it is) whole pieces only – an address is never cut out of a longer word
+  const ps = raw.split(/[\s<>"()\[\],;:]+/).map((x) => x.replace(/^'(.*)'$/, '$1')).filter((x) => x.includes('@'));
+  return ps.length && ps.every((x) => ADDR_OK.test(x) && /\.[^.@]{2,}$/.test(x)) && new Set(ps.map((x) => x.toLowerCase())).size === 1 ? ps[0] : ''; };
+export function person(m) { if (!m) return null; let raw = tx(m, 'EmailAddress'), bad = false; const rt = tx(m, 'RoutingType') || 'SMTP';
+  if (rt === 'SMTP' && /@/.test(raw)) { const f = addrFix(raw); if (f) raw = f; else bad = true; }
+  return { email: !bad && /@/.test(raw) && rt === 'SMTP' ? raw.toLowerCase() : '', name: tx(m, 'Name'), raw, rt, ...(bad ? { bad: true } : {}) }; }
 export const people = (node) => kids(node, 'Mailbox').map(person).filter((p) => p && (p.raw || p.name));
 // "Name <a@b.c>; Name2 <d@e.f>" (the helpdesk shows and answers these)
 export const addrText = (ps) => ps.map((p) => { const n = cleanName(p.name); return p.email ? (n && n.toLowerCase() !== p.email ? `${n} <${p.email}>` : p.email) : n; }).filter(Boolean).join('; ');
@@ -84,8 +95,11 @@ export function mergeReplyAll(orig, job, own) {
   const rmE = new Set(), rmN = new Set();
   for (const t of tokens([].concat(job.removed || []).join(';'))) { if (t.email) rmE.add(t.email); else if (t.name) rmN.add(t.name.toLowerCase()); }
   const isOff = (e, n) => { n = cleanName(n).toLowerCase(); return !!((e && (e === own || rmE.has(e))) || (n && rmN.has(n))); };
-  const to = [], cc = [], have = new Set(), haveN = new Set();
-  const put = (list, p) => { const k = p.email || 'raw:' + lc(p.raw) + '|' + lc(p.name); if (have.has(k) || isOff(p.email, p.name)) return; have.add(k); const n = cleanName(p.name).toLowerCase(); if (n) haveN.add(n); list.push(p); };
+  const to = [], cc = [], have = new Set(), haveN = new Set(), bad = [];
+  const typed = tokens([job.to, job.cc].join(';')), typedE = new Set(typed.map((t) => t.email).filter(Boolean)), typedN = new Set(typed.filter((t) => t.email && t.name).map((t) => t.name.toLowerCase()));   // a broken person the agent typed an address for is not "missing"
+  const put = (list, p) => { if (p.bad) { const n = cleanName(p.name) || cleanName(p.raw); const inside = (String(p.raw).match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(lc);   // the agent typed every address that stands in the broken text: nobody is missing (nor when the agent removed them)
+      if (!isOff('', p.name) && !isOff('', n) && !typedN.has(n.toLowerCase()) && !(inside.length && inside.every((a) => typedE.has(a) || rmE.has(a))) && !bad.some((b) => b.name === n)) bad.push({ type: list === cc ? 'cc' : 'to', email: '', name: n }); return; }   // never sent as it is
+    const k = p.email || 'raw:' + lc(p.raw) + '|' + lc(p.name); if (have.has(k) || isOff(p.email, p.name)) return; have.add(k); const n = cleanName(p.name).toLowerCase(); if (n) haveN.add(n); list.push(p); };
   for (const p of ((orig.replyTo || []).length ? orig.replyTo : (orig.from || []))) if (p) put(to, p);
   for (const p of orig.to || []) put(to, p);
   for (const p of orig.cc || []) put(cc, p);
@@ -99,7 +113,7 @@ export function mergeReplyAll(orig, job, own) {
   for (const p of orig.from || []) if (p && p.email) exp.set(p.email, { type: 'to', email: p.email, name: p.name || '' });
   for (const [l, type] of [[orig.to, 'to'], [orig.cc, 'cc']]) for (const p of l || []) if (p.email && !exp.has(p.email)) exp.set(p.email, { type, email: p.email, name: p.name || '' });
   for (const [s, type] of [[job.to, 'to'], [job.cc, 'cc']]) for (const t of tokens(s)) if (t.email && !exp.has(t.email)) exp.set(t.email, { type, email: t.email, name: t.name });
-  return { to, cc, expected: [...exp.values()].filter((x) => !isOff(x.email, x.name)), skipped };
+  return { to, cc, expected: [...exp.values()].filter((x) => !isOff(x.email, x.name)), skipped, bad };
 }
 export const missingOf = (expected, actual) => { const a = new Set((actual || []).map((r) => r.email).filter(Boolean)); return (expected || []).filter((x) => x.email && !a.has(x.email)); };
 export const mbXml = (ps, tag) => !ps || !ps.length ? '' : `<t:${tag}>` + ps.map((p) => '<t:Mailbox>' + (p.name ? `<t:Name>${xesc(p.name)}</t:Name>` : '') + `<t:EmailAddress>${xesc(p.raw || p.email)}</t:EmailAddress>` + (p.rt && p.rt !== 'SMTP' ? `<t:RoutingType>${xesc(p.rt)}</t:RoutingType>` : '') + '</t:Mailbox>').join('') + `</t:${tag}>`;
@@ -463,6 +477,8 @@ async function main(argv) {
           if (orig && !isFwd && !job.exact) {
             const m = mergeReplyAll(orig, job, own); toL = m.to; ccL = m.cc; expected = m.expected;
             if (m.skipped.length) log(`Reply All: name(s) without an address not added (not guessed): ${m.skipped.join('; ')}`);
+            // (2 Jan 2027) a person of the original email who has no usable address is left out, and the ticket says so ("NOT received by …")
+            if (m.bad.length) { log(`Reply All: the original email has recipient(s) without a valid address, not added: ${m.bad.map((x) => x.name).join('; ')}  ${j.ticket}`); noAddr.push(...m.bad); }
           } else {
             // forward, "only these people", or a new email: exactly what the agent typed. A name without an address is looked up in the
             // company address book; a name that cannot be found is NOT guessed: the reply goes without it and the helpdesk shows it.
@@ -532,7 +548,8 @@ async function main(argv) {
           // the mailbox does not let this Windows user send as it: nothing was sent; the loop hands sending back to Outlook
           if (/ErrorSendAsDenied|ErrorAccessDenied|ErrorCreateItemAccessDenied/.test(msg)) { log(`Web sending is not permitted for this Windows user (${msg.replace(/\s+/g, ' ')}) - sending goes back to Outlook`); exit = 4; break; }
           // temporary trouble: keep the reply queued and try again – 6 tries over about 30 minutes – before it is reported "not sent"
-          const permanent = /no recipient|Attachment missing/.test(msg), n = 1 + (retry[id] ? +retry[id].n || 0 : 0);
+          // (2 Jan 2027) a recipient the mail server refuses stays refused: said at once, with the reason, never tried 6 times
+          const permanent = PERMANENT.test(msg), n = 1 + (retry[id] ? +retry[id].n || 0 : 0);
           if (!permanent && n < 6) { retry[id] = { n, next: new Date(Date.now() + 2 * n * 60000).toISOString(), err: msg }; log(`Send failed, will try again in ${2 * n} min (try ${n}/6)  ${id} (${j.ticket}): ${msg}`); }
           else { delete retry[id]; log(`ERROR sending ${id} (${j.ticket}): ${msg}`); await tell({ action: 'outbox_done', id: j.id, status: 'error', error: n >= 6 ? msg + ' (6 tries)' : msg, pc: PC }); }
         } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch { } }
