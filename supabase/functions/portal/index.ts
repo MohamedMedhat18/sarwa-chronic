@@ -2436,13 +2436,16 @@ async function dlvHealthLine(now: number) {
   const PJ = (pj || []) as any[], pjSent = PJ.filter((j) => j.status === 'sent').length, pjBad = PJ.filter((j) => j.status === 'failed' || j.status === 'cancelled').length;
   const { data: gj } = await db.from('wa_outbox').select('status,purpose').eq('kind', 'pgroup').gte('created_at', since);
   const { data: nowEv } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvSendNow').order('seq', { ascending: false }).limit(1);
+  const bookL = (nowEv && (nowEv[0] as any)?.d?.value?.book) || [];   // (35g) the pharmacies that record the address and the day
+  const { data: bj } = Array.isArray(bookL) && bookL.length ? await db.from('dlv_notice').select('kind').in('kind', ['book_done', 'book_held', 'book_no_answer', 'book_not_needed']).gte('at', since).limit(1000) : { data: null };
+  const bn = (k: string) => ((bj || []) as any[]).filter((x) => x.kind === k).length, book = bj ? ` · ${bookL.length} pharmacy(ies) call the member: ${bn('book_done')} address(es) and day(s), ${bn('book_held')} to check, ${bn('book_no_answer')} no answer, ${bn('book_not_needed')} not needed` : '';
   const { count: grp } = await db.from('dlv_provider').select('id', { count: 'exact', head: true }).eq('active', true).not('wa_group', 'is', null);
   return `<p>Chronic delivery (${month.slice(0, 7)}): ${C.length} case(s) · ${n(['prepared', 'offered', 'no_reply', 'call_list'])} to contact · ${n(['agreed'])} need details · `
     + `${n(['details_confirmed', 'at_provider', 'received', 'preparing', 'ready'])} on the way to / at the pharmacy · <b>${n(['item_missing'])} item missing</b> · <b>${n(['delivery_failed'])} delivery failed</b> · `
     + `${n(['delivered', 'rated', 'closed'])} delivered · ${n(['not_needed'])} not needed${stuck ? ` · <b>${stuck} waiting at the pharmacy for more than 48 h</b>` : ''}</p>`
     + `<p>Pharmacy portal: <b>${on ? 'on' : 'off'}</b> · ${act || 0} active pharmacy(ies) · ${ins || 0} sign-in(s) in 24 h · ${made || 0} password(s) set by the team · `
     + `${waiting ? `<b>${waiting} password request(s) waiting</b>` : 'no password request waiting'}${wrong ? ` · <b>${wrong} refused sign-in(s)</b>` : ''}${locked ? ` · <b>${locked} number(s) locked for wrong passwords</b>` : ''} · WhatsApp passwords (${on && setEv && (setEv[0] as any)?.d?.value?.waSend ? 'automatic' : 'off'}): ${pjSent} sent${pjBad ? ` · <b>${pjBad} not sent</b>` : ''}</p>`
-    + `<p>${dlvGroupLine(grp || 0, (gj || []) as any[], { on: 'on', test: 'chosen pharmacies' }[String((nowEv && (nowEv[0] as any)?.d?.value?.mode) || '')] || 'off')}</p>`;
+    + `<p>${dlvGroupLine(grp || 0, (gj || []) as any[], { on: 'on', test: 'chosen pharmacies' }[String((nowEv && (nowEv[0] as any)?.d?.value?.mode) || '')] || 'off', book)}</p>`;
 }
 // 13 Dec 2026 – pharmacy portal passwords by WhatsApp (kind 'pharmacy', queued by the 'provider' function). The queued text holds
 // •••••••••• instead of the password; it is made here, only when the Chronic PC takes the job, kept as a hash (temp_*, 60 min)
@@ -2460,9 +2463,9 @@ function dlvTempPassword(): string {
   let p = ''; for (const x of r) p += A[x % A.length];
   return /\d/.test(p) && /[a-z]/i.test(p) ? p : dlvTempPassword();
 }
-export function dlvGroupLine(groups: number, rows: { status: string, purpose: string }[], now = '') {
+export function dlvGroupLine(groups: number, rows: { status: string, purpose: string }[], now = '', book = '') {
   const s = (p: string) => rows.filter((r) => r.purpose === p && r.status === 'sent').length, bad = rows.filter((r) => r.status === 'failed' || r.status === 'cancelled').length;
-  return `Pharmacy WhatsApp groups: ${groups} pharmacy(ies) linked · in 24 h ${s('dlv_group_new')} new-cases message(s), ${s('dlv_group_approval')} approval(s) sent${now ? ` · send now (${now}): ${s('dlv_group_early')} early, ${s('dlv_group_update')} change(s), ${s('dlv_group_halt')} stop(s)` : ''}${bad ? ` · <b>${bad} not sent</b>` : ''}`;
+  return `Pharmacy WhatsApp groups: ${groups} pharmacy(ies) linked · in 24 h ${s('dlv_group_new')} new-cases message(s), ${s('dlv_group_approval')} approval(s) sent${now ? ` · send now (${now}): ${s('dlv_group_early')} early, ${s('dlv_group_update')} change(s), ${s('dlv_group_halt')} stop(s)${book}` : ''}${bad ? ` · <b>${bad} not sent</b>` : ''}`;
 }
 async function dlvPwCheck(r: any): Promise<string> {   // '' = may be sent; otherwise why not
   const { data: ev } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvPortal').order('seq', { ascending: false }).limit(1);

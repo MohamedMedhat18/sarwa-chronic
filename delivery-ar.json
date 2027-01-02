@@ -2595,5 +2595,10 @@
 "Could not check if the pharmacy was told":"تعذر التأكد من تبليغ الصيدلية",
 "It could not be checked if a pharmacy is preparing it already. If so, that pharmacy is told to stop. Change it?":"تعذر التأكد إن كانت صيدلية تحضّرها بالفعل. لو كذلك سيتم تبليغها بالتوقف. تغيير الصيدلية؟",
 "No answer came back – check the list before you press again: {}":"لم يصل رد – راجع القائمة قبل الضغط مرة أخرى: {1}",
-"— choose":"— اختر"
+"— choose":"— اختر",
+"📵 Pharmacy called: no answer":"📵 الصيدلية اتصلت: لا يوجد رد",
+"✖ Member told the pharmacy: not needed":"✖ العضو قال للصيدلية: غير محتاج",
+"✋ Pharmacy recorded the details: check, then send":"✋ الصيدلية سجلت البيانات: راجعها ثم أرسلها",
+"📞 The pharmacy called the member":"📞 الصيدلية كلّمت العضو",
+"This pharmacy also calls the member and records the address and the day on its portal. The case then goes to it by itself.":"هذه الصيدلية تكلّم العضو أيضاً وتسجل العنوان واليوم على بوابتها، وبعدها تنتقل الحالة إليها تلقائياً."
 }

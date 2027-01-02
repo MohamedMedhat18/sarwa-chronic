@@ -10511,7 +10511,7 @@ async function dlvLoadFollow() {
 // which list of the follow-up calls a row is in: to call now / no answer, waits for its time / done (pure; tested)
 const dlvFollowState = (f, now = Date.now()) => f.state === 'done' ? 'done' : f.state === 'no_answer' && Date.parse(f.next_call_at) > now ? 'later' : 'now';
 const dlvFollowSig = f => [f.id, f.state, f.kind, f.attempts, f.next_call_at, f.lifted_at, (f.replies || []).length].join('|');
-const dlvPanelAt = c => String(c.updated_at || '') + '·' + (f => f ? dlvFollowSig(f) : '')(dlvFollowOf(c)) + (e => e ? '·' + [e.id, e.pharmacy_id, (e.updates || []).length] : '')(dlvEarlyOf(c));   // what the open case was drawn from
+const dlvPanelAt = c => String(c.updated_at || '') + '·' + (f => f ? dlvFollowSig(f) : '')(dlvFollowOf(c)) + (e => e ? '·' + [e.id, e.pharmacy_id, (e.updates || []).length, (e.calls || []).length] : '')(dlvEarlyOf(c));   // what the open case was drawn from
 const dlvFollowKind = f => f.kind === 'stop' ? '🔕 Asked for no more messages' : 'Said: not needed';
 const dlvFollowWords = f => (f.replies || []).length ? f.replies.map(r => el('div', {}, el('b', { dir: 'auto' }, '“' + r.text + '”'), el('span', { class: 'small muted' }, ' ' + fmtDate(r.at)))) : el('div', { class: 'small muted' }, f.via === 'page' ? 'Answered on the member’s page' : 'No message was kept');
 const dlvFollowCalls = f => (f.calls || []).map(k => el('div', { class: 'small' }, fmtDate(k.at) + ' · ' + k.by + ' · ', el('span', {}, k.what === 'no answer' ? 'No answer' : 'Answered'), k.note ? el('span', { dir: 'auto' }, ' – ' + k.note) : null));
@@ -10677,7 +10677,8 @@ async function dlvLoadEarly(ids) {
   DLV.earlyMsg = M;
 }
 const dlvEarlyOf = c => ((DLV.early && DLV.early.get(c.id)) || []).find(e => e.state === 'open') || null;
-const dlvNowCfg = () => ({ mode: 'off', pharm: [], ...(DB.settings.dlvSendNow || {}) });
+const dlvNowCfg = () => ({ mode: 'off', pharm: [], book: [], ...(DB.settings.dlvSendNow || {}) });
+const dlvBookOn = (id, cfg = dlvNowCfg()) => dlvNowOn(id, cfg) && (cfg.book || []).map(Number).includes(+id);   // (35g) this pharmacy calls the member and records the address and the day
 const dlvNowOn = (id, cfg = dlvNowCfg()) => cfg.mode === 'on' || (cfg.mode === 'test' && (cfg.pharm || []).map(Number).includes(+id));
 // a pharmacy is changed for these cases: another one that is preparing them is told to stop – the person says yes first
 function dlvEarlyAsk(cs, v) {
@@ -10694,9 +10695,15 @@ function dlvEarlyGroup(e, msgs, pharm) {
 function dlvEarlyEl(c) {
   const e = dlvEarlyOf(c); if (!e && DLV.earlyErr && dlvNowCfg().mode !== 'off' && ['agreed', 'details_confirmed'].includes(c.stage)) return el('span', { class: 'dlc-tag warn', title: DLV.earlyErr }, 'Could not check if the pharmacy was told');
   if (!e || +e.pharmacy_id !== +c.pref_pharmacy) return null; const g = DLV_GROUP_TX[dlvEarlyGroup(e, DLV.earlyMsg && (DLV.earlyMsg.get(c.id) || []), DLV_PH.get(e.pharmacy_id))], u = (e.updates || []).slice(-1)[0];
-  return el('div', { class: 'dlc-sent' }, el('span', { class: 'dlc-tag warn', title: 'The pharmacy is preparing it. It waits for the confirmation: “Send to pharmacy” after the address and the day' }, '📦 Told early'), ' ', el('span', { class: 'dlc-tag done' }, '✓ Portal'), g ? [' ', el('span', { class: 'dlc-tag ' + g[1] }, g[0])] : null,
+  return el('div', { class: 'dlc-sent' }, el('span', { class: 'dlc-tag warn', title: 'The pharmacy is preparing it. It waits for the confirmation: “Send to pharmacy” after the address and the day' }, '📦 Told early'), ' ', el('span', { class: 'dlc-tag done' }, '✓ Portal'), g ? [' ', el('span', { class: 'dlc-tag ' + g[1] }, g[0])] : null, dlvBookEl(e),
     el('div', { class: 'dlc-sub' }, fmtDate(u ? u.at : e.at) + (u ? ' 🔄' : '') + ((u ? u.by : e.by_name) ? ' · ' + (u ? u.by : e.by_name) : '')));
 }
+// (35g) what the pharmacy heard when it called the member: the last answer, and how often nobody answered
+function dlvBookEl(e) {
+  const L = (e.calls || []).filter(k => k && DLV_BOOK_TX[k.what]), x = L[L.length - 1]; if (!x) return null; const n = x.what === 'no_answer' ? L.filter(k => k.what === 'no_answer').length : 1;
+  return [' ', el('span', { class: 'dlc-tag warn', title: [fmtDate(x.at), x.by, x.note].filter(Boolean).join(' · ') }, DLV_BOOK_TX[x.what]), n > 1 ? el('span', { class: 'small' }, ' ×' + n) : null];
+}
+const DLV_BOOK_TX = { no_answer: '📵 Pharmacy called: no answer', not_needed: '✖ Member told the pharmacy: not needed', held: '✋ Pharmacy recorded the details: check, then send' };
 // why a case cannot go now; 'told' = the pharmacy knows it (only an update, with its reason). The database decides again (pure but for the two lists; tested)
 function dlvNowWhy(c, pharm, early = dlvEarlyOf(c), follow = dlvFollowOf(c)) {
   if (c.stage === 'details_confirmed' && !early) return 'Its details are confirmed – use “Send to pharmacy”';
@@ -11398,7 +11405,7 @@ const NOTI = { rows: [], seen: null, all: false, hold: [], nextAt: 0, pref: null
 const notiMine = n => { const t = n.ticket && !n.case_id && DB.tickets.get(n.ticket); if (t) { const f = finalOf(DB.tickets, t) || t; return !f.agent || f.agent === me(); } return !n.agent || n.agent === me(); };
 const notiUrgent = n => n.urgent != null ? !!n.urgent : n.level === 'bad';
 // (28a) with the summary on, only an urgent notice pops up at once; the others are told together (pure; tested)
-const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', ask_call: 'call for the address / day', details_ok: 'details confirmed', auto_held: 'not sent by itself', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', follow_call: 'follow-up call', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
+const NOTI_KIND = { stage_agreed: 'agreed', stage_not_needed: 'not needed', stage_ready: 'ready', stage_dispensed: 'dispensed', stage_delivered: 'delivered', stage_at_provider: 'sent to the pharmacy', stage_received: 'received by the pharmacy', assigned: 'assigned to you', pull_done: 'approval withdrawn', pull_skipped: 'approval already there', pull_left: 'still without an approval', msg_failed: 'message not delivered', ask_call: 'call for the address / day', details_ok: 'details confirmed', auto_held: 'not sent by itself', book_done: 'address and day by the pharmacy', book_held: 'pharmacy recorded, to check', book_no_answer: 'pharmacy got no answer', book_not_needed: 'not needed, told to the pharmacy', twin_item: 'same medicine in two cases', renewal_item: 'renewal needed', msg_limit: 'message stopped (daily limit)', follow_call: 'follow-up call', summary: 'morning summary', incident: 'system problems', complaint: 'member wrote about a problem' };
 function notiSum(L) {
   const m = new Map(); for (const n of L) { const k = NOTI_KIND[n.kind] || 'other'; m.set(k, (m.get(k) || 0) + 1); }
   return [...m].sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(' · ');
@@ -11778,7 +11785,7 @@ function dlvView(r) {
     if (busy()) return; if (stale) return draw(); ticks++;
     try { const last = DLV.seen || '';   // the newest change of the last full read, never my own save: a change saved by others before it is not missed
       const { data, error } = last ? await SB.from('dlv_case').select('id').eq('cycle', month + '-01').gt('updated_at', last).limit(1) : await SB.from('dlv_case').select('id').eq('cycle', month + '-01').limit(1);
-      if (error || busy()) return; const now = () => JSON.stringify([[...(DLV.need || [])], [...(DLV.offerWa || [])], (DLV.follow || []).map(dlvFollowSig), [...(DLV.groupMsg || [])].map(([k, M]) => [k, M.map(m => m.status)]), [...(DLV.earlyMsg || [])].map(([k, M]) => [k, M.map(m => m.status)]), [...(DLV.early || [])].map(([k, M]) => [k, M.map(m => [m.state, (m.updates || []).length])])]), was = now();
+      if (error || busy()) return; const now = () => JSON.stringify([[...(DLV.need || [])], [...(DLV.offerWa || [])], (DLV.follow || []).map(dlvFollowSig), [...(DLV.groupMsg || [])].map(([k, M]) => [k, M.map(m => m.status)]), [...(DLV.earlyMsg || [])].map(([k, M]) => [k, M.map(m => m.status)]), [...(DLV.early || [])].map(([k, M]) => [k, M.map(m => [m.state, (m.updates || []).length, (m.calls || []).length])])]), was = now();
       if (data.length) { stale = true; const had = new Set(DLV.cases.map(c => c.id)); await dlvLoad(month, true); DLV_DASH.at = 0; if (DLV.cases.some(c => !had.has(c.id))) DLV_BIZ.at = 0; } else if (ticks % 5 === 0) { await dlvLoadNeed(); await dlvLoadWa(DLV.cases.map(c => c.id)); if (now() === was) return; stale = true; } else return;
       if (root.isConnected && !busy()) draw(); } catch { }   // the next minute tries again
   }, 60000);
@@ -12452,6 +12459,7 @@ function dlvNowDialog(cases, done) {
   why.onchange = show;
   const draw = () => { moved.clear(); const A = split(), pv = DLV_PH.get(+ph);
     body.replaceChildren(...[el('div', { class: 'pspx-pbox info' }, 'The pharmacy starts preparing now. The case stays “Agreed”: after the address and the day are known, send it with “Send to pharmacy” – the pharmacy gets that as an update, not as a new case.'),
+      ph && dlvBookOn(ph) ? el('div', { class: 'pspx-pbox info' }, 'This pharmacy also calls the member and records the address and the day on its portal. The case then goes to it by itself.') : null,
       el('label', {}, 'Pharmacy', el('select', { 'aria-label': 'Pharmacy', onchange: e => { ph = e.target.value ? +e.target.value : ''; draw(); } }, opt('', '— choose', String(ph)), P.map(p => opt(String(p.id), p.name, String(ph))))),
       pv ? el('div', { class: 'small muted' }, pv.wa_group ? 'Goes to its WhatsApp group and its portal.' : 'This pharmacy has no WhatsApp group: it sees the cases on its portal only.') : null,
       ph && A.fresh.length ? [el('b', {}, 'To send'), ...A.fresh.map(line)] : null,
@@ -12469,15 +12477,17 @@ function dlvNowDialog(cases, done) {
   openDialog('📦 Send to pharmacy now', [body], [go], 'min(620px, calc(100vw - 24px))'); draw();
 }
 function dlvNowAdmin(save) {
-  const S = dlvNowCfg(), isAdm = ME && ME.role === 'admin', on = new Set((S.pharm || []).map(Number)), P = [...DLV_PH.values()].filter(p => p.active), host = el('div');
+  const S = dlvNowCfg(), isAdm = ME && ME.role === 'admin', on = new Set((S.pharm || []).map(Number)), book = new Set((S.book || []).map(Number)), P = [...DLV_PH.values()].filter(p => p.active), host = el('div');
   const mode = el('select', { disabled: !isAdm, 'aria-label': 'Send to pharmacy now' }, opt('off', 'Off', S.mode), opt('test', 'Only the ticked pharmacies', S.mode), opt('on', 'Every pharmacy', S.mode));
-  const list = L => host.replaceChildren(...L.map(p => el('label', { class: 'row', style: 'gap:6px' }, el('input', { type: 'checkbox', disabled: !isAdm, checked: on.has(p.id), onchange: e => { e.target.checked ? on.add(p.id) : on.delete(p.id); } }), el('span', { dir: 'auto' }, p.name), p.wa_group ? null : el('span', { class: 'small muted' }, 'no WhatsApp group'))));
+  const list = L => host.replaceChildren(...L.map(p => el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, el('label', { class: 'row', style: 'gap:6px' }, el('input', { type: 'checkbox', disabled: !isAdm, checked: on.has(p.id), onchange: e => { e.target.checked ? on.add(p.id) : on.delete(p.id); } }), el('span', { dir: 'auto' }, p.name)), p.wa_group ? null : el('span', { class: 'small muted' }, 'no WhatsApp group'),
+    el('label', { class: 'row small', style: 'gap:6px;margin-inline-start:14px' }, el('input', { type: 'checkbox', disabled: !isAdm, checked: book.has(p.id), onchange: e => { e.target.checked ? book.add(p.id) : book.delete(p.id); } }), 'calls the member and records the address and the day'))));
   let ready = !!P.length; const bad = m => host.replaceChildren(el('div', { class: 'pspx-pbox bad', role: 'alert' }, 'The pharmacies could not be read: ' + m));
   list(P); if (!ready) SB.from('dlv_provider').select('id,name,active,wa_group').order('name').then(({ data, error }) => { if (error) return bad(error.message); ready = true; list((data || []).filter(p => p.active)); }, x => bad(x.message));
   return [el('h3', { style: 'margin-top:18px' }, 'Send to pharmacy now'),
     el('p', { class: 'small' }, 'An agreed case can go to the pharmacy before its address and day are known, so it starts preparing. For the same pharmacies, the group is also told when a case it has changes (medicines, time, address, receiver) or must stop (taken back, cancelled, removed, the member wrote “no”). Off: no such message, as before.'),
+    el('p', { class: 'small' }, 'A pharmacy with the second tick is asked to call the member itself. It records the address and the day on its portal and the case goes to it at once, with the same checks as our own send. What does not pass the checks waits for you. It cannot end a case: “no answer” and “not needed” come to the case agent.'),
     el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, mode), host,
-    isAdm ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-top:6px', onclick: async () => { if (mode.value === 'test' && !ready) return toast('The pharmacies are not loaded – open the page again'); if (mode.value === 'test' && !on.size) return toast('Tick at least one pharmacy'); if (mode.value !== 'off' && !confirm('The WhatsApp groups of ' + (mode.value === 'on' ? 'every pharmacy' : 'the ticked pharmacies') + ' will get these messages. Save?')) return; await save('dlvSendNow', { mode: mode.value, pharm: [...on] }); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes these)')];
+    isAdm ? el('button', { class: 'btn sm primary', type: 'button', style: 'margin-top:6px', onclick: async () => { if (mode.value === 'test' && !ready) return toast('The pharmacies are not loaded – open the page again'); if (mode.value === 'test' && !on.size) return toast('Tick at least one pharmacy'); if (mode.value !== 'off' && !confirm('The WhatsApp groups of ' + (mode.value === 'on' ? 'every pharmacy' : 'the ticked pharmacies') + ' will get these messages. Save?')) return; await save('dlvSendNow', { mode: mode.value, pharm: [...on], book: [...book] }); } }, 'Save') : el('span', { class: 'small muted' }, '(an Admin changes these)')];
 }
 // the pharmacy that has the case now. Beside the choice when both are there: after a failed delivery the medicines are still with the first one
 function dlvPharmHeld(c) {
@@ -14050,7 +14060,7 @@ function dlvCaseDialog(c, soft) {
     dlvBoss() ? dlvMsgBox(c) : null,
     dlvSec('history', 'History', E.length ? '(' + E.length + ')' : '', el('div', { style: 'max-height:220px;overflow:auto' }, E.length ? E.map(e => el('div', { class: 'small', style: 'padding:3px 0;border-bottom:1px solid var(--line)' }, el('b', {}, fmtDate(e.at)), ' · ', e.actor_name || '—', ' · ',
       e.to_stage ? (e.from_stage ? (DLV_ST[e.from_stage] || [e.from_stage])[0] + ' → ' : 'created: ') + (DLV_ST[e.to_stage] || [e.to_stage])[0] : '',
-      !e.to_stage && e.changes ? Object.keys(e.changes).map(k => ({ sent_now: '📦 Sent to the pharmacy early', pharmacy_update: '🔄 Pharmacy told: changed', pharmacy_stop: '⛔ Pharmacy told: stop', icare_pull: 'i-CARE pull', whatsapp: 'WhatsApp answer', follow_call: 'Follow-up call', removed: '🗑 removed', restored: '↩ restored', stopped: 'stopped' }[k] || k)).join(' · ') : '',
+      !e.to_stage && e.changes ? Object.keys(e.changes).map(k => ({ sent_now: '📦 Sent to the pharmacy early', pharmacy_update: '🔄 Pharmacy told: changed', pharmacy_stop: '⛔ Pharmacy told: stop', pharmacy_call: '📞 The pharmacy called the member', icare_pull: 'i-CARE pull', whatsapp: 'WhatsApp answer', follow_call: 'Follow-up call', removed: '🗑 removed', restored: '↩ restored', stopped: 'stopped' }[k] || k)).join(' · ') : '',
       e.changes && (e.from_stage || !e.to_stage) ? el('div', { class: 'muted', dir: 'auto' }, Object.entries(e.changes).filter(([k, v]) => k !== 'stage' && !(Array.isArray(v) && v.every(x => x == null || x === ''))).map(([k, v]) => change(k, v)).join(' · ')) : null)) : el('p', { class: 'small muted' }, 'No history yet.')))
   ], [dlvRmOk() ? el('button', { class: 'btn danger', type: 'button', title: 'Admins: take the case out of every list (kept, can be restored; a test case can then be deleted forever)', onclick: () => dlvRemoveDialog(c, reopen) }, '🗑 Remove case') : null,
     el('button', { class: 'btn', type: 'button', onclick: () => { if (dlvPanelLeave()) dlvPanelClose(); } }, 'Close')], note);
@@ -16375,7 +16385,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-01f';
+const APP_VERSION = '2027-01-01g';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

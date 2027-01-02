@@ -271,15 +271,41 @@ async function pullsFor(ids: number[]) {
   for (const [id, rows] of by) out.set(id, pullSum(rows));
   return out;
 }
-// (35f) "prepare, to be confirmed": the cases our team told this pharmacy about before the send. Only to read – no step, no address
+export const AREAS = ['مدينة نصر | Nasr City', 'مصر الجديدة | Heliopolis', 'التجمع والقاهرة الجديدة | New Cairo', 'الرحاب | El Rehab', 'مدينتي | Madinaty',
+  'الشروق | El Shorouk', 'العبور | El Obour', 'مدينة بدر | Badr City', 'المعادي | Maadi', 'المقطم | Mokattam', 'حلوان | Helwan', 'الزمالك | Zamalek',
+  'وسط البلد | Downtown', 'جاردن سيتي والمنيل | Garden City & Manial', 'شبرا | Shubra', 'عين شمس | Ain Shams', 'حدائق القبة | Hadayek El Kobba',
+  'الزيتون | El Zeitoun', 'السلام والمرج | El Salam & El Marg', 'الدقي | Dokki', 'المهندسين | Mohandessin', 'العجوزة | Agouza', 'الهرم | Haram', 'فيصل | Faisal',
+  'إمبابة | Imbaba', 'حدائق الأهرام | Hadayek El Ahram', '٦ أكتوبر | 6th of October', 'الشيخ زايد | Sheikh Zayed', 'الإسكندرية | Alexandria'];   // the same list as the member's page (tested)
+const WINDOWS = ['09:00–13:00', '13:00–17:00', '17:00–21:00'];
+const MAP_RE = /^https:\/\/(maps\.google\.com\/|www\.google\.com\/maps|google\.com\/maps|maps\.app\.goo\.gl\/|goo\.gl\/maps\/)[^\s<>"']{0,280}$/;
+// (35g) what the pharmacy typed after its call, cleaned and checked (pure; tested). The day is checked by the database, with the rule of the send
+export const BOOK_WHY: Record<string, string> = { off: 'الخطوة دي مش متاحة لصيدليتك – كلّم فريق ثروة لايف', gone: 'الطلب ده ما بقاش عندك – حدّث الصفحة', done: 'العنوان واليوم اتسجلوا قبل كده – حدّث الصفحة', call: 'فريق ثروة لايف هيكلّم العميل الأول بخصوص الطلب ده – استنى لحد ما نأكد لك',
+  many: 'محاولات كتيرة على الطلب ده – كلّم فريق ثروة لايف', place: 'اختار مكان التوصيل', area: 'اختار المنطقة', address: 'اكتب العنوان بالتفصيل (الشارع ورقم العمارة) أو حط رابط الخريطة', window: 'اختار الموعد', day: 'اليوم ده مش متاح – اختار يوم تاني من القايمة' };
+export function bookInput(b: any, windows: string[]) {
+  const clean = (s: unknown, n: number) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n), what = String(b && b.what || '');
+  if (['no_answer', 'not_needed'].includes(what)) return { p: { what, note: clean(b.note, 300) } };
+  if (what !== 'details') return { error: 'Unknown answer' };
+  const map_link = clean(b.map_link, 2000), rp = clean(b.receiver_phone, 40), receiver_phone = rp ? normPhone(rp) : '';
+  if (map_link.length > 300) return { error: 'رابط الخريطة طويل – اضغط مشاركة في Google Maps وانسخ الرابط القصير' };   // never cut: a cut link opens another place
+  if (map_link && !MAP_RE.test(map_link)) return { error: 'رابط الخريطة مش صحيح – انسخه من Google Maps أو اكتب العنوان' };
+  if (rp && !receiver_phone) return { error: 'رقم موبايل المستلم مش صحيح' };
+  if (!windows.includes(String(b.slot_window))) return { error: BOOK_WHY.window };
+  return { p: { what, destination: String(b.destination || ''), address: clean(b.address, 300), map_link, area: clean(b.area, 80), slot_date: String(b.slot_date || ''), slot_window: String(b.slot_window), receiver: clean(b.receiver, 80), receiver_phone } };
+}
+async function bookLists() {
+  const { data } = await db.from('events').select('d').eq('type', 'settings').eq('d->>section', 'dlvOffer').order('seq', { ascending: false }).limit(1);
+  const o = ((data && data[0] && (data[0] as any).d && (data[0] as any).d.value) || {}) as any, L = (v: unknown, d: string[], n: number, m: number) => { const r = (Array.isArray(v) ? v : []).map((x) => String(x ?? '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, n)).filter(Boolean).slice(0, m); return r.length ? r : d; };
+  return { windows: L(o.windows, WINDOWS, 20, 6), areas: L(o.areas, AREAS, 80, 80) };
+}
+// (35f) "prepare, to be confirmed": the cases our team told this pharmacy about before the send. (35g) with “book” on, the pharmacy calls the member and records the address and the day; the address we have is never shown here
 async function comingFor(p: any) {
   const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 1);   // as myCases: a forgotten case does not stay here for ever
-  const { data, error } = await db.from('dlv_early').select('at,case_id').eq('pharmacy_id', p.id).eq('state', 'open').order('at').limit(500); if (error) { console.error('coming: ' + error.message); return []; }
-  const at = new Map(((data || []) as any[]).map((e) => [e.case_id, e.at])); if (!at.size) return [];
+  const { data, error } = await db.from('dlv_early').select('*').eq('pharmacy_id', p.id).eq('state', 'open').order('at').limit(500); if (error) { console.error('coming: ' + error.message); return []; }
+  const at = new Map(((data || []) as any[]).map((e) => [e.case_id, e])); if (!at.size) return [];
   const { data: cs, error: ce } = await db.from('dlv_case').select(CASE_COLS).in('id', [...at.keys()]).in('stage', ['agreed', 'details_confirmed']).is('removed_at', null).gte('cycle', since.toISOString().slice(0, 10)); if (ce) { console.error('coming: ' + ce.message); return []; }
-  return ((cs || []) as any[]).map((c) => comingView(c, at.get(c.id))).sort((a: any, b: any) => +b.urgent - +a.urgent || a.id - b.id);
+  return ((cs || []) as any[]).map((c) => comingView(c, at.get(c.id).at, at.get(c.id).calls)).sort((a: any, b: any) => +b.urgent - +a.urgent || a.id - b.id);
 }
-export const comingView = (c: any, at: string) => ({ id: c.id, at, full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: normPhone(c.mobile) || String(c.mobile || ''), urgent: c.urgent === true,
+export const comingView = (c: any, at: string, calls: unknown = []) => ({ id: c.id, at, saved: c.stage === 'details_confirmed', calls: (Array.isArray(calls) ? calls : []).filter((k: any) => k && ['no_answer', 'not_needed'].includes(k.what)).slice(-5).map((k: any) => ({ at: k.at, what: k.what })), full_name: String(c.member_name || '').trim(), card: String(c.member || ''), phone: normPhone(c.mobile) || String(c.mobile || ''), urgent: c.urgent === true,
   items: chosenItems(c).map((i: any) => ({ medicine: i.medicine, qty: i.qty, qty_type: i.qty_type })), slot_date: c.slot_date || null, slot_window: c.slot_window || '', area: c.area || '' });
 export function view(c: any, p: any, appr: string[] = [], pullIn: any = null) {
   // what was approved for each item, when Sarwa Life withdrew the approval: the pharmacy dispenses that, not what was agreed. "No approval" is said
@@ -485,14 +511,25 @@ Deno.serve(async (req) => {
     if (a === 'cases') {
       const rows = await myCases(p), soon = await comingFor(p); const appr = await approvalsFor(rows);
       const pulls = await pullsFor(rows.filter((c) => !['closed', 'cancelled'].includes(c.stage)).map((c) => c.id)), mine = new Set(rows.map((c) => c.id));
+      const { data: bk } = soon.length ? await db.rpc('dlv_book_on', { p_provider: p.id }) : { data: false };   // no answer = off
       const { data: nt } = await db.from('dlv_notice').select('id,at,case_id,kind,level,title,body,seen_at').eq('audience', 'pharmacy').eq('pharmacy_id', p.id).gte('at', new Date(Date.now() - 14 * 864e5).toISOString()).order('id', { ascending: false }).limit(40);
-      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)), coming: soon,
+      return json({ ok: true, provider: { name: p.name, delivers: p.delivers }, cases: rows.map((c) => view(c, p, appr.get(c.id) || [], pulls.get(c.id) || null)), coming: soon, book: bk === true,
         notices: ((nt || []) as any[]).filter((n) => mine.has(n.case_id) || n.kind === 'now_halt' || soon.some((c: any) => c.id === n.case_id)) });   // (35f) “stop” is shown although the case left this pharmacy
     }
     if (a === 'notices_seen') {
       const ids = (Array.isArray(b.ids) ? b.ids : []).map((x: unknown) => +x).filter(Boolean).slice(0, 100);
       if (ids.length) await db.from('dlv_notice').update({ seen_at: nowIso(), seen_by: p.name }).in('id', ids).eq('audience', 'pharmacy').eq('pharmacy_id', p.id).is('seen_at', null);
       return json({ ok: true });
+    }
+    if (a === 'book_form' || a === 'book') {   // (35g) the pharmacy called the member: the address, the day, "no answer" or "not needed"
+      const id = +b.case_id, lists = await bookLists(); if (!Number.isInteger(id) || id <= 0) return json({ error: 'الحالة غير موجودة' }, 404);
+      let r: any;
+      if (a === 'book_form') { const { data, error } = await db.rpc('dlv_book_form', { p_case: id, p_provider: p.id }); if (error) { console.error('book_form: ' + error.message); return json({ error: 'حصلت مشكلة – جرّب تاني' }, 500); } r = { ...data, ...lists }; }
+      else {
+        const i = bookInput(b, lists.windows); if (i.error) return json({ error: i.error }, 400);
+        const { data, error } = await db.rpc('dlv_book', { p_case: id, p_provider: p.id, p: i.p, p_actor: `${p.name} (${maskPhone(s.phone)})` }); if (error) { console.error('book: ' + error.message); return json({ error: 'حصلت مشكلة – جرّب تاني' }, 500); } r = data;
+      }
+      return r && r.ok ? json(r) : json({ error: BOOK_WHY[r && r.code] || 'حصلت مشكلة – جرّب تاني' }, 400);
     }
     if (a === 'step') {
       // "dispensed" only with the approval: the upload below, or (21a) the approval Sarwa Life pulled in i-CARE is already on the case
