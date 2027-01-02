@@ -659,6 +659,7 @@ a.dlc-tag.urg{text-decoration:none}
 .chr-sc b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.chr-sc.txt b{font-size:14px}
 .chr-sc.hl{background:var(--accent-soft)}.chr-sc.hl b{color:var(--accent)}.chr-sc.warn b{color:var(--warn)}
 .chr-sum-act{margin-inline-start:auto;display:flex;align-items:center;padding:8px 14px}
+.chr tr.chr-inc td:not(:nth-last-child(2)){opacity:.5}.chr tr.chr-inc{background:var(--bg2,rgba(127,127,127,.06))}.chr-inw{font-weight:600;white-space:nowrap}.chr-left{color:var(--bad,#b0281c);margin-inline-end:8px}
 .chr-sum-note{flex-basis:100%;border-top:1px solid var(--border);padding:6px 16px;font-size:11.5px;color:var(--muted)}
 .chr-nx{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;margin:0 0 12px}.chr-nx-h{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:0 0 8px}
 .chr-nx-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
@@ -11900,7 +11901,7 @@ const CHR_SEL = {
   name: [['', 'Any name'], ['missing', 'Name missing']],
   items: [['', 'Any items'], ['ready', 'Can be offered in this cycle'], ['dispensed', 'All active ones dispensed this month']],
   next: [['', 'Any group'], ['todo', 'Not dispensed yet'], ['done', 'Already dispensed'], ['part', 'Partially dispensed'], ['all', 'All with active medicines'], ['renew', 'Renewal needed'], ['expired', 'Expired – not included']],
-  cycle: [['', 'In the cycle or not'], ['out', 'Not in this month’s cycle'], ['in', 'Already in the cycle']],
+  cycle: [['out', 'Not in this month’s cycle'], ['', 'Show members already in the cycle too'], ['in', 'Only members already in the cycle']],
   optout: [['', 'Contact or not'], ['no', 'May be contacted'], ['yes', 'Asked not to be contacted']],
   ended: [['', 'Active contracts'], ['show', 'Ended contracts too']] };
 const CHR_OPTOUT_REASONS = { member_asked: 'The member asked not to be contacted', wrong_number: 'Wrong number', deceased: 'Deceased', complaint: 'Complaint', other: 'Other' };
@@ -11994,6 +11995,21 @@ function chrFilter(s) {
   return f;
 }
 // a short line for the run record and the check dialog (pure; tested)
+// (03a) Members is the pool: the members NOT in this month's cycle. A member with a case of the month is in Work.
+const CHR_CYCLE_DEFAULT = 'out';
+// a filter counts as used only when it differs from how the page opens; “Clear filters” goes back to the pool (pure; tested)
+const chrFilterUsed = (S, k) => k === 'cycle' ? String((S && S.cycle) ?? '') !== CHR_CYCLE_DEFAULT : !!String((S && S[k]) || '').trim();
+// the pool totals are read beside the list when in-cycle members are shown: until they are in, nothing is said about the pool (pure; tested)
+const chrPoolWait = (cycle, extra) => cycle !== 'out' && !(extra && extra.pool);
+// which members the group cards and the list count (pure; tested)
+const chrScopeWord = cycle => cycle === 'out' ? 'Members not in this month’s cycle' : cycle === 'in' ? 'Only members already in the cycle' : 'All members, in the cycle or not';
+// who is in the cycle after a “Tick all”: ids the server gave as outside the cycle are freed, the in-cycle ones are marked (pure; tested)
+function chrMarkCycle(inCyc, ids, inIds) { const I = new Set(inIds || []); for (const id of ids || []) if (!I.has(id)) inCyc.delete(id); for (const id of I) if (!inCyc.has(id)) inCyc.set(id, true); return inCyc; }
+const chrPoolFilter = f => ({ ...(f || {}), cycle: 'out' });   // the same selection, pool only (pure; tested)
+// the ticked members an offer may go to: never one who is already in the cycle (pure; tested)
+function chrOfferCards(ticked, inCycle) { const cards = [], left = []; for (const m of ticked || []) (inCycle && inCycle.has(m) ? left : cards).push(m); return { cards, left }; }
+// the numbers of the summary row: always the pool, whatever is shown (pure; tested)
+function chrPoolSum(cycle, sum, pool, inc) { return cycle === 'out' ? { s: sum || null, inc: inc == null ? null : +inc } : cycle === 'in' ? { s: pool || null, inc: sum ? +sum.members || 0 : null } : { s: pool || null, inc: sum ? +sum.in_cycle || 0 : null }; }
 function chrFilterLabel(f, carrierName) {
   const p = []; if (f.carrier) p.push(carrierName || 'Carrier ' + f.carrier); if (f.holder) p.push(f.holder); if (f.contract) p.push('contract ' + f.contract);
   if (f.q) p.push('“' + f.q + '”'); if (f.provider) p.push('provider ' + f.provider); if (f.medicine) p.push('medicine ' + f.medicine);
@@ -12052,9 +12068,9 @@ function chrNextWords(month, cur = pspToday().slice(0, 7)) {
     : { title: 'Cycle: ' + dmyMonth(month), done: 'Dispensed in ' + dmyMonth(month) + ' – next in ' + dmyMonth(nx), off: true };
 }
 const CHR_NEXT = { todo: ['Not dispensed yet', 'due'], done: ['Already dispensed', 'ok'], part: ['Partially dispensed', 'due'], all: ['Total – all active', 'sum'], renew: ['Renewal needed', 'warn'], expired: ['Expired – not included', 'off'] };
-function chrNextCards(next, month, on, click, toNext) {
+function chrNextCards(next, month, on, click, toNext, scope) {
   if (!next) return null; const n = v => Math.round(+v || 0).toLocaleString('en-US'), W = chrNextWords(month);
-  return el('div', { class: 'chr-nx' }, el('div', { class: 'chr-nx-h' }, el('b', {}, W.title), el('span', { class: 'small muted' }, 'Active medicines only – the approval covers the member’s dispense day'), W.off && toNext ? el('button', { class: 'btn sm', type: 'button', onclick: toNext }, 'Go to the next cycle: ' + dmyMonth(dlvOfferMonth())) : null),
+  return el('div', { class: 'chr-nx' }, el('div', { class: 'chr-nx-h' }, el('b', {}, W.title), el('span', { class: 'small muted' }, (scope ? scope + ' · ' : '') + 'Active medicines only – the approval covers the member’s dispense day'), W.off && toNext ? el('button', { class: 'btn sm', type: 'button', onclick: toNext }, 'Go to the next cycle: ' + dmyMonth(dlvOfferMonth())) : null),
     el('div', { class: 'chr-nx-g', role: 'group', 'aria-label': 'Groups of the next cycle' }, Object.entries(CHR_NEXT).map(([k, [l, c]]) => { const [m, i, a] = next[k] || [0, 0, 0];
       return el('button', { type: 'button', class: 'chr-nc ' + c + (on === k ? ' on' : ''), 'aria-pressed': String(on === k), title: on === k ? 'Show everybody again' : 'Show these members', onclick: () => click(k) }, el('span', { class: 'l' }, k === 'done' ? W.done : l), el('b', {}, n(m)), el('span', {}, n(i) + ' item(s)'), el('span', { class: 'c' }, n(a) + ' EGP / month')); })));
 }
@@ -12262,12 +12278,15 @@ async function chrAssignDialog(ids, done) {
   } catch (x) { body.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load: ' + x.message)); }
 }
 function chrView(getMonth, onCases, own = {}) {
-  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', name: '', items: '', next: '', cycle: '', optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', agent: own.mine ? me() : '', page: 0, mode: 'members' };
+  const S = { carrier: '', holder: '', contract: '', q: '', provider: '', medicine: '', mobile: '', name: '', items: '', next: '', cycle: CHR_CYCLE_DEFAULT, optout: '', ended: '', area: '', dayFrom: '', dayTo: '', netMin: '', staff: '', agent: own.mine ? me() : '', page: 0, mode: 'members' };
   let pharms = null;   // the pharmacy branches seen in i-CARE, for the Area box
   const T = { data: null, tree: [], open: new Set(), q: '', month: '', defaulted: !!own.mine };
-  let ticked = new Set(), res = null, seq = 0, timer = 0, owners = new Map();   // owners: member → agent, of the page shown
+  let ticked = new Set(), res = null, seq = 0, timer = 0, owners = new Map();
+  const inCyc = new Map(); let extra = { pool: null, inc: null, err: false };   // (03a) inCyc: member → case of the month (never offered again); extra: the pool totals / the in-cycle count the list itself does not carry   // owners: member → agent, of the page shown
   const root = el('div', { class: 'chr' }), treeBox = el('div', { class: 'chr-tree' }), main = el('div', { class: 'chr-main' }), listBox = el('div'), actBox = el('div', { class: 'chr-act' });
   const cyc = () => getMonth() + '-01';
+  // (03a) ticks kept over a month change: who of them is in the new month's cycle is read again, so the count and the note stay true
+  const remark = () => { if (!ticked.size) return; const m = getMonth(); chrRpc('chronic_ids', { f: { cycle: 'in' }, p_cycle: cyc(), p_max: DLV_RUN_MAX }).then(x => { if (m !== getMonth()) return; chrMarkCycle(inCyc, [], x.ids); drawAct(); }).catch(() => {}); };
   const carrierName = id => (T.tree.find(a => a.id === id) || {}).name || '';
   const inp = (k, ph, w) => el('input', { type: 'search', value: S[k], placeholder: ph, style: 'min-width:' + (w || 160) + 'px', oninput: e => { S[k] = e.target.value; S.page = 0; soon(); } });
   const sel = k => el('select', { onchange: e => { S[k] = e.target.value; S.page = 0; if (k === 'ended' && T.data) { T.tree = chrTree(T.data.rows, S.ended === 'show'); drawTree(); } load(); } }, CHR_SEL[k].map(([v, l]) => opt(v, l, S[k])));
@@ -12313,7 +12332,10 @@ function chrView(getMonth, onCases, own = {}) {
   }
   async function load() {
     const my = ++seq; listBox.replaceChildren(el('p', { class: 'muted small' }, 'Loading…'));
-    try { const d = await chrRpc('chronic_browse', { f: chrFilter(S), p_cycle: cyc(), p_offset: S.page * CHR_PAGE, p_limit: CHR_PAGE }); if (my !== seq) return; res = d; drawList();
+    try { const d = await chrRpc('chronic_browse', { f: chrFilter(S), p_cycle: cyc(), p_offset: S.page * CHR_PAGE, p_limit: CHR_PAGE }); if (my !== seq) return; res = d; extra = { pool: null, inc: null, err: false }; for (const r of d.rows || []) r.stage ? inCyc.set(r.member, r.case_id || true) : inCyc.delete(r.member); drawList();
+      // (03a) the summary is always the pool: read what this list does not carry (the in-cycle count, or the pool totals when in-cycle members are shown)
+      const f0 = chrFilter(S); (S.cycle === 'out' ? chrRpc('chronic_ids', { f: { ...f0, cycle: 'in' }, p_cycle: cyc(), p_max: 1 }).then(x => { if (my === seq) { extra.inc = +x.total || 0; drawList(); } })
+        : chrRpc('chronic_browse', { f: chrPoolFilter(f0), p_cycle: cyc(), p_offset: 0, p_limit: 1 }).then(x => { if (my === seq) { extra.pool = x.sum || { members: 0 }; drawList(); } })).catch(() => { if (my === seq) { extra.err = true; drawList(); } });
       const ids = (d.rows || []).map(r => r.member); if (ids.length) { const { data: ow } = await SB.from('member_owner').select('member,agent').in('member', ids).limit(1000); if (my !== seq) return; owners = new Map((ow || []).map(o => [o.member, o.agent])); if (owners.size) drawList(); } }
     catch (x) { if (my === seq) listBox.replaceChildren(el('p', { style: 'color:var(--bad)' }, 'Could not load the members: ' + x.message)); }
   }
@@ -12321,31 +12343,36 @@ function chrView(getMonth, onCases, own = {}) {
   const pickNext = k => { S.next = S.next === k ? '' : k; S.page = 0; draw(); load(); };
   // (20c) the totals of everything that matches (not only this page): who to contact now and what their medicines cost
   function chrSumBox() {
-    const s = res && res.sum; if (!s || !+s.members) return null; const n = v => (+v || 0).toLocaleString('en-US');
+    const P = chrPoolSum(S.cycle, res && res.sum, extra.pool, extra.inc), s = P.s, n = v => (+v || 0).toLocaleString('en-US');
+    const showIn = on => el('button', { class: 'btn ghost sm', type: 'button', style: 'margin-inline-start:6px', onclick: () => { S.cycle = on ? '' : CHR_CYCLE_DEFAULT; S.page = 0; draw(); load(); } }, on ? 'Show them' : 'Hide them');
+    // not read yet is not “empty”: say so, and say it when the read failed
+    if (chrPoolWait(S.cycle, extra)) return el('div', { class: 'chr-sum', role: 'status' }, el('div', { class: 'chr-sum-note' }, extra.err ? 'The totals of the members not in the cycle could not be read. ' : 'Counting the members not in the cycle…', extra.err ? el('button', { class: 'btn ghost sm', type: 'button', onclick: () => load() }, 'Try again') : null, showIn(false)));
+    if ((!s || !+s.members) && P.inc == null && extra.err) return el('div', { class: 'chr-sum', role: 'status' }, el('div', { class: 'chr-sum-note' }, 'Nobody in the pool for this selection · the number already in the cycle could not be read. ', el('button', { class: 'btn ghost sm', type: 'button', onclick: () => load() }, 'Try again'), showIn(true)));
+    if (!s || !+s.members) return +P.inc ? el('div', { class: 'chr-sum', role: 'status' }, el('div', { class: 'chr-sum-note' }, 'Nobody left in the pool for this selection · ' + n(P.inc) + ' already in the cycle (they are in Work)', showIn(S.cycle === 'out'))) : null;
     const days = S.dayFrom || S.dayTo ? chrFilterLabel(chrFilter({ dayFrom: S.dayFrom, dayTo: S.dayTo })) : '';
     const tickContact = async e => { e.target.disabled = true;
       try { const d = await chrRpc('chronic_ids', { f: { ...chrFilter(S), mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no' }, p_cycle: cyc(), p_max: DLV_RUN_MAX });
-        for (const id of d.ids || []) ticked.add(id); toast((d.ids || []).length.toLocaleString() + ' ticked'); drawList(); }
+        chrMarkCycle(inCyc, d.ids, []); for (const id of d.ids || []) ticked.add(id); toast((d.ids || []).length.toLocaleString() + ' ticked'); drawList(); }
       catch (x) { e.target.disabled = false; toast(x.message); } };
     const cell = (label, value, cls, title) => el('div', { class: 'chr-sc' + (cls ? ' ' + cls : ''), title: title || '' }, el('span', {}, label), el('b', {}, value));
     return el('div', { class: 'chr-sum', role: 'status' },
       cell('Selection', days ? days[0].toUpperCase() + days.slice(1) : 'All that match', 'txt'),
-      cell('Members', n(s.members)), cell('Can be offered', n(s.ready)), cell('With a mobile', n(s.mobile)),
+      cell('Members', n(s.members), '', 'Not in this month’s cycle yet – the members already in the cycle are in Work'), cell('Can be offered', n(s.ready), '', 'Of the members not in the cycle'), cell('With a mobile', n(s.mobile), '', 'Of the members not in the cycle'),
       cell('To contact now', n(s.contact), 'hl', 'Active medicines, a mobile, not opted out, not in the cycle yet'),
       cell('Their cost / month', n(s.amount_contact) + ' EGP', 'hl', 'A month of their active medicines'),
       +s.contact_no_mobile ? cell('No mobile', n(s.contact_no_mobile), 'warn', 'An i-CARE read may bring the mobile') : null,
-      +s.in_cycle ? cell('Already in the cycle', n(s.in_cycle)) : null, +s.optout ? cell('Do not contact', n(s.optout)) : null,
+      +P.inc || (P.inc == null && extra.err) ? el('div', { class: 'chr-sc', title: P.inc == null ? 'The number could not be read – “Show them” lists them' : 'They have a case this month: they are in Work, not counted here and never offered again from this page' }, el('span', {}, 'Already in the cycle'), el('b', {}, P.inc == null ? '?' : n(P.inc), showIn(S.cycle === 'out'))) : null, +s.optout ? cell('Do not contact', n(s.optout)) : null,
       isMgr() && +s.contact ? el('div', { class: 'chr-sum-act' }, el('button', { class: 'btn primary sm', type: 'button', title: 'Tick the members to contact now', onclick: tickContact }, 'Tick the ' + n(Math.min(+s.contact, DLV_RUN_MAX)) + ' to contact')) : null,
-      el('div', { class: 'chr-sum-note' }, 'Active medicines of all that match ≈ ' + n(s.amount) + ' EGP / month · GlobeMed net, or quantity × price until it is in'));
+      el('div', { class: 'chr-sum-note' }, 'Active medicines of all that match, not in the cycle ≈ ' + n(s.amount) + ' EGP / month · GlobeMed net, or quantity × price until it is in'));
   }
   function drawList() {
     if (!res) return; const rows = res.rows || [], total = +res.total || 0, pages = Math.max(1, Math.ceil(total / CHR_PAGE));
-    const allOn = rows.length && rows.every(r => ticked.has(r.member));
+    const allOn = rows.length && rows.every(r => ticked.has(r.member)), inWork = r => '#/delivery?tab=board&month=' + getMonth() + (r.case_id ? '&case=' + r.case_id : '');
     const head = el('input', { type: 'checkbox', 'aria-label': 'Tick this page', checked: allOn, onchange: e => { for (const r of rows) e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawList(); } });
     listBox.replaceChildren(
-      chrNextCards(res.next, getMonth(), S.next, pickNext, own.toNext), chrSumBox(), pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract · period', 'Medicines (GlobeMed ' + (T.data && T.data.month ? dmyMonth(T.data.month) : 'file') + ')', 'Mobile', 'Next dispense', dmyMonth(getMonth()), ''], rows.map(r => el('tr', pspClick({ class: ticked.has(r.member) ? 'sel' : '', title: 'Open the member card' }, () => chrMemberCard(r, getMonth(), () => { load(); loadTree(); })),
-        el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
-        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp' }, chrNameOk(r.name) ? r.name : el('span', { class: 'pspx-flag warn', style: 'margin:0' }, '⚠ Name missing')), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · ')),
+      chrNextCards(res.next, getMonth(), S.next, pickNext, own.toNext, chrScopeWord(S.cycle)), chrSumBox(), pspT([el('span', {}, head), 'Member', 'Carrier · holder · contract · period', 'Medicines (GlobeMed ' + (T.data && T.data.month ? dmyMonth(T.data.month) : 'file') + ')', 'Mobile', 'Next dispense', dmyMonth(getMonth()), ''], rows.map(r => el('tr', pspClick({ class: (ticked.has(r.member) ? 'sel' : '') + (r.stage ? ' chr-inc' : ''), title: 'Open the member card' }, () => chrMemberCard(r, getMonth(), () => { load(); loadTree(); })),
+        el('td', {}, el('input', { type: 'checkbox', 'aria-label': 'Tick ' + r.member, title: r.stage ? 'Already in the cycle: can be assigned to an agent, is never offered again from here' : '', checked: ticked.has(r.member), onchange: e => { e.target.checked ? ticked.add(r.member) : ticked.delete(r.member); drawAct(); e.target.closest('tr').classList.toggle('sel', e.target.checked); } })),
+        el('td', { dir: 'auto' }, el('div', { class: 'pspx-main pspx-clamp', title: chrNameOk(r.name) ? r.name : 'The GlobeMed file has no name for this card' }, chrNameOk(r.name) ? r.name : el('span', { class: 'pspx-flag warn', style: 'margin:0' }, '⚠ Name missing')), el('div', { class: 'pspx-sub pspx-mono' }, r.member), el('div', { class: 'pspx-sub' }, [r.relation, r.gender, r.age != null ? r.age + ' y' : ''].filter(Boolean).join(' · ')),
           r.staff ? el('div', { class: 'pspx-sub', title: 'GlobeMed Staff Code' }, '⭐ Staff ' + r.staff) : null),
         el('td', { dir: 'auto' }, el('div', { class: 'pspx-sub pspx-clamp', title: r.carrier || '' }, r.carrier || '—'), el('div', { class: 'pspx-clamp', title: r.holder || '' }, r.holder || '—'), el('div', { class: 'pspx-sub pspx-mono' }, r.contract || ''),
           r.day ? (sp => el('div', { class: 'chr-period', title: 'The contract’s Starting Day is ' + r.day + ': one dispense per period' }, '🗓 ' + dmy(sp.start) + ' – ' + dmy(sp.end)))(dlvCycleSpan(getMonth(), r.day)) : null,
@@ -12370,7 +12397,7 @@ function chrView(getMonth, onCases, own = {}) {
             el('div', {}, el('span', { class: 'chr-src', style: 'margin:0' }, CHR_MOB_SRC[r.mobile_src] || 'records'))]
           : [el('div', { class: 'pspx-flag warn', style: 'margin:0' }, 'No mobile'), el('div', { class: 'pspx-sub' }, r.wait ? '⏳ i-CARE read waiting (tonight)' : 'Not read in i-CARE yet')]),
         el('td', {}, (x => x ? [el('span', { class: 'pill ' + x.cls }, x.label), x.day ? el('div', { class: 'chr-period', title: 'The member’s next dispense day: the GlobeMed day, or the contract’s Starting Day when everything is dispensed already' }, '🗓 ' + dmy(x.day)) : null, el('div', { class: 'pspx-sub' }, x.items + ' active item(s)'), x.cost ? el('div', { class: 'chr-period', title: 'Active medicines only' }, '💰 ' + fmtEgp(Math.round(x.cost)) + ' EGP / month') : null] : '—')(chrNextText(r.nx))),
-        el('td', {}, stageOf(r), owners.has(r.member) ? el('div', { class: 'pspx-sub', title: 'The member’s agent: every new case starts with them' }, '👤 ' + owners.get(r.member)) : null),
+        el('td', {}, stageOf(r), r.stage ? el('div', {}, el('a', { class: 'small chr-inw', href: inWork(r), title: 'This member is in the cycle: the case is in Work', onclick: e => e.stopPropagation() }, 'Open in Work →')) : null, owners.has(r.member) ? el('div', { class: 'pspx-sub', title: 'The member’s agent: every new case starts with them' }, '👤 ' + owners.get(r.member)) : null),
         el('td', {}, r.optout ? null : el('button', { class: 'btn ghost sm', type: 'button', title: 'The member asked not to be contacted', onclick: () => chrOptoutDialog(r, () => { load(); loadTree(); }) }, '🚫')))),
         total ? '' : 'No member matches.'),
       el('div', { class: 'row', style: 'gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:6px' },
@@ -12380,21 +12407,28 @@ function chrView(getMonth, onCases, own = {}) {
     drawAct();
   }
   function drawAct() {
-    const total = res ? +res.total || 0 : 0, f = chrFilter(S), label = chrFilterLabel(f, carrierName(S.carrier));
+    const total = res ? +res.total || 0 : 0, f = chrFilter(S), label = chrFilterLabel(f, carrierName(S.carrier)), O = chrOfferCards(ticked, inCyc);
     actBox.replaceChildren(
       el('span', { class: 'small' }, el('b', {}, ticked.size.toLocaleString()), ' ticked'),
       total ? el('button', { class: 'btn sm', type: 'button', title: 'Tick every member that matches (' + label + ')', onclick: async e => {
         e.target.disabled = true;
-        try { const d = await chrRpc('chronic_ids', { f, p_cycle: cyc(), p_max: DLV_RUN_MAX }); for (const id of d.ids || []) ticked.add(id);
+        try { const d = await chrRpc('chronic_ids', { f, p_cycle: cyc(), p_max: DLV_RUN_MAX });
+          // (03a) when in-cycle members are shown they can be ticked (to assign them), so they are marked first: an offer never goes to them from here
+          const cy = f.cycle || '';   // the filter these ids were read with, not the one being loaded
+          const c = cy === 'out' ? { ids: [] } : cy === 'in' ? d : await chrRpc('chronic_ids', { f: { ...f, cycle: 'in' }, p_cycle: cyc(), p_max: DLV_RUN_MAX });
+          if (cy === '' && +c.total > (c.ids || []).length) throw new Error('Too many members already in the cycle to tick them all – narrow the selection');
+          chrMarkCycle(inCyc, d.ids, c.ids);
+          for (const id of d.ids || []) ticked.add(id);
           if (+d.total > (d.ids || []).length) toast((d.ids || []).length.toLocaleString() + ' of ' + (+d.total).toLocaleString() + ' ticked – one cycle run takes at most ' + DLV_RUN_MAX.toLocaleString() + '; narrow the selection'); drawList(); }
         catch (x) { e.target.disabled = false; toast(x.message); }
       } }, 'Tick all ' + Math.min(total, DLV_RUN_MAX).toLocaleString() + ' that match') : null,
       ticked.size ? el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { ticked = new Set(); drawList(); } }, 'Clear') : null,
       isMgr() ? el('button', { class: 'btn sm', type: 'button', disabled: !ticked.size || ticked.size > 3000, title: 'Their open cases move, every new case starts with this agent, and the agent is told once', onclick: () => chrAssignDialog([...ticked], () => { load(); onCases && onCases(); }) }, '👤 Assign to agent (' + ticked.size.toLocaleString() + ')') : null,
       el('span', { style: 'flex:1' }),
+      O.left.length ? el('span', { class: 'small chr-left', role: 'status', title: 'A member with a case this month is in Work. The offer for that case is sent from Work, never again from this page.' }, '⛔ ' + O.left.length.toLocaleString() + ' ticked already in the cycle – not offered again') : null,
       total ? el('button', { class: 'btn sm', type: 'button', title: 'Every matching member (up to ' + CHR_EXPORT_MAX.toLocaleString() + '), masked mobiles', onclick: e => chrExport(e, f, label) }, '⬇ Excel') : null,
-      isMgr() ? el('button', { class: 'btn primary', type: 'button', disabled: !ticked.size || ticked.size > DLV_RUN_MAX, title: 'The New-cycle check: limits, coverage, dispensed, mobile, opt-out – nothing is made before you confirm',
-        onclick: () => dlvCycleDialog(getMonth(), m => { ticked = new Set(); load(); loadTree(); onCases && onCases(m); }, { cards: [...ticked], label: ticked.size + ' ticked · ' + label, filter: f }) }, '📲 Check & send the offer (' + ticked.size.toLocaleString() + ')')
+      isMgr() ? el('button', { class: 'btn primary', type: 'button', disabled: !O.cards.length || O.cards.length > DLV_RUN_MAX, title: 'The New-cycle check: limits, coverage, dispensed, mobile, opt-out – nothing is made before you confirm',
+        onclick: () => dlvCycleDialog(getMonth(), m => { ticked = new Set(); load(); loadTree(); onCases && onCases(m); }, { cards: O.cards, label: O.cards.length + ' ticked · ' + label, filter: f, pool: true }) }, '📲 Check & send the offer (' + O.cards.length.toLocaleString() + ')')
         : el('span', { class: 'small muted' }, 'A Supervisor / Senior / Admin creates the cases'));
   }
   async function chrExport(e, f, label) {
@@ -12409,7 +12443,7 @@ function chrView(getMonth, onCases, own = {}) {
     e.target.disabled = false;
   }
   function draw() { if (own.place) own.place();
-    if (T.month !== getMonth()) { T.month = getMonth(); loadTree(); load(); }
+    if (T.month !== getMonth()) { T.month = getMonth(); inCyc.clear(); remark(); loadTree(); load(); }   // (03a) who is in the cycle is per month
     const seg = el('div', { class: 'pspx-seg', role: 'group', 'aria-label': 'Show' }, [['members', '👥 Members'], ['mine', '👤 My members'], ['optout', '🚫 Opt-out list']].map(([k, l]) => { const mine = S.mode === 'members' && S.agent === me() && !S.carrier, on = k === 'mine' ? mine : S.mode === k && !(k === 'members' && mine);
       return el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { if (k === 'optout') { S.mode = k; return draw(); } if (k === 'mine') { S.agent = me(); return pick('', '', ''); } if (S.mode === 'members' && !mine) return; if (S.agent === me() && !S.carrier) S.agent = ''; S.mode = 'members'; S.page = 0; draw(); load(); } }, l); }));
     if (S.mode === 'optout') { const box = el('div'); main.replaceChildren(el('div', { class: 'pspx-tbar' }, seg), box); chrOptoutList(box, () => { load(); loadTree(); }); root.replaceChildren(main); return; }
@@ -12423,8 +12457,8 @@ function chrView(getMonth, onCases, own = {}) {
     const dl = el('datalist', { id: 'chr-pharms' }, ...(pharms || []).map(([p, n]) => el('option', { value: p }, n + ' member(s)')));
     // (20d) a labelled filter panel: one search, then each filter with its name; a used filter is marked; one “Clear filters”
     const KEYS = ['q', 'medicine', 'provider', 'items', 'next', 'mobile', 'cycle', 'optout', 'ended', 'area', 'dayFrom', 'dayTo', 'netMin', 'staff', 'agent'];
-    const used = KEYS.filter(k => String(S[k] || '').trim()).length;
-    const F = (label, keys, ...c) => el('div', { class: 'chr-f' + (keys.some(k => String(S[k] || '').trim()) ? ' on' : '') + (keys.includes('dayFrom') ? ' wide' : '') }, el('span', { class: 'chr-fl' }, label), ...c);
+    const used = KEYS.filter(k => chrFilterUsed(S, k)).length;
+    const F = (label, keys, ...c) => el('div', { class: 'chr-f' + (keys.some(k => chrFilterUsed(S, k)) ? ' on' : '') + (keys.includes('dayFrom') ? ' wide' : '') }, el('span', { class: 'chr-fl' }, label), ...c);
     const netIn = el('input', { type: 'number', min: 1, step: 500, value: S.netMin, placeholder: 'Any amount', list: 'chr-net', 'aria-label': 'Net or cost per month from (EGP)',
       title: 'A month of the active medicines (GlobeMed net, or quantity × price until it is in) – from this amount up', onchange: e => { S.netMin = e.target.value.replace(/\D/g, ''); S.page = 0; draw(); load(); } });
     const netDl = el('datalist', { id: 'chr-net' }, ['1000', '2000', '3000', '5000', '10000'].map(v => el('option', { value: v }, (+v).toLocaleString('en-US') + ' EGP')));
@@ -12441,7 +12475,7 @@ function chrView(getMonth, onCases, own = {}) {
           thisMonth ? el('button', { class: 'btn sm', type: 'button', title: 'Members who dispense from today (' + dmy(today) + ') to the month end', onclick: () => { S.dayFrom = String(+today.slice(8, 10)); S.dayTo = ''; S.page = 0; draw(); load(); } }, 'From today') : null)),
         F('Medicine', ['medicine'], inp('medicine', 'Any medicine')), F('Provider (GlobeMed file)', ['provider'], inp('provider', 'Any provider')),
         F('Area or pharmacy (i-CARE)', ['area'], areaIn, dl), F('Net / cost per month ≥ (EGP)', ['netMin'], netIn, netDl), F('VIP – Staff codes', ['staff'], staffIn),
-        el('div', { class: 'chr-f chr-fend' }, used ? el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { for (const k of KEYS) S[k] = ''; S.page = 0; draw(); load(); } }, 'Clear filters (' + used + ')') : el('span', { class: 'small muted' }, 'No filter'))),
+        el('div', { class: 'chr-f chr-fend' }, used ? el('button', { class: 'btn ghost sm', type: 'button', onclick: () => { for (const k of KEYS) S[k] = k === 'cycle' ? CHR_CYCLE_DEFAULT : ''; S.page = 0; draw(); load(); } }, 'Clear filters (' + used + ')') : el('span', { class: 'small muted' }, 'No filter'))),
       listBox, actBox);
     root.replaceChildren(el('div', { class: 'chr-grid' }, treeBox, main));
     drawList();
@@ -12866,7 +12900,8 @@ const dlvLeftOut = later => (later || []).filter(i => ['ended', 'renewal', 'stop
 function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } – a selection from 📋 All chronic
   if (!isMgr()) return toast('Only a Supervisor / Senior / Admin starts a cycle');
   const tell = done; done = m => tell(m || (res ? res.C : ''));   // (28j) the caller shows the month of the new cases
-  let by = pre ? 'cards' : 'contract', C = month0, res = null, tab = 'go', busy = false, agent = '';   // agent (21n): '' = each member's own agent
+  let by = pre ? 'cards' : 'contract', C = month0, res = null, tab = 'go', busy = false, agent = '';
+  const exOf = () => dlvPoolExist(pre, res && res.exist);   // (03a) from the Members pool nobody already in the cycle gets an offer; a cycle started by contract keeps (22i)   // agent (21n): '' = each member's own agent
   const ok2 = new Set();   // (18 Dec 2026) “Needs a person” members a person checked and took into the cycle
   const mIn = el('input', { type: 'month', value: C, onchange: () => { C = mIn.value || month0; ok2.clear(); if (pre) check(); else { res = null; draw(); } } });
   const txt = el('textarea', { rows: 2, style: 'width:100%;box-sizing:border-box', placeholder: DLV_BY[by][1] });
@@ -12888,7 +12923,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     if (!res) { out.replaceChildren(el('p', { class: 'small muted', style: 'margin:6px 0 0' }, 'Nothing is sent and nothing is created until you confirm. Limits come from each member’s latest i-CARE read; members never read can be read tonight.')); foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', disabled: busy, onclick: check }, busy ? 'Checking…' : '🔎 Check')); return; }
     if (res.tooMany) { out.replaceChildren(el('div', { class: 'pspx-pbox warn' }, res.tooMany.toLocaleString() + ' members match – more than ' + DLV_RUN_MAX.toLocaleString() + ' in one cycle run. Narrow the selection (a contract, a policy holder).')); foot.replaceChildren(el('button', { class: 'btn', type: 'button', onclick: closeDialog }, 'Close'), el('button', { class: 'btn primary', type: 'button', onclick: check }, '🔎 Check again')); return; }
     // (22i) a member who already has a case this month that can still get the offer is not "excluded": the offer goes on that case
-    const exM = new Map(dlvExistOfferable(res.exist).map(c => [c.member, c])), ex = res.R.filter(r => exM.has(r.member));
+    const exM = new Map(exOf().map(c => [c.member, c])), ex = res.R.filter(r => exM.has(r.member));
     const go = lst('go'), xo = lst('out').filter(r => !exM.has(r.member)), pe = lst('person').filter(r => !exM.has(r.member)); if (tab === 'exist' && !ex.length) tab = 'go';
     const L = { go, out: xo, person: pe, exist: ex }[tab];
     const needRead = res.R.filter(r => (r.e.person.includes('no_read') || r.e.person.includes('stale')) && !r.m.waiting && !r.e.out.length);
@@ -12902,7 +12937,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
         return res.C !== cur && n ? el('div', { class: 'pspx-pbox warn', style: 'margin:0 0 6px' }, el('b', {}, n + ' member(s) have nothing due in ' + dmyMonth(res.C) + '. '), 'Today is ' + dmy(pspToday()) + ': their ' + dmyMonth(cur) + ' cycle may still be open (members who dispense later this month, or have not dispensed yet). ',
           el('button', { class: 'btn sm', type: 'button', onclick: () => { C = cur; mIn.value = cur; ok2.clear(); check(); } }, 'Check ' + dmyMonth(cur) + ' instead')) : null; })(),
       (res.exist || []).length ? (X => el('div', { class: 'pspx-pbox info', style: 'margin:0 0 6px' }, el('b', {}, res.exist.length + ' member(s) already have a case in ' + dmyMonth(res.C) + '. '),
-        X.length ? X.length + ' of them get the offer on their existing case (no new case)' : 'None of them can get an offer now', X.length < res.exist.length ? ' · ' + (res.exist.length - X.length) + ' are past the offer (' + [...new Set(res.exist.filter(c => !X.includes(c)).map(c => (DLV_ST[c.stage] || [c.stage])[0]))].join(', ') + ')' : '', '.'))(dlvExistOfferable(res.exist)) : null,
+        pre && pre.pool ? 'They are in Work and are left out here: the offer for a case is sent from Work' : X.length ? X.length + ' of them get the offer on their existing case (no new case)' : 'None of them can get an offer now', !(pre && pre.pool) && X.length < res.exist.length ? ' · ' + (res.exist.length - X.length) + ' are past the offer (' + [...new Set(res.exist.filter(c => !X.includes(c)).map(c => (DLV_ST[c.stage] || [c.stage])[0]))].join(', ') + ')' : '', '.'))(exOf()) : null,
       why2.size ? el('div', { class: 'small', style: 'margin:4px 0 6px' }, [...why2.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => el('span', { class: 'chip', style: 'margin:0 6px 4px 0' }, (DLV_OUT[k] || DLV_PERSON[k]) + ' · ' + n))) : null,
       el('div', { class: 'pspx-seg', role: 'tablist' }, [['go', 'Will be contacted', go], ...(ex.length ? [['exist', 'Offer on its case', ex]] : []), ['out', 'Excluded', xo], ['person', 'Needs a person', pe]].map(([k, l, a]) => el('button', { type: 'button', class: k === tab ? 'on' : '', onclick: () => { tab = k; draw(); } }, l, el('span', { class: 'pspx-n' }, a.length)))),
       el('div', { class: 'dlvc-t', style: 'max-height:46vh;overflow:auto' }, pspT(['Member', 'Medicines this month', 'Limits (balance)', tab === 'go' ? 'Notes' : 'Why'], L.slice(0, 300).map(r => el('tr', { class: r.e.bucket === 'out' && !exM.has(r.member) ? 'alarm' : '' },
@@ -12915,7 +12950,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
       needRead.length ? el('button', { class: 'btn', type: 'button', title: 'The i-CARE reader reads them first (in the day too when Admin › i-CARE reader allows it)', onclick: e => askRead(e, needRead) }, '🔄 Read ' + needRead.length + ' in i-CARE now') : null,
       el('label', { class: 'row small', style: 'gap:6px', title: 'The agent works these members from now on: told on WhatsApp now, then at every step (agreed, sent to the pharmacy, ready, delivered…)' }, '👤 Agent', el('select', { disabled: busy, onchange: e => { agent = e.target.value; } }, opt('', 'each member’s own agent', agent), dlvTeamOpts(agent))),
       ((n, m) => el('button', { class: 'btn primary', type: 'button', disabled: (!n && !m) || busy, title: 'Creates the new cases, then shows the offer for them and for the existing ones – nothing is sent before you press Send', onclick: confirm },
-        n && m ? '✅ Create ' + n + ' case(s) + ' + m + ' existing → send the offers' : n ? '✅ Create ' + n + ' case(s) → send the offers' : m ? '📲 Send the offer to ' + m + ' existing case(s)' : 'Nobody to contact'))(goAll().length, dlvExistOfferable(res.exist).length));
+        n && m ? '✅ Create ' + n + ' case(s) + ' + m + ' existing → send the offers' : n ? '✅ Create ' + n + ' case(s) → send the offers' : m ? '📲 Send the offer to ' + m + ' existing case(s)' : 'Nobody to contact'))(goAll().length, exOf().length));
   }
   async function check() {
     busy = true; draw();
@@ -12923,7 +12958,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
       // (19 Dec 2026) members who already have a case this month: their own case gets the offer (never a second case)
       const hc = res.R.filter(x => x.e.out.includes('has_case')).map(x => x.member); res.exist = [];
       if (hc.length) { const { data, error } = await SB.from('dlv_case').select('*').eq('cycle', C + '-01').is('removed_at', null).in('member', hc.slice(0, DLV_RUN_MAX)).order('id'); if (error) throw new Error(error.message); res.exist = data || []; }
-      if (!lst('go').length && dlvExistOfferable(res.exist).length) tab = 'exist'; }   // (22j) nobody new: open on the members whose own case gets the offer
+      if (!lst('go').length && exOf().length) tab = 'exist'; }   // (22j) nobody new: open on the members whose own case gets the offer
     catch (x) { toast(x.message); }
     busy = false; draw();
   }
@@ -12933,7 +12968,7 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
     for (const r of list) r.m.waiting = true; toast((data || 0) + ' i-CARE read(s) asked – first in the line (in the day too when Admin › i-CARE reader allows it)'); draw();
   }
   async function confirm(e) {
-    const go = goAll(), ex = dlvExistOfferable(res.exist); if ((!go.length && !ex.length) || busy) return;
+    const go = goAll(), ex = exOf(); if ((!go.length && !ex.length) || busy) return;
     busy = true; e.target.disabled = true;
     try {
       // (21n) the chosen agent first: the new cases start with them (told once, when the cases are made), the existing ones move
@@ -12966,6 +13001,8 @@ function dlvCycleDialog(month0, done, pre) {   // pre: { cards, label, filter } 
 }
 // the existing cases (members already in the cycle) that can still get the offer (pure; tested)
 const dlvExistOfferable = list => (list || []).filter(c => DLV_OFFER_STAGES.includes(c.stage));
+// (03a) opened from the Members pool, no existing case gets an offer (pure; tested)
+const dlvPoolExist = (pre, list) => pre && pre.pool ? [] : dlvExistOfferable(list);
 // (22i) the reason column for a member whose own case gets the offer: the case, then anything else the check found (as notes, not as a refusal)
 function dlvExistWhy(r, c) {
   return [el('div', { class: 'pspx-flag', style: 'margin:0;background:var(--ok-bg,#e8f5ee);color:var(--ok,#1f7a4d)' }, '📲 Case #' + c.id + ' (' + (DLV_ST[c.stage] || [c.stage])[0] + ') – the offer goes on this case'),
@@ -16630,7 +16667,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => { }); window.addEventListener('focus', () => reg.update().catch(() => { })); }).catch(() => { });
 }
 // new version published -> reload once to use it (only when no dialog / editor is open, so nobody loses typing)
-const APP_VERSION = '2027-01-02c';
+const APP_VERSION = '2027-01-02d';
 async function checkVersion() {
   try {
     const h = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();

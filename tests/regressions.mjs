@@ -2265,7 +2265,7 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   ok(/\['all', 'Members'\]/.test(dv) && /chrView\(\(\) => offerM, made, \{ mine: /.test(dv), 'delivery page has the 📋 All chronic tab');
   ok(/chrRpc\('chronic_tree'/.test(cv) && /chrRpc\('chronic_browse'/.test(cv) && /chrRpc\('chronic_ids', \{ f, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)/.test(cv), 'the tab reads the tree, the pages and select-all from the server');
   ok(/my !== seq/.test(cv), 'an older answer never overwrites a newer search');
-  ok(/isMgr\(\) \? el\('button'/.test(cv) && /dlvCycleDialog\(getMonth\(\), /.test(cv) && /ticked\.size > DLV_RUN_MAX/.test(cv), 'only a Supervisor / Senior / Admin creates cases, through the New-cycle check, at most one run');
+  ok(/isMgr\(\) \? el\('button'/.test(cv) && /dlvCycleDialog\(getMonth\(\), /.test(cv) && /O\.cards\.length > DLV_RUN_MAX/.test(cv), 'only a Supervisor / Senior / Admin creates cases, through the New-cycle check, at most one run');
   ok(/function dlvCycleDialog\(month0, done, pre\)/.test(cd) && /if \(pre\) check\(\);/.test(cd) && /from: 'all_chronic', label: pre\.label, filter: pre\.filter/.test(cd), 'the check runs on the selection and the run record keeps where it came from');
   ok(!/chrRpc\('dlv_offer|dlvpCall|wa_send|SB\.from\('dlv_case'\)\.insert/.test(cv), 'the tab itself sends nothing and creates no case');
   const ml = grab(app, 'chrMobileDialog'), oa = grab(app, 'chrOptoutDialog'), ol = grab(app, 'chrOptoutList');
@@ -2735,8 +2735,8 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const T = load(app, ['pharmArea', 'chrAmount']);
   ok(T.pharmArea('Dr. Adel Pharmacy - Kalioub Master Provider') === 'Kalioub' && T.pharmArea('sss pharmacy ( Al Agouza )') === 'Al Agouza' && T.pharmArea('El Ezaby Master Provider') === null && T.pharmArea('') === null && T.pharmArea('Seif - Nasr City Branch') === 'Nasr City' && T.pharmArea('Masr Pharmacies Care - Master') === null && T.pharmArea('Dr.Narden Rafek(wales Pharmacy) - Master') === null, '20c: the area from the pharmacy name');
   ok(T.chrAmount({ net: 1200, cost: 3000 }).kind === 'net' && T.chrAmount({ net: null, cost: 3000 }).v === 3000 && T.chrAmount({ net: 0, cost: 0 }) === null && T.chrAmount(null) === null, '20c: net when it is in, else the medicine cost');
-  ok(/rows\.map\(r => el\('tr', pspClick\(\{ class: ticked\.has\(r\.member\) \? 'sel' : '', title: 'Open the member card' \}, \(\) => chrMemberCard\(/.test(app) && /chrRpc\('chronic_member_card', \{ p_member: r\.member \}\)/.test(app), '20c: clicking a member opens the member card');
-  ok(/chrNextCards\(res\.next, getMonth\(\), S\.next, pickNext, own\.toNext\), chrSumBox\(\), pspT\(/.test(app) && /mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no'/.test(app), '20c: the totals line and “Tick the N to contact”');
+  ok(/rows\.map\(r => el\('tr', pspClick\(\{ class: \(ticked\.has\(r\.member\) \? 'sel' : ''\) \+ \(r\.stage \? ' chr-inc' : ''\), title: 'Open the member card' \}, \(\) => chrMemberCard\(/.test(app) && /chrRpc\('chronic_member_card', \{ p_member: r\.member \}\)/.test(app), '20c: clicking a member opens the member card');
+  ok(/chrNextCards\(res\.next, getMonth\(\), S\.next, pickNext, own\.toNext, chrScopeWord\(S\.cycle\)\), chrSumBox\(\), pspT\(/.test(app) && /mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no'/.test(app), '20c: the totals line and “Tick the N to contact”');
 }
 { // 21a (20 Dec 2026): the i-CARE approval pull – pilot, dry run by default, the agent's ✓, never twice
   const m = fs.readFileSync(path.join(root, 'supabase/migrations/20261226090000_icare_pull.sql'), 'utf8');
@@ -3368,9 +3368,9 @@ ok(!app.includes(String.fromCharCode(0xFEFF)) && app.includes("new Blob(['" + St
   const r = { e: { out: ['has_case', 'aml'], person: [], warn: ['Contract ends 05/01/2027, during the cycle'], items: [{ ends_soon: true }] } };
   const t = W(r, { id: 160, stage: 'prepared' }).filter(Boolean).map((x) => x.text()).join(' | ');
   ok(/Case #160 \(To contact\) – the offer goes on this case/.test(t) && !/Already has a case this month/.test(t) && /⚠ Annual limit/.test(t) && /Contract ends/.test(t) && /1 item\(s\): the approval ends/.test(t), '22i: the case, then the other findings as notes – never "Already has a case" as a refusal');
-  ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /dlvExistOfferable\(res\.exist\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
+  ok(/xo = lst\('out'\)\.filter\(r => !exM\.has\(r\.member\)\)/.test(app) && /pspxKpi\('Offer on its case'/.test(app) && /\['exist', 'Offer on its case', ex\]/.test(app) && /exOf\(\)\.map\(c => \[c\.member, c\]\)/.test(app), '22i: only an existing case that can still get the offer leaves "Excluded"; the send button counts the same cases');
   ok(verFrom('2026-12-22i'), '22i: version');
-  ok(/if \(!lst\('go'\)\.length && dlvExistOfferable\(res\.exist\)\.length\) tab = 'exist';/.test(app) && verFrom('2026-12-22j'), '22j: nobody new → the check opens on "Offer on its case"');
+  ok(/if \(!lst\('go'\)\.length && exOf\(\)\.length\) tab = 'exist';/.test(app) && verFrom('2026-12-22j'), '22j: nobody new → the check opens on "Offer on its case"');
 }
 
 { // 22k (22 Dec 2026): an i-CARE read updates the member's mobile at once (list, card, open cases); a correction that cannot be saved says why in its box
@@ -6963,6 +6963,48 @@ function grab2(s, n) { return (new RegExp('create or replace function public\\.'
     '02c: the To / Cc boxes stay the plain boxes that are sent; the 02a check before sending is unchanged');
   const sendPart = app.slice(app.indexOf('const to = fwdTo.value.trim()'), app.indexOf('const to = fwdTo.value.trim()') + 9000);
   ok(sendPart.length > 2000 && ![sendPart, grab(app, 'queueReply'), grab(app, 'retryOut'), grab(app, 'retryOutNow'), /const recipBad = .*/.exec(app)[0]].some((x) => /checkNames\(|recipCheckNames|recipSwap|recipCut|recipPasted|recipSuggest|recipBook\(/.test(x)) && /retryOut\(t, m, \{ to: to\.value\.trim\(\), cc: cc\.value\.trim\(\) \}\)/.test(app) && /const own = recipHasMailToAnswer\(t\) \? recipOwnNames\(t\) : null;/.test(app) && /if \(to\.readOnly\) return toast\(/.test(app) && /if \(inp\.readOnly \|\| inp\.disabled\) return hide\(\);/.test(app), '02c: nothing is looked up or changed by itself when an email is queued – only when the agent presses Check names or picks a suggestion');
+}
+
+// ---- 03a (2 Jan 2027): Members is the pool – a member already in this month's cycle is in Work, not listed, not counted, never offered again from there ----
+{
+  ok(/APP_VERSION = '2027-(01-02[d-z]|01-0[3-9]|01-[123]|0[2-9]|1)/.test(app), '03a: version');
+  const u = load(app, ['CHR_CYCLE_DEFAULT', 'chrPoolFilter', 'chrOfferCards', 'chrPoolSum', 'DLV_OFFER_STAGES', 'dlvExistOfferable', 'dlvPoolExist']);
+  ok(u.CHR_CYCLE_DEFAULT === 'out', '03a: the Members page opens on the members not in the cycle');
+  ok(/cycle: CHR_CYCLE_DEFAULT, optout: ''/.test(app) && !/next: '', cycle: '', optout/.test(app), '03a: the page state starts with the pool filter');
+  ok(/cycle: \[\['out', 'Not in this month’s cycle'\], \['', 'Show members already in the cycle too'\], \['in', 'Only members already in the cycle'\]\]/.test(app), '03a: the three choices, pool first; the values stay as the server knows them');
+  const f = { carrier: '129', cycle: '' }, p = u.chrPoolFilter(f);
+  ok(p.cycle === 'out' && p.carrier === '129' && f.cycle === '' && u.chrPoolFilter(null).cycle === 'out' && u.chrPoolFilter({ cycle: 'in' }).cycle === 'out', '03a: the pool filter keeps the selection and never lets in-cycle members in');
+  const o = u.chrOfferCards(new Set(['a', 'b', 'c']), new Map([['b', 12], ['z', true]]));
+  ok(o.cards.join() === 'a,c' && o.left.join() === 'b', '03a: a ticked member already in the cycle is left out of the offer');
+  ok(u.chrOfferCards(new Set(['a']), new Map()).cards.join() === 'a' && u.chrOfferCards(new Set(), new Map([['a', 1]])).cards.length === 0 && u.chrOfferCards(new Set(['a']), null).cards.join() === 'a' && u.chrOfferCards(new Set(['a']), new Map([['a', true]])).cards.length === 0, '03a: nobody in the cycle → all go; only in-cycle members ticked → nobody goes');
+  const sum = { members: 823, ready: 818, in_cycle: 13 }, pool = { members: 810, ready: 805, in_cycle: 0 };
+  ok(u.chrPoolSum('out', pool, null, 13).s === pool && u.chrPoolSum('out', pool, null, 13).inc === 13 && u.chrPoolSum('out', pool, null, null).inc === null, '03a: pool shown → its own totals, the in-cycle count read beside it');
+  ok(u.chrPoolSum('', sum, pool, null).s === pool && u.chrPoolSum('', sum, pool, null).inc === 13 && u.chrPoolSum('', sum, null, null).s === null, '03a: in-cycle members shown → the totals are still the pool, never the mixed ones');
+  ok(u.chrPoolSum('in', { members: 13 }, pool, null).s === pool && u.chrPoolSum('in', { members: 13 }, pool, null).inc === 13, '03a: only in-cycle shown → pool totals, their count beside');
+  ok(/const P = chrPoolSum\(S\.cycle, res && res\.sum, extra\.pool, extra\.inc\), s = P\.s/.test(app) && /chrRpc\('chronic_browse', \{ f: chrPoolFilter\(f0\), p_cycle: cyc\(\), p_offset: 0, p_limit: 1 \}\)/.test(app) && /chrRpc\('chronic_ids', \{ f: \{ \.\.\.f0, cycle: 'in' \}, p_cycle: cyc\(\), p_max: 1 \}\)/.test(app), '03a: the summary row reads the pool totals and the in-cycle count from the server');
+  ok(/for \(const r of d\.rows \|\| \[\]\) r\.stage \? inCyc\.set\(r\.member, r\.case_id \|\| true\) : inCyc\.delete\(r\.member\)/.test(app), '03a: every loaded row says whether the member is in the cycle (and a removed case frees them)');
+  ok(/O = chrOfferCards\(ticked, inCyc\)/.test(app) && /disabled: !O\.cards\.length \|\| O\.cards\.length > DLV_RUN_MAX/.test(app) && /\{ cards: O\.cards, label: O\.cards\.length \+ ' ticked · ' \+ label, filter: f, pool: true \}/.test(app) && !/cards: \[\.\.\.ticked\]/.test(app), '03a: “Check & send the offer” gets only members outside the cycle');
+  ok(/ticked already in the cycle – not offered again/.test(app) && /'Open in Work →'/.test(app) && /\(r\.stage \? ' chr-inc' : ''\)/.test(app) && /\.chr tr\.chr-inc td/.test(app), '03a: the reason is shown; an in-cycle row is grey with its link to Work');
+  ok(/const cy = f\.cycle \|\| '';/.test(app) && /const c = cy === 'out' \? \{ ids: \[\] \} : cy === 'in' \? d : await chrRpc\('chronic_ids', \{ f: \{ \.\.\.f, cycle: 'in' \}/.test(app) && /if \(cy === '' && \+c\.total > \(c\.ids \|\| \[\]\)\.length\) throw new Error/.test(app) && /chrMarkCycle\(inCyc, d\.ids, c\.ids\);\n\s+for \(const id of d\.ids \|\| \[\]\) ticked\.add\(id\)/.test(app), '03a: “Tick all” with in-cycle members shown marks them first, and refuses when it cannot mark them all');
+  const ex = [{ member: 'a', stage: 'prepared' }, { member: 'b', stage: 'agreed' }, { member: 'c', stage: 'offered' }];
+  ok(u.dlvPoolExist({ pool: true }, ex).length === 0 && u.dlvPoolExist({ cards: [] }, ex).length === 2 && u.dlvPoolExist(null, ex).length === 2 && u.dlvPoolExist({ pool: true }, null).length === 0, '03a: from the pool no existing case gets an offer; a cycle by contract keeps its rule (22i)');
+  const dlg = app.slice(app.indexOf('function dlvCycleDialog(month0, done, pre)'), app.indexOf('const dlvExistOfferable = list'));
+  ok(dlg.length > 3000 && !/dlvExistOfferable\(/.test(dlg) && (dlg.match(/exOf\(\)/g) || []).length === 5 && /const exOf = \(\) => dlvPoolExist\(pre, res && res\.exist\)/.test(dlg), '03a: the check dialog asks one place which existing cases get the offer');
+  { const w = load(app, ['chrPoolWait', 'chrScopeWord', 'chrMarkCycle']);
+    ok(w.chrPoolWait('', { pool: null }) && w.chrPoolWait('in', { pool: null, err: true }) && !w.chrPoolWait('', { pool: { members: 0 } }) && !w.chrPoolWait('out', { pool: null }) && w.chrPoolWait('', null), '03a (review): pool totals not read yet is not “nobody left in the pool”');
+    ok(/if \(chrPoolWait\(S\.cycle, extra\)\) return [^\n]*Counting the members not in the cycle…/.test(app) && app.indexOf('if (chrPoolWait(S.cycle, extra)) return') < app.indexOf("'Nobody left in the pool for this selection") && /\.catch\(\(\) => \{ if \(my === seq\) \{ extra\.err = true; drawList\(\); \} \}\)/.test(app) && !/\.catch\(\(\) => \{\}\);\n      const ids = /.test(app), '03a (review): a failed read is said, with “Try again”, never swallowed');
+    const m = new Map([['a', 5], ['b', true], ['old', 9]]); w.chrMarkCycle(m, ['a', 'b', 'c'], ['b', 'c']);
+    ok(!m.has('a') && m.get('b') === true && m.get('c') === true && m.get('old') === 9, '03a (review): an id the server gives as outside the cycle is freed (removed case), in-cycle ones are marked, others untouched');
+    const m2 = new Map([['x', 1]]); w.chrMarkCycle(m2, ['x', 'y'], []); ok(m2.size === 0 && w.chrMarkCycle(new Map(), null, null).size === 0, '03a (review): a pool answer frees every id it returns');
+    ok(/T\.month = getMonth\(\); inCyc\.clear\(\); remark\(\); loadTree\(\); load\(\);/.test(app) && /const remark = \(\) => \{ if \(!ticked\.size\) return; const m = getMonth\(\); chrRpc\('chronic_ids', \{ f: \{ cycle: 'in' \}, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)\.then\(x => \{ if \(m !== getMonth\(\)\) return; chrMarkCycle\(inCyc, \[\], x\.ids\)/.test(app) && /P\.inc == null && extra\.err\) return [^\n]*could not be read/.test(app), '03a (review): who is in the cycle is forgotten when the month changes');
+    ok(/chrMarkCycle\(inCyc, d\.ids, \[\]\); for \(const id of d\.ids \|\| \[\]\) ticked\.add\(id\); toast/.test(app), '03a (review): “Tick the N to contact” frees the ids the server says are outside the cycle');
+    ok(/!\(pre && pre\.pool\) && X\.length < res\.exist\.length \? ' · '/.test(app), '03a (review): from the pool the dialog does not call existing cases “past the offer”');
+    ok(w.chrScopeWord('out') === 'Members not in this month’s cycle' && /cycle/.test(w.chrScopeWord('')) && w.chrScopeWord('in') !== w.chrScopeWord('') && /\(scope \? scope \+ ' · ' : ''\)/.test(app), '03a (review): the group cards say whom they count'); }
+  { const v = load(app, ['CHR_CYCLE_DEFAULT', 'chrFilterUsed']);
+    ok(!v.chrFilterUsed({ cycle: 'out' }, 'cycle') && v.chrFilterUsed({ cycle: '' }, 'cycle') && v.chrFilterUsed({ cycle: 'in' }, 'cycle') && v.chrFilterUsed({ q: ' a ' }, 'q') && !v.chrFilterUsed({ q: '  ' }, 'q') && !v.chrFilterUsed({}, 'area'), '03a: the pool filter is not a “used” filter; showing in-cycle members is');
+    ok(/for \(const k of KEYS\) S\[k\] = k === 'cycle' \? CHR_CYCLE_DEFAULT : '';/.test(app) && /const used = KEYS\.filter\(k => chrFilterUsed\(S, k\)\)\.length/.test(app), '03a: “Clear filters” goes back to the pool, never to the mixed list'); }
+  ok(/class: 'pspx-main pspx-clamp', title: chrNameOk\(r\.name\) \? r\.name :/.test(app), '03a: a long name can be read in full on the row');
+  ok(/chrRpc\('chronic_ids', \{ f, p_cycle: cyc\(\), p_max: DLV_RUN_MAX \}\)/.test(app) && /mobile: 'yes', items: 'ready', cycle: 'out', optout: 'no'/.test(app), '03a: the two tick buttons are as before');
 }
 
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
